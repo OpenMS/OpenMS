@@ -269,14 +269,15 @@ namespace OpenMS
     for (const UInt32 candidate : candidates) length_used[peptides[candidate].sequence_.second] = 1;
 
     // The database: letters A-Z only (PeptideIndexing removes '*' and skips other symbols, which shifts positions),
-    // no stretch of more than aaa_max X (PeptideIndexing splits proteins at such stretches), and at most a budget of
-    // sequences that 3. looks up for the spans over ambiguous residues (beyond it, PeptideIndexing does this better).
+    // no stretch of more than aaa_max X (PeptideIndexing splits proteins at such stretches). 3. looks up the spans over
+    // ambiguous residues up to a budget of lookups; beyond it, it searches the proteins with ambiguous residues instead.
     // The lookups are counted here, without looking anything up, so that a fallback costs little more than this pass.
     constexpr Size lookup_budget = Size(1) << 22;
     std::array<uint8_t, 256> residue_class{}; // 0: unambiguous letter, 1: ambiguous letter, 2: anything else
     residue_class.fill(2);
     for (char c = 'A'; c <= 'Z'; ++c) residue_class[static_cast<unsigned char>(c)] = isAmbiguousResidue(c) ? 1 : 0;
     std::vector<uint8_t> with_spans(db.size(), 0); // has spans for 3.
+    std::vector<uint8_t> ambiguous(db.size(), 0);  // has ambiguous residues
     bool letters_only = true, short_stretches = true;
     std::atomic<Size> lookups{0}; // exact while at most lookup_budget (then counting stops)
 #pragma omp parallel for schedule(dynamic, 256) reduction(&& : letters_only, short_stretches)
@@ -287,6 +288,7 @@ namespace OpenMS
       for (const char c : protein) classes |= residue_class[static_cast<unsigned char>(c)];
       letters_only = letters_only && classes < 2;
       if (classes != 1) continue;
+      ambiguous[p] = 1;
       Size stretch = 0;
       for (const char c : protein)
       {
@@ -313,9 +315,12 @@ namespace OpenMS
                                              : "the database has symbols other than the letters A-Z";
       return mapping;
     }
-    if (lookups.load() > lookup_budget)
+    // beyond the budget, 3. searches the proteins with ambiguous residues for the sequences instead (ACNode stores the
+    // depth in 7 bits: longer sequences go to PeptideIndexing as before)
+    const bool search_ambiguous_proteins = lookups.load() > lookup_budget;
+    if (search_ambiguous_proteins && max_length > 127)
     {
-      mapping.fallback_reason = "too many spans over ambiguous residues in the database";
+      mapping.fallback_reason = "a sequence of more than 127 residues with more lookups for ambiguous residues than the budget";
       return mapping;
     }
 
@@ -528,6 +533,7 @@ namespace OpenMS
 
     // 3. spans over ambiguous residues (AmbiguousSpans; within the budget checked above): each looked up with every
     //    combination of the residues its ambiguous ones stand for
+    if (!search_ambiguous_proteins)
     {
       // work items: an ambiguous residue and a length with spans (a few residues with several ambiguous ones around
       // them would otherwise be the critical path); at most one per two lookups, so bounded by the budget
@@ -602,6 +608,52 @@ namespace OpenMS
 #pragma omp critical (ProSEAlgorithm_proteinMapping)
         extra.insert(extra.end(), found.begin(), found.end());
       }
+    }
+    else
+    {
+      // Beyond the budget: the proteins with ambiguous residues searched for the sequences with PeptideIndexing's
+      // Aho-Corasick search (up to aaa_max ambiguous residues, no mismatch), the spans with an ambiguous residue kept
+      // (the others are those of 1. or of the index), and validated as the lookups above validate theirs.
+      ACTrie trie(static_cast<uint32_t>(aaa_max), 0);
+      for (const std::string_view sequence : mapping.sequences) trie.addNeedle(std::string(sequence));
+      trie.compressTrie();
+      FirstError error; // (an allocation failure)
+#pragma omp parallel
+      {
+        const ProteaseDigestion thread_enzyme = enzyme;
+        std::vector<std::tuple<Size, UInt32, UInt32>> found;
+        ACTrieState state;
+#pragma omp for schedule(dynamic, 16) nowait
+        for (SignedSize p = 0; p < static_cast<SignedSize>(db.size()); ++p)
+        {
+          if (!ambiguous[p]) continue;
+          try
+          {
+            const std::string& protein_sequence = db[p].sequence;
+            state.setQuery(protein_sequence);
+            trie.getAllHits(state);
+            for (const auto& hit : state.hits)
+            {
+              const auto first = protein_sequence.begin() + hit.query_pos;
+              if (std::none_of(first, first + hit.needle_length, isAmbiguousResidue)) continue;
+              if (thread_enzyme.isValidProduct(protein_sequence, static_cast<int>(hit.query_pos), static_cast<int>(hit.needle_length), true, true, false))
+              {
+                found.emplace_back(static_cast<Size>(hit.needle_index), static_cast<UInt32>(p), static_cast<UInt32>(hit.query_pos));
+              }
+            }
+          }
+          catch (...)
+          {
+            error.set(p);
+          }
+        }
+#pragma omp critical (ProSEAlgorithm_proteinMapping)
+        {
+          try { extra.insert(extra.end(), found.begin(), found.end()); }
+          catch (...) { error.set(static_cast<SignedSize>(db.size())); }
+        }
+      }
+      error.rethrow();
     }
 
     // all spans of every sequence, ascending and once (2. and 3. may find spans of 1. again)

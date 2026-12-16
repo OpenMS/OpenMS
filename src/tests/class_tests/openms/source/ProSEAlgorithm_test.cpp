@@ -10400,7 +10400,8 @@ START_SECTION(([EXTRA] protein mapping from the fragment index leaves PeptideInd
     TEST_TRUE(peptides == c.peptides) // unchanged
     TEST_TRUE(proteins == c.proteins)
   }
-  // more spans over ambiguous residues than the lookup budget (2^22): decided before any lookup, from an exact count.
+  // more spans over ambiguous residues than the lookup budget (2^22): decided before any lookup, from an exact count; beyond
+  // it the proteins with ambiguous residues are searched for the sequences (Aho-Corasick), with the same result.
   // Proteins without cleavage sites (no peptides of their own) with B, Z, J and isolated X around them, added up to the
   // budget and one more.
   {
@@ -10428,7 +10429,6 @@ START_SECTION(([EXTRA] protein mapping from the fragment index leaves PeptideInd
       vector<ProteinIdentification> proteins = c.proteins;
       PeptideIdentificationList peptides = c.peptides;
       string reason;
-      if (copies == under)
       {
         TEST_STRING_EQUAL(mapping.fallback_reason, "")
         TEST_TRUE(ProSEAlgorithm_test::applyProteinMapping_(mapping, c.db, c.indexer_parameters, proteins, peptides, reason))
@@ -10436,14 +10436,6 @@ START_SECTION(([EXTRA] protein mapping from the fragment index leaves PeptideInd
         indexer.setParameters(c.indexer_parameters);
         vector<FASTAFile::FASTAEntry> db_copy = c.db;
         TEST_EQUAL(indexer.run(db_copy, c.proteins, c.peptides) == PeptideIndexing::ExitCodes::EXECUTION_OK, true)
-        TEST_TRUE(peptides == c.peptides)
-        TEST_TRUE(proteins == c.proteins)
-      }
-      else
-      {
-        TEST_STRING_EQUAL(mapping.fallback_reason, "too many spans over ambiguous residues in the database")
-        TEST_TRUE(mapping.sequences.empty()) // nothing built
-        TEST_FALSE(ProSEAlgorithm_test::applyProteinMapping_(mapping, c.db, c.indexer_parameters, proteins, peptides, reason))
         TEST_TRUE(peptides == c.peptides)
         TEST_TRUE(proteins == c.proteins)
       }
