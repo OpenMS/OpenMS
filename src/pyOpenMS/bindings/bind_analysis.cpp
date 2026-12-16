@@ -528,6 +528,11 @@ Convert DeconvolvedSpectrum to MSSpectrum.
         .value("PSM", EE::Level::PSM, "The top hit of each spectrum")
         .value("PEPTIDE", EE::Level::PEPTIDE, "Distinct unmodified peptide sequences (I = L)")
         ;
+    nb::enum_<EE::ProteinLevel>(entrapmentevaluation_class, "ProteinLevel", nb::is_arithmetic(),
+                                "What is counted as one discovery in a protein inference result")
+        .value("PROTEIN", EE::ProteinLevel::PROTEIN, "Protein hits")
+        .value("PROTEIN_GROUP", EE::ProteinLevel::PROTEIN_GROUP, "Indistinguishable protein groups")
+        ;
     nb::class_<EE::Result>(entrapmentevaluation_class, "Result", "Result for one class at one q-value threshold and level")
         .def(nb::init<>())
         .def(nb::init<const EE::Result &>())
@@ -597,6 +602,25 @@ Convert DeconvolvedSpectrum to MSSpectrum.
           "decoy_string"_a = "", "decoy_is_prefix"_a = true,
           "Evaluate the identifications at a q-value threshold. target_peptides (see targetPeptides()) and pairs (see "
           "pairPeptides()) are optional. Returns a dict class -> Result; 'all' holds the overall result")
+        .def_static("estimateProteinTERatio", [](const std::vector<OpenMS::FASTAFile::FASTAEntry>& db, const std::string& entrapment_prefix,
+                                                 const std::string& decoy_string, bool decoy_is_prefix) {
+            return EE::estimateProteinTERatio(db, entrapment_prefix, decoy_string, decoy_is_prefix);
+          }, "db"_a, "entrapment_prefix"_a, "decoy_string"_a, "decoy_is_prefix"_a,
+          "T/E at the protein level: the ratio of target to entrapment proteins of a database (decoys skipped; 1 without entrapment)")
+        .def_static("hasProteinQValues", [](const OpenMS::ProteinIdentification& prot_id) {
+            return EE::hasProteinQValues(prot_id);
+          }, "prot_id"_a, "Whether the protein hits carry q-values (q-value score type or 'q-value' meta values)")
+        .def_static("hasProteinGroupQValues", [](const OpenMS::ProteinIdentification& prot_id) {
+            return EE::hasProteinGroupQValues(prot_id);
+          }, "prot_id"_a, "Whether the indistinguishable protein groups carry q-values (group score type recorded by FalseDiscoveryRate)")
+        .def_static("evaluateProteins", [](const OpenMS::ProteinIdentification& prot_id, double q_threshold,
+                                           const std::string& entrapment_prefix, double te_ratio, EE::ProteinLevel level,
+                                           const std::string& decoy_string, bool decoy_is_prefix) {
+            return EE::evaluateProteins(prot_id, q_threshold, entrapment_prefix, te_ratio, level, decoy_string, decoy_is_prefix);
+          }, "prot_id"_a, "q_threshold"_a, "entrapment_prefix"_a, "te_ratio"_a, "level"_a = EE::ProteinLevel::PROTEIN,
+          "decoy_string"_a = "", "decoy_is_prefix"_a = true,
+          "Evaluate a protein inference result at a q-value threshold, per protein or per indistinguishable group. "
+          "Returns a Result (no paired counts); raises if the q-values are missing")
         ;
 
     // -----------------------------------------------------------------------
