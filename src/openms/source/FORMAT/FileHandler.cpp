@@ -1120,7 +1120,10 @@ namespace OpenMS
         {
           filterSpectra(exp, [this](MSSpectrum& s) { if (! applyIMRange(options_, s)) { return false; } if (skipsPeaks(options_, s)) { dropPeaks(s); } return true; });
         }
+        // SRM scans become chromatograms; the ranges MzMLFile cached still include the removed scans, so refresh them
+        const Size spectra = exp.size();
         ChromatogramTools().convertSpectraToChromatograms<PeakMap>(exp, true);
+        if (exp.size() != spectra) { exp.updateRanges(); } // (SRM scans without a precursor are removed without a chromatogram)
       }
       break;
 
@@ -1161,7 +1164,10 @@ namespace OpenMS
         f.getOptions() = options_;
         f.setLogType(log);
         f.load(filename, exp);
-        ChromatogramTools().convertSpectraToChromatograms<PeakMap>(exp, true); // as for mzML
+        // as for mzML: SRM scans become chromatograms, and the ranges the reader computed are refreshed
+        const Size spectra = exp.size();
+        ChromatogramTools().convertSpectraToChromatograms<PeakMap>(exp, true);
+        if (exp.size() != spectra) { exp.updateRanges(); } // (SRM scans without a precursor are removed without a chromatogram)
       }
       break;
 
@@ -1208,9 +1214,9 @@ namespace OpenMS
         // Only the peak-level filters (m/z, intensity, ion mobility, skipped MS levels) are left to apply post-load.
         if (options_.hasMZRange() || options_.hasIntensityRange() || options_.hasIMRange() || options_.hasSkipPeaksMSLevels()) { applyPostLoadOptions_(exp); }
         // SRM scans (triple quadrupoles) become chromatograms, as for mzML
-        const Size chromatograms = exp.getNrChromatograms();
+        const Size spectra = exp.size();
         ChromatogramTools().convertSpectraToChromatograms<PeakMap>(exp, true);
-        if (exp.getNrChromatograms() != chromatograms) { exp.updateRanges(); }
+        if (exp.size() != spectra) { exp.updateRanges(); } // (SRM scans without a precursor are removed without a chromatogram)
       }
       break;
 #endif
