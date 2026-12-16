@@ -162,7 +162,8 @@ jobs:
           title = f"OpenMS {version}     (Released {os.environ['RELEASE_DATE']})"
           heading = "----" + " " * 32 + f"{title:<50}" + "----"
           rule = "-" * 90
-          body = ["", "Fixes:"] + [f"  - {f}" for f in fixes or ["(no changes listed)"]] + [""]
+          # "Fixed" is the block of a patch release in the summary format of the CHANGELOG (from 3.7.0 on).
+          body = ["", "Fixed:"] + [f"  - {f}" for f in fixes or ["(no changes listed)"]] + [""]
 
           lines = open("CHANGELOG").read().split("\n")
 
