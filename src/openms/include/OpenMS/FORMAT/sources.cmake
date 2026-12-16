@@ -46,6 +46,7 @@ ZipIfstream.h
 IBSpectraFile.h
 IdXMLFile.h
 ImzMLFile.h
+ImzMLImagingReader.h
 IndentedStream.h
 IndexedMzMLFileLoader.h
 InspectInfile.h

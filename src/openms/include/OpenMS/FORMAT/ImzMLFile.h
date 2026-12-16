@@ -148,10 +148,10 @@ namespace OpenMS
       @p ImzMLSpectrumRules::isFiltered) comes without peaks and data arrays, with its other
       metadata and the MetaValue @p filtered_by_load_option, and owns no pixel; its
       coordinate keys stay. A spectrum userParam of that name in the file is ignored. The
-      m/z and intensity ranges of the options are not applied to the peaks, which are read
-      from the @c .ibd. With a retention-time range, chromatogram peaks are not trimmed (the
-      range is switched off in the handler so that every spectrum is parsed), while the
-      streaming load still trims them.
+      m/z, intensity and ion mobility ranges of the options are not applied to the peaks,
+      which are read from the @c .ibd. With a retention-time range, chromatogram peaks are
+      not trimmed (the range is switched off in the handler so that every spectrum is
+      parsed), while the streaming load still trims them.
 
       The peaks of every spectrum are sorted by m/z unless the options switch this off
       (PeakFileOptions::setSortSpectraByMZ(false)); then they keep the file's order, and an
