@@ -54,6 +54,16 @@ struct QuantifiedEntity
 struct Quantification
 {
   std::vector<double> global_precursor_q;
+  /// Run q-values over the confident library: the pairs whose target passes the global precursor cut (as the second,
+  /// match-between-runs pass of DIA-NN). library_target[p] is the dense index of such a target p, UINT32_MAX otherwise.
+  std::vector<std::uint32_t> library_target;
+  std::vector<std::vector<float>> library_run_q; ///< [run][library_target]; 1 for a target without a window or whose decoy won.
+  /// Run q of the precursor cut: library_run_q for a target of the confident library, else @p fallback (the window q).
+  double runQ(std::size_t run, std::uint32_t precursor, double fallback) const
+  {
+    return precursor < library_target.size() && library_target[precursor] != UINT32_MAX && run < library_run_q.size()
+             ? library_run_q[run][library_target[precursor]] : fallback;
+  }
   std::vector<QuantifiedEntity> peptides;
   std::vector<QuantifiedEntity> protein_groups;
   std::vector<std::uint32_t> precursor_peptide; ///< UINT32_MAX for unmappable peptide sequences.

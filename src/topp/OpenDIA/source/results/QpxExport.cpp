@@ -914,7 +914,9 @@ void writeQpxDataset(const std::string& directory,
         {"x_opendia_winner", textColumn([&](std::size_t k) { return std::optional<std::string>(extensionBool(winner(k))); })},
         {"global_qvalue", realColumn([&](std::size_t k) {
            return window(k).precursor < quant.global_precursor_q.size() ? quant.global_precursor_q[window(k).precursor] : nan; })},
-        {"precursor_qvalue", realColumn([&](std::size_t k) { return kept(window(k).score) ? window(k).q_value : nan; })},
+        {"precursor_qvalue", realColumn([&](std::size_t k) {
+           if (! kept(window(k).score)) return nan;
+           return winner(k) ? quant.runQ(r, window(k).precursor, window(k).q_value) : window(k).q_value; })},
         {"peptide_qvalue", realColumn([&](std::size_t k) {
            const auto* e = peptide(k) ? entityRun(*peptide(k), r) : nullptr;
            return e ? e->q_value : nan;

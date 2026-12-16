@@ -247,7 +247,7 @@ protected:
     setMinFloat_("report:protein_q", 0.0);
     setMaxFloat_("report:protein_q", 1.0);
     registerStringOption_("report:inference_context", "<context>", "run-specific", "Peptide/protein reporting context, combined with their global q-value cuts; all contexts are exported", false);
-    setValidStrings_("report:inference_context", {"run-specific", "experiment-wide"});
+    setValidStrings_("report:inference_context", {"run-specific", "experiment-wide", "global"});
     registerStringOption_("report:output_format", "<format>", "tsv", "High-level tables and matrix format (canonical QPX is always Parquet)", false);
     setValidStrings_("report:output_format", {"tsv", "parquet", "both"});
     registerFlag_("report:peakmaps_out", "Also export measured MS1/MS2 peak maps as <run>.xipm (additional spectrum replay)");

@@ -15,7 +15,7 @@ namespace OpenMS::OpenDIA
   void validateReportRunNames(const std::vector<std::string>& runs);
 
   /// The reports' pass flag of a peptide or protein group in one run: a target whose q-value in the selected
-  /// inference context (run-specific or experiment-wide) and whose global q-value are both finite and at most
+  /// inference context (run-specific or experiment-wide; global: the global q-value alone) and whose global q-value are both finite and at most
   /// @p threshold. The run summaries count with the same rule.
   bool entityRunPasses(const QuantifiedEntity& entity, const EntityRun& run, double threshold, const ReportingOptions& options);
 

@@ -235,8 +235,13 @@ annotations and unestimable level q-values are `NA` in TSV or null in Parquet, n
 ### Configurable reporting filters
 
 `-report:q 0.01`, `-report:peptide_q 0.01` and `-report:protein_q 0.01` are the defaults. Precursor quantities require both run-level
-and global precursor cuts. Peptide/protein quantities require their selected-context and global cuts in addition.
-`-report:inference_context run-specific|experiment-wide` selects the reporting context (default `run-specific`). All three
+and global precursor cuts. The global cut controls the search over the whole library. The run q of a precursor that passes
+it is therefore estimated only over the confident library (the target-decoy pairs whose target passes the global cut, as
+the match-between-runs pass of DIA-NN). Other precursors keep the run q of the whole-library search. Peptide/protein
+quantities require their selected-context and global cuts in addition.
+`-report:inference_context run-specific|experiment-wide|global` selects the reporting context (default `run-specific`).
+With `global`, a peptide or protein group is gated on its global q alone, and a run value still needs a precursor that
+passes the cuts in that run. All three
 contexts remain exported, and explicit run-specific columns never change meaning with this option. These options
 filter reports and quantities, not the underlying candidate evidence.
 

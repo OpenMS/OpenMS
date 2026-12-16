@@ -59,8 +59,8 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
 {
   for (auto cut : {options.peakgroup_fdr, options.peptide_fdr, options.protein_fdr})
     if (! std::isfinite(cut) || cut < 0 || cut > 1) throw std::invalid_argument("Reporting FDR must be finite and in [0,1]");
-  if (options.inference_context != "run-specific" && options.inference_context != "experiment-wide")
-    throw std::invalid_argument("Inference context must be run-specific or experiment-wide");
+  if (options.inference_context != "run-specific" && options.inference_context != "experiment-wide" && options.inference_context != "global")
+    throw std::invalid_argument("Inference context must be run-specific, experiment-wide or global");
   Quantification out;
   const auto n = library.precursors.size();
   out.precursor_peptide.assign(n, missing);
@@ -217,6 +217,50 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
     for (std::size_t i = 0; i < ranked.size(); ++i)
       out.global_precursor_q[ranked[i]] = q[i];
   }
+  // Run q over the confident library. The global cut already controls the search over the whole library, so as in
+  // DIA-NN's match-between-runs pass each run estimates its FDR only among the pairs whose target passes that cut. Per
+  // run, the reported windows (area_windows) of each such pair compete as in the global q: the higher score wins, a tie
+  // goes to the decoy, and an absent window loses.
+  out.library_target.assign(n, missing);
+  std::vector<std::uint32_t> confident;
+  for (std::uint32_t p = 0; p < n; ++p)
+  {
+    const auto& precursor = library.precursors[p];
+    if (precursor.decoy || precursor.unpaired || precursor.decoy_partner >= n || out.global_precursor_q[p] > options.peakgroup_fdr) continue;
+    out.library_target[p] = static_cast<std::uint32_t>(confident.size());
+    confident.push_back(p);
+  }
+  out.library_run_q.assign(runs.size(), std::vector<float>(confident.size(), 1.0f));
+  for (std::size_t r = 0; r < runs.size(); ++r)
+  {
+    const auto score = [&](std::uint32_t p) {
+      const auto it = area_windows[r].find(p);
+      return it == area_windows[r].end() ? absent : static_cast<double>(it->second->score);
+    };
+    struct Winner { double score; std::uint32_t target; bool decoy; };
+    std::vector<Winner> ranked;
+    for (std::uint32_t i = 0; i < confident.size(); ++i)
+    {
+      const double t = score(confident[i]), d = score(library.precursors[confident[i]].decoy_partner);
+      if (std::isfinite(t) || std::isfinite(d)) ranked.push_back({std::max(t, d), i, d >= t});
+    }
+    std::sort(ranked.begin(), ranked.end(), [](const Winner& a, const Winner& b) {
+      if (a.score != b.score) return a.score > b.score;
+      if (a.decoy != b.decoy) return a.decoy;
+      return a.target < b.target;
+    });
+    std::vector<double> q(ranked.size());
+    double t = 0.0, d = 0.0;
+    for (std::size_t i = 0; i < ranked.size(); ++i)
+    {
+      (ranked[i].decoy ? d : t) += 1.0;
+      q[i] = std::min(1.0, (d + 1.0) / std::max(t, 1.0));
+    }
+    for (std::size_t i = q.size(); i-- > 1;)
+      q[i - 1] = std::min(q[i - 1], q[i]);
+    for (std::size_t i = 0; i < ranked.size(); ++i)
+      if (! ranked[i].decoy) out.library_run_q[r][ranked[i].target] = static_cast<float>(q[i]);
+  }
   for (std::size_t r = 0; r < runs.size(); ++r)
     for (const auto& [p, w] : winners[r])
     {
@@ -231,7 +275,7 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
   for (std::size_t r = 0; r < runs.size(); ++r)
     for (const auto& [p, w] : area_windows[r])
     {
-      if (w->q_value > options.peakgroup_fdr || out.global_precursor_q[p] > options.peakgroup_fdr) continue;
+      if (out.runQ(r, p, w->q_value) > options.peakgroup_fdr || out.global_precursor_q[p] > options.peakgroup_fdr) continue;
       const auto e = out.precursor_peptide[p], g = out.precursor_protein_group[p];
       if (e == missing) continue;
       if (auto* pr = findRow(out.peptides[e], r))
