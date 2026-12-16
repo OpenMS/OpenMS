@@ -17,8 +17,9 @@ PR - Pull Request (on GitHub), i.e. integration of a new feature or bugfix
 ------------------------------------------------------------------------------------------
 
 Major additions:
-  - OpenDIA: DIA analysis in one call, from a spectral library, a transition list or a FASTA database
-    (PeptDeep-predicted library), through OpenSWATH extraction, Percolator rescoring and inference (#10373, #10383)
+  - OpenDIA: DIA analysis in one call, from a spectral library (also OpenSWATH TSV), a transition list or a FASTA
+    database (PeptDeep-predicted library), with rescoring, inference, ID transfer between runs and peptidoform
+    inference (IPF); several runs at the same time (#10373, #10383, #11014, #11064, #11076, #11077, #11079)
   - EntrapmentEvaluator, with DecoyDatabase -entrapment_ratio: the true false discovery proportion of
     identifications (#10629)
   - mzPeak input and output (HUPO-PSI mzPeak 0.9.0) (#10771)
@@ -30,26 +31,46 @@ Major additions:
     correction, bedRMod export (#10526, #10529, #10531, #10532)
   - ConsensusMapNormalizer -algorithm_type rt_local: run normalization that varies with retention time (#10585)
   - FalseDiscoveryRate -PSM_class, and IDPosteriorErrorProbability with target/decoy information (#10636, #10801)
-  - A developer SDK archive (headers, libraries, CMake package) with every release, on Windows also a Debug SDK
-    (#10248, #10389)
+  - A developer SDK archive (headers, libraries, CMake package) with every release, on Windows also a Debug SDK;
+    the CMake package also provides the TOPP tool macros, the class-test framework and the build settings
+    (#10248, #10389, #11042, #11048, #11056)
+  - SpectraFilter -filter NLargest|Normalizer|ThresholdMower|WindowMower: one tool for the four SpectraFilter* tools,
+    with the same output (#11168)
+  - SCIEX .wiff (TripleTOF SWATH) input, read natively without vendor libraries (#11041)
+  - mzIdentML: protein groups (protein inference results) are written and read (#10969)
+  - IsobaricWorkflow -quantification:quant_value sn: quantification by reporter signal-to-noise ratios (Thermo
+    Orbitrap), and a per-channel reporter table (-out_tsv) (#11222)
 
 Major changes:
   - ProSE: Percolator rescoring, automatic mass tolerances and m/z recalibration are on by default; chimeric
     spectra, raw-spectrum candidate retrieval, faster searches. BREAKING: low_memory replaces snes_enabled, and
     precursor:isotopes is removed (#10399, #10491, #10578, #10638, #10740, #10804, #10805)
   - Percolator in OpenMS: exact parallel rescoring, a Newton solver and RESET; PIP-ECHO scores its transfers with it,
-    about 100x faster than with libsvm (#10674, #10772)
+    about 100x faster than with libsvm (#10674, #10772, #10931, #10932)
   - OpenNuXL: built-in Percolator by default, self-trained fragment ion likelihoods, RNA-SDA and NHS-ester presets,
-    native .raw, .d and mzPeak input (#10779, #10784, #10791, #10795, #10816)
-  - MS1LabeledWorkflow quantifies targeted by default and joins separately detected channels (#10783, #10802)
+    native .raw, .d and mzPeak input, loss-aware cross-link localization by default, isobaric (TMT, iTRAQ) and
+    label-free quantification (#10779, #10784, #10791, #10795, #10816, #10843, #10948, #11132, #11207)
+  - MS1LabeledWorkflow quantifies targeted by default and joins separately detected channels
+    (#10783, #10802, #10988, #10997)
   - Faster: OpenDIA and OpenSwathWorkflow extraction and scoring about 6x (#10642), Biosaur2 up to 24x (#10793),
-    parsing in the core classes (#10773); -threads 0 uses the physical cores (#10774)
+    parsing in the core classes (#10773), mzIdentML and idXML loading, IDMerger (#10986, #10987, #11047);
+    -threads 0 uses the physical cores (#10774)
   - BREAKING: every PeptideIdentification needs the ProteinIdentification run it names; the writers refuse
     identifications without it instead of dropping them (#10475)
   - The installers and the SDK include the PeptDeep models with ONNX Runtime, the licenses of every bundled
-    library, and OpenSSL 3.6.5 (#10248, #10442, #10458, #10789)
-  - pyOpenMS: correct docstrings and API documentation, and bindings that could not be called work (#10600)
+    library, and OpenSSL 3.5.10 LTS (#10248, #10442, #10458, #10789, #11024)
+  - pyOpenMS: correct docstrings and API documentation, and bindings that could not be called work; PeptDeep
+    predictors and imaging data. BREAKING: matplotlib only comes with the extra pyopenms[plotting]
+    (#10600, #10749, #10891, #11023)
   - The contrib (OPENMS_CONTRIB_LIBS) is gone: the dependencies come from vcpkg or the system (#10327)
+  - Bruker timsTOF .d: the latest recalibration of a run (calibration.sqlite) is applied without the Bruker SDK, as
+    the SDK does, so m/z and 1/K0 can differ from before; FileConverter -bruker:calibration_state 0 gives the
+    acquisition calibration (#11044, #11088)
+  - Corrected results: FalseDiscoveryRate's conservative FDR is (D+1)/T and no FDR exceeds 1 (#10874, #10878);
+    IsobaricNormalizer keeps the reference channel's intensities instead of setting them to 1 (#11224); a reporter
+    ion counts only for its closest channel (#11137); iBAQ counts the peptides of 6 to 30 amino acids (#10999)
+  - New defaults: FeatureFinderMetaboIdent -detect:peak_width 20 s instead of 60 s (#10926), FeatureLinkerUnlabeledKD
+    selects its LOWESS span by cross-validation (#10996), UniPEFF maps canonical annotations onto isoforms (#10887)
 
 Removed:
   - ConsensusID, and the ConsensusIDAlgorithm classes (Average, Best, Worst, Ranks, PEPMatrix, PEPIons, Identity,
@@ -62,6 +83,14 @@ Removed:
   - The graphical applications TOPPView, TOPPAS and INIFileEditor and the tools ExecutePipeline and ImageCreator:
     they moved to OpenMS-TOPP-GUI, an add-on installed on top of OpenMS of the same version; OpenMS no longer uses
     Qt. BREAKING: WITH_GUI and NO_WEBENGINE_WIDGETS are gone, and the macOS installer needs an admin account (#10844)
+  - MetaProSIP: it moved to OpenMS-MetaProSIP, an add-on installed on top of OpenMS of the same version (#11036)
+  - The tools DigestorMotif (use Digestor -motif), IDExtractor (IDFilter -best:n_spectra or -random:n_spectra),
+    SpectraFilterNLargest, SpectraFilterNormalizer, SpectraFilterThresholdMower and SpectraFilterWindowMower (use
+    SpectraFilter), RNPxlXICFilter and DeMeanderize; RNADigestor is deprecated (#11168)
+  - HDF5 support (HDF5Connector, WITH_HDF5) and Crawdad chromatogram peak picking (PeakPickerChromatogram
+    method crawdad, WITH_CRAWDAD) (#10937)
+  - setMSData() of FeatureFinderIdentificationAlgorithm and FeatureFinderAlgorithmMetaboIdent, also in pyOpenMS: it is
+    setFromMS1Data(), named after what it keeps (#10933)
 
 
 ------------------------------------------------------------------------------------------
