@@ -186,6 +186,94 @@ START_SECTION((RNA idXML convention and mzTab export retain molecular identity))
   TEST_EQUAL(tab.getOSMSectionRows()[0].sequence.get(), "ACUGp");
 }
 END_SECTION
+
+START_SECTION(([EXTRA] compound idXML in the AccurateMassSearch convention gets its molecule details from the meta values))
+{
+  ProteinIdentification protein;
+  protein.setIdentifier("ams");
+  protein.setSearchEngine("AccurateMassSearch");
+  std::vector<ProteinIdentification> proteins {protein};
+  const auto hit = [](const std::string& label) {
+    PeptideHit result;
+    result.setScore(0.5);
+    result.setCharge(1);
+    result.setMetaValue("label", label);
+    result.setMetaValue("molecule_type", "compound");
+    return result;
+  };
+  // as OpenMS 3.6 wrote it: a name with commas as several list elements, the formula in another element order
+  auto convention = hit("HMDB:1");
+  convention.setMetaValue("description", StringList {"1", "2-Propanediol"});
+  convention.setMetaValue("chemical_formula", "C3H8O2");
+  convention.setMetaValue("adduct", "M+Na;1+");
+  // the identification:* values of this version win
+  auto own = hit("HMDB:2");
+  own.setMetaValue("description", StringList {"old name"});
+  own.setMetaValue("identification:name", "new name");
+  own.setMetaValue("chemical_formula", "C3H8O2");
+  own.setMetaValue("identification:formula", "C6H12O6");
+  // a formula or adduct that does not parse, and an adduct of another charge, stay metadata only
+  auto invalid = hit("HMDB:3");
+  invalid.setMetaValue("description", "single name");
+  invalid.setMetaValue("chemical_formula", "no formula");
+  invalid.setMetaValue("adduct", "M-H;1-");
+  auto unparsed = hit("HMDB:4");
+  unparsed.setMetaValue("adduct", "no adduct");
+  PeptideIdentification identification;
+  identification.setIdentifier("ams");
+  identification.setScoreType("MassErrorPPMScore");
+  identification.setHigherScoreBetter(false);
+  identification.setHits({convention, own, invalid, unparsed});
+  PeptideIdentificationList peptides;
+  peptides.push_back(identification);
+
+  ID data;
+  IdentificationDataConverter::importIDs(data, proteins, peptides);
+  ABORT_IF(data.getRuns().size() != 1)
+  const auto matches = [](const ID& imported) {
+    std::map<std::string, ID::Match> result;
+    for (const auto& source : imported.getRuns().front().getSources())
+      for (const auto& query : source.identifications)
+        for (const auto& match : query.getMatches())
+          result.emplace(match.representation, match);
+    return result;
+  };
+  const auto imported = matches(data);
+  ABORT_IF(imported.size() != 4)
+  TEST_TRUE(data.getRuns().front().getMoleculeKind() == ID::MoleculeKind::COMPOUND)
+  const auto& first = imported.at("HMDB:1").details.value_or_default();
+  TEST_EQUAL(first.name, "1,2-Propanediol")
+  TEST_EQUAL(first.formula.value_or(""), "C3H8O2")
+  ABORT_IF(! first.adduct)
+  TEST_EQUAL(first.adduct->getName(), "M+Na;1+")
+  TEST_EQUAL(first.adduct->getEmpiricalFormula().toString(), "Na1")
+  TEST_EQUAL(first.adduct->getCharge(), 1)
+  TEST_TRUE(imported.at("HMDB:1").getMetaValue("description") == DataValue(StringList {"1", "2-Propanediol"}))
+  TEST_EQUAL(imported.at("HMDB:1").getMetaValue("chemical_formula"), "C3H8O2")
+  const auto& second = imported.at("HMDB:2").details.value_or_default();
+  TEST_EQUAL(second.name, "new name")
+  TEST_EQUAL(second.formula.value_or(""), "C6H12O6")
+  TEST_FALSE(second.adduct.has_value())
+  const auto& third = imported.at("HMDB:3").details.value_or_default();
+  TEST_EQUAL(third.name, "single name")
+  TEST_FALSE(third.formula.has_value())
+  TEST_FALSE(third.adduct.has_value())
+  TEST_EQUAL(imported.at("HMDB:3").getMetaValue("adduct"), "M-H;1-")
+  TEST_FALSE(imported.at("HMDB:4").details.has_value())
+  TEST_EQUAL(imported.at("HMDB:4").getMetaValue("adduct"), "no adduct")
+
+  // Export writes the details as identification:* values next to the meta values; importing that again changes nothing.
+  std::vector<ProteinIdentification> proteins2;
+  PeptideIdentificationList peptides2;
+  IdentificationDataConverter::exportIDs(data, proteins2, peptides2);
+  ID again;
+  IdentificationDataConverter::importIDs(again, proteins2, peptides2);
+  const auto reimported = matches(again);
+  ABORT_IF(reimported.size() != 4)
+  for (const auto& [representation, match] : imported)
+    TEST_TRUE(reimported.at(representation).details == match.details)
+}
+END_SECTION
 START_SECTION((static std::vector<std::string> exportIDs(const IdentificationData& data, std::vector<ProteinIdentification>& proteins, PeptideIdentificationList& peptides, IdentificationDataAdapter::LossPolicy policy, bool export_ids_wo_scores = false)))
 {
   using Policy = IdentificationDataAdapter::LossPolicy;

@@ -556,18 +556,29 @@ IdentificationDataAdapter::ImportResult IdentificationDataAdapter::importLegacy(
   // An identification without hits scores nothing: if its score type is not empty and no identification with hits of
   // its protein run has it (e.g. a spectrum without identification for which a tool reported another score), a run of
   // its own would declare a score that the one score schema of the data rejects. It joins the run of its protein run
-  // then, and keeps its score type as metadata, which export restores.
+  // then, and keeps its score type as metadata, which export restores. In a protein run without any hits (e.g. a file
+  // in which nothing was identified), the score types of the hits of the other protein runs decide; if its
+  // identifications have none of them, its run is scoreless.
   std::map<std::string, std::set<std::pair<std::string, bool>>> hit_scores;
+  std::set<std::pair<std::string, bool>> all_hit_scores;
   for (const auto& item : peptides)
-    if (! item.getHits().empty()) hit_scores[item.getIdentifier()].emplace(item.getScoreType(), item.isHigherScoreBetter());
+    if (! item.getHits().empty())
+    {
+      hit_scores[item.getIdentifier()].emplace(item.getScoreType(), item.isHigherScoreBetter());
+      all_hit_scores.emplace(item.getScoreType(), item.isHigherScoreBetter());
+    }
   const auto own_score = [&](const PeptideIdentification& item) {
     if (! item.getHits().empty() || item.getScoreType().empty()) return true;
     const auto found = hit_scores.find(item.getIdentifier());
-    return found == hit_scores.end() || found->second.contains({item.getScoreType(), item.isHigherScoreBetter()});
+    const auto& scores = found == hit_scores.end() ? all_hit_scores : found->second;
+    return scores.empty() || scores.contains({item.getScoreType(), item.isHigherScoreBetter()});
   };
   std::map<std::string, Contract> first_contracts;
   for (const auto& item : peptides)
     if (own_score(item)) first_contracts.try_emplace(item.getIdentifier(), Contract {item.getIdentifier(), item.getScoreType(), item.isHigherScoreBetter()});
+  // (only protein runs without hits whose identifications all score otherwise lack one now)
+  for (const auto& item : peptides)
+    first_contracts.try_emplace(item.getIdentifier(), Contract {item.getIdentifier(), "", true});
   for (const auto& protein : proteins)
   {
     // Protein-only runs are legitimate and remain representable after an empty search.

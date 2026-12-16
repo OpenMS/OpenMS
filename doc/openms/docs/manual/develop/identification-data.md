@@ -363,8 +363,13 @@ definitions of the inference result (protein, group and input score) are stored 
 
 `IdentificationDataConverter` keeps the RNA and compound conventions of idXML and mzTab, and
 converts the identifications of feature and consensus maps (`importMapIdentifications`,
-`exportMapIdentifications`). `exportIDs` writes peptide runs through `toLegacy`, and oligonucleotide
-and compound runs in the idXML convention. With a
+`exportMapIdentifications`). A compound hit without the `identification:name`,
+`identification:formula` or `identification:adduct_formula` values that export writes gets that
+detail from the AccurateMassSearch meta values (`description`, `chemical_formula`, `adduct`), which
+OpenMS 3.6 wrote for compound runs and AccurateMassSearch still writes next to the details; a
+formula or adduct that does not parse, or an adduct of another charge than the hit, stays metadata
+only. `exportIDs` writes peptide runs through `toLegacy`, and oligonucleotide and compound runs in
+the idXML convention. With a
 `LossPolicy` it is strict in the same way: what the legacy classes cannot hold (e.g. the definition
 of a second score such as a q-value, whose values stay meta values of the hits; source identifiers;
 database metadata; a second database of a run) is rejected, or with `LossPolicy::ALLOW` returned as
@@ -425,9 +430,10 @@ losses; with the flag `-allow_loss` it converts and reports each loss as a warni
     its identifications into the identification data of the map; `.featureparquet`
     (`.consensusparquet`) then stores them natively. `IdentificationDataMigration_test` checks a
     feature map with compound identifications converted this way. Their representation is the
-    database identifier; name and formula stay in the meta values that AccurateMassSearch wrote
-    (`description`, `chemical_formula`), the adduct in `adduct`, and further scores are meta values,
-    so exports that read molecule details (e.g. mzTab-M) leave them empty.
+    database identifier. Import takes name, formula and adduct from the meta values that
+    AccurateMassSearch wrote (`description`, `chemical_formula`, `adduct`) into the molecule details,
+    so mzTab-M reports them as for a native result; the meta values stay, and further scores are
+    meta values.
 - Code using the reference graph needs to move to IDs: `ObservationMatchRef` becomes
   `MatchReference`, iteration over `getObservationMatches()` becomes iteration over runs, sources,
   queries and matches, and score lookups go through `ScoreId` or a bound `ScoreView`.
