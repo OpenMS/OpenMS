@@ -2952,6 +2952,11 @@ namespace OpenMS
           vector<Peptide> run_entries;         // the kept entries of the current run
           vector<UInt32> run_positions;        // their positions within the portion's kept entries
           vector<uint32_t> tokens_a, tokens_b; // samePeptidoform_()
+          // the kept entries of a long run by key: a chained table sized from the run's length (head per slot, next per entry)
+          vector<uint32_t> run_heads, run_next;
+          int run_shift = 0;
+          size_t run_length = 0;
+          constexpr size_t long_run = 64;
           size_t unreachable = 0;
           const size_t size = fi_peptides_.size();
           #pragma omp for schedule(dynamic)
@@ -2986,12 +2991,22 @@ namespace OpenMS
                 run_keys.clear();
                 run_entries.clear();
                 run_positions.clear();
+                // the run's length (a sequential look at the masses; a run lies in one portion) sizes its table
+                size_t run_end = peptide_idx + 1;
+                while (run_end < end && fi_peptides_[run_end].precursor_mz_ == peptide.precursor_mz_) ++run_end;
+                run_length = run_end - peptide_idx;
+                if (run_length > long_run)
+                {
+                  run_shift = 64 - static_cast<int>(std::bit_width(2 * run_length));
+                  run_heads.assign(size_t(1) << (64 - run_shift), UINT32_MAX);
+                  run_next.clear();
+                }
               }
               const uint32_t key = runKey(peptide);
               // Long runs are mostly distinct peptides of one composition: test all keys at once, without branches,
               // and compare entries only where a key matches.
               bool candidate = false;
-              for (const uint32_t earlier : run_keys) candidate |= (earlier == key);
+              if (run_length <= long_run) { for (const uint32_t earlier : run_keys) candidate |= (earlier == key); }
               size_t repeated = run_keys.size(); // the kept entry this one repeats, if any
               for (size_t k = 0; candidate && k < run_keys.size(); ++k)
               {
@@ -2999,6 +3014,25 @@ namespace OpenMS
                 {
                   repeated = k;
                   break;
+                }
+              }
+              if (run_length > long_run)
+              {
+                // the site isomers of a phosphopeptide make runs of hundreds: the keys of a long run in a hash table
+                // (all pairs would cost quadratic time; at most one kept entry can be the one this entry repeats)
+                const size_t slot = static_cast<size_t>((uint64_t(key) * 0x9E3779B97F4A7C15ull) >> run_shift);
+                for (uint32_t k = run_heads[slot]; k != UINT32_MAX; k = run_next[k])
+                {
+                  if (run_keys[k] == key && samePeptidoform_(run_entries[k], peptide, fasta_entries, rendering, tokens_a, tokens_b))
+                  {
+                    repeated = k;
+                    break;
+                  }
+                }
+                if (repeated == run_keys.size())
+                {
+                  run_next.push_back(run_heads[slot]);
+                  run_heads[slot] = static_cast<uint32_t>(run_keys.size());
                 }
               }
               if (repeated < run_keys.size())
@@ -3053,12 +3087,19 @@ namespace OpenMS
           wave[portion] = w;
           num_waves = std::max(num_waves, w + 1);
         }
+        // the portions of each wave (a loop over all portions per wave cost seconds: thousands of waves)
+        vector<vector<SignedSize>> portions_of_wave(num_waves);
+        for (SignedSize portion = 0; portion < num_portions; ++portion)
+        {
+          if (wave[portion] >= 0) portions_of_wave[wave[portion]].push_back(portion);
+        }
         for (int w = 0; w < num_waves; ++w)
         {
-          #pragma omp parallel for schedule(dynamic)
-          for (SignedSize portion = 0; portion < num_portions; ++portion)
+          const vector<SignedSize>& in_wave = portions_of_wave[w];
+          #pragma omp parallel for schedule(dynamic) if (in_wave.size() > 1)
+          for (SignedSize k = 0; k < static_cast<SignedSize>(in_wave.size()); ++k)
           {
-            if (wave[portion] != w) continue;
+            const SignedSize portion = in_wave[k];
             const auto from = fi_peptides_.begin() + source[portion];
             std::copy(from, from + kept_count[portion], fi_peptides_.begin() + portion_start[portion]);
           }
