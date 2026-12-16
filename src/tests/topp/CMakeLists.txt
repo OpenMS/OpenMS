@@ -3568,6 +3568,15 @@ set_tests_properties("TOPP_Resampler_1_out1" PROPERTIES DEPENDS "TOPP_Resampler_
 add_test("TOPP_Resampler_2" ${TOPP_BIN_PATH}/Resampler -test -in ${DATA_DIR_TOPP}/Resampler_1_input.mzML -out ${TESTS_TEMP_DIR}/Resampler2_ppm.mzML -ppm -sampling_rate 2000 -min_int_cutoff 3900)
 add_test("TOPP_Resampler_2_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/Resampler2_ppm.mzML -in2 ${DATA_DIR_TOPP}/Resampler_2_output.mzML )
 set_tests_properties("TOPP_Resampler_2_out1" PROPERTIES DEPENDS "TOPP_Resampler_2")
+# -align_sampling: spectrum 2 of the input is shifted to m/z 939.15-952.15, the others span 932-945; all output spectra
+# must share one grid from floor(932) over the union (per-spectrum resampling would start spectrum 2 at 939.15)
+add_test("TOPP_Resampler_3" ${TOPP_BIN_PATH}/Resampler -test -in ${DATA_DIR_TOPP}/Resampler_3_input.mzML -out ${TESTS_TEMP_DIR}/Resampler3_align.mzML -sampling_rate 0.3 -align_sampling)
+add_test("TOPP_Resampler_3_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/Resampler3_align.mzML -in2 ${DATA_DIR_TOPP}/Resampler_3_output.mzML )
+set_tests_properties("TOPP_Resampler_3_out1" PROPERTIES DEPENDS "TOPP_Resampler_3")
+# -align_sampling -ppm with m/z from 0.5: the ppm grid must start at the measured minimum, not at floor(0.5) = 0
+add_test("TOPP_Resampler_4" ${TOPP_BIN_PATH}/Resampler -test -in ${DATA_DIR_TOPP}/Resampler_4_input.mzML -out ${TESTS_TEMP_DIR}/Resampler4_align_ppm.mzML -sampling_rate 100000 -ppm -align_sampling)
+add_test("TOPP_Resampler_4_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/Resampler4_align_ppm.mzML -in2 ${DATA_DIR_TOPP}/Resampler_4_output.mzML )
+set_tests_properties("TOPP_Resampler_4_out1" PROPERTIES DEPENDS "TOPP_Resampler_4")
 
 #------------------------------------------------------------------------------
 # OpenNuXL
