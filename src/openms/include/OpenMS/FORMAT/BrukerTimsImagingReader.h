@@ -107,7 +107,7 @@ namespace OpenMS
               BrukerTimsImagingFile::isImagingDataset() returns false: the data is not marked as MALDI imaging, or the
               analysis database (@c analysis.tdf or @c analysis.tsf) of a .d directory is missing or cannot be read. For
               a @c .d.zip archive the check runs on its analysis database, extracted alone, before the archive is
-              unpacked; only an archive whose database SQLite cannot read is rejected after the unpacking. With
+              unpacked, also when SQLite cannot read that database. With
               either value of @p strict_imaging_only, for an entry of a @c .d.zip archive that cannot be extracted
               (ZipArchiveFile::unzipDirectory()).
       @throws Exception::ParseError for BAF data; for a @c .d.zip archive whose list of entries cannot be read or that

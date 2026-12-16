@@ -166,13 +166,14 @@ struct BrukerTimsImagingReader::Impl
     rejectOptions(config.inner_config);
     if (config.strict_imaging_only && archive)
     {
-      // before the source unpacks the whole archive. A database that is missing or that cannot be extracted or read is
-      // left to the source and checkUnpacked(), which report it
+      // before the source unpacks the whole archive. A database that SQLite cannot read is rejected as by load(); one that
+      // is missing or cannot be extracted is left to the source and checkUnpacked(), which report it
       std::string application_type = "Imaging";
       try
       {
         application_type = BrukerTimsImagingFile::readGlobalMetadataValue(path, "MaldiApplicationType");
       }
+      catch (const Exception::IllegalArgument&) { application_type.clear(); } // thrown here only for an SQLite error (SqliteConnector.cpp)
       catch (...) {}
       if (application_type != "Imaging")
       {

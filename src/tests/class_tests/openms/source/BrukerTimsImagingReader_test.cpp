@@ -298,6 +298,20 @@ START_SECTION((explicit BrukerTimsImagingReader(const std::string& path, const B
     "the value 'run.d/analysis.tsf_bin' was used but is not valid; Failed to read zip entry")
   TEST_EXCEPTION_WITH_MESSAGE(Exception::InvalidValue, BrukerTimsImagingReader {broken_bin_zip},
     "the value '" + broken_bin_zip + "' was used but is not valid; Not a MALDI imaging dataset (MaldiApplicationType != 'Imaging')")
+  // the same with an analysis.tsf that SQLite cannot read: also rejected before the archive is unpacked, as load() rejects it
+  const std::string broken_db = tmp.getPath() + "/broken_db.d";
+  std::filesystem::copy(to_path(broken_bin), to_path(broken_db), std::filesystem::copy_options::recursive);
+  std::ofstream(to_path(broken_db + "/analysis.tsf"), std::ios::trunc) << "not a database\n";
+  const std::string broken_db_zip = zipped_(broken_db);
+  std::ostringstream db_zip_bytes;
+  db_zip_bytes << std::ifstream(to_path(broken_db_zip), std::ios::binary).rdbuf();
+  const Size db_bin_pos = db_zip_bytes.str().find("the frame data");
+  ABORT_IF(db_bin_pos == std::string::npos)
+  std::fstream(to_path(broken_db_zip), std::ios::binary | std::ios::in | std::ios::out).seekp(db_bin_pos).put('T');
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::InvalidValue, (BrukerTimsImagingReader {broken_db_zip, lenient}),
+    "the value 'run.d/analysis.tsf_bin' was used but is not valid; Failed to read zip entry")
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::InvalidValue, BrukerTimsImagingReader {broken_db_zip},
+    "the value '" + broken_db_zip + "' was used but is not valid; Not a MALDI imaging dataset (MaldiApplicationType != 'Imaging')")
   // an analysis.tdf that is not a SQLite file
   const std::string not_sqlite = makeTdfImagingRun(tmp.getPath() + "/not_sqlite.d");
   std::ofstream(to_path(not_sqlite + "/analysis.tdf"), std::ios::trunc) << "not a database\n";
