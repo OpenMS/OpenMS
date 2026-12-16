@@ -71,8 +71,34 @@ find ./src/tests/topp/ \
   -exec grep -q "<ITEM name=\"version\" value=\".*\" type=\"string\"" {} \; \
   -exec sed -i -e "s#<ITEM name=\"version\" value=\".*\" type=\"string\"#<ITEM name=\"version\" value=\"$package_version\" type=\"string\"#g" {} \;
 
+# update the Sphinx documentation (OpenMS and pyOpenMS on readthedocs)
+sed -i -E -e "s#^version = '[^']*'#version = '$package_version'#" \
+  -e "s#^release = '[^']*'#release = '$package_version'#" doc/openms/docs/conf.py
+sed -i -E -e "s#^version = \"[^\"]*\"#version = \"$package_version\"#" doc/pyopenms/docs/source/conf.py
+# the nightly entry of the pyOpenMS version switcher: the readthedocs build of develop
+# reports <version>dev (doc/pyopenms/docs/source/conf.py), and the switcher marks the entry
+# whose version matches. Every published version reads this file from develop.
+sed -i -E -e "/\"name\": \"nightly\"/,/}/ s#\"version\": \"[^\"]*\"#\"version\": \"${package_version}dev\"#" \
+  doc/pyopenms/docs/source/_static/switcher.json
+
+# update the pyOpenMS package metadata (wheel builds overwrite it, but it should not lag behind)
+sed -i -E -e "s#^version = \"[^\"]*\"#version = \"$package_version\"#" src/pyOpenMS/pyproject.toml
+
+# update the stub OpenMS of the package-layer tests
+sed -i -E -e "s#^set\(OPENMS_PACKAGE_VERSION [^)]*\)#set(OPENMS_PACKAGE_VERSION $package_version)#" \
+  src/tests/package_layers/CMakeLists.txt
+
 # Update Changelog
 #
+# A version that already has a section keeps it: the tag of a patch release starts
+# update_version_numbers.yml, which runs this script on develop for a version develop may
+# already have, and a second heading would make the release notes of that version empty.
+if grep -qE "^-{4} +OpenMS ${package_version//./\\.} " CHANGELOG; then
+  echo "CHANGELOG already has a section for $package_version; not adding another."
+  echo "done."
+  exit 0
+fi
+
 # Create a banner with line endings that sed wants (add a backslash
 # in front of each newline except the last.
 section_header=$(
