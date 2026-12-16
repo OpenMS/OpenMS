@@ -200,9 +200,10 @@ namespace OpenMS
      * A kept entry's protein occurrences are its own coordinate plus its removed occurrences, so a caller can map
      * the indexed peptides to proteins without searching the database again. Empty without deduplication (and for
      * peptide-mass indices, which are not deduplicated); released by clear(). In chunked searches every chunk has its own
-     * index, and a peptidoform that occurs in several chunks is listed in each of them.
+     * index, and a peptidoform that occurs in several chunks is listed in each of them. A copy, with the occurrences of
+     * the repeated spans (which generatePeptides() gave no entries).
      */
-    const std::vector<RemovedOccurrence>& getRemovedOccurrences() const noexcept { return removed_occurrences_; }
+    std::vector<RemovedOccurrence> getRemovedOccurrences() const;
 
     /**
      * @brief Whether getProteinOccurrences() lists every span of the digest that has the residues of an index peptide.
@@ -999,6 +1000,20 @@ protected:
 
     std::vector<Peptide> fi_peptides_;   ///< vector of all (digested) peptides
     std::vector<RemovedOccurrence> removed_occurrences_; ///< occurrences removed by peptide:deduplicate (getRemovedOccurrences())
+    /// peptide:deduplicate: a span that generatePeptides() gave no entries since an earlier span (the kept one, smallest
+    /// protein and start) has the same residues and protein-terminal context, i.e. the same entries
+    struct SpanRepeat_
+    {
+      UInt32 kept_protein;
+      UInt32 protein;
+      uint16_t kept_start;
+      uint16_t start;
+      uint16_t length;
+    };
+    std::vector<SpanRepeat_> span_repeats_; ///< ordered by (kept_protein, kept_start, length, protein, start)
+    size_t span_repeat_entries_{0}; ///< the entries the spans in span_repeats_ would have had (build() reports the peptides to searched_spectra as without span dedup)
+    /// Appends the spans that repeat the span {@p protein, @p start, @p length} (span_repeats_) to @p occurrences
+    void appendSpanRepeats_(UInt32 protein, uint16_t start, uint16_t length, std::vector<std::pair<UInt32, UInt32>>& occurrences) const;
     std::vector<Fragment> fi_fragments_; ///< vector of all theoretical fragments (b- and y- ions); in peptide-mass mode the prefix entries, unless packed_entries_
     /** Peptide-mass mode, packed prefix entries (design note).
      *

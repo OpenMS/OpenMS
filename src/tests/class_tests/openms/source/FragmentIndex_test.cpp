@@ -60,6 +60,9 @@ using namespace std;
 class FragmentIndex_test : public FragmentIndex
 {
 public:
+  /// The spans that generatePeptides() gave no entries since an earlier span has the same residues and context
+  Size spanRepeatCount() const { return span_repeats_.size(); }
+
   Size modificationSlotCount(const std::string& sequence, bool protein_nterm, bool protein_cterm) const
   {
     ModSlot slots[MAX_MOD_SLOTS];
@@ -3945,7 +3948,7 @@ START_SECTION(([EXTRA] peptidoform deduplication keeps the first entry of every 
     {{"Carbamidomethyl (C)", "TMT6plex (N-term)", "TMT6plex (K)"}, {"Oxidation (M)", "Gln->pyro-Glu (N-term Q)"}}, // terminal residue modification
     {{}, {"Oxidation (M)", "Amidated (Protein C-term)", "Deamidated (Q)"}},
     {{"Carbamidomethyl (C)"}, {"Carbamidomethyl (C)", "Oxidation (M)"}}}; // fixed and variable: compared as strings
-  Size checked = 0, mismatches = 0, removed = 0;
+  Size checked = 0, mismatches = 0, removed = 0, span_repeats = 0;
   for (const Config& config : configs)
   {
     for (const string clip : {"false", "true"})
@@ -3954,7 +3957,7 @@ START_SECTION(([EXTRA] peptidoform deduplication keeps the first entry of every 
       {
         for (const string specificity : {"full", "semi"})
         {
-          FragmentIndex fi;
+          FragmentIndex_test fi;
           Param p = fi.getParameters();
           p.setValue("decoys", "false");
           p.setValue("peptide:min_size", 5);
@@ -3984,6 +3987,7 @@ START_SECTION(([EXTRA] peptidoform deduplication keeps the first entry of every 
           p.setValue("peptide:deduplicate", "true");
           fi.setParameters(p);
           fi.build(db);
+          span_repeats += fi.spanRepeatCount(); // (the repeated blocks give repeated spans)
           const auto& observed = fi.getPeptides();
           bool same = observed.size() == expected.size();
           for (Size i = 0; same && i < observed.size(); ++i)
@@ -4007,6 +4011,7 @@ START_SECTION(([EXTRA] peptidoform deduplication keeps the first entry of every 
   TEST_EQUAL(checked, configs.size() * 8)
   TEST_EQUAL(mismatches, 0)
   TEST_TRUE(removed > 0)
+  TEST_TRUE(span_repeats > 0) // the spans were deduplicated before their peptidoforms were generated
 }
 END_SECTION
 
