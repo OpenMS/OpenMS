@@ -2,16 +2,26 @@ name: Weekly OpenMS Patch Release
 
 on:
   schedule:
-    - cron: '0 3 * * 2' # Runs every Tuesday at 03:00 UTC (4:00 AM CET) 
-  workflow_dispatch: # Allows manual execution from the Actions UI for testing
+    - cron: '0 3 * * 2' # Runs every Tuesday at 03:00 UTC (4:00 AM CET)
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run: show the version, the CHANGELOG section and the tag, but push nothing"
+        type: boolean
+        default: true
 
-# Required permissions for pushing commits and tags back to the repo
+# Pushes use the GitHub App token (so that the tag starts the Release workflow);
+# GITHUB_TOKEN only reads the Build and Test runs of the branch.
 permissions:
   contents: write
+  actions: read
 
 jobs:
   weekly_patch:
     runs-on: ubuntu-latest
+    env:
+      # true only for a manual run with "Dry run" checked; scheduled runs release.
+      DRY_RUN: ${{ inputs.dry_run == true }}
     steps:
       # Step 0: Configure GitHub App token
       - name: Generate GitHub App token
@@ -25,7 +35,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0 
+          fetch-depth: 0
           token: ${{ steps.app-token.outputs.token }}
 
       # Step 2: Configure Git identity for commits/tagging
@@ -84,34 +94,128 @@ jobs:
 
           if [[ "$COMMITS_SINCE_TAG" -eq 0 ]]; then
             echo "No new commits found on $LATEST_BRANCH since tag $LATEST_TAG."
-            echo "changes_exist=false" >> $GITHUB_OUTPUT
+            echo "changes_exist=false" >> "$GITHUB_OUTPUT"
           else
             echo "Found $COMMITS_SINCE_TAG new commit(s) since tag $LATEST_TAG."
-            echo "changes_exist=true" >> $GITHUB_OUTPUT
-            
-            # Set environment variables for the next step
+            echo "changes_exist=true" >> "$GITHUB_OUTPUT"
+
+            # Set environment variables for the next steps
             NEW_PATCH=$((PATCH + 1))
-            echo "BRANCH_NAME=$LATEST_BRANCH" >> $GITHUB_ENV
-            echo "MAJOR=$MAJOR" >> $GITHUB_ENV
-            echo "MINOR=$MINOR" >> $GITHUB_ENV
-            echo "NEW_PATCH=$NEW_PATCH" >> $GITHUB_ENV
+            {
+              echo "BRANCH_NAME=$LATEST_BRANCH"
+              echo "LATEST_TAG=$LATEST_TAG"
+              echo "HEAD_SHA=$(git rev-parse HEAD)"
+              echo "MAJOR=$MAJOR"
+              echo "MINOR=$MINOR"
+              echo "NEW_PATCH=$NEW_PATCH"
+            } >> "$GITHUB_ENV"
           fi
 
-      # Step 4: Run the version bump, commit changes, and push the release tag
-      - name: Update version, commit, and tag if necessary
+      # Step 4: Release only a branch head that Build and Test (test.yml) passed on.
+      # test.yml runs on every push to releases/*; it can also be started by hand:
+      #   gh workflow run test.yml --ref releases/vN.M.0
+      - name: Require a green Build and Test run on the branch head
+        id: tested
         if: steps.analyze.outputs.changes_exist == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          RUNS=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/test.yml/runs?head_sha=${HEAD_SHA}&per_page=100" \
+            --jq '[.workflow_runs[] | {status, conclusion, html_url}]')
+          if jq -e 'any(.[]; .conclusion == "success")' <<<"$RUNS" >/dev/null; then
+            echo "Build and Test passed on $BRANCH_NAME at $HEAD_SHA: $(jq -r '[.[] | select(.conclusion == "success")][0].html_url' <<<"$RUNS")"
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+          elif jq -e 'any(.[]; .status != "completed")' <<<"$RUNS" >/dev/null; then
+            echo "::warning::Build and Test is still running on $BRANCH_NAME at $HEAD_SHA; no patch release this time."
+            echo "passed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::No successful Build and Test run on $BRANCH_NAME at $HEAD_SHA, so no patch release. Fix the branch, or run 'gh workflow run test.yml --ref $BRANCH_NAME' and wait for it to pass."
+            jq -r '.[] | "  \(.conclusion // .status): \(.html_url)"' <<<"$RUNS"
+            exit 1
+          fi
+
+      # Step 5: Run the version bump and write the CHANGELOG section of the patch release
+      - name: Update version and CHANGELOG
+        if: steps.tested.outputs.passed == 'true'
+        run: |
+          VERSION="$MAJOR.$MINOR.$NEW_PATCH"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+          # The changes of this patch: the commits since the last tag, without merge commits and
+          # without the "[Backport <branch>]" prefix of backport PRs.
+          FIXES_FILE="$RUNNER_TEMP/fixes.txt"
+          git log --no-merges --reverse --format='%s' "$LATEST_TAG"..HEAD \
+            | sed -E 's/^\[[Bb]ackport [^]]*\] *//' \
+            | { grep -v -E '^Bump version to ' || true; } > "$FIXES_FILE"
+
           # 1. Update version numbers using the project's update script
           bash tools/update_version_numbers.sh "$MAJOR" "$MINOR" "$NEW_PATCH"
 
-          # 2. Commit and push the version updates back to the release branch
+          # 2. Date the CHANGELOG section of this version and fill it with the fixes, so that the
+          #    Release workflow (step "Create Change Log") has release notes to publish. A section
+          #    that was already written by hand on the branch keeps its text and is only dated.
+          VERSION="$VERSION" RELEASE_DATE="$(date -u '+%B %Y')" FIXES_FILE="$FIXES_FILE" python3 - <<'EOF'
+          import os, re
+
+          version = os.environ["VERSION"]
+          fixes = [l.strip() for l in open(os.environ["FIXES_FILE"]) if l.strip()]
+          title = f"OpenMS {version}     (Released {os.environ['RELEASE_DATE']})"
+          heading = "----" + " " * 32 + f"{title:<50}" + "----"
+          rule = "-" * 90
+          body = ["", "Fixes:"] + [f"  - {f}" for f in fixes or ["(no changes listed)"]] + [""]
+
+          lines = open("CHANGELOG").read().split("\n")
+
+          def sections():
+              return [i for i, l in enumerate(lines) if re.match(rf"^-{{4}} +OpenMS {re.escape(version)} ", l)]
+
+          def next_heading(i):
+              return next((j for j in range(i + 1, len(lines)) if re.match(r"^-{4} +OpenMS ", lines[j])), len(lines) + 1)
+
+          def is_empty(i):
+              # The section's text lies between the rule under its heading and the rule above the next one.
+              return not any(l.strip() for l in lines[i + 2:next_heading(i) - 1])
+
+          # An update script that always adds a heading puts an empty one above a section written by hand.
+          for i in reversed(sections()):
+              if len(sections()) > 1 and is_empty(i):
+                  del lines[i - 1:next_heading(i) - 1]
+
+          if sections():
+              i = sections()[0]
+              lines[i] = heading
+              if is_empty(i):
+                  lines[i + 2:next_heading(i) - 1] = body
+          else:
+              first = next(j for j, l in enumerate(lines) if re.match(r"^-{10,}", l))
+              lines[first:first] = [rule, heading, rule] + body
+          open("CHANGELOG", "w").write("\n".join(lines))
+          EOF
+
+          {
+            echo "## OpenMS $VERSION from $BRANCH_NAME"
+            echo
+            echo '```'
+            sed -n -E "/^-{4} +OpenMS ${VERSION//./\\.} /,/^-{4} +OpenMS /p" CHANGELOG
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          git --no-pager diff --stat
+
+      # Step 6: Commit, and push the commit and the tag (which starts the Release workflow)
+      - name: Commit and tag
+        if: steps.tested.outputs.passed == 'true'
+        run: |
+          NEW_TAG="v$VERSION"
           git add .
-          git commit -m "Bump version to $MAJOR.$MINOR.$NEW_PATCH"
+          git commit -m "Bump version to $VERSION"
+          git tag -a "$NEW_TAG" -m "OpenMS $VERSION"
+
+          if [[ "$DRY_RUN" == "true" ]]; then
+            echo "Dry run: would push $(git rev-parse --short HEAD) to $BRANCH_NAME and the tag $NEW_TAG."
+            git --no-pager show --stat HEAD
+            exit 0
+          fi
+
           git push origin HEAD:"$BRANCH_NAME"
-
-          # 3. Tag the release branch with vN.M.(P+1) and push it
-          NEW_TAG="v$MAJOR.$MINOR.$NEW_PATCH"
           echo "Tagging and pushing $NEW_TAG..."
-          git tag "$NEW_TAG"
           git push origin "$NEW_TAG"
-
