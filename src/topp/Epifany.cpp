@@ -9,6 +9,7 @@
 #include <OpenMS/APPLICATIONS/TOPPBase.h>
 #include <OpenMS/PROCESSING/ID/IDFilter.h>
 #include <OpenMS/FORMAT/ExperimentalDesignFile.h>
+#include <OpenMS/FORMAT/FASTAFile.h>
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
@@ -24,6 +25,7 @@
 #include <OpenMS/ANALYSIS/ID/IDMergerAlgorithm.h>
 #include <OpenMS/ANALYSIS/ID/IDScoreSwitcherAlgorithm.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
+#include <unordered_set>
 #include <vector>
 
 using namespace OpenMS;
@@ -116,6 +118,16 @@ protected:
                           "Additionally calculate the target-decoy FDR on protein-level based on the posteriors", false, false);
     setValidStrings_("protein_fdr", {"true","false"});
 
+    registerStringOption_("protein_fdr_method",
+                          "<method>",
+                          "target_decoy",
+                          "How to calculate the protein FDR (with 'protein_fdr'): 'target_decoy' from the decoy proteins "
+                          "(see 'picked_fdr', 'conservative_fdr'), or 'posterior' as the mean posterior error probability of the "
+                          "accepted target proteins (groups). The posterior estimate needs no decoys and also counts false "
+                          "proteins that only share peptides with present ones, which decoys cannot imitate; it is as good as the "
+                          "calibration of the posteriors.", false, false);
+    setValidStrings_("protein_fdr_method", {"target_decoy","posterior"});
+
     registerStringOption_("conservative_fdr",
                           "<option>",
                           "true",
@@ -144,6 +156,34 @@ protected:
                        " Also adds the resolved ambiguity groups to output.", false, false);
     setValidStrings_("greedy_group_resolution", {"none","remove_associations_only","remove_proteins_wo_evidence"});
 
+    registerTOPPSubsection_("missing_peptides", "Model the detectability of the theoretical peptides of the proteins"
+                            " (off unless a FASTA is given). Each unobserved one lowers the protein's weight of being present"
+                            " by the factor (1 - pep_emission * detectability); observed ones are emitted with probability"
+                            " pep_emission * detectability.");
+    registerInputFile_("missing_peptides:fasta", "<file>", "", "Protein database (with the decoys) to digest into theoretical peptides."
+                       " Proteins missing from it get no such term, which favours them.", false);
+    setValidFormats_("missing_peptides:fasta", {"fasta"});
+    registerDoubleOption_("missing_peptides:detectability", "<value>", 0.5,
+                          "Probability that a theoretical peptide of a present protein is identified, relative to pep_emission"
+                          " (the typical value if reference runs are given).", false);
+    setMinFloat_("missing_peptides:detectability", 0.0);
+    setMaxFloat_("missing_peptides:detectability", 1.0);
+    registerInputFileList_("missing_peptides:reference", "<files>", StringList(),
+                           "Identifications of other runs or samples (idXML, filtered to the desired FDR: every peptide hit"
+                           " counts as observed) to learn the detectability of each peptide: the fraction of the runs observing"
+                           " another peptide of its protein (a unique one, if there is) that observe it, too, shrunk towards the pooled fraction and"
+                           " scaled so that 'detectability' is the typical value.", false);
+    setValidFormats_("missing_peptides:reference", {"idXML"});
+    registerDoubleOption_("missing_peptides:pseudo_count", "<value>", 3.0,
+                          "Weight of the pooled fraction in the estimate from reference runs, in runs.", false, true);
+    setMinFloat_("missing_peptides:pseudo_count", 0.0);
+    registerStringOption_("missing_peptides:enzyme", "<name>", "",
+                          "Enzyme for the digestion (without missed cleavages). Default: from the search parameters of the input (else Trypsin).", false, true);
+    registerIntOption_("missing_peptides:min_length", "<number>", 7, "Minimal length of theoretical peptides (as searched).", false, true);
+    setMinInt_("missing_peptides:min_length", 1);
+    registerIntOption_("missing_peptides:max_length", "<number>", 40, "Maximal length of theoretical peptides (as searched).", false, true);
+    setMinInt_("missing_peptides:max_length", 1);
+
     addEmptyLine_();
 
     registerSubsection_("algorithm", "Parameters for the Algorithm section");
@@ -152,6 +192,78 @@ protected:
   Param getSubsectionDefaults_(const std::string& /*section*/) const override
   {
     return BayesianProteinInferenceAlgorithm().getParameters();
+  }
+
+  /// Protein (group) q-values for @p run, by the method chosen with 'protein_fdr_method'
+  void calculateProteinFDR_(ProteinIdentification& run)
+  {
+    FalseDiscoveryRate fdr;
+    Param fdrparam = fdr.getParameters();
+    fdrparam.setValue("conservative", getStringOption_("conservative_fdr"));
+    fdrparam.setValue("add_decoy_proteins","true");
+    fdr.setParameters(fdrparam);
+    if (getStringOption_("protein_fdr_method") == "posterior")
+    {
+      OPENMS_LOG_INFO << "Calculating q-values from the posteriors..." << std::endl;
+      fdr.applyEstimated(run, true);
+      return;
+    }
+    OPENMS_LOG_INFO << "Calculating target-decoy q-values..." << std::endl;
+    if (getStringOption_("picked_fdr") == "true")
+    {
+      fdr.applyPickedProteinFDR(run, getStringOption_("picked_decoy_string"), getStringOption_("picked_decoy_prefix") == "prefix");
+    }
+    else
+    {
+      fdr.applyBasic(run, true);
+    }
+  }
+
+  /// Sets up the model of unobserved peptides (option section 'missing_peptides') for the proteins of @p run
+  void setUpMissingPeptides_(BayesianProteinInferenceAlgorithm& bpi, const ProteinIdentification& run)
+  {
+    const std::string fasta = getStringOption_("missing_peptides:fasta");
+    if (fasta.empty()) return;
+
+    std::string enzyme = getStringOption_("missing_peptides:enzyme");
+    if (enzyme.empty())
+    {
+      enzyme = run.getSearchParameters().digestion_enzyme.getName();
+      if (enzyme.empty() || enzyme == "unknown_enzyme") enzyme = "Trypsin";
+    }
+
+    // all proteins of the database: those without PSMs enter the marginal likelihood (param_optimize:objective)
+    std::unordered_set<std::string> accessions;
+    for (const auto& hit : run.getHits()) accessions.insert(hit.getAccession());
+    std::vector<FASTAFile::FASTAEntry> entries;
+    FASTAFile().load(fasta, entries);
+    std::vector<std::pair<std::string, std::string>> proteins;
+    Size nr_found = 0;
+    for (const auto& entry : entries)
+    {
+      nr_found += accessions.count(entry.identifier);
+      proteins.emplace_back(entry.identifier, entry.sequence);
+    }
+
+    std::vector<std::vector<std::string>> reference_runs;
+    for (const std::string& file : getStringList_("missing_peptides:reference"))
+    {
+      std::vector<ProteinIdentification> prots;
+      PeptideIdentificationList peps;
+      FileHandler().loadIdentifications(file, prots, peps, {FileTypes::IDXML});
+      std::vector<std::string>& sequences = reference_runs.emplace_back();
+      for (const auto& pep : peps)
+      {
+        for (const auto& hit : pep.getHits()) sequences.push_back(hit.getSequence().toUnmodifiedString());
+      }
+    }
+
+    OPENMS_LOG_INFO << "Modelling unobserved peptides: " << nr_found << " of " << accessions.size()
+                    << " proteins found in the FASTA (" << proteins.size() << " entries), digested with " << enzyme << "; "
+                    << reference_runs.size() << " reference runs." << std::endl;
+    bpi.setTheoreticalPeptides(BayesianProteinInferenceAlgorithm::computeTheoreticalPeptides(
+        proteins, enzyme, getIntOption_("missing_peptides:min_length"), getIntOption_("missing_peptides:max_length"),
+        getDoubleOption_("missing_peptides:detectability"), reference_runs, getDoubleOption_("missing_peptides:pseudo_count")));
   }
 
   ExitCodes main_(int, const char**) override
@@ -209,6 +321,7 @@ protected:
 
       BayesianProteinInferenceAlgorithm bpi1(getIntOption_("debug"));
       bpi1.setParameters(epifany_param);
+      if (!cmap.getProteinIdentifications().empty()) setUpMissingPeptides_(bpi1, cmap.getProteinIdentifications()[0]);
       bpi1.inferPosteriorProbabilities(cmap, greedy_group_resolution, edopt);
       OPENMS_LOG_INFO << "Inference total took " << sw.toString() << std::endl;
       sw.stop();
@@ -241,22 +354,9 @@ protected:
       bool calc_protFDR = getStringOption_("protein_fdr") == "true";
       if (calc_protFDR)
       {
-        OPENMS_LOG_INFO << "Calculating target-decoy q-values..." << std::endl;
-        FalseDiscoveryRate fdr;
-        Param fdrparam = fdr.getParameters();
-        fdrparam.setValue("conservative", getStringOption_("conservative_fdr"));
-        fdrparam.setValue("add_decoy_proteins","true");
-        fdr.setParameters(fdrparam);
         for (auto& run : cmap.getProteinIdentifications())
         {
-          if (getStringOption_("picked_fdr") == "true")
-          {
-            fdr.applyPickedProteinFDR(run, getStringOption_("picked_decoy_string"), getStringOption_("picked_decoy_prefix") == "prefix");
-          }
-          else
-          {
-            fdr.applyBasic(run, true);
-          }
+          calculateProteinFDR_(run);
         }
       }
 
@@ -320,6 +420,7 @@ protected:
 
       BayesianProteinInferenceAlgorithm bpi1(getIntOption_("debug"));
       bpi1.setParameters(epifany_param);
+      setUpMissingPeptides_(bpi1, mergedprots[0]);
       bpi1.inferPosteriorProbabilities(mergedprots, mergedpeps, greedy_group_resolution);
       OPENMS_LOG_INFO << "Inference total took " << sw.toString() << std::endl;
       sw.stop();
@@ -335,20 +436,7 @@ protected:
       bool calc_protFDR = getStringOption_("protein_fdr") == "true";
       if (calc_protFDR)
       {
-        OPENMS_LOG_INFO << "Calculating target-decoy q-values..." << std::endl;
-        FalseDiscoveryRate fdr;
-        Param fdrparam = fdr.getParameters();
-        fdrparam.setValue("conservative", getStringOption_("conservative_fdr"));
-        fdrparam.setValue("add_decoy_proteins","true");
-        fdr.setParameters(fdrparam);
-        if (getStringOption_("picked_fdr") == "true")
-        {
-          fdr.applyPickedProteinFDR(mergedprots[0], getStringOption_("picked_decoy_string"), getStringOption_("picked_decoy_prefix") == "prefix");
-        }
-        else
-        {
-          fdr.applyBasic(mergedprots[0], true);
-        }
+        calculateProteinFDR_(mergedprots[0]);
       }
 
       OPENMS_LOG_INFO << "Writing inference run as first ProteinIDRun with " <<

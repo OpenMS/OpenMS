@@ -21,6 +21,8 @@
 #include <OpenMS/ANALYSIS/ID/FalseDiscoveryRate.h>
 
 #include <limits>
+#include <map>
+#include <tuple>
 ///////////////////////////
 
 using namespace OpenMS;
@@ -1183,6 +1185,88 @@ delete ptr;
 
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
+START_SECTION((void applyEstimated(ProteinIdentification& id, bool groups_too = true) const))
+{
+  // posteriors of a protein inference; q = mean PEP of the targets at least as good, ties accepted together
+  auto makeRun = [](bool as_pep)
+  {
+    ProteinIdentification run;
+    run.setScoreType(as_pep ? "Posterior Error Probability" : "Posterior Probability");
+    run.setHigherScoreBetter(!as_pep);
+    const std::vector<std::tuple<std::string, double, int>> hits {
+      // accession, posterior, 1 target / 0 decoy / -1 no annotation
+      {"P1", 0.99, 1}, {"P2", 0.9, 1}, {"DECOY_X", 0.8, 0}, {"P3", 0.8, 1}, {"P4", 0.5, 1}, {"U", 0.2, -1}};
+    for (const auto& [acc, pp, td] : hits)
+    {
+      ProteinHit h;
+      h.setAccession(acc);
+      h.setScore(as_pep ? 1.0 - pp : pp);
+      if (td >= 0) h.setTargetDecoyType(td == 1 ? ProteinHit::TargetDecoyType::TARGET : ProteinHit::TargetDecoyType::DECOY);
+      run.insertHit(h);
+    }
+    auto group = [&](std::vector<std::string> accs, double pp)
+    {
+      ProteinIdentification::ProteinGroup g;
+      g.accessions = accs;
+      g.probability = as_pep ? 1.0 - pp : pp;
+      run.getIndistinguishableProteins().push_back(g);
+    };
+    group({"P1"}, 0.99);
+    group({"P2", "P3"}, 0.95);
+    group({"DECOY_X"}, 0.8);
+    group({"P4"}, 0.5);
+    return run;
+  };
+
+  for (bool as_pep : {false, true})
+  {
+    ProteinIdentification run = makeRun(as_pep);
+    FalseDiscoveryRate fdr;
+    fdr.applyEstimated(run, true);
+    TEST_EQUAL(run.getScoreType(), "q-value")
+    TEST_EQUAL(run.isHigherScoreBetter(), false)
+    // PEPs of the targets in order: 0.01, 0.1, 0.2 (tied with the decoy), 0.5, 0.8 (no annotation: target)
+    std::map<std::string, double> q;
+    for (const auto& h : run.getHits()) q[h.getAccession()] = h.getScore();
+    TEST_EQUAL(q.size(), 5) // the decoy is removed (add_decoy_proteins false)
+    TEST_REAL_SIMILAR(q["P1"], 0.01)
+    TEST_REAL_SIMILAR(q["P2"], 0.055)
+    TEST_REAL_SIMILAR(q["P3"], 0.31 / 3.0)
+    TEST_REAL_SIMILAR(q["P4"], 0.81 / 4.0)
+    TEST_REAL_SIMILAR(q["U"], 1.61 / 5.0)
+    TEST_REAL_SIMILAR(static_cast<double>(run.getHits()[0].getMetaValue(as_pep ? "Posterior Error Probability_score" : "Posterior Probability_score")),
+                      as_pep ? 0.01 : 0.99)
+    // groups: target PEPs 0.01, 0.05, (decoy group), 0.5
+    const auto& groups = run.getIndistinguishableProteins();
+    TEST_REAL_SIMILAR(groups[0].probability, 0.01)
+    TEST_REAL_SIMILAR(groups[1].probability, 0.03)
+    TEST_REAL_SIMILAR(groups[2].probability, 0.03) // the decoy group accepts no further target
+    TEST_REAL_SIMILAR(groups[3].probability, 0.56 / 3.0)
+    TEST_EQUAL(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE, "").toString(), "q-value")
+  }
+
+  // decoys kept on request, with the q-value at their score; groups untouched without groups_too
+  ProteinIdentification run = makeRun(false);
+  FalseDiscoveryRate fdr;
+  Param p = fdr.getParameters();
+  p.setValue("add_decoy_proteins", "true");
+  fdr.setParameters(p);
+  fdr.applyEstimated(run, false);
+  TEST_EQUAL(run.getHits().size(), 6)
+  TEST_REAL_SIMILAR(run.getHits()[2].getScore(), 0.31 / 3.0)
+  TEST_REAL_SIMILAR(run.getIndistinguishableProteins()[1].probability, 0.95)
+  TEST_EQUAL(run.metaValueExists(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE), false)
+
+  // the vector version processes the first run; other score types are rejected
+  std::vector<ProteinIdentification> runs {makeRun(false)};
+  fdr.applyEstimated(runs);
+  TEST_EQUAL(runs[0].getScoreType(), "q-value")
+  ProteinIdentification raw;
+  raw.setScoreType("XTandem");
+  TEST_EXCEPTION(Exception::InvalidValue, fdr.applyEstimated(raw))
+}
+END_SECTION
+
 END_TEST
 
 

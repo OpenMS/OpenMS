@@ -193,6 +193,7 @@
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/set.h>
 #include <nanobind/stl/shared_ptr.h>
+#include <nanobind/stl/unordered_map.h>
 #include <nanobind/stl/vector.h>
 #include <sstream>
 #include "binding_utils.h"
@@ -557,7 +558,8 @@ Calculates false discovery rates (FDR) from identifications
         .def("applyBasic", [](OpenMS::FalseDiscoveryRate& self, OpenMS::ProteinIdentification& id, bool groups_too) { self.applyBasic(id, groups_too); }, "id"_a, "groups_too"_a = true, "Applies basic FDR calculation on protein level")
         .def("applyBasicPeptideLevel", [](OpenMS::FalseDiscoveryRate& self, OpenMS::PeptideIdentificationList& ids) { self.applyBasicPeptideLevel(ids); }, "ids"_a, "Applies basic peptide-level FDR calculation")
         .def("applyBasicPeptideLevel", [](OpenMS::FalseDiscoveryRate& self, OpenMS::ConsensusMap& cmap, bool use_unassigned_peptides) { self.applyBasicPeptideLevel(cmap, use_unassigned_peptides); }, "cmap"_a, "use_unassigned_peptides"_a = true, "Applies basic peptide-level FDR calculation on ConsensusMap")
-        .def("applyEstimated", [](const OpenMS::FalseDiscoveryRate& self, std::vector<OpenMS::ProteinIdentification> ids) { self.applyEstimated(ids); return ids; }, "ids"_a, "Applies estimated FDR calculation on protein IDs")
+        .def("applyEstimated", [](const OpenMS::FalseDiscoveryRate& self, std::vector<OpenMS::ProteinIdentification> ids) { self.applyEstimated(ids); return ids; }, "ids"_a, "Protein q-values from the posteriors (mean PEP of the accepted targets) on the first run, with groups; returns the runs")
+        .def("applyEstimated", [](const OpenMS::FalseDiscoveryRate& self, OpenMS::ProteinIdentification& id, bool groups_too) { self.applyEstimated(id, groups_too); }, "id"_a, "groups_too"_a = true, "Protein (and group) q-values from the posteriors (mean PEP of the accepted targets), in place; no decoys needed")
         .def("rocN", [](const OpenMS::FalseDiscoveryRate& self, const OpenMS::PeptideIdentificationList& ids, size_t fp_cutoff) { return self.rocN(ids, fp_cutoff); }, "ids"_a, "fp_cutoff"_a, "Calculates the ROC-N value (AUC) for peptide IDs")
         .def("rocN", [](const OpenMS::FalseDiscoveryRate& self, const OpenMS::PeptideIdentificationList& ids, size_t fp_cutoff, const std::string& identifier) { return self.rocN(ids, fp_cutoff, identifier); }, "ids"_a, "fp_cutoff"_a, "identifier"_a, "Calculates the ROC-N value for a specific identifier")
         ;
@@ -2503,6 +2505,44 @@ referring to it. For inference across several runs or files, merge the runs firs
 :param cmap: Features with the input/output peptide and protein identifications
 :param greedy_group_resolution: Keep only the best protein association of each "razor" peptide
 :param exp_des: Experimental design, to build an extended graph with replicate information (experimental)
+)doc")
+        .def("setTheoreticalPeptides", &OpenMS::BayesianProteinInferenceAlgorithm::setTheoreticalPeptides, "peptides_by_accession"_a,
+            R"doc(
+Sets the theoretical peptides of proteins for modelling unobserved peptides
+
+A theoretical peptide of a protein that is not part of the sequence of one of the protein's
+PSMs used in the inference (I/L-insensitive) is unobserved. Each one multiplies the protein's
+weight of being present by (1 - pep_emission * detectability), its probability of not being
+observed in the noisy-OR model. Observed peptides that are theoretical peptides get the emission
+probability pep_emission * detectability, too. Proteins without an entry get no such term, so give
+all proteins (including decoys) theoretical peptides. An empty dict turns the model off.
+
+:param peptides_by_accession: Per protein accession, a list of (peptide sequence, detectability)
+)doc")
+        .def_static("computeTheoreticalPeptides", &OpenMS::BayesianProteinInferenceAlgorithm::computeTheoreticalPeptides,
+            "accessions_and_sequences"_a, "enzyme"_a, "min_length"_a, "max_length"_a, "detectability"_a,
+            "reference_runs"_a = std::vector<std::vector<std::string>>(), "pseudo_count"_a = 3.0,
+            R"doc(
+Computes theoretical peptides for setTheoreticalPeptides
+
+Digests each protein without missed cleavages and keeps the peptides with a length in
+[min_length, max_length] (with I replaced by L). Their detectability is ``detectability``, or it
+is learned from reference runs (the observed peptide sequences of other runs or samples): with the
+number m of reference runs in which another theoretical peptide of the protein was observed (one
+unique to it among the given proteins, if it has another one) and the
+number n of those in which the peptide was observed, too (as a cleavage product of an observed
+sequence), e = (n + pseudo_count * f) / (m + pseudo_count) is shrunk towards the pooled fraction
+f = sum(n) / sum(m), and the detectability (relative to pep_emission) is
+min(1, e * detectability / f).
+
+:param accessions_and_sequences: List of (accession, protein sequence)
+:param enzyme: Name of the enzyme, e.g. "Trypsin"
+:param min_length: Minimal peptide length
+:param max_length: Maximal peptide length
+:param detectability: Detectability (the typical value with reference runs)
+:param reference_runs: Per reference run, the observed peptide sequences
+:param pseudo_count: Weight of the pooled fraction in the estimate, in runs
+:returns: Per accession, a list of (peptide sequence, detectability)
 )doc")
         ;
     def_ProgressLogger<OpenMS::BayesianProteinInferenceAlgorithm>(bayesianproteininferencealgorithm_class);

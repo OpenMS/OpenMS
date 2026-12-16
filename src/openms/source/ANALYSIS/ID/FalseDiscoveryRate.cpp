@@ -12,6 +12,7 @@
 
 #include <OpenMS/ANALYSIS/ID/FalseDiscoveryRate.h>
 #include <OpenMS/ANALYSIS/ID/IDScoreGetterSetter.h>
+#include <OpenMS/ANALYSIS/ID/Scores.h>
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
@@ -19,6 +20,9 @@
 #include <OpenMS/METADATA/ProteinIdentification.h>
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
+#include <unordered_set>
 
 // #define FALSE_DISCOVERY_RATE_DEBUG
 // #undef  FALSE_DISCOVERY_RATE_DEBUG
@@ -1367,34 +1371,74 @@ namespace OpenMS
   //TODO iterate over the vector. to be consistent with old interface
   void FalseDiscoveryRate::applyEstimated(std::vector<ProteinIdentification> &ids) const
   {
-    //Note: this is actually unused because I think with that approach you will always get q-values.
-    //bool q_value = !param_.getValue("no_qvalues").toBool();
-    bool higher_score_better(ids.begin()->isHigherScoreBetter());
-
-    bool add_decoy_proteins = param_.getValue("add_decoy_proteins").toBool();
-
-    //TODO not yet supported (if ever)
-    //bool treat_runs_separately = param_.getValue("treat_runs_separately").toBool();
+    if (ids.empty()) return;
     if (ids.size() > 1)
     {
-     OPENMS_LOG_WARN << "More than one set of ProteinIdentifications found. Only using the first one for FDR calculation.\n";
+      OPENMS_LOG_WARN << "More than one set of ProteinIdentifications found. Only using the first one for FDR calculation.\n";
     }
-
-    if (ids[0].getScoreType() != "Posterior Probability" && ids[0].getScoreType() != "Posterior Error Probability")
-    {
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Proteins in ProteinIdentification do not have a posterior (error) probability assigned. Please run an inference first.", ids[0].getScoreType());
-    }
-
-    ScoreToTgtDecLabelPairs scores_labels;
-    std::map<double,double> scores_to_FDR;
-    //TODO actually we do not need the labels for estimated FDR and it currently fails if we do not have TD annotations
-    //TODO maybe separate getScores and getScoresAndLabels
-    IDScoreGetterSetter::getScores_(scores_labels, ids[0]);
-    calculateEstimatedQVal_(scores_to_FDR, scores_labels, higher_score_better);
-    if (!scores_labels.empty())
-      IDScoreGetterSetter::setScores_(scores_to_FDR, ids[0], "Estimated Q-Values", false, add_decoy_proteins);
+    applyEstimated(ids[0], true);
   }
 
+  void FalseDiscoveryRate::applyEstimated(ProteinIdentification& id, bool groups_too) const
+  {
+    const std::string old_score_type = id.getScoreType();
+    const bool is_pp = Scores::isScoreType(old_score_type, Scores::IDType::PP);
+    if (!is_pp && !Scores::isScoreType(old_score_type, Scores::IDType::PEP))
+    {
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "Proteins in ProteinIdentification do not have a posterior (error) probability assigned. Please run an inference first.",
+        old_score_type);
+    }
+    const bool add_decoy_proteins = param_.getValue("add_decoy_proteins").toBool();
+
+    // targets: everything not annotated as decoy (the estimate needs no decoys)
+    std::unordered_set<std::string> decoy_accs;
+    ScoreToTgtDecLabelPairs scores_labels;
+    for (const auto& hit : id.getHits())
+    {
+      const bool decoy = hit.getTargetDecoyType() == ProteinHit::TargetDecoyType::DECOY;
+      if (decoy) decoy_accs.insert(hit.getAccession());
+      scores_labels.emplace_back(hit.getScore(), decoy ? 0.0 : 1.0);
+    }
+
+    std::map<double, double> scores_to_FDR;
+    if (groups_too && !id.getIndistinguishableProteins().empty())
+    {
+      ScoreToTgtDecLabelPairs group_labels;
+      IDScoreGetterSetter::getScores_(group_labels, id.getIndistinguishableProteins(), decoy_accs);
+      calculateEstimatedQVal_(scores_to_FDR, group_labels, is_pp);
+      if (!scores_to_FDR.empty())
+      {
+        IDScoreGetterSetter::setScores_(scores_to_FDR, id.getIndistinguishableProteins(), "q-value", false, is_pp, true);
+        IDFilter::removeGroupScoreThreshold(id); // it applied to the old group scores
+        id.setMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE, "q-value");
+      }
+      scores_to_FDR.clear();
+    }
+
+    calculateEstimatedQVal_(scores_to_FDR, scores_labels, is_pp);
+    if (scores_to_FDR.empty())
+    {
+      OPENMS_LOG_WARN << "Warning: No protein scores found. No FDR calculation performed.\n";
+      return;
+    }
+    // every score of a hit is a key of the map (NaN scores are not: those hits get the worst q-value)
+    double worst_q = 0.0;
+    for (const auto& [score, q] : scores_to_FDR) worst_q = std::max(worst_q, q);
+    const std::string old_score_meta = old_score_type + "_score";
+    std::vector<ProteinHit> kept;
+    kept.reserve(id.getHits().size());
+    for (auto& hit : id.getHits())
+    {
+      if (!add_decoy_proteins && hit.getTargetDecoyType() == ProteinHit::TargetDecoyType::DECOY) continue;
+      hit.setMetaValue(old_score_meta, hit.getScore());
+      hit.setScore(std::isnan(hit.getScore()) ? worst_q : scores_to_FDR.at(hit.getScore()));
+      kept.push_back(std::move(hit));
+    }
+    id.getHits().swap(kept);
+    id.setScoreType("q-value");
+    id.setHigherScoreBetter(false);
+  }
 
   //TODO remove?
   double FalseDiscoveryRate::applyEvaluateProteinIDs(const std::vector<ProteinIdentification>& ids, double pepCutoff, UInt fpCutoff, double diffWeight) const
@@ -1639,42 +1683,54 @@ namespace OpenMS
                                                    ScoreToTgtDecLabelPairs &scores_labels,
                                                    bool higher_score_better) const
   {
+    scores_labels.erase(std::remove_if(scores_labels.begin(), scores_labels.end(),
+                                       [](const ScoreToTgtDecLabelPair& sl) { return std::isnan(sl.first); }),
+                        scores_labels.end());
     if (scores_labels.empty())
     {
-     OPENMS_LOG_WARN << "Warning: No scores extracted for FDR calculation. Skipping. Do you have target-decoy annotated Hits?\n";
+      OPENMS_LOG_WARN << "Warning: No scores extracted for FDR calculation. Skipping.\n";
       return;
     }
-
+    // best first
     if (higher_score_better)
-    { // decreasing
-      std::sort(scores_labels.rbegin(), scores_labels.rend());
+    {
+      std::sort(scores_labels.begin(), scores_labels.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
     }
     else
-    { // increasing
-      std::sort(scores_labels.begin(), scores_labels.end());
-    }
-
-    //TODO I think we can just do it "in-place" to save space
-    std::vector<double> estimatedFDR;
-    estimatedFDR.reserve(scores_labels.size());
-
-    // Basically a running average
-    double sum = 0.0;
-
-    for (size_t j = 0; j < scores_labels.size(); ++j)
     {
-      sum += scores_labels[j].first;
-      estimatedFDR[j] = sum / (double(j)+1.0);
+      std::sort(scores_labels.begin(), scores_labels.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     }
 
-    if (higher_score_better) // Transform to PEP
+    // Running mean of the targets' PEPs, over blocks of equal scores (accepted together). The PEPs are sorted
+    // increasingly, so the mean never decreases: it is a q-value as it is.
+    double pep_sum = 0.0;
+    Size n_targets = 0;
+    std::vector<std::pair<double, double>> block_q; // score -> q, NaN until the first target
+    for (Size i = 0; i < scores_labels.size();)
     {
-      std::transform(estimatedFDR.begin(), estimatedFDR.end(), estimatedFDR.begin(), [&](double d) { return 1 - d; });
+      const double score = scores_labels[i].first;
+      for (; i < scores_labels.size() && scores_labels[i].first == score; ++i)
+      {
+        if (scores_labels[i].second > 0.0)
+        {
+          const double pep = std::clamp(higher_score_better ? 1.0 - score : score, 0.0, 1.0);
+          pep_sum += pep;
+          ++n_targets;
+        }
+      }
+      block_q.emplace_back(score, n_targets > 0 ? pep_sum / static_cast<double>(n_targets)
+                                                : std::numeric_limits<double>::quiet_NaN());
     }
-
-    // In case of multiple equal scores, this will add the _last_ fdr that it finds. Since fdrs are decreasing
-    // in either way in estimatedFDR, this adds the minimal FDR to the map for this score.
-    std::transform(scores_labels.begin(), scores_labels.end(), estimatedFDR.begin(), std::inserter(scores_to_FDR, scores_to_FDR.begin()), [&](std::pair<double,bool> sl, double fdr){return make_pair(sl.first, fdr);});
+    // scores better than every target accept no target: they get the q-value of the best targets (or 1 without targets)
+    double first_q = 1.0;
+    for (const auto& [score, q] : block_q)
+    {
+      if (!std::isnan(q)) { first_q = q; break; }
+    }
+    for (const auto& [score, q] : block_q)
+    {
+      scores_to_FDR[score] = std::isnan(q) ? first_q : q;
+    }
   }
 
   /*

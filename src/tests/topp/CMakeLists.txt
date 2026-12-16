@@ -9773,6 +9773,23 @@ set_tests_properties("TOPP_Epifany_4_out" PROPERTIES DEPENDS "TOPP_Epifany_4")
 add_test("TOPP_Epifany_5" ${TOPP_BIN_PATH}/Epifany -test -in ${DATA_DIR_TOPP}/THIRDPARTY/FidoAdapter_1_input_singlerun.idXML -algorithm:model_parameters:prot_prior 0.7 -algorithm:model_parameters:pep_spurious_emission 0.001 -algorithm:model_parameters:pep_emission 0.1 -greedy_group_resolution remove_proteins_wo_evidence -protein_fdr true -picked_fdr false -out ${TESTS_TEMP_DIR}/Epifany_5_out.tmp.idXML)
 add_test("TOPP_Epifany_5_out" ${DIFF} -whitelist "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/Epifany_5_out.tmp.idXML -in2 ${DATA_DIR_TOPP}/Epifany_4_out_singlerun_fdr.idXML)
 set_tests_properties("TOPP_Epifany_5_out" PROPERTIES DEPENDS "TOPP_Epifany_5")
+# protein q-values from the posteriors (no decoys needed)
+add_test("TOPP_Epifany_6" ${TOPP_BIN_PATH}/Epifany -test -in ${DATA_DIR_TOPP}/THIRDPARTY/FidoAdapter_1_input_singlerun.idXML -algorithm:model_parameters:prot_prior 0.7 -algorithm:model_parameters:pep_spurious_emission 0.001 -algorithm:model_parameters:pep_emission 0.1 -greedy_group_resolution remove_proteins_wo_evidence -protein_fdr true -protein_fdr_method posterior -out ${TESTS_TEMP_DIR}/Epifany_6_out.tmp.idXML)
+add_test("TOPP_Epifany_6_out" ${DIFF} -whitelist "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/Epifany_6_out.tmp.idXML -in2 ${DATA_DIR_TOPP}/Epifany_6_out.idXML)
+set_tests_properties("TOPP_Epifany_6_out" PROPERTIES DEPENDS "TOPP_Epifany_6")
+# unobserved peptides: Epifany_7_input.fasta is synthetic (the observed peptides of each protein of the input, plus one
+# unobserved tryptic peptide for every second protein); the input itself serves as the reference run
+add_test("TOPP_Epifany_7" ${TOPP_BIN_PATH}/Epifany -test -in ${DATA_DIR_TOPP}/THIRDPARTY/FidoAdapter_1_input_singlerun.idXML -algorithm:model_parameters:prot_prior 0.7 -algorithm:model_parameters:pep_spurious_emission 0.001 -algorithm:model_parameters:pep_emission 0.1 -greedy_group_resolution remove_proteins_wo_evidence -missing_peptides:fasta ${DATA_DIR_TOPP}/Epifany_7_input.fasta -missing_peptides:reference ${DATA_DIR_TOPP}/THIRDPARTY/FidoAdapter_1_input_singlerun.idXML -out ${TESTS_TEMP_DIR}/Epifany_7_out.tmp.idXML)
+add_test("TOPP_Epifany_7_out" ${DIFF} -whitelist "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/Epifany_7_out.tmp.idXML -in2 ${DATA_DIR_TOPP}/Epifany_7_out.idXML)
+set_tests_properties("TOPP_Epifany_7_out" PROPERTIES DEPENDS "TOPP_Epifany_7")
+# parameters chosen by the marginal likelihood (grid search without decoys), small components solved exactly, undamped trees
+add_test("TOPP_Epifany_8" ${TOPP_BIN_PATH}/Epifany -test -in ${DATA_DIR_TOPP}/THIRDPARTY/FidoAdapter_1_input_singlerun.idXML -algorithm:param_optimize:objective marginal_likelihood -algorithm:exact_inference:max_proteins 12 -algorithm:exact_inference:undamped_trees true -greedy_group_resolution remove_proteins_wo_evidence -out ${TESTS_TEMP_DIR}/Epifany_8_out.tmp.idXML)
+add_test("TOPP_Epifany_8_out" ${DIFF} -whitelist "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/Epifany_8_out.tmp.idXML -in2 ${DATA_DIR_TOPP}/Epifany_8_out.idXML)
+set_tests_properties("TOPP_Epifany_8_out" PROPERTIES DEPENDS "TOPP_Epifany_8")
+# pep_prior estimated from the PSMs (1 - mean probability of the target PSMs)
+add_test("TOPP_Epifany_9" ${TOPP_BIN_PATH}/Epifany -test -in ${DATA_DIR_TOPP}/THIRDPARTY/FidoAdapter_1_input_singlerun.idXML -algorithm:model_parameters:prot_prior 0.7 -algorithm:model_parameters:pep_spurious_emission 0.001 -algorithm:model_parameters:pep_emission 0.1 -algorithm:model_parameters:pep_prior_from_data true -greedy_group_resolution remove_proteins_wo_evidence -out ${TESTS_TEMP_DIR}/Epifany_9_out.tmp.idXML)
+add_test("TOPP_Epifany_9_out" ${DIFF} -whitelist "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/Epifany_9_out.tmp.idXML -in2 ${DATA_DIR_TOPP}/Epifany_9_out.idXML)
+set_tests_properties("TOPP_Epifany_9_out" PROPERTIES DEPENDS "TOPP_Epifany_9")
 
 #------------------------------------------------------------------------------
 # QCCalculator:

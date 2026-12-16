@@ -17,9 +17,23 @@
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/METADATA/ExperimentalDesign.h>
 #include <OpenMS/PROCESSING/ID/IDFilter.h>
+#include <OpenMS/CHEMISTRY/AASequence.h>
+#include <OpenMS/CHEMISTRY/ProteaseDigestion.h>
+#include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/VersionInfo.h>
 
 #include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <map>
+#include <numeric>
+#include <set>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 
 using namespace std;
 using namespace OpenMS::Internal;
@@ -69,6 +83,41 @@ namespace OpenMS
     }
   }
 
+  namespace
+  {
+    /// Sum of the log marginal likelihoods (evidence) of the connected components solved by enumeration
+    struct LogEvidence
+    {
+      double sum = 0.0;
+      Size components = 0; ///< components that contributed to sum
+      Size skipped = 0; ///< components that could not be enumerated
+      Size decoys = 0; ///< components of only decoy proteins (left out)
+    };
+
+    /// The detectabilities of the theoretical peptides of the proteins in the graph (see setTheoreticalPeptides())
+    struct DetectabilityModel
+    {
+      /// per protein, its unobserved theoretical peptides
+      std::unordered_map<const ProteinHit*, BayesianProteinInferenceAlgorithm::TheoreticalPeptides> unobserved;
+      /// by (normalized) sequence, the detectability of the theoretical peptides (for observed ones; the largest over
+      /// the proteins of a shared peptide)
+      std::unordered_map<std::string, double> by_sequence;
+      /// detectabilities of the theoretical peptides of the target proteins outside the graph (without PSMs): for the
+      /// marginal likelihood, all their peptides are unobserved
+      std::vector<std::vector<double>> outside;
+      /// number of distinct theoretical peptides of those that are not theoretical peptides of proteins in the graph
+      Size nr_outside_peptides = 0;
+    };
+
+    /// Sequence without modifications, with I replaced by L
+    std::string normalizedSequence(const std::string& sequence)
+    {
+      std::string result = sequence;
+      std::replace(result.begin(), result.end(), 'I', 'L');
+      return result;
+    }
+  }
+
   /// A functor that specifies what to do on a connected component.
   /// All settings are read from the Param once on construction; operator() only reads them,
   /// so a single instance can be shared by all OpenMP threads.
@@ -78,15 +127,27 @@ namespace OpenMS
     const Param& param_;
     unsigned int debug_lvl_;
 
-    explicit GraphInferenceFunctor(const Param& param, unsigned int debug_lvl):
+    /// If @p log_evidence is given, only the components that can be enumerated are solved (see inferExactly_), and
+    /// their log marginal likelihoods are added to it; the others are skipped and counted.
+    /// With @p unobserved, every unobserved peptide of a protein multiplies its weight of being present by
+    /// (1 - pep_emission * detectability), see setTheoreticalPeptides().
+    explicit GraphInferenceFunctor(const Param& param, unsigned int debug_lvl, LogEvidence* log_evidence = nullptr,
+                                   const DetectabilityModel* unobserved = nullptr):
         param_(param),
         debug_lvl_(debug_lvl),
+        log_evidence_(log_evidence),
+        unobserved_(unobserved),
         mpf_(createFactoryFromParam(param)),
         clamp_(param),
         update_PSM_probabilities_(param.getValue("update_PSM_probabilities").toBool()),
         annotate_group_posterior_(param.getValue("annotate_group_probabilities").toBool()),
         user_defined_priors_(param.getValue("user_defined_priors").toBool()),
-        regularize_(param.getValue("model_parameters:regularize").toBool())
+        regularize_(param.getValue("model_parameters:regularize").toBool()),
+        prior_(param.getValue("model_parameters:prot_prior")),
+        alpha_(param.getValue("model_parameters:pep_emission")),
+        beta_(param.getValue("model_parameters:pep_spurious_emission")),
+        exact_max_proteins_(static_cast<int>(param.getValue("exact_inference:max_proteins"))),
+        undamped_trees_(param.getValue("exact_inference:undamped_trees").toBool())
     {
       max_messages_ = param.getValue("loopy_belief_propagation:max_nr_iterations");
       dampening_lambda_ = param.getValue("loopy_belief_propagation:dampening_lambda");
@@ -95,13 +156,44 @@ namespace OpenMS
     }
 
     unsigned long operator() (IDBoostGraph::Graph& fg, unsigned int idx) const {
-      //TODO do quick brute-force calculation if the cc is really small?
-
       // this skips CCs with just peps or prots. We only add edges between different types.
       // and if there were no edges, it would not be a CC.
       if (boost::num_vertices(fg) >= 2)
       {
         unsigned long nrEdges = boost::num_edges(fg);
+
+        double log_z = 0.0;
+        // the marginal likelihood is computed on target proteins only: decoys are never present
+        const bool only_decoys = log_evidence_ != nullptr && onlyDecoys_(fg);
+        const bool enumerated = !only_decoys && inferExactly_(fg, log_z);
+        if (log_evidence_ != nullptr)
+        {
+          #pragma omp critical (BPIA_log_evidence)
+          {
+            if (only_decoys)
+            {
+              ++log_evidence_->decoys;
+            }
+            else if (enumerated)
+            {
+              log_evidence_->sum += log_z;
+              ++log_evidence_->components;
+            }
+            else
+            {
+              ++log_evidence_->skipped;
+            }
+          }
+          return 0;
+        }
+        if (enumerated)
+        {
+          return 0;
+        }
+        // Belief propagation is exact on trees (the factor graph of a tree-shaped component is a tree, too):
+        // there, dampening only slows down convergence and leaves a small bias.
+        const bool is_tree = nrEdges + 1 == boost::num_vertices(fg);
+        const double dampening_lambda = (undamped_trees_ && is_tree) ? 0.0 : dampening_lambda_;
 
         // avoid critical sections if not needed
         if (debug_lvl_ > 1)
@@ -149,9 +241,10 @@ namespace OpenMS
             {
               const PeptideHit* psm = boost::get<PeptideHit*>(fg[*ui]);
               const size_t nr_parents = psm->getPeptideEvidences().size();
+              const double detectability = psmDetectability_(psm);
               bigb.insert_dependency(regularize_ ?
-                                     mpf_.createRegularizingSumEvidenceFactor(nr_parents, in[0], *ui) :
-                                     mpf_.createSumEvidenceFactor(nr_parents, in[0], *ui));
+                                     mpf_.createRegularizingSumEvidenceFactor(nr_parents, in[0], *ui, detectability) :
+                                     mpf_.createSumEvidenceFactor(nr_parents, in[0], *ui, detectability));
               bigb.insert_dependency(mpf_.createPeptideEvidenceFactor(*ui, clamp_(psm->getScore())));
               if (update_PSM_probabilities_)
               {
@@ -168,18 +261,8 @@ namespace OpenMS
             }
             else if (fg[*ui].which() == 0) // prot
             {
-              //TODO modify createProteinFactor to start with a modified prior based on the number of missing
-              // peptides (later tweak to include conditional prob. for that peptide
-              if (user_defined_priors_)
-              {
-                bigb.insert_dependency(mpf_.createProteinFactor(*ui,
-                                                                (double) boost::get<ProteinHit *>(fg[*ui])
-                                                                    ->getMetaValue("Prior")));
-              }
-              else
-              {
-                bigb.insert_dependency(mpf_.createProteinFactor(*ui));
-              }
+              const ProteinHit* protein = boost::get<ProteinHit*>(fg[*ui]);
+              bigb.insert_dependency(mpf_.createProteinFactor(*ui, proteinPrior_(protein), missingWeight_(protein)));
               posteriorVars.push_back({*ui});
             }
           }
@@ -192,17 +275,17 @@ namespace OpenMS
           if (scheduler_type_ == "subtree")
           {
             scheduler = std::make_unique<evergreen::RandomSubtreeScheduler<IDBoostGraph::vertex_t>>(
-                dampening_lambda_, convergence_threshold_, max_messages_);
+                dampening_lambda, convergence_threshold_, max_messages_);
           }
           else if (scheduler_type_ == "fifo")
           {
             scheduler = std::make_unique<evergreen::FIFOScheduler<IDBoostGraph::vertex_t>>(
-                dampening_lambda_, convergence_threshold_, max_messages_);
+                dampening_lambda, convergence_threshold_, max_messages_);
           }
           else // "priority" (default)
           {
             scheduler = std::make_unique<evergreen::PriorityScheduler<IDBoostGraph::vertex_t>>(
-                dampening_lambda_, convergence_threshold_, max_messages_);
+                dampening_lambda, convergence_threshold_, max_messages_);
           }
           scheduler->add_ab_initio_edges(ig);
 
@@ -214,15 +297,15 @@ namespace OpenMS
           {
             posteriorFactors = bpie.estimate_posteriors_in_steps(posteriorVars,
             {
-                std::make_tuple(max_messages_, dampening_lambda_, convergence_threshold_)});
+                std::make_tuple(max_messages_, dampening_lambda, convergence_threshold_)});
           }
           else
           {
             posteriorFactors = bpie.estimate_posteriors_in_steps(posteriorVars,
             {
-                std::make_tuple(std::max<unsigned long>(10000ul, nrEdgesSq*2ul), dampening_lambda_, convergence_threshold_),
-                std::make_tuple(nrEdgesSq, std::min(0.49,dampening_lambda_*10), std::min(0.01,convergence_threshold_*10)),
-                std::make_tuple(nrEdgesSq/2ul, std::min(0.49,dampening_lambda_*100), std::min(0.01,convergence_threshold_*100))
+                std::make_tuple(std::max<unsigned long>(10000ul, nrEdgesSq*2ul), dampening_lambda, convergence_threshold_),
+                std::make_tuple(nrEdgesSq, std::min(0.49,dampening_lambda*10), std::min(0.01,convergence_threshold_*10)),
+                std::make_tuple(nrEdgesSq/2ul, std::min(0.49,dampening_lambda*100), std::min(0.01,convergence_threshold_*100))
             });
           }
 
@@ -297,12 +380,225 @@ namespace OpenMS
     }
 
   private:
+    /// The prior of a protein (the "Prior" meta value with user_defined_priors, else prot_prior)
+    double proteinPrior_(const ProteinHit* protein) const
+    {
+      return user_defined_priors_ ? static_cast<double>(protein->getMetaValue("Prior")) : prior_;
+    }
+
+    /// Are all proteins of the component decoys?
+    static bool onlyDecoys_(const IDBoostGraph::Graph& fg)
+    {
+      IDBoostGraph::Graph::vertex_iterator ui, ui_end;
+      for (boost::tie(ui, ui_end) = boost::vertices(fg); ui != ui_end; ++ui)
+      {
+        if (fg[*ui].which() == 0 &&
+            boost::get<ProteinHit*>(fg[*ui])->getTargetDecoyType() != ProteinHit::TargetDecoyType::DECOY)
+        {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    /// Detectability of the peptide of a PSM: of the theoretical peptide with its sequence, else 1
+    double psmDetectability_(const PeptideHit* psm) const
+    {
+      if (unobserved_ == nullptr) return 1.0;
+      auto it = unobserved_->by_sequence.find(normalizedSequence(psm->getSequence().toUnmodifiedString()));
+      return it == unobserved_->by_sequence.end() ? 1.0 : it->second;
+    }
+
+    /// Probability of not observing the unobserved peptides of a protein if it is present: prod (1 - alpha * d)
+    double missingWeight_(const ProteinHit* protein) const
+    {
+      if (unobserved_ == nullptr) return 1.0;
+      auto it = unobserved_->unobserved.find(protein);
+      if (it == unobserved_->unobserved.end()) return 1.0;
+      double weight = 1.0;
+      for (const auto& peptide : it->second) weight *= 1.0 - alpha_ * peptide.second;
+      return weight;
+    }
+
+    /// Computes the posteriors of the component @p fg exactly, by enumerating all presence states of its proteins,
+    /// and annotates them like belief propagation would (proteins; groups and PSMs if requested).
+    /// Only done for sum-product inference (p-norm 1) on components of the standard model (proteins, protein groups,
+    /// peptide clusters and PSMs) with at most exact_inference:max_proteins proteins. Returns false (and changes
+    /// nothing) if the component is not eligible. @p log_z is set to the log of the marginal likelihood of the
+    /// evidence of the component (the normalization constant of the joint distribution).
+    bool inferExactly_(IDBoostGraph::Graph& fg, double& log_z) const
+    {
+      if (exact_max_proteins_ <= 0 || mpf_.pNorm() != 1.0)
+      {
+        return false;
+      }
+      using vertex_t = IDBoostGraph::vertex_t;
+      const size_t nr_vertices = boost::num_vertices(fg);
+
+      // Parents have a lower type than their children: visit them first
+      std::vector<vertex_t> order(nr_vertices);
+      for (size_t v = 0; v < nr_vertices; ++v) order[v] = v;
+      std::stable_sort(order.begin(), order.end(), [&fg](vertex_t a, vertex_t b) { return fg[a].which() < fg[b].which(); });
+
+      // The value of a group or cluster node is the number of present proteins it sums up (the bits of its mask);
+      // a PSM depends on the value of its single parent.
+      std::vector<std::uint64_t> mask(nr_vertices, 0);
+      std::vector<vertex_t> proteins;
+      std::vector<vertex_t> groups;
+      std::vector<vertex_t> psms;
+      for (vertex_t v : order)
+      {
+        const int type = fg[v].which();
+        if (type == 0)
+        {
+          if (static_cast<int>(proteins.size()) >= exact_max_proteins_) return false;
+          mask[v] = std::uint64_t(1) << proteins.size();
+          proteins.push_back(v);
+          continue;
+        }
+        if (type != 1 && type != 2 && type != 6) return false; // only the standard model is enumerated
+        Size nr_parents = 0;
+        IDBoostGraph::Graph::adjacency_iterator nb, nb_end;
+        for (boost::tie(nb, nb_end) = boost::adjacent_vertices(v, fg); nb != nb_end; ++nb)
+        {
+          if (fg[*nb].which() >= type) continue;
+          if (mask[*nb] & mask[v]) return false; // a protein that is counted twice (not expected)
+          mask[v] |= mask[*nb];
+          ++nr_parents;
+        }
+        if (type == 6)
+        {
+          // the sum evidence factor only supports up to the number of peptide evidences
+          const PeptideHit* psm = boost::get<PeptideHit*>(fg[v]);
+          if (nr_parents != 1 || Size(std::popcount(mask[v])) > psm->getPeptideEvidences().size()) return false;
+          psms.push_back(v);
+        }
+        else if (type == 1)
+        {
+          groups.push_back(v);
+        }
+      }
+      if (proteins.empty()) return false;
+
+      // Combine the factors of PSMs with the same parent proteins: log of sum_y P(y | k present) * E(y), per k.
+      std::map<std::uint64_t, Size> mask_index;
+      std::vector<std::uint64_t> masks;
+      std::vector<std::vector<double>> log_factor; // per mask, per number of present parents
+      std::vector<std::vector<double>> psm_present; // per PSM, per k: P(PSM present | k present parents, evidence)
+      std::vector<Size> psm_mask(psms.size());
+      for (Size j = 0; j < psms.size(); ++j)
+      {
+        const std::uint64_t m = mask[psms[j]];
+        auto it = mask_index.emplace(m, masks.size()).first;
+        if (it->second == masks.size())
+        {
+          masks.push_back(m);
+          log_factor.emplace_back(std::popcount(m) + 1, 0.0);
+        }
+        psm_mask[j] = it->second;
+        const PeptideHit* psm = boost::get<PeptideHit*>(fg[psms[j]]);
+        const double prob = clamp_(psm->getScore());
+        const double detectability = psmDetectability_(psm);
+        std::vector<double>& lf = log_factor[it->second];
+        std::vector<double> present(lf.size(), 0.0);
+        for (unsigned long k = 0; k < lf.size(); ++k)
+        {
+          const double yes = mpf_.peptideGivenSum(k, true, regularize_, detectability) * mpf_.peptideEvidence(prob, true);
+          const double no = mpf_.peptideGivenSum(k, false, regularize_, detectability) * mpf_.peptideEvidence(prob, false);
+          lf[k] += std::log(yes + no);
+          present[k] = (yes + no > 0.0) ? yes / (yes + no) : 0.0;
+        }
+        psm_present.push_back(std::move(present));
+      }
+
+      const Size n = proteins.size();
+      std::vector<std::array<double, 2>> log_prior(n);
+      for (Size i = 0; i < n; ++i)
+      {
+        const ProteinHit* protein = boost::get<ProteinHit*>(fg[proteins[i]]);
+        const std::array<double, 2> w = mpf_.proteinWeights(proteinPrior_(protein), missingWeight_(protein));
+        log_prior[i] = {std::log(w[0]), std::log(w[1])};
+      }
+      // each distinct unobserved peptide is absent with probability (1 - beta) * prod over present parents
+      // (1 - alpha * d): the second part is in the protein weights, the first a constant (for the evidence only)
+      Size nr_unobserved = 0;
+      if (unobserved_ != nullptr)
+      {
+        std::unordered_set<std::string> distinct;
+        for (vertex_t v : proteins)
+        {
+          auto it = unobserved_->unobserved.find(boost::get<ProteinHit*>(fg[v]));
+          if (it == unobserved_->unobserved.end()) continue;
+          for (const auto& peptide : it->second) distinct.insert(peptide.first);
+        }
+        nr_unobserved = distinct.size();
+      }
+      auto logWeight = [&](std::uint64_t state)
+      {
+        double lw = 0.0;
+        for (Size i = 0; i < n; ++i) lw += log_prior[i][(state >> i) & 1u];
+        for (Size m = 0; m < masks.size(); ++m) lw += log_factor[m][std::popcount(state & masks[m])];
+        return lw;
+      };
+
+      // two passes: the maximum log weight first, to sum up without overflow
+      const std::uint64_t nr_states = std::uint64_t(1) << n;
+      double max_lw = -std::numeric_limits<double>::infinity();
+      for (std::uint64_t state = 0; state < nr_states; ++state) max_lw = std::max(max_lw, logWeight(state));
+      if (!std::isfinite(max_lw)) return false;
+
+      double z = 0.0;
+      std::vector<double> protein_mass(n, 0.0);
+      std::vector<double> group_absent_mass(groups.size(), 0.0);
+      std::vector<std::vector<double>> count_mass(masks.size()); // per mask, per number of present parents
+      for (Size m = 0; m < masks.size(); ++m) count_mass[m].assign(log_factor[m].size(), 0.0);
+      for (std::uint64_t state = 0; state < nr_states; ++state)
+      {
+        const double w = std::exp(logWeight(state) - max_lw);
+        z += w;
+        for (Size i = 0; i < n; ++i) if ((state >> i) & 1u) protein_mass[i] += w;
+        for (Size g = 0; g < groups.size(); ++g) if ((state & mask[groups[g]]) == 0) group_absent_mass[g] += w;
+        for (Size m = 0; m < masks.size(); ++m) count_mass[m][std::popcount(state & masks[m])] += w;
+      }
+      log_z = max_lw + std::log(z) + static_cast<double>(nr_unobserved) * std::log(1.0 - beta_);
+
+      IDBoostGraph::SetPosteriorVisitor pv;
+      auto setPosterior = [&](vertex_t v, double posterior)
+      {
+        auto bound_visitor = std::bind(pv, std::placeholders::_1, posterior);
+        boost::apply_visitor(bound_visitor, fg[v]);
+      };
+      for (Size i = 0; i < n; ++i) setPosterior(proteins[i], protein_mass[i] / z);
+      if (annotate_group_posterior_)
+      {
+        for (Size g = 0; g < groups.size(); ++g) setPosterior(groups[g], 1.0 - group_absent_mass[g] / z);
+      }
+      if (update_PSM_probabilities_)
+      {
+        for (Size j = 0; j < psms.size(); ++j)
+        {
+          double posterior = 0.0;
+          const std::vector<double>& counts = count_mass[psm_mask[j]];
+          for (Size k = 0; k < counts.size(); ++k) posterior += counts[k] / z * psm_present[j][k];
+          setPosterior(psms[j], posterior);
+        }
+      }
+      return true;
+    }
+
+    LogEvidence* log_evidence_;
+    const DetectabilityModel* unobserved_;
     MessagePasserFactory<IDBoostGraph::vertex_t> mpf_;
     EvidenceProbabilityClamp clamp_;
     bool update_PSM_probabilities_;
     bool annotate_group_posterior_;
     bool user_defined_priors_;
     bool regularize_;
+    double prior_;
+    double alpha_;
+    double beta_;
+    int exact_max_proteins_;
+    bool undamped_trees_;
     unsigned long max_messages_;
     double dampening_lambda_;
     double convergence_threshold_;
@@ -447,25 +743,52 @@ namespace OpenMS
     Param& param_;
     IDBoostGraph& ibg_;
     const unsigned int debug_lvl_;
+    const DetectabilityModel* unobserved_;
 
-    explicit GridSearchEvaluator(Param& param, IDBoostGraph& ibg, unsigned int debug_lvl):
+    explicit GridSearchEvaluator(Param& param, IDBoostGraph& ibg, unsigned int debug_lvl,
+                                 const DetectabilityModel* unobserved = nullptr):
         param_(param),
         ibg_(ibg),
-        debug_lvl_(debug_lvl)
+        debug_lvl_(debug_lvl),
+        unobserved_(unobserved)
     {}
 
     double operator() (double alpha, double beta, double gamma)
     {
       OPENMS_LOG_INFO << "Evaluating: " << alpha << " " << beta << " " << gamma << '\n';
+      const bool marginal_likelihood = param_.getValue("param_optimize:objective").toString() == "marginal_likelihood";
       if (beta - alpha >= 0.3 && alpha + beta <= 1.0)
       {
         OPENMS_LOG_INFO << "Skipping improbable parameter combination.. \n";
-        return 0.;
+        return marginal_likelihood ? -std::numeric_limits<double>::infinity() : 0.;
       }
       param_.setValue("model_parameters:prot_prior", gamma);
       param_.setValue("model_parameters:pep_emission", alpha);
       param_.setValue("model_parameters:pep_spurious_emission", beta);
-      GraphInferenceFunctor gif {param_, debug_lvl_};
+      if (marginal_likelihood)
+      {
+        LogEvidence log_evidence;
+        GraphInferenceFunctor gif {param_, debug_lvl_, &log_evidence, unobserved_};
+        ibg_.applyFunctorOnCCs(gif);
+        if (unobserved_ != nullptr)
+        {
+          // target proteins without PSMs: all their peptides are unobserved (the factors of unobserved peptides
+          // factorize over their parents, so this is exact)
+          for (const auto& detectabilities : unobserved_->outside)
+          {
+            double not_observed = 1.0;
+            for (double d : detectabilities) not_observed *= 1.0 - alpha * d;
+            log_evidence.sum += std::log(1.0 - gamma + gamma * not_observed);
+          }
+          log_evidence.sum += static_cast<double>(unobserved_->nr_outside_peptides) * std::log(1.0 - beta);
+        }
+        OPENMS_LOG_INFO << "Log marginal likelihood: " << log_evidence.sum << " (from " << log_evidence.components
+                        << " connected components; " << log_evidence.skipped << " too large to enumerate, "
+                        << log_evidence.decoys << " of only decoys left out)\n";
+        if (log_evidence.components == 0) return -std::numeric_limits<double>::infinity();
+        return log_evidence.sum;
+      }
+      GraphInferenceFunctor gif {param_, debug_lvl_, nullptr, unobserved_};
       ibg_.applyFunctorOnCCs(gif);
 
       FalseDiscoveryRate fdr;
@@ -586,6 +909,17 @@ namespace OpenMS
     defaults_.setMinFloat("model_parameters:pep_prior", 0.0);
     defaults_.setMaxFloat("model_parameters:pep_prior", 1.0);
 
+    defaults_.setValue("model_parameters:pep_prior_from_data",
+                       "false",
+                       "Estimate pep_prior from the PSMs (overrides model_parameters:pep_prior): one minus the mean"
+                       " probability of the target PSMs used in the inference, i.e. one minus the estimated fraction of"
+                       " correct PSMs. The PSM evidence factor weighs a PSM's probability p against pep_prior c as"
+                       " p*c : (1-p)*(1-c), so a PSM supports its peptide only if p > 1-c. For calibrated probabilities"
+                       " (e.g. Percolator PEPs over all PSMs, where often only a minority is correct), the default 0.1"
+                       " counts PSMs with a PEP between 0.1 and 1 minus the fraction of correct PSMs as evidence against"
+                       " their peptide; the estimate makes the factor match them. Limited to [0.01, 0.99].");
+    defaults_.setValidStrings("model_parameters:pep_prior_from_data", {"true","false"});
+
     defaults_.setValue("model_parameters:regularize",
                        "false",
                        "Regularize the number of proteins that produce a peptide together (experimental, should be activated when using higher p-norms).");
@@ -636,7 +970,33 @@ namespace OpenMS
                        "The higher the value the more important high probability configurations get."
                        );
 
+    defaults_.addSection("exact_inference","Exact alternatives to loopy belief propagation (all off by default).");
+    defaults_.setValue("exact_inference:max_proteins",
+                       0,
+                       "Connected components with at most this many proteins are solved exactly, by enumerating all"
+                       " presence states of their proteins (2^n), instead of with loopy belief propagation."
+                       " Only with p_norm_inference 1 (sum-product). 0 = off. Values up to about 16 are cheap.");
+    defaults_.setMinInt("exact_inference:max_proteins", 0);
+    defaults_.setMaxInt("exact_inference:max_proteins", 20);
+    defaults_.setValue("exact_inference:undamped_trees",
+                       "false",
+                       "Run belief propagation without dampening on tree-shaped connected components, where it is"
+                       " exact (dampening only slows down convergence there and leaves a small bias).");
+    defaults_.setValidStrings("exact_inference:undamped_trees", {"true","false"});
+
     defaults_.addSection("param_optimize","Settings for the parameter optimization.");
+    defaults_.setValue("param_optimize:objective",
+                       "target_decoy",
+                       "What the grid search maximizes."
+                       " target_decoy = agreement of the estimated FDR with the target-decoy FDR (and the partial ROC AUC, see aucweight)."
+                       " marginal_likelihood = the probability of the observed PSM evidence under the model (decoys are"
+                       " not needed; components of only decoy proteins are left out). It is computed exactly on the connected"
+                       " components with at most exact_inference:max_proteins proteins (16 if that is 0); larger components"
+                       " are not used for it. With theoretical peptides (unobserved peptides), it includes the target proteins"
+                       " without any PSM. Needs p_norm_inference 1. With model_parameters:regularize, the factors are"
+                       " not probabilities and it is only a heuristic.");
+    defaults_.setValidStrings("param_optimize:objective", {"target_decoy","marginal_likelihood"});
+
     defaults_.setValue("param_optimize:aucweight",
                        0.3,
                        "How important is target decoy AUC vs calibration of the posteriors?"
@@ -836,6 +1196,121 @@ namespace OpenMS
     proteinIDs[0].fillIndistinguishableGroupsWithSingletons();
   }
 
+  void BayesianProteinInferenceAlgorithm::setTheoreticalPeptides(
+      std::unordered_map<std::string, TheoreticalPeptides> peptides_by_accession)
+  {
+    for (auto& entry : peptides_by_accession)
+    {
+      for (auto& peptide : entry.second) peptide.first = normalizedSequence(peptide.first);
+    }
+    theoretical_peptides_ = std::move(peptides_by_accession);
+  }
+
+  std::unordered_map<std::string, BayesianProteinInferenceAlgorithm::TheoreticalPeptides>
+  BayesianProteinInferenceAlgorithm::computeTheoreticalPeptides(
+      const std::vector<std::pair<std::string, std::string>>& accessions_and_sequences,
+      const std::string& enzyme,
+      Size min_length,
+      Size max_length,
+      double detectability,
+      const std::vector<std::vector<std::string>>& reference_runs,
+      double pseudo_count)
+  {
+    ProteaseDigestion digestion;
+    digestion.setEnzyme(enzyme);
+    digestion.setMissedCleavages(0);
+
+    // the cleavage products observed in each reference run
+    std::vector<std::unordered_set<std::string>> observed(reference_runs.size());
+    std::vector<std::string_view> pieces;
+    for (Size r = 0; r < reference_runs.size(); ++r)
+    {
+      for (const auto& sequence : reference_runs[r])
+      {
+        const std::string normalized = normalizedSequence(AASequence::fromString(sequence).toUnmodifiedString());
+        digestion.digestUnmodified(normalized, pieces);
+        for (const auto& piece : pieces) observed[r].emplace(piece);
+      }
+    }
+
+    // the theoretical peptides of each protein, and of how many proteins each peptide is
+    struct Counts { std::vector<std::string> peptides; std::vector<Size> trials, successes; };
+    std::vector<Counts> counts;
+    counts.reserve(accessions_and_sequences.size());
+    std::unordered_map<std::string, Size> nr_proteins;
+    for (const auto& entry : accessions_and_sequences)
+    {
+      const std::string normalized = normalizedSequence(entry.second);
+      digestion.digestUnmodified(normalized, pieces, min_length, max_length);
+      const std::set<std::string> distinct(pieces.begin(), pieces.end());
+      Counts& c = counts.emplace_back();
+      c.peptides.assign(distinct.begin(), distinct.end());
+      for (const auto& peptide : c.peptides) ++nr_proteins[peptide];
+    }
+
+    // per protein and peptide: in how many runs was the protein observed through another of its peptides (trials),
+    // and in how many of those was the peptide observed, too (successes). The protein counts as observed through its
+    // unique peptides (as a shared one may come from another protein), or through any if it has no other unique one.
+    Size total_trials = 0, total_successes = 0;
+    std::vector<bool> seen;
+    for (Counts& c : counts)
+    {
+      const Size n = c.peptides.size();
+      c.trials.assign(n, 0);
+      c.successes.assign(n, 0);
+      std::vector<bool> unique(n);
+      Size nr_unique = 0;
+      for (Size k = 0; k < n; ++k)
+      {
+        unique[k] = nr_proteins[c.peptides[k]] == 1;
+        nr_unique += unique[k];
+      }
+      for (const auto& products : observed)
+      {
+        seen.assign(n, false);
+        Size nr_seen = 0, nr_seen_unique = 0;
+        for (Size k = 0; k < n; ++k)
+        {
+          seen[k] = products.count(c.peptides[k]) > 0;
+          nr_seen += seen[k];
+          nr_seen_unique += seen[k] && unique[k];
+        }
+        for (Size k = 0; k < n; ++k)
+        {
+          const bool other_unique = nr_unique - unique[k] > 0;
+          const Size others_seen = other_unique ? nr_seen_unique - (seen[k] && unique[k]) : nr_seen - seen[k];
+          if (others_seen == 0) continue; // the protein was not observed through another peptide in this run
+          ++c.trials[k];
+          c.successes[k] += seen[k];
+        }
+      }
+      total_trials += std::accumulate(c.trials.begin(), c.trials.end(), Size(0));
+      total_successes += std::accumulate(c.successes.begin(), c.successes.end(), Size(0));
+    }
+
+    // The observed fraction estimates the emission probability (alpha * d) of a peptide. Shrunk towards the pooled
+    // fraction and rescaled to have the mean 'detectability', it gives a detectability relative to alpha.
+    const double pooled = total_trials > 0 ? static_cast<double>(total_successes) / static_cast<double>(total_trials) : 0.0;
+    std::unordered_map<std::string, TheoreticalPeptides> result;
+    for (Size p = 0; p < accessions_and_sequences.size(); ++p)
+    {
+      const Counts& c = counts[p];
+      TheoreticalPeptides& result_peptides = result[accessions_and_sequences[p].first];
+      for (Size k = 0; k < c.peptides.size(); ++k)
+      {
+        double d = detectability;
+        const double denominator = static_cast<double>(c.trials[k]) + pseudo_count;
+        if (pooled > 0.0 && denominator > 0.0)
+        {
+          const double emission = (static_cast<double>(c.successes[k]) + pseudo_count * pooled) / denominator;
+          d = std::min(1.0, emission * detectability / pooled);
+        }
+        result_peptides.emplace_back(c.peptides[k], d);
+      }
+    }
+    return result;
+  }
+
   void BayesianProteinInferenceAlgorithm::inferPosteriorProbabilities_(
       IDBoostGraph& ibg)
   {
@@ -843,6 +1318,140 @@ namespace OpenMS
 
     ibg.computeConnectedComponents();
     ibg.clusterIndistProteinsAndPeptides();
+
+    if (param_.getValue("model_parameters:pep_prior_from_data").toBool())
+    {
+      // the fraction of correct PSMs, estimated by the mean probability of the target PSMs in the graph
+      double sum = 0.0;
+      Size nr_psms = 0;
+      ibg.applyFunctorOnCCsST([&sum, &nr_psms](IDBoostGraph::Graph& fg)
+      {
+        IDBoostGraph::Graph::vertex_iterator ui, ui_end;
+        for (boost::tie(ui, ui_end) = boost::vertices(fg); ui != ui_end; ++ui)
+        {
+          if (fg[*ui].which() != 6) continue;
+          const PeptideHit* psm = boost::get<PeptideHit*>(fg[*ui]);
+          if (psm->getMetaValue("target_decoy", "target").toString() == "decoy") continue;
+          sum += psm->getScore();
+          ++nr_psms;
+        }
+      });
+      if (nr_psms == 0)
+      {
+        OPENMS_LOG_WARN << "Warning: no target PSMs to estimate pep_prior from; keeping "
+                        << param_.getValue("model_parameters:pep_prior").toString() << ".\n";
+      }
+      else
+      {
+        const double pep_prior = std::clamp(1.0 - sum / static_cast<double>(nr_psms), 0.01, 0.99);
+        param_.setValue("model_parameters:pep_prior", pep_prior);
+        OPENMS_LOG_INFO << "Estimated pep_prior: " << pep_prior << " (mean probability of " << nr_psms
+                        << " target PSMs: " << sum / static_cast<double>(nr_psms) << ").\n";
+      }
+    }
+
+    // the unobserved theoretical peptides of each protein: not part of the sequence of one of its PSMs in the graph
+    DetectabilityModel unobserved;
+    if (!theoretical_peptides_.empty())
+    {
+      if (use_run_info)
+      {
+        throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+          "Unobserved peptides are not supported with model_parameters:extended_model.");
+      }
+      Size nr_without = 0, nr_proteins = 0, nr_unobserved = 0, nr_theoretical = 0;
+      std::unordered_set<std::string> graph_accessions;
+      ibg.applyFunctorOnCCsST([&](IDBoostGraph::Graph& fg)
+      {
+        IDBoostGraph::Graph::vertex_iterator ui, ui_end;
+        for (boost::tie(ui, ui_end) = boost::vertices(fg); ui != ui_end; ++ui)
+        {
+          if (fg[*ui].which() != 0) continue;
+          const ProteinHit* protein = boost::get<ProteinHit*>(fg[*ui]);
+          ++nr_proteins;
+          graph_accessions.insert(protein->getAccession());
+          auto it = theoretical_peptides_.find(protein->getAccession());
+          if (it == theoretical_peptides_.end())
+          {
+            ++nr_without;
+            continue;
+          }
+          // the sequences of the PSMs below the protein (types only increase from proteins to PSMs)
+          std::vector<std::string> observed;
+          std::vector<IDBoostGraph::vertex_t> stack{*ui};
+          std::set<IDBoostGraph::vertex_t> visited{*ui};
+          while (!stack.empty())
+          {
+            const IDBoostGraph::vertex_t v = stack.back();
+            stack.pop_back();
+            if (fg[v].which() == 6)
+            {
+              observed.push_back(normalizedSequence(boost::get<PeptideHit*>(fg[v])->getSequence().toUnmodifiedString()));
+              continue;
+            }
+            IDBoostGraph::Graph::adjacency_iterator nb, nb_end;
+            for (boost::tie(nb, nb_end) = boost::adjacent_vertices(v, fg); nb != nb_end; ++nb)
+            {
+              if (fg[*nb].which() > fg[v].which() && visited.insert(*nb).second) stack.push_back(*nb);
+            }
+          }
+          TheoreticalPeptides& missing = unobserved.unobserved[protein];
+          for (const auto& peptide : it->second)
+          {
+            ++nr_theoretical;
+            const bool seen = std::any_of(observed.begin(), observed.end(),
+              [&peptide](const std::string& seq) { return seq.find(peptide.first) != std::string::npos; });
+            if (!seen) missing.push_back(peptide);
+          }
+          nr_unobserved += missing.size();
+        }
+      });
+      OPENMS_LOG_INFO << "Unobserved peptides: " << nr_unobserved << " of " << nr_theoretical
+                      << " theoretical peptides of the proteins.\n";
+
+      // target proteins with theoretical peptides but without PSMs in the graph (decoys recognized by their accession)
+      const FalseDiscoveryRate::DecoyStringHelper::Result decoy_string =
+          FalseDiscoveryRate::DecoyStringHelper::findDecoyString(ibg.getProteinIDs());
+      auto isDecoy = [&decoy_string](const std::string& accession)
+      {
+        if (!decoy_string.success) return false;
+        return decoy_string.is_prefix ? accession.starts_with(decoy_string.name) : accession.ends_with(decoy_string.name);
+      };
+      std::unordered_set<std::string> graph_peptides;
+      for (const auto& accession : graph_accessions)
+      {
+        auto it = theoretical_peptides_.find(accession);
+        if (it == theoretical_peptides_.end()) continue;
+        for (const auto& peptide : it->second) graph_peptides.insert(peptide.first);
+      }
+      std::unordered_set<std::string> outside_peptides;
+      for (const auto& [accession, peptides] : theoretical_peptides_)
+      {
+        if (graph_accessions.count(accession) > 0 || isDecoy(accession)) continue;
+        std::vector<double>& d = unobserved.outside.emplace_back();
+        for (const auto& peptide : peptides)
+        {
+          d.push_back(peptide.second);
+          if (graph_peptides.count(peptide.first) == 0) outside_peptides.insert(peptide.first);
+        }
+      }
+      unobserved.nr_outside_peptides = outside_peptides.size();
+      if (nr_without > 0)
+      {
+        OPENMS_LOG_WARN << "Warning: " << nr_without << " of " << nr_proteins << " proteins have no theoretical"
+                           " peptides; their unobserved peptides are not modelled (which favours them).\n";
+      }
+    }
+    for (const auto& entry : theoretical_peptides_)
+    {
+      for (const auto& peptide : entry.second)
+      {
+        // a shared peptide may have different detectabilities in its proteins: take the largest (order-independent)
+        auto [it, inserted] = unobserved.by_sequence.emplace(peptide.first, peptide.second);
+        if (!inserted) it->second = std::max(it->second, peptide.second);
+      }
+    }
+    const DetectabilityModel* unobserved_ptr = theoretical_peptides_.empty() ? nullptr : &unobserved;
 
     vector<double> gamma_search;
     vector<double> beta_search;
@@ -867,7 +1476,31 @@ namespace OpenMS
     if (gs.getNrCombos() > 1)
     {
       OPENMS_LOG_INFO << "Testing " << gs.getNrCombos() << " param combinations.\n";
-      gs.evaluate(GridSearchEvaluator(param_, ibg, debug_lvl_), -1.0, bestParams);
+      if (param_.getValue("param_optimize:objective").toString() == "marginal_likelihood")
+      {
+        if (pNormFromParam(param_) != 1.0)
+        {
+          throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+            "param_optimize:objective 'marginal_likelihood' needs sum-product inference (loopy_belief_propagation:p_norm_inference 1).");
+        }
+        // the evidence is computed by enumeration: on the components that are small enough
+        const int max_proteins = param_.getValue("exact_inference:max_proteins");
+        if (max_proteins == 0)
+        {
+          param_.setValue("exact_inference:max_proteins", 16);
+        }
+        double best = gs.evaluate(GridSearchEvaluator(param_, ibg, debug_lvl_, unobserved_ptr), -std::numeric_limits<double>::infinity(), bestParams);
+        param_.setValue("exact_inference:max_proteins", max_proteins);
+        if (!std::isfinite(best))
+        {
+          OPENMS_LOG_WARN << "Warning: no connected component was small enough to compute the marginal likelihood."
+                             " Using the first parameter combination.\n";
+        }
+      }
+      else
+      {
+        gs.evaluate(GridSearchEvaluator(param_, ibg, debug_lvl_, unobserved_ptr), -1.0, bestParams);
+      }
     }
     else
     {
@@ -888,7 +1521,7 @@ namespace OpenMS
 
     if (!use_run_info)
     {
-      GraphInferenceFunctor gif {param_, debug_lvl_};
+      GraphInferenceFunctor gif {param_, debug_lvl_, nullptr, unobserved_ptr};
       ibg.applyFunctorOnCCs(gif);
     }
     else

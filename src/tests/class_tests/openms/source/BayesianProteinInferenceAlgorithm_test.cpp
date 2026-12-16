@@ -11,8 +11,12 @@
 #include <OpenMS/ANALYSIS/ID/BayesianProteinInferenceAlgorithm.h>
 #include <OpenMS/FORMAT/IdXMLFile.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
+#include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <cmath>
+#include <functional>
+#include <limits>
 #include <map>
+#include <unordered_map>
 #include <OpenMS/test_config.h>
 
 using namespace OpenMS;
@@ -209,7 +213,48 @@ START_TEST(BayesianProteinInferenceAlgorithm, "$Id$")
             return result;
           };
 
-          auto inferred = [&](const std::vector<std::string>& accs, const std::vector<Pep>& pep_list, double dampening)
+          // Same enumeration for the posteriors of the PSMs (keyed by sequence) and of
+          // "any of these proteins is present" (keyed by the accessions joined with ',')
+          auto exactOtherPosteriors = [&](const std::vector<std::string>& accs, const std::vector<Pep>& pep_list,
+                                          const std::vector<std::vector<std::string>>& groups)
+          {
+            const Size n = accs.size();
+            std::map<std::string, Size> idx;
+            for (Size i = 0; i < n; ++i) idx[accs[i]] = i;
+            std::map<std::string, double> numerator;
+            double denominator = 0.0;
+            for (unsigned long state = 0; state < (1ul << n); ++state)
+            {
+              double w = 1.0;
+              for (Size i = 0; i < n; ++i) w *= ((state >> i) & 1ul) ? gamma : 1.0 - gamma;
+              std::map<std::string, double> present; // P(peptide present | state, its evidence)
+              for (const auto& pep : pep_list)
+              {
+                int nr_present = 0;
+                for (const auto& a : pep.prots) nr_present += (state >> idx.at(a)) & 1ul;
+                const double q = 1.0 - (1.0 - beta) * std::pow(1.0 - alpha, nr_present);
+                const double yes = q * pep.prob * c;
+                const double no = (1.0 - q) * (1.0 - pep.prob) * (1.0 - c);
+                w *= yes + no;
+                present[pep.seq] = yes / (yes + no);
+              }
+              denominator += w;
+              for (const auto& pep : pep_list) numerator[pep.seq] += w * present[pep.seq];
+              for (const auto& group : groups)
+              {
+                bool any = false;
+                for (const auto& a : group) any = any || ((state >> idx.at(a)) & 1ul);
+                if (any) numerator[ListUtils::concatenate(group, ",")] += w;
+              }
+            }
+            for (auto& entry : numerator) entry.second /= denominator;
+            return numerator;
+          };
+
+          // runs the inference; returns the protein posteriors, and the PSM and group posteriors in other
+          auto inferred = [&](const std::vector<std::string>& accs, const std::vector<Pep>& pep_list, double dampening,
+                              const std::function<void(Param&)>& tweak = {},
+                              std::map<std::string, double>* other = nullptr)
           {
             vector<ProteinIdentification> prots(1);
             prots[0].setIdentifier("run");
@@ -245,10 +290,23 @@ START_TEST(BayesianProteinInferenceAlgorithm, "$Id$")
             p.setValue("model_parameters:pep_prior", c);
             p.setValue("loopy_belief_propagation:convergence_threshold", 1e-9);
             p.setValue("loopy_belief_propagation:dampening_lambda", dampening);
+            if (tweak) tweak(p);
             bpia.setParameters(p);
             bpia.inferPosteriorProbabilities(prots, peps, false);
             std::map<std::string, double> result;
             for (const auto& ph : prots[0].getHits()) result[ph.getAccession()] = ph.getScore();
+            if (other != nullptr)
+            {
+              other->clear();
+              for (const auto& pep_id : peps)
+              {
+                for (const auto& hit : pep_id.getHits()) (*other)[hit.getSequence().toUnmodifiedString()] = hit.getScore();
+              }
+              for (const auto& group : prots[0].getIndistinguishableProteins())
+              {
+                (*other)[ListUtils::concatenate(group.accessions, ",")] = group.probability;
+              }
+            }
             return result;
           };
 
@@ -304,9 +362,375 @@ START_TEST(BayesianProteinInferenceAlgorithm, "$Id$")
             STATUS(a + " (cycle): exact " + std::to_string(loop_exact.at(a)) + ", belief propagation " + std::to_string(loop_bp.at(a)))
             TEST_REAL_SIMILAR(loop_bp.at(a), loop_exact.at(a))
           }
+
+          // exact_inference:max_proteins enumerates small components instead: exact also with cycles and dampening
+          auto exactMode = [](Param& p) { p.setValue("exact_inference:max_proteins", 16); };
+          const auto enumerated = inferred(accs, pep_list, 1e-3, exactMode);
+          const auto loop_enumerated = inferred(loop_accs, loop_peps, 1e-3, exactMode);
+          TOLERANCE_ABSOLUTE(1e-12)
+          for (const auto& a : accs)
+          {
+            TEST_REAL_SIMILAR(enumerated.at(a), exact.at(a))
+          }
+          for (const auto& a : loop_accs)
+          {
+            TEST_REAL_SIMILAR(loop_enumerated.at(a), loop_exact.at(a))
+          }
+
+          // ... and with a limit below the size of a component, that component is left to belief propagation
+          const auto loop_too_large = inferred(loop_accs, loop_peps, 1e-3,
+                                               [](Param& p) { p.setValue("exact_inference:max_proteins", 2); });
+          TOLERANCE_ABSOLUTE(1e-6) // the order of the messages may differ between runs
+          for (const auto& a : loop_accs)
+          {
+            TEST_REAL_SIMILAR(loop_too_large.at(a), loop_bp.at(a))
+          }
+
+          // PSM and group posteriors: from the enumeration, and from belief propagation without dampening on trees
+          auto withOthers = [](Param& p)
+          {
+            p.setValue("update_PSM_probabilities", "true");
+            p.setValue("annotate_group_probabilities", "true");
+          };
+          const auto others_exact = exactOtherPosteriors(accs, pep_list, {{"P4", "P5"}});
+          std::map<std::string, double> others_enumerated, others_undamped;
+          inferred(accs, pep_list, 1e-3, [&](Param& p) { withOthers(p); exactMode(p); }, &others_enumerated);
+          const auto undamped = inferred(accs, pep_list, 1e-3,
+                                         [&](Param& p) { withOthers(p); p.setValue("exact_inference:undamped_trees", "true"); },
+                                         &others_undamped);
+          for (const auto& entry : others_exact)
+          {
+            STATUS(entry.first + ": exact " + std::to_string(entry.second) + ", enumerated " + std::to_string(others_enumerated.at(entry.first)) + ", undamped " + std::to_string(others_undamped.at(entry.first)))
+            TOLERANCE_ABSOLUTE(1e-12)
+            TEST_REAL_SIMILAR(others_enumerated.at(entry.first), entry.second)
+            TOLERANCE_ABSOLUTE(1e-6)
+            TEST_REAL_SIMILAR(others_undamped.at(entry.first), entry.second)
+          }
+          // undamped_trees removes the dampening bias on the (tree-shaped) components
+          for (const auto& a : accs)
+          {
+            TEST_REAL_SIMILAR(undamped.at(a), exact.at(a))
+          }
+
+          // the regularizing factor: enumeration and undamped belief propagation agree on trees
+          auto regularized = [](Param& p) { p.setValue("model_parameters:regularize", "true"); };
+          std::map<std::string, double> psms_enumerated, psms_undamped;
+          const auto reg_enumerated = inferred(accs, pep_list, 1e-3,
+                                               [&](Param& p) { regularized(p); withOthers(p); exactMode(p); }, &psms_enumerated);
+          const auto reg_undamped = inferred(accs, pep_list, 1e-3,
+                                             [&](Param& p) { regularized(p); withOthers(p); p.setValue("exact_inference:undamped_trees", "true"); },
+                                             &psms_undamped);
+          for (const auto& a : accs)
+          {
+            TEST_REAL_SIMILAR(reg_enumerated.at(a), reg_undamped.at(a))
+          }
+          for (const auto& entry : psms_undamped)
+          {
+            TEST_REAL_SIMILAR(psms_enumerated.at(entry.first), entry.second)
+          }
+
+          // param_optimize:objective marginal_likelihood picks the prior that maximizes the probability of the
+          // evidence, sum over states of the (unnormalized) joint distribution above, in the grid search
+          auto logEvidence = [&](const std::vector<std::string>& acc_list, const std::vector<Pep>& peps, double prior)
+          {
+            std::map<std::string, Size> idx;
+            for (Size i = 0; i < acc_list.size(); ++i) idx[acc_list[i]] = i;
+            double z = 0.0;
+            for (unsigned long state = 0; state < (1ul << acc_list.size()); ++state)
+            {
+              double w = 1.0;
+              for (Size i = 0; i < acc_list.size(); ++i) w *= ((state >> i) & 1ul) ? prior : 1.0 - prior;
+              for (const auto& pep : peps)
+              {
+                int nr_present = 0;
+                for (const auto& a : pep.prots) nr_present += (state >> idx.at(a)) & 1ul;
+                const double q = 1.0 - (1.0 - beta) * std::pow(1.0 - alpha, nr_present);
+                w *= (1.0 - q) * (1.0 - pep.prob) * (1.0 - c) + q * pep.prob * c;
+              }
+              z += w;
+            }
+            return std::log(z);
+          };
+          for (const std::vector<Pep>* peps : {&pep_list, &loop_peps})
+          {
+            const std::vector<std::string>& acc_list = (peps == &pep_list) ? accs : loop_accs;
+            double best_prior = 0.0, best_log_z = -std::numeric_limits<double>::infinity();
+            for (double prior : {0.2, 0.5, 0.7}) // the default grid of prot_prior
+            {
+              const double log_z = logEvidence(acc_list, *peps, prior);
+              STATUS("prior " + std::to_string(prior) + ": log evidence " + std::to_string(log_z))
+              if (log_z > best_log_z) { best_log_z = log_z; best_prior = prior; }
+            }
+            // decoys are not needed (all hits are targets here); the chosen parameters are kept in the algorithm's parameters
+            double chosen = -1.0;
+            {
+              BayesianProteinInferenceAlgorithm bpia;
+              Param p = bpia.getParameters();
+              p.setValue("update_PSM_probabilities", "false");
+              p.setValue("model_parameters:pep_emission", alpha);
+              p.setValue("model_parameters:pep_spurious_emission", beta);
+              p.setValue("model_parameters:prot_prior", -1.0);
+              p.setValue("model_parameters:pep_prior", c);
+              p.setValue("param_optimize:objective", "marginal_likelihood");
+              bpia.setParameters(p);
+              vector<ProteinIdentification> prots(1);
+              prots[0].setIdentifier("run");
+              for (const auto& a : acc_list)
+              {
+                ProteinHit ph;
+                ph.setAccession(a);
+                ph.setTargetDecoyType(ProteinHit::TargetDecoyType::TARGET);
+                prots[0].insertHit(ph);
+              }
+              PeptideIdentificationList pep_ids;
+              for (const auto& pep : *peps)
+              {
+                PeptideHit hit;
+                hit.setSequence(AASequence::fromString(pep.seq));
+                hit.setCharge(2);
+                hit.setScore(pep.prob);
+                hit.setTargetDecoyType(PeptideHit::TargetDecoyType::TARGET);
+                for (const auto& a : pep.prots) hit.addPeptideEvidence(PeptideEvidence(a));
+                PeptideIdentification pep_id;
+                pep_id.setIdentifier("run");
+                pep_id.setScoreType("Posterior Probability");
+                pep_id.setHigherScoreBetter(true);
+                pep_id.insertHit(hit);
+                pep_ids.push_back(pep_id);
+              }
+              bpia.inferPosteriorProbabilities(prots, pep_ids, false);
+              chosen = bpia.getParameters().getValue("model_parameters:prot_prior");
+            }
+            TEST_REAL_SIMILAR(chosen, best_prior)
+          }
+
           // restore the tolerances of the other sections
           TOLERANCE_ABSOLUTE(0.002)
           TOLERANCE_RELATIVE(1.002)
+        }
+    END_SECTION
+
+    START_SECTION([EXTRA] unobserved peptides (setTheoreticalPeptides) match a brute-force enumeration)
+        {
+          // Each unobserved peptide k with detectability d_k and parents S_k adds the factor
+          //   P(Y_k = 0 | X) = (1-beta) (1 - alpha d_k)^(nr. of present proteins in S_k)
+          // to the joint distribution of the model (see the tree-shaped components section above), and an observed
+          // peptide that is a theoretical peptide has the emission probability alpha d_k.
+          struct Pep { std::string seq; double prob; std::vector<std::string> prots; };
+          struct Missing { double d; std::vector<std::string> prots; };
+          const double alpha = 0.7, beta = 0.05, c = 0.3;
+          const std::vector<std::string> accs {"P1", "P2", "P3", "P4"};
+          const std::vector<Pep> pep_list {
+            {"PEPTIDEA", 0.9, {"P1"}},
+            {"PEPTIDEB", 0.6, {"P1", "P2"}},
+            {"PEPTIDEC", 0.3, {"P2", "P3"}},
+            {"PEPTIDED", 0.8, {"P3"}},
+            {"PEPTIDEE", 0.95, {"P4"}}
+          };
+          // TLDEA (I/L) and TIDEB are parts of observed peptides; P4 has no theoretical peptides
+          std::unordered_map<std::string, BayesianProteinInferenceAlgorithm::TheoreticalPeptides> theoretical {
+            {"P1", {{"TLDEA", 0.9}, {"MASSAGEK", 0.5}, {"SHAREDR", 0.6}}},
+            {"P2", {{"TIDEB", 0.9}, {"SHAREDR", 0.6}, {"QTHERK", 0.9}}},
+            {"P3", {{"PEPTIDED", 0.9}, {"LQNELYK", 0.3}}}
+          };
+          const std::vector<Missing> unobserved {
+            {0.5, {"P1"}}, {0.6, {"P1", "P2"}}, {0.9, {"P2"}}, {0.3, {"P3"}}
+          };
+          // observed theoretical peptides
+          const std::map<std::string, double> observed_detectability {{"PEPTIDED", 0.9}};
+
+          // posteriors and log evidence by enumeration
+          auto bruteForce = [&](double gamma, bool with_missing, double& log_z)
+          {
+            const Size n = accs.size();
+            std::map<std::string, Size> idx;
+            for (Size i = 0; i < n; ++i) idx[accs[i]] = i;
+            std::vector<double> numerator(n, 0.0);
+            double z = 0.0;
+            for (unsigned long state = 0; state < (1ul << n); ++state)
+            {
+              double w = 1.0;
+              for (Size i = 0; i < n; ++i) w *= ((state >> i) & 1ul) ? gamma : 1.0 - gamma;
+              for (const auto& pep : pep_list)
+              {
+                int nr_present = 0;
+                for (const auto& a : pep.prots) nr_present += (state >> idx.at(a)) & 1ul;
+                const double d = (with_missing && observed_detectability.count(pep.seq)) ? observed_detectability.at(pep.seq) : 1.0;
+                const double q = 1.0 - (1.0 - beta) * std::pow(1.0 - alpha * d, nr_present);
+                w *= (1.0 - q) * (1.0 - pep.prob) * (1.0 - c) + q * pep.prob * c;
+              }
+              if (with_missing)
+              {
+                for (const auto& m : unobserved)
+                {
+                  int nr_present = 0;
+                  for (const auto& a : m.prots) nr_present += (state >> idx.at(a)) & 1ul;
+                  w *= (1.0 - beta) * std::pow(1.0 - alpha * m.d, nr_present);
+                }
+              }
+              z += w;
+              for (Size i = 0; i < n; ++i) if ((state >> i) & 1ul) numerator[i] += w;
+            }
+            log_z = std::log(z);
+            std::map<std::string, double> result;
+            for (Size i = 0; i < n; ++i) result[accs[i]] = numerator[i] / z;
+            return result;
+          };
+
+          // returns the protein posteriors; chosen_prior: the prot_prior after inference
+          auto inferred = [&](double gamma, const std::function<void(Param&)>& tweak, bool with_missing, double& chosen_prior)
+          {
+            vector<ProteinIdentification> prots(1);
+            prots[0].setIdentifier("run");
+            for (const auto& a : accs)
+            {
+              ProteinHit ph;
+              ph.setAccession(a);
+              ph.setTargetDecoyType(ProteinHit::TargetDecoyType::TARGET);
+              prots[0].insertHit(ph);
+            }
+            PeptideIdentificationList peps;
+            for (const auto& pep : pep_list)
+            {
+              PeptideHit hit;
+              hit.setSequence(AASequence::fromString(pep.seq));
+              hit.setCharge(2);
+              hit.setScore(pep.prob);
+              hit.setTargetDecoyType(PeptideHit::TargetDecoyType::TARGET);
+              for (const auto& a : pep.prots) hit.addPeptideEvidence(PeptideEvidence(a));
+              PeptideIdentification pep_id;
+              pep_id.setIdentifier("run");
+              pep_id.setScoreType("Posterior Probability");
+              pep_id.setHigherScoreBetter(true);
+              pep_id.insertHit(hit);
+              peps.push_back(pep_id);
+            }
+            BayesianProteinInferenceAlgorithm bpia;
+            Param p = bpia.getParameters();
+            p.setValue("update_PSM_probabilities", "false");
+            p.setValue("model_parameters:pep_emission", alpha);
+            p.setValue("model_parameters:pep_spurious_emission", beta);
+            p.setValue("model_parameters:prot_prior", gamma);
+            p.setValue("model_parameters:pep_prior", c);
+            p.setValue("loopy_belief_propagation:convergence_threshold", 1e-9);
+            if (tweak) tweak(p);
+            bpia.setParameters(p);
+            if (with_missing) bpia.setTheoreticalPeptides(theoretical);
+            bpia.inferPosteriorProbabilities(prots, peps, false);
+            chosen_prior = bpia.getParameters().getValue("model_parameters:prot_prior");
+            std::map<std::string, double> result;
+            for (const auto& ph : prots[0].getHits()) result[ph.getAccession()] = ph.getScore();
+            return result;
+          };
+
+          auto exactMode = [](Param& p) { p.setValue("exact_inference:max_proteins", 16); };
+          auto undampedTrees = [](Param& p) { p.setValue("exact_inference:undamped_trees", "true"); };
+          double log_z = 0.0, chosen = 0.0;
+          const auto expected = bruteForce(0.4, true, log_z);
+          const auto expected_without = bruteForce(0.4, false, log_z);
+          const auto enumerated = inferred(0.4, exactMode, true, chosen);
+          const auto propagated = inferred(0.4, undampedTrees, true, chosen);
+          const auto without = inferred(0.4, exactMode, false, chosen);
+          TOLERANCE_RELATIVE(1.0)
+          for (const auto& a : accs)
+          {
+            STATUS(a + ": exact " + std::to_string(expected.at(a)) + ", enumerated " + std::to_string(enumerated.at(a)) + ", belief propagation " + std::to_string(propagated.at(a)) + ", without unobserved peptides " + std::to_string(without.at(a)))
+            TOLERANCE_ABSOLUTE(1e-12)
+            TEST_REAL_SIMILAR(enumerated.at(a), expected.at(a))
+            TEST_REAL_SIMILAR(without.at(a), expected_without.at(a))
+            TOLERANCE_ABSOLUTE(1e-6)
+            TEST_REAL_SIMILAR(propagated.at(a), expected.at(a))
+          }
+          // unobserved peptides lower the posteriors of P1-P3; P4 has none
+          TEST_EQUAL(enumerated.at("P1") < without.at("P1"), true)
+          TEST_EQUAL(enumerated.at("P3") < without.at("P3"), true)
+          TOLERANCE_ABSOLUTE(1e-12)
+          TEST_REAL_SIMILAR(enumerated.at("P4"), without.at("P4"))
+
+          // the marginal likelihood includes the unobserved peptides
+          double best_prior = 0.0, best_log_z = -std::numeric_limits<double>::infinity();
+          for (double prior : {0.2, 0.5, 0.7})
+          {
+            bruteForce(prior, true, log_z);
+            if (log_z > best_log_z) { best_log_z = log_z; best_prior = prior; }
+          }
+          inferred(-1.0, [](Param& p) { p.setValue("param_optimize:objective", "marginal_likelihood"); }, true, chosen);
+          TEST_REAL_SIMILAR(chosen, best_prior)
+
+          // ... and the proteins with theoretical peptides but without PSMs (all their peptides are unobserved):
+          // each adds the factor (1-gamma) + gamma prod_k (1 - alpha d_k), and (1-beta) per peptide
+          const Size nr_outside = 6;
+          for (Size i = 0; i < nr_outside; ++i)
+          {
+            theoretical["Q" + std::to_string(i)] = {{std::string(5 + i, 'W') + "K", 0.8}, {std::string(5 + i, 'Y') + "K", 0.8}};
+          }
+          double best_prior_all = 0.0;
+          best_log_z = -std::numeric_limits<double>::infinity();
+          for (double prior : {0.2, 0.5, 0.7})
+          {
+            bruteForce(prior, true, log_z);
+            log_z += nr_outside * (std::log(1.0 - prior + prior * (1.0 - alpha * 0.8) * (1.0 - alpha * 0.8)) + 2 * std::log(1.0 - beta));
+            STATUS("prior " + std::to_string(prior) + ": log evidence with the proteins without PSMs " + std::to_string(log_z))
+            if (log_z > best_log_z) { best_log_z = log_z; best_prior_all = prior; }
+          }
+          inferred(-1.0, [](Param& p) { p.setValue("param_optimize:objective", "marginal_likelihood"); }, true, chosen);
+          TEST_REAL_SIMILAR(chosen, best_prior_all)
+          STATUS("best prior without/with the proteins without PSMs: " + std::to_string(best_prior) + "/" + std::to_string(best_prior_all))
+
+          TOLERANCE_ABSOLUTE(0.002)
+          TOLERANCE_RELATIVE(1.002)
+        }
+    END_SECTION
+
+    START_SECTION((static std::unordered_map<std::string, TheoreticalPeptides> computeTheoreticalPeptides(const std::vector<std::pair<std::string, std::string>>& accessions_and_sequences, const std::string& enzyme, Size min_length, Size max_length, double detectability, const std::vector<std::vector<std::string>>& reference_runs = {}, double pseudo_count = 3.0)))
+        {
+          // trypsin: MK | APEPTIDER | AAAK | LLLLLLK (MK is too short)
+          const std::vector<std::pair<std::string, std::string>> proteins {{"P1", "MKAPEPTIDERAAAKLLLLLLK"}};
+          auto toMap = [](const BayesianProteinInferenceAlgorithm::TheoreticalPeptides& peptides)
+          {
+            return std::map<std::string, double>(peptides.begin(), peptides.end());
+          };
+          auto constant = BayesianProteinInferenceAlgorithm::computeTheoreticalPeptides(proteins, "Trypsin", 4, 40, 0.5);
+          TEST_EQUAL(constant.size(), 1)
+          std::map<std::string, double> peptides = toMap(constant.at("P1"));
+          TEST_EQUAL(peptides.size(), 3)
+          TEST_REAL_SIMILAR(peptides.at("APEPTLDER"), 0.5) // with I replaced by L
+          TEST_REAL_SIMILAR(peptides.at("AAAK"), 0.5)
+          TEST_REAL_SIMILAR(peptides.at("LLLLLLK"), 0.5)
+          // the length limits
+          TEST_EQUAL(BayesianProteinInferenceAlgorithm::computeTheoreticalPeptides(proteins, "Trypsin", 5, 8, 0.5).at("P1").size(), 1)
+
+          // reference runs: APEPTIDER and AAAK observed (as cleavage products of a missed cleavage) in run 1, AAAK in run 2.
+          // A run counts for a peptide if another peptide of the protein was observed in it.
+          const std::vector<std::vector<std::string>> reference_runs {{"APEPTIDERAAAK"}, {"AAAK", "AAAK"}};
+          auto learned = BayesianProteinInferenceAlgorithm::computeTheoreticalPeptides(proteins, "Trypsin", 4, 40, 0.5, reference_runs, 1.0);
+          peptides = toMap(learned.at("P1"));
+          // n/m: APEPTLDER 1/2 (runs 1 and 2), AAAK 1/1 (in run 2 nothing else), LLLLLLK 0/2; pooled fraction f = 2/5;
+          // d = (n + f) / (m + 1) * 0.5 / f
+          const double f = 2.0 / 5.0;
+          TEST_REAL_SIMILAR(peptides.at("APEPTLDER"), (1 + f) / (2 + 1.0) * 0.5 / f)
+          TEST_REAL_SIMILAR(peptides.at("AAAK"), (1 + f) / (1 + 1.0) * 0.5 / f)
+          TEST_REAL_SIMILAR(peptides.at("LLLLLLK"), (0 + f) / (2 + 1.0) * 0.5 / f)
+          // the default pseudo count is 3
+          TEST_REAL_SIMILAR(toMap(BayesianProteinInferenceAlgorithm::computeTheoreticalPeptides(proteins, "Trypsin", 4, 40, 0.5, reference_runs).at("P1")).at("LLLLLLK"),
+                            (0 + 3 * f) / (2 + 3.0) * 0.5 / f)
+          // no reference runs: the default
+          TEST_REAL_SIMILAR(toMap(BayesianProteinInferenceAlgorithm::computeTheoreticalPeptides(proteins, "Trypsin", 4, 40, 0.5, {}, 1.0).at("P1")).at("AAAK"), 0.5)
+
+          // AAAK shared with P2 (GGGGGK | AAAK): P1 counts as observed in a run only through its unique peptides
+          // (APEPTLDER, LLLLLLK); P2 has no other unique peptide than GGGGGK, so it counts through any for that one.
+          // n/m: P1 APEPTLDER 0/0 (no other unique one observed), AAAK 1/1 (run 1), LLLLLLK 0/1 (run 1);
+          //      P2 GGGGGK 0/2 (AAAK in both runs), AAAK 0/0; pooled fraction f = 1/4
+          const std::vector<std::pair<std::string, std::string>> shared {{"P1", "MKAPEPTIDERAAAKLLLLLLK"}, {"P2", "GGGGGKAAAK"}};
+          auto learned_shared = BayesianProteinInferenceAlgorithm::computeTheoreticalPeptides(shared, "Trypsin", 4, 40, 0.5, reference_runs, 1.0);
+          const double g = 1.0 / 4.0;
+          peptides = toMap(learned_shared.at("P1"));
+          TEST_REAL_SIMILAR(peptides.at("APEPTLDER"), (0 + g) / (0 + 1.0) * 0.5 / g)
+          TEST_REAL_SIMILAR(peptides.at("AAAK"), 1.0) // (1 + g) / 2 * 0.5 / g = 1.25, capped
+          TEST_REAL_SIMILAR(peptides.at("LLLLLLK"), (0 + g) / (1 + 1.0) * 0.5 / g)
+          peptides = toMap(learned_shared.at("P2"));
+          TEST_REAL_SIMILAR(peptides.at("GGGGGK"), (0 + g) / (2 + 1.0) * 0.5 / g)
+          TEST_REAL_SIMILAR(peptides.at("AAAK"), 0.5)
         }
     END_SECTION
 
@@ -328,6 +752,38 @@ START_TEST(BayesianProteinInferenceAlgorithm, "$Id$")
           TEST_REAL_SIMILAR(peps[0].getHits()[0].getScore(), 0.827132)
           TEST_REAL_SIMILAR(prots[0].getHits()[0].getScore(), 0.755653)
           TEST_REAL_SIMILAR(prots[0].getHits()[1].getScore(), 0.580705)
+        }
+    END_SECTION
+
+    START_SECTION([EXTRA] model_parameters:pep_prior_from_data)
+        {
+          // 8 target PSMs with PEPs 0.4 and 7 x 0.2 (the decoy PSM does not count): pep_prior = 1 - (0.6 + 7 * 0.8) / 8
+          auto run = [](bool from_data, double pep_prior, vector<ProteinIdentification>& prots)
+          {
+            PeptideIdentificationList peps;
+            IdXMLFile().load(OPENMS_GET_TEST_DATA_PATH("BayesianProteinInference_test.idXML"), prots, peps);
+            BayesianProteinInferenceAlgorithm bpia;
+            Param p = bpia.getParameters();
+            p.setValue("model_parameters:pep_emission", 0.9);
+            p.setValue("model_parameters:prot_prior", 0.3);
+            p.setValue("model_parameters:pep_spurious_emission", 0.1);
+            p.setValue("model_parameters:pep_prior", pep_prior);
+            p.setValue("model_parameters:pep_prior_from_data", from_data ? "true" : "false");
+            bpia.setParameters(p);
+            bpia.inferPosteriorProbabilities(prots, peps, false);
+            return double(bpia.getParameters().getValue("model_parameters:pep_prior"));
+          };
+          vector<ProteinIdentification> estimated, given;
+          TEST_REAL_SIMILAR(run(true, 0.3, estimated), 0.225)
+          // the same as giving the estimate
+          TEST_REAL_SIMILAR(run(false, 0.225, given), 0.225)
+          TEST_EQUAL(estimated[0].getHits().size(), given[0].getHits().size())
+          for (Size i = 0; i < given[0].getHits().size(); ++i)
+          {
+            TEST_REAL_SIMILAR(estimated[0].getHits()[i].getScore(), given[0].getHits()[i].getScore())
+          }
+          // off by default
+          TEST_EQUAL(BayesianProteinInferenceAlgorithm().getParameters().getValue("model_parameters:pep_prior_from_data").toString(), "false")
         }
     END_SECTION
 

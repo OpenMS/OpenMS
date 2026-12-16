@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <array>
 #include <cmath>
 #include <Evergreen/evergreen.hpp>
 
@@ -31,16 +32,33 @@ namespace OpenMS
     /// to fill the noisy-OR table for a peptide given parent proteins
     /// TODO pre-compute for like a hundred parent proteins
     /// TODO introduce special case for alpha or beta = 1. The log formula does not work otherwise.
-    inline double notConditionalGivenSum(unsigned long summ) const {
+    inline double notConditionalGivenSum(unsigned long summ, double detectability = 1.0) const {
       // use log for better precision; standard way would be std::pow((1.0 - alpha_), summ) * (1.0 - beta_)
-      return std::pow(2., log2_not_beta_ + summ * log2_not_alpha_);
+      const double log2_not_emission = detectability == 1.0 ? log2_not_alpha_ : std::log2(1.0 - alpha_ * detectability);
+      return std::pow(2., log2_not_beta_ + summ * log2_not_emission);
     }
 
   public:
-    /// Protein Factor initialized with model prior (missing peps are experimental)
-    evergreen::TableDependency<Label> createProteinFactor(Label id, int nrMissingPeps = 0) const;
-    /// Protein Factor initialized with user prior (missing peps are experimental)
-    evergreen::TableDependency<Label> createProteinFactor(Label id, double prior, int nrMissingPeps = 0) const;
+    /// @name The model's probabilities, as used in the factors below (also for exact inference by enumeration)
+    /// @{
+    /// Unnormalized weights of a protein being absent and present: (1 - @p prior, @p prior * @p missing_weight), where
+    /// @p missing_weight is the probability of not observing its unobserved peptides if it is present (1: not modelled)
+    std::array<double, 2> proteinWeights(double prior, double missing_weight = 1.0) const;
+    /// P(peptide @p present | @p n parent proteins present): the noisy-OR of the sum evidence factor
+    /// (divided by @p n for n > 0 if @p regularize, as in the regularizing factor), with the emission probability
+    /// alpha scaled by the peptide's @p detectability
+    double peptideGivenSum(unsigned long n, bool present, bool regularize = false, double detectability = 1.0) const;
+    /// Entry of the peptide evidence factor for evidence probability @p prob
+    double peptideEvidence(double prob, bool present) const;
+    /// The marginalization p-norm
+    double pNorm() const { return p_; }
+    /// @}
+
+    /// Protein Factor initialized with model prior
+    evergreen::TableDependency<Label> createProteinFactor(Label id) const;
+    /// Protein Factor initialized with user prior, and the probability @p missing_weight of not observing the
+    /// protein's unobserved peptides if it is present (see proteinWeights())
+    evergreen::TableDependency<Label> createProteinFactor(Label id, double prior, double missing_weight = 1.0) const;
 
     /// Peptide Factor initialized with:
     /// @param[in] id ID for the LabeledPMF
@@ -52,13 +70,15 @@ namespace OpenMS
     /// @param[in] nr_parents (maximum) number of parent proteins
     /// @param[in] id ID for the LabeledPMF
     /// @param[in] pep_id ID for the LabeledPMF
-    evergreen::TableDependency<Label> createRegularizingSumEvidenceFactor(size_t nr_parents, Label id, Label pep_id) const;
+    /// @param[in] detectability scales the emission probability alpha of this peptide (1: alpha)
+    evergreen::TableDependency<Label> createRegularizingSumEvidenceFactor(size_t nr_parents, Label id, Label pep_id, double detectability = 1.0) const;
 
     /// Conditional probability table of peptide given number of parent proteins, based on model params.
     /// @param[in] nr_parents (maximum) number of parent proteins
     /// @param[in] id ID for the LabeledPMF
     /// @param[in] pep_id ID for the LabeledPMF
-    evergreen::TableDependency<Label> createSumEvidenceFactor(size_t nr_parents, Label id, Label pep_id) const;
+    /// @param[in] detectability scales the emission probability alpha of this peptide (1: alpha)
+    evergreen::TableDependency<Label> createSumEvidenceFactor(size_t nr_parents, Label id, Label pep_id, double detectability = 1.0) const;
 
     /// To sum up distributions for the number of parent proteins of a peptide with convolution trees
     evergreen::AdditiveDependency<Label> createPeptideProbabilisticAdderFactor(const std::vector<Label> & parentProteinIDs, Label nId) const;
@@ -90,56 +110,70 @@ namespace OpenMS
   }
 
   template <typename Label>
-  evergreen::TableDependency<Label> MessagePasserFactory<Label>::createProteinFactor(Label id, int nrMissingPeps) const {
-    return createProteinFactor(id, gamma_, nrMissingPeps);
+  std::array<double, 2> MessagePasserFactory<Label>::proteinWeights(double prior, double missing_weight) const {
+    return {1.0 - prior, prior * missing_weight};
   }
 
   template <typename Label>
-  evergreen::TableDependency<Label> MessagePasserFactory<Label>::createProteinFactor(Label id, double prior, int nrMissingPeps) const {
-    if (nrMissingPeps > 0)
+  double MessagePasserFactory<Label>::peptideGivenSum(unsigned long n, bool present, bool regularize, double detectability) const {
+    if (regularize && n == 0) return present ? beta_ : 1.0 - beta_;
+    const double absent = notConditionalGivenSum(n, detectability);
+    const double value = present ? 1.0 - absent : absent;
+    return regularize ? value / static_cast<double>(n) : value;
+  }
+
+  template <typename Label>
+  double MessagePasserFactory<Label>::peptideEvidence(double prob, bool present) const {
+    return present ? prob * pepPrior_ : (1 - prob) * (1 - pepPrior_);
+  }
+
+  template <typename Label>
+  evergreen::TableDependency<Label> MessagePasserFactory<Label>::createProteinFactor(Label id) const {
+    return createProteinFactor(id, gamma_);
+  }
+
+  template <typename Label>
+  evergreen::TableDependency<Label> MessagePasserFactory<Label>::createProteinFactor(Label id, double prior, double missing_weight) const {
+    std::array<double, 2> w = proteinWeights(prior, missing_weight);
+    if (missing_weight != 1.0) // normalize (without missing peptides, the table is exactly the prior)
     {
-      double powFactor = std::pow(1.0 - alpha_, -nrMissingPeps);
-      prior = -prior/(prior * powFactor - prior - powFactor);
+      const double sum = w[0] + w[1];
+      w[0] /= sum;
+      w[1] /= sum;
     }
-    double table[] = {1.0 - prior, prior};
+    double table[] = {w[0], w[1]};
     evergreen::LabeledPMF<Label> lpmf({id}, evergreen::PMF({0L}, evergreen::Tensor<double>::from_array(table)));
     return evergreen::TableDependency<Label>(lpmf,p_);
   }
 
   template <typename Label>
   evergreen::TableDependency<Label> MessagePasserFactory<Label>::createPeptideEvidenceFactor(Label id, double prob) const {
-    double table[] = {(1 - prob) * (1 - pepPrior_), prob * pepPrior_};
+    double table[] = {peptideEvidence(prob, false), peptideEvidence(prob, true)};
     evergreen::LabeledPMF<Label> lpmf({id}, evergreen::PMF({0L}, evergreen::Tensor<double>::from_array(table)));
     return evergreen::TableDependency<Label>(lpmf,p_);
   }
 
   template <typename Label>
-  evergreen::TableDependency<Label> MessagePasserFactory<Label>::createSumEvidenceFactor(size_t nrParents, Label nId, Label pepId) const {
+  evergreen::TableDependency<Label> MessagePasserFactory<Label>::createSumEvidenceFactor(size_t nrParents, Label nId, Label pepId, double detectability) const {
     evergreen::Tensor<double> table({static_cast<unsigned long>(nrParents + 1) , 2});
     for (unsigned long i=0; i <= nrParents; ++i) {
-      double notConditional = notConditionalGivenSum(i);
       unsigned long indexArr[2] = {i,0ul};
-      table[indexArr] = notConditional;
+      table[indexArr] = peptideGivenSum(i, false, false, detectability);
       unsigned long indexArr2[2] = {i,1ul};
-      table[indexArr2] = 1.0 - notConditional;
+      table[indexArr2] = peptideGivenSum(i, true, false, detectability);
     }
     evergreen::LabeledPMF<Label> lpmf({nId, pepId}, evergreen::PMF({0L,0L}, table));
     return evergreen::TableDependency<Label>(lpmf,p_);
   }
 
   template <typename Label>
-  evergreen::TableDependency<Label> MessagePasserFactory<Label>::createRegularizingSumEvidenceFactor(size_t nrParents, Label nId, Label pepId) const {
+  evergreen::TableDependency<Label> MessagePasserFactory<Label>::createRegularizingSumEvidenceFactor(size_t nrParents, Label nId, Label pepId, double detectability) const {
     evergreen::Tensor<double> table({static_cast<unsigned long>(nrParents + 1) , 2});
-    unsigned long z[2]{0ul,0ul};
-    unsigned long z1[2]{0ul,1ul};
-    table[z] = 1. - beta_;
-    table[z1] = beta_;
-    for (unsigned long i=1; i <= nrParents; ++i) {
-      double notConditional = notConditionalGivenSum(i);
+    for (unsigned long i=0; i <= nrParents; ++i) {
       unsigned long indexArr[2] = {i,0ul};
-      table[indexArr] = notConditional / i;
+      table[indexArr] = peptideGivenSum(i, false, true, detectability);
       unsigned long indexArr2[2] = {i,1ul};
-      table[indexArr2] = (1.0 - notConditional) / i;
+      table[indexArr2] = peptideGivenSum(i, true, true, detectability);
     }
     evergreen::LabeledPMF<Label> lpmf({nId, pepId}, evergreen::PMF({0L,0L}, table));
     return evergreen::TableDependency<Label>(lpmf,p_);
