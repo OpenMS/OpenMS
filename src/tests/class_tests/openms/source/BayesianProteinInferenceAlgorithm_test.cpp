@@ -12,6 +12,7 @@
 #include <OpenMS/FORMAT/IdXMLFile.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <cmath>
+#include <map>
 #include <OpenMS/test_config.h>
 
 using namespace OpenMS;
@@ -163,6 +164,149 @@ START_TEST(BayesianProteinInferenceAlgorithm, "$Id$")
             TEST_EQUAL(peps[0].getHits().size(), 1)
             TEST_REAL_SIMILAR(peps[0].getHits()[0].getScore(), 0.999)
           }
+        }
+    END_SECTION
+
+    START_SECTION([EXTRA] posteriors equal the exact marginals of the model on tree-shaped components)
+        {
+          // The factor graph encodes the joint distribution
+          //   P(X, Y) ~ prod_i gamma^X_i (1-gamma)^(1-X_i)
+          //           * prod_j P(Y_j | N_j) * E_j(Y_j)
+          // over proteins X_i and peptides Y_j, where N_j is the number of present parent proteins of peptide j,
+          // P(Y_j = 1 | N_j) = 1 - (1-beta) (1-alpha)^N_j (noisy-OR) and the evidence factor of a PSM with
+          // probability p_j is E_j(0) = (1-p_j)(1-c), E_j(1) = p_j c with the peptide prior c.
+          // Sum-product belief propagation (p-norm 1, the default) gives the exact marginals P(X_i = 1 | evidence)
+          // on components without cycles. They are compared here to a brute-force enumeration of all protein states.
+          // Without dampening the result is exact. Evergreen also dampens the last update of messages whose inputs
+          // never change again (e.g. from leaves), so with the default dampening_lambda (1e-3) a bias of the order of
+          // lambda times the message change remains.
+          struct Pep { std::string seq; double prob; std::vector<std::string> prots; };
+          const double alpha = 0.7, beta = 0.05, gamma = 0.4, c = 0.3;
+
+          auto exactPosteriors = [&](const std::vector<std::string>& accs, const std::vector<Pep>& pep_list)
+          {
+            const Size n = accs.size();
+            std::map<std::string, Size> idx;
+            for (Size i = 0; i < n; ++i) idx[accs[i]] = i;
+            std::vector<double> numerator(n, 0.0);
+            double denominator = 0.0;
+            for (unsigned long state = 0; state < (1ul << n); ++state)
+            {
+              double w = 1.0;
+              for (Size i = 0; i < n; ++i) w *= ((state >> i) & 1ul) ? gamma : 1.0 - gamma;
+              for (const auto& pep : pep_list)
+              {
+                int nr_present = 0;
+                for (const auto& a : pep.prots) nr_present += (state >> idx.at(a)) & 1ul;
+                const double q = 1.0 - (1.0 - beta) * std::pow(1.0 - alpha, nr_present);
+                w *= (1.0 - q) * (1.0 - pep.prob) * (1.0 - c) + q * pep.prob * c;
+              }
+              denominator += w;
+              for (Size i = 0; i < n; ++i) if ((state >> i) & 1ul) numerator[i] += w;
+            }
+            std::map<std::string, double> result;
+            for (Size i = 0; i < n; ++i) result[accs[i]] = numerator[i] / denominator;
+            return result;
+          };
+
+          auto inferred = [&](const std::vector<std::string>& accs, const std::vector<Pep>& pep_list, double dampening)
+          {
+            vector<ProteinIdentification> prots(1);
+            prots[0].setIdentifier("run");
+            for (const auto& a : accs)
+            {
+              ProteinHit ph;
+              ph.setAccession(a);
+              ph.setTargetDecoyType(ProteinHit::TargetDecoyType::TARGET);
+              prots[0].insertHit(ph);
+            }
+            PeptideIdentificationList peps;
+            for (const auto& pep : pep_list)
+            {
+              PeptideHit hit;
+              hit.setSequence(AASequence::fromString(pep.seq));
+              hit.setCharge(2);
+              hit.setScore(pep.prob);
+              hit.setTargetDecoyType(PeptideHit::TargetDecoyType::TARGET);
+              for (const auto& a : pep.prots) hit.addPeptideEvidence(PeptideEvidence(a));
+              PeptideIdentification pep_id;
+              pep_id.setIdentifier("run");
+              pep_id.setScoreType("Posterior Probability");
+              pep_id.setHigherScoreBetter(true);
+              pep_id.insertHit(hit);
+              peps.push_back(pep_id);
+            }
+            BayesianProteinInferenceAlgorithm bpia;
+            Param p = bpia.getParameters();
+            p.setValue("update_PSM_probabilities", "false");
+            p.setValue("model_parameters:pep_emission", alpha);
+            p.setValue("model_parameters:pep_spurious_emission", beta);
+            p.setValue("model_parameters:prot_prior", gamma);
+            p.setValue("model_parameters:pep_prior", c);
+            p.setValue("loopy_belief_propagation:convergence_threshold", 1e-9);
+            p.setValue("loopy_belief_propagation:dampening_lambda", dampening);
+            bpia.setParameters(p);
+            bpia.inferPosteriorProbabilities(prots, peps, false);
+            std::map<std::string, double> result;
+            for (const auto& ph : prots[0].getHits()) result[ph.getAccession()] = ph.getScore();
+            return result;
+          };
+
+          // Three tree-shaped components:
+          // - a chain of shared peptides: P1 - b - P2 - c - P3 with unique peptides a (P1) and d (P3)
+          // - two indistinguishable proteins P4, P5 (one group node) that share peptide g with P6
+          // - two peptides with the same single parent P7 (one peptide cluster node)
+          const std::vector<std::string> accs {"P1", "P2", "P3", "P4", "P5", "P6", "P7"};
+          const std::vector<Pep> pep_list {
+            {"PEPTIDEA", 0.9,  {"P1"}},
+            {"PEPTIDEB", 0.6,  {"P1", "P2"}},
+            {"PEPTIDEC", 0.3,  {"P2", "P3"}},
+            {"PEPTIDED", 0.8,  {"P3"}},
+            {"PEPTIDEF", 0.95, {"P4", "P5"}},
+            {"PEPTIDEG", 0.5,  {"P4", "P5", "P6"}},
+            {"PEPTIDEH", 0.2,  {"P6"}},
+            {"PEPTIDEI", 0.7,  {"P7"}},
+            {"PEPTIDEJ", 0.4,  {"P7"}}
+          };
+          const auto exact = exactPosteriors(accs, pep_list);
+          const auto bp = inferred(accs, pep_list, 0.0);
+          const auto bp_damped = inferred(accs, pep_list, 1e-3);
+          TEST_EQUAL(bp.size(), accs.size())
+          TOLERANCE_RELATIVE(1.0)
+          TOLERANCE_ABSOLUTE(1e-6)
+          for (const auto& a : accs)
+          {
+            STATUS(a + ": exact " + std::to_string(exact.at(a)) + ", belief propagation " + std::to_string(bp.at(a)) + ", damped " + std::to_string(bp_damped.at(a)))
+            TEST_REAL_SIMILAR(bp.at(a), exact.at(a))
+          }
+          // with the default dampening the bias stays below 1e-3 (here at most 3.4e-4)
+          TOLERANCE_ABSOLUTE(1e-3)
+          for (const auto& a : accs)
+          {
+            TEST_REAL_SIMILAR(bp_damped.at(a), exact.at(a))
+          }
+
+          // A component with a cycle (P1 - a - P2 - b - P3 - c - P1): loopy belief propagation is an approximation.
+          // This pins the size of its error on a small example rather than claiming exactness (here at most 6e-4,
+          // with the default dampening).
+          const std::vector<std::string> loop_accs {"P1", "P2", "P3"};
+          const std::vector<Pep> loop_peps {
+            {"PEPTIDEA", 0.9, {"P1", "P2"}},
+            {"PEPTIDEB", 0.6, {"P2", "P3"}},
+            {"PEPTIDEC", 0.3, {"P1", "P3"}},
+            {"PEPTIDED", 0.8, {"P1"}}
+          };
+          const auto loop_exact = exactPosteriors(loop_accs, loop_peps);
+          const auto loop_bp = inferred(loop_accs, loop_peps, 1e-3);
+          TOLERANCE_ABSOLUTE(1e-3)
+          for (const auto& a : loop_accs)
+          {
+            STATUS(a + " (cycle): exact " + std::to_string(loop_exact.at(a)) + ", belief propagation " + std::to_string(loop_bp.at(a)))
+            TEST_REAL_SIMILAR(loop_bp.at(a), loop_exact.at(a))
+          }
+          // restore the tolerances of the other sections
+          TOLERANCE_ABSOLUTE(0.002)
+          TOLERANCE_RELATIVE(1.002)
         }
     END_SECTION
 
