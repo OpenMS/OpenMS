@@ -16,6 +16,7 @@
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/METADATA/Precursor.h>
+#include <OpenMS/METADATA/ScanWindow.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/DATASTRUCTURES/DateTime.h>
@@ -769,12 +770,70 @@ namespace OpenMS
     eff.frame_id_max = config.frame_id_max;
   }
 
-  // The polarity of the frames (Frames.Polarity, '+' or '-'), which every spectrum gets: that of the frame its native ID
-  // names ("frame=<Id> ...", as all loaders write it). A run of one polarity, as nearly all are, needs no lookup.
-  class FramePolarity
+  // The instrument settings that every spectrum gets, from analysis.tdf or analysis.tsf (@p tdf_path):
+  // - the polarity of the frames (Frames.Polarity, '+' or '-'): that of the frame its native ID names ("frame=<Id> ...",
+  //   as all loaders write it). A run of one polarity, as nearly all are, needs no lookup.
+  // - the scan window: the m/z range of the acquisition (GlobalMetadata MzAcqRangeLower and MzAcqRangeUpper), the same
+  //   for all frames of a run, MS1 and MS2. mzML has it as the scan window of each spectrum (MS:1000501, MS:1000500),
+  //   which some tools need. Without these keys, or with values that are not a range of m/z, there is no scan window.
+  class FrameInstrumentSettings
   {
   public:
-    explicit FramePolarity(const std::string& tdf_path)
+    explicit FrameInstrumentSettings(const std::string& tdf_path)
+    {
+      readPolarities_(tdf_path);
+      readScanWindow_(tdf_path);
+    }
+
+    void apply(MSSpectrum& spec) const
+    {
+      IonSource::Polarity polarity = run_;
+      if (mixed_)
+      {
+        polarity = IonSource::Polarity::POLNULL;
+        const std::string& id = spec.getNativeID();
+        if (id.compare(0, 6, "frame=") == 0)
+        {
+          const auto it = by_frame_.find(static_cast<uint32_t>(std::strtoul(id.c_str() + 6, nullptr, 10)));
+          if (it != by_frame_.end()) polarity = it->second;
+        }
+      }
+      InstrumentSettings& settings = spec.getInstrumentSettings();
+      settings.setPolarity(polarity);
+      settings.setScanWindows(scan_windows_); // assigned, not added to: a spectrum may come here more than once
+    }
+
+  private:
+    void readScanWindow_(const std::string& tdf_path)
+    {
+      std::optional<double> lower, upper;
+      try
+      {
+        SQLite::Database db(tdf_path, SQLite::OPEN_READONLY);
+        SQLite::Statement query(db, "SELECT Key, Value FROM GlobalMetadata WHERE Key IN ('MzAcqRangeLower', 'MzAcqRangeUpper')");
+        while (query.executeStep())
+        {
+          // the values are text, e.g. "100.000000"; StringUtils::toDouble() does not depend on the locale
+          const double value = StringUtils::toDouble(query.getColumn(1).getString());
+          (query.getColumn(0).getString() == "MzAcqRangeLower" ? lower : upper) = value;
+        }
+      }
+      catch (const SQLite::Exception&)
+      {
+        return; // no GlobalMetadata table: no scan window
+      }
+      catch (const Exception::BaseException&)
+      {
+        return; // a value that is not a number: no scan window
+      }
+      if (!lower || !upper || !std::isfinite(*lower) || !std::isfinite(*upper) || *lower < 0.0 || *upper <= *lower) return;
+      ScanWindow window;
+      window.begin = *lower;
+      window.end = *upper;
+      scan_windows_.push_back(window);
+    }
+
+    void readPolarities_(const std::string& tdf_path)
     {
       try
       {
@@ -800,31 +859,15 @@ namespace OpenMS
       if (!mixed_) by_frame_.clear();
     }
 
-    void apply(MSSpectrum& spec) const
-    {
-      IonSource::Polarity polarity = run_;
-      if (mixed_)
-      {
-        polarity = IonSource::Polarity::POLNULL;
-        const std::string& id = spec.getNativeID();
-        if (id.compare(0, 6, "frame=") == 0)
-        {
-          const auto it = by_frame_.find(static_cast<uint32_t>(std::strtoul(id.c_str() + 6, nullptr, 10)));
-          if (it != by_frame_.end()) polarity = it->second;
-        }
-      }
-      spec.getInstrumentSettings().setPolarity(polarity);
-    }
-
-  private:
     IonSource::Polarity run_ = IonSource::Polarity::POLNULL;
     bool mixed_ = false;
     std::unordered_map<uint32_t, IonSource::Polarity> by_frame_;
+    std::vector<ScanWindow> scan_windows_; // none or one
   };
 
   // The MALDI spot of the frames (MaldiFrameInfo.SpotName, in analysis.tdf and analysis.tsf), which a spectrum gets as
   // the MetaValue "maldi_spot_id" (the spotID attribute in mzML and imzML): that of the frame its native ID names, as
-  // for FramePolarity. Data without MALDI frames gives no spot names.
+  // for FrameInstrumentSettings. Data without MALDI frames gives no spot names.
   class FrameSpotNames
   {
   public:
@@ -3561,7 +3604,7 @@ namespace OpenMS
     const auto eff = resolveEffectiveConfig(db, config,
                                              handle->min_frame_id(),
                                              handle->max_frame_id());
-    const FramePolarity polarity(tdf_path);
+    const FrameInstrumentSettings instrument_settings(tdf_path);
 
     // --- MS1 frames ---
     std::vector<uint32_t> ms1_frame_ids;
@@ -3589,7 +3632,7 @@ namespace OpenMS
       // peaks, producing empty chromatograms and breaking iRT calibration.
       // The non-streaming load() path gets this sort for free via exp.sortSpectra(true).
       spec.sortByPosition();
-      polarity.apply(spec);
+      instrument_settings.apply(spec);
       callConsumer([&] { consumer.consumeSpectrum(spec); });
       setProgress(i);
     }
@@ -3722,7 +3765,7 @@ namespace OpenMS
               // in the MS1 loop above). The peaks were added in m/z order; this only sorts if the frame
               // could not be ordered when it was decoded.
               spec.sortByPosition();
-              polarity.apply(spec);
+              instrument_settings.apply(spec);
             }
           }
         };
@@ -4361,7 +4404,7 @@ namespace OpenMS
       throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, bin_path);
     }
     TsfPeakBuffers buffers;
-    const FramePolarity polarity(run.d_path + "/analysis.tsf"); // the same table as in analysis.tdf
+    const FrameInstrumentSettings instrument_settings(run.d_path + "/analysis.tsf"); // the same tables as in analysis.tdf
     const FrameSpotNames spot_names(run.d_path + "/analysis.tsf");
 
     startProgress(0, run.frames.size(), "Loading frames");
@@ -4373,7 +4416,7 @@ namespace OpenMS
       spec.setMSLevel(frame.ms_level);
       spec.setType(SpectrumSettings::SpectrumType::CENTROID); // line spectra: centroided by the acquisition
       spec.setNativeID("frame=" + StringUtils::toStr(frame.id));
-      polarity.apply(spec);
+      instrument_settings.apply(spec);
       if (frame.ms_level == 2)
       {
         const auto precursor = run.precursors.find(frame.id);
@@ -4440,11 +4483,11 @@ namespace OpenMS
     }
     keepFrameRangeOfUser(eff, config);
 
-    const FramePolarity polarity(tdf_path);
+    const FrameInstrumentSettings instrument_settings(tdf_path);
     const FrameSpotNames spot_names(tdf_path);
-    const SpectrumSink to_experiment = selectingSink(eff, [&exp, &polarity, &spot_names](MSSpectrum& spec)
+    const SpectrumSink to_experiment = selectingSink(eff, [&exp, &instrument_settings, &spot_names](MSSpectrum& spec)
     {
-      polarity.apply(spec);
+      instrument_settings.apply(spec);
       spot_names.apply(spec);
       exp.addSpectrum(std::move(spec));
     });
@@ -4552,13 +4595,13 @@ namespace OpenMS
     }
     callConsumer([&] { consumer->setExperimentalSettings(settings); });
 
-    const FramePolarity polarity(tdf_path);
+    const FrameInstrumentSettings instrument_settings(tdf_path);
     const FrameSpotNames spot_names(tdf_path);
     const auto run_loader = [&](const SpectrumSink& emit)
     {
-      const SpectrumSink sink = selectingSink(eff, [&emit, &polarity, &spot_names](MSSpectrum& spec)
+      const SpectrumSink sink = selectingSink(eff, [&emit, &instrument_settings, &spot_names](MSSpectrum& spec)
       {
-        polarity.apply(spec);
+        instrument_settings.apply(spec);
         spot_names.apply(spec);
         emit(spec);
       });
@@ -5962,7 +6005,7 @@ namespace OpenMS
       std::string bin_path;      ///< TSF: analysis.tsf_bin
       std::uintmax_t bin_size = 0; ///< TSF: its size at construction
       std::vector<FrameInfo> frames; ///< in frame-id order
-      std::optional<FramePolarity> polarity;
+      std::optional<FrameInstrumentSettings> instrument_settings;
       std::optional<FrameSpotNames> spot_names;
       ExperimentalSettings settings;
     };
@@ -6034,7 +6077,7 @@ namespace OpenMS
                                 frameInRange(static_cast<uint32_t>(id), eff)});
           }
         }
-        d.polarity.emplace(db_path);
+        d.instrument_settings.emplace(db_path);
         d.spot_names.emplace(db_path);
         if (imRangeSet(config) && !(config.im_min <= config.im_max)) // as selectingSink() in load()
         {
@@ -6084,7 +6127,7 @@ namespace OpenMS
         initFrameSpectrum(out, static_cast<uint32_t>(info.id), info.time, info.ms_level);
         if (!info.in_range) return; // not decoded, and without the metadata below, as the imaging loader keeps such a frame
         if (!d.tsf) out.setDriftTimeUnit(DriftTimeUnit::VSSC);
-        d.polarity->apply(out);
+        d.instrument_settings->apply(out);
         if (d.tsf && info.ms_level == 2)
         {
           const auto precursor = d.tsf_run->precursors.find(static_cast<uint32_t>(info.id));

@@ -829,17 +829,24 @@ namespace OpenMS
             try
             {
               MSSpectrum& s = out[k];
-              // (metadata only: the peaks are still decoded if an ion mobility range has to see per-peak mobilities, as
-              // FileHandler applies that range before it clears the peaks)
-              toSpectrum((*local)[kept_[first + k]], s, options_, metadata_only && !options_.hasIMRange());
+              const MzPeak::Spectrum in = (*local)[kept_[first + k]];
+              // without peaks: metadata only, or a skipped MS level (a spectrum without a level is MS1, as an MSSpectrum;
+              // SRM spectra keep their peaks, as they become chromatograms)
+              const bool no_peaks = metadata_only
+                                    || (options_.hasSkipPeaksMSLevels() && options_.containsSkipPeaksMSLevel(in.metadata().ms_level.value_or(1))
+                                        && in.metadata().spectrum_type != "MS:1000583");
+              // (the peaks are still decoded if an ion mobility range has to see per-peak mobilities, as FileHandler
+              // applies that range before it clears the peaks)
+              toSpectrum(in, s, options_, no_peaks && !options_.hasIMRange());
               if (!filterPeaks(options_, s))
               {
                 s = MSSpectrum();
                 excluded[k] = 1;
               }
-              else if (metadata_only)
+              else if (no_peaks)
               {
                 s.clear(false);
+                s.shrink_to_fit(); // (clear(false) keeps the capacity of peaks decoded for an ion mobility range)
               }
             }
             catch (...)
@@ -945,6 +952,14 @@ namespace OpenMS
         out.ion_mobility_type = ionMobilityType(in.getDriftTimeUnit());
       }
       if (in.metaValueExists("filter string")) { out.filter_string = in.getMetaValue("filter string").toString(); } // scans facet filter_string
+      // The spectrum type (MS:1000559) of the scan mode, which the reader maps back (an SRM spectrum must stay one so
+      // that FileHandler turns it into a chromatogram); else a type the reader kept as the meta value "spectrum type"
+      const InstrumentSettings::ScanMode mode = in.getInstrumentSettings().getScanMode();
+      for (const auto& [term, m] : scanModeTerms())
+      {
+        if (m == mode) { out.spectrum_type = term; break; }
+      }
+      if (!out.spectrum_type && in.metaValueExists("spectrum type")) { out.spectrum_type = in.getMetaValue("spectrum type").toString(); }
       return out;
     }
 

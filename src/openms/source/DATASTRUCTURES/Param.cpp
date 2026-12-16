@@ -1224,6 +1224,19 @@ OPENMS_THREAD_CRITICAL(LOGSTREAM)
     }
   }
 
+  void Param::updateExisting(const Param& source)
+  {
+    for (Param::ParamIterator it = begin(); it != end(); ++it)
+    {
+      const std::string name = it.getName();
+      if (source.exists(name))
+      {
+        // only the value: this param's description, tags and restrictions stay
+        getEntry_(name).value = source.getValue(name);
+      }
+    }
+  }
+
   void Param::setSectionDescription(const std::string& key, const std::string& description)
   {
     ParamNode* node = root_.findParentOf(key);

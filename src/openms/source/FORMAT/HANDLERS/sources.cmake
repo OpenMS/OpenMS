@@ -14,6 +14,7 @@ set(sources_list
   ImzMLSpectrumDecoder.cpp
   ImzMLWriter.cpp
   IndexedMzMLHandler.cpp
+  IndexedMzMLRemote.h
   MascotXMLHandler.cpp
   MzDataHandler.cpp
   MzIdentMLHandler.cpp

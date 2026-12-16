@@ -14,39 +14,15 @@ using namespace std;
 namespace OpenMS
 {
   // CV mapping rule implementation
-  CVMappingRule::CVMappingRule() :
-    requirement_level_(CVMappingRule::MUST),
-    combinations_logic_(CVMappingRule::OR)
-  {
-  }
+  CVMappingRule::CVMappingRule() = default;
 
   CVMappingRule::CVMappingRule(const CVMappingRule& rhs) = default;
 
   CVMappingRule::~CVMappingRule() = default;
 
-  CVMappingRule& CVMappingRule::operator=(const CVMappingRule& rhs)
-  {
-    if (this != &rhs)
-    {
-      identifier_ = rhs.identifier_;
-      element_path_ = rhs.element_path_;
-      requirement_level_ = rhs.requirement_level_;
-      scope_path_ = rhs.scope_path_;
-      combinations_logic_ = rhs.combinations_logic_;
-      cv_terms_ = rhs.cv_terms_;
-    }
-    return *this;
-  }
+  CVMappingRule& CVMappingRule::operator=(const CVMappingRule& rhs) = default;
 
-  bool CVMappingRule::operator==(const CVMappingRule& rhs) const
-  {
-    return identifier_ == rhs.identifier_ &&
-           element_path_ == rhs.element_path_ &&
-           requirement_level_ == rhs.requirement_level_ &&
-           scope_path_ == rhs.scope_path_ &&
-           combinations_logic_ == rhs.combinations_logic_ &&
-           cv_terms_ == rhs.cv_terms_;
-  }
+  bool CVMappingRule::operator==(const CVMappingRule& rhs) const = default;
 
   bool CVMappingRule::operator!=(const CVMappingRule& rhs) const
   {

@@ -39,7 +39,7 @@ namespace OpenMS
     FileHandler::openImagingExperiment().
 
     A spectrum is what BrukerTimsImagingFile::load() gives for the same frame under the same configuration: the peaks
-    (TDF: with the 1/K0 array, see below), native ID, MS level, spectrum type CENTROID, polarity, spot name
+    (TDF: with the 1/K0 array, see below), native ID, MS level, spectrum type CENTROID, polarity, scan window, spot name
     (@c maldi_spot_id), for a TSF MS/MS frame the precursor, RT -1, @c scan_start_time from @c Frames.Time if that time
     is not negative, and @c coordinate_x, @c coordinate_y and @c coordinate_z from the frame's @c MaldiFrameInfo row
     (z is 0 without a @c ZIndexPos column; a frame without a row has no coordinate keys). A frame outside the frame or

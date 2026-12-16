@@ -2445,6 +2445,115 @@ START_SECTION([EXTRA] spectra have the polarity of their frames)
 }
 END_SECTION
 
+START_SECTION([EXTRA] spectra have the scan window of the acquisition)
+{
+  // The m/z range of the acquisition (GlobalMetadata MzAcqRangeLower and MzAcqRangeUpper) was only used for the m/z
+  // calibration, so the spectra had no scan window and mzML had no scanWindowList, which some tools need (MSBooster
+  // filters the predicted fragments by it).
+  TempDir tmp;
+  BrukerTimsFile f;
+  BrukerTimsFile::Config frame_mode;
+  frame_mode.export_mode = BrukerTimsFile::Config::FRAME;
+  // the scan windows of the spectra, "[<begin>,<end>]" each, nothing for a spectrum without one
+  const auto windows = [](const MSExperiment& exp)
+  {
+    std::ostringstream os;
+    for (const MSSpectrum& s : exp)
+    {
+      os << '(';
+      for (const ScanWindow& w : s.getInstrumentSettings().getScanWindows()) os << '[' << w.begin << ',' << w.end << ']';
+      os << ')';
+    }
+    return os.str();
+  };
+
+  // MS1 frames (makeSyntheticTdf(): MzAcqRangeLower 100, MzAcqRangeUpper 1700) in every export mode and read function
+  const std::string ms1 = makeSyntheticTdf(tmp.getPath() + "/ms1.d", {{1, 0, '+', 0}, {2, 0, '+', 0}});
+  MSExperiment exp;
+  f.load(ms1, exp, frame_mode);
+  TEST_STRING_EQUAL(windows(exp), "([100,1700])([100,1700])")
+  f.load(ms1, exp); // AUTO: the MS1 frames of a run without DDA-PASEF precursors
+  TEST_STRING_EQUAL(windows(exp), "([100,1700])([100,1700])")
+  MSDataStoringConsumer streamed;
+  f.transform(ms1, &streamed);
+  TEST_STRING_EQUAL(windows(streamed.getData()), "([100,1700])([100,1700])")
+  // mzML has it as the scanWindowList of the scan, and the mzML reader reads it back
+  std::string mzml;
+  MzMLFile().storeBuffer(mzml, exp);
+  TEST_TRUE(hasText(mzml, "<scanWindowList count=\"1\">"))
+  TEST_TRUE(hasText(mzml, "accession=\"MS:1000501\" name=\"scan window lower limit\" value=\"100\" unitAccession=\"MS:1000040\" "
+                          "unitName=\"m/z\" unitCvRef=\"MS\""))
+  TEST_TRUE(hasText(mzml, "accession=\"MS:1000500\" name=\"scan window upper limit\" value=\"1700\" unitAccession=\"MS:1000040\" "
+                          "unitName=\"m/z\" unitCvRef=\"MS\""))
+  MSExperiment reread;
+  MzMLFile().loadBuffer(mzml, reread);
+  TEST_STRING_EQUAL(windows(reread), "([100,1700])([100,1700])")
+
+  // DDA-PASEF: the MS2 spectrum of a precursor
+  const std::string dda = makeSyntheticTdf(tmp.getPath() + "/dda.d", {{1, 8, '+', 0}, {2, 8, '+', 0}},
+    {{1, {{150, 20000, 100}}}, {2, {{150, 20000, 100}}}});
+  {
+    SqliteConnector conn(dda + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE);
+    conn.executeStatement("CREATE TABLE Precursors (Id INTEGER PRIMARY KEY, LargestPeakMz REAL, AverageMz REAL, MonoisotopicMz REAL, "
+                          "Charge INTEGER, ScanNumber REAL, Intensity REAL, Parent INTEGER);");
+    conn.executeStatement("INSERT INTO Precursors VALUES (1, 500.25, 500.3, 500.25, 2, 150.0, 1000.0, NULL);");
+    conn.executeStatement("CREATE TABLE PasefFrameMsMsInfo (Frame INTEGER NOT NULL, ScanNumBegin INTEGER NOT NULL, "
+                          "ScanNumEnd INTEGER NOT NULL, IsolationMz REAL NOT NULL, IsolationWidth REAL NOT NULL, "
+                          "CollisionEnergy REAL NOT NULL, Precursor INTEGER, PRIMARY KEY(Frame, ScanNumBegin)) WITHOUT ROWID;");
+    conn.executeStatement("INSERT INTO PasefFrameMsMsInfo VALUES (1, 100, 201, 500.25, 2.0, 30.0, 1), "
+                          "(2, 100, 201, 500.25, 2.0, 30.0, 1);");
+  }
+  f.load(dda, exp);
+  TEST_EQUAL(exp.size(), 1)
+  ABORT_IF(exp.size() != 1)
+  TEST_EQUAL(exp[0].getMSLevel(), 2)
+  TEST_STRING_EQUAL(windows(exp), "([100,1700])")
+
+  // DIA-PASEF: MS1 and MS2 spectra, also streamed into SWATH maps
+  const std::string dia = makeSyntheticTdf(tmp.getPath() + "/dia.d", {{1, 0, '+', 0}, {2, 9, '+', 0}, {3, 0, '+', 0}},
+                                           {{2, {{150, 20000, 100}}}});
+  addSyntheticDIAWindows(dia, {2});
+  f.load(dia, exp);
+  Size ms2 = 0;
+  for (const MSSpectrum& s : exp) ms2 += s.getMSLevel() == 2;
+  TEST_EQUAL(ms2, 1)
+  TEST_STRING_EQUAL(windows(exp), "([100,1700])([100,1700])([100,1700])")
+  ExperimentalSettings settings;
+  InspectableSwathConsumer consumer(f.readDIAMetadata(dia, settings).boundaries);
+  consumer.setExperimentalSettings(settings);
+  f.loadDIAStreaming(dia, consumer);
+  TEST_TRUE(consumer.ms1Map() != nullptr)
+  TEST_TRUE(consumer.swathMap(0) != nullptr)
+  ABORT_IF(consumer.ms1Map() == nullptr || consumer.swathMap(0) == nullptr)
+  TEST_STRING_EQUAL(windows(*consumer.ms1Map()), "([100,1700])([100,1700])")
+  TEST_STRING_EQUAL(windows(*consumer.swathMap(0)), "([100,1700])")
+
+  // TSF data (writeFakeTsf(): MzAcqRangeLower 100.000000, MzAcqRangeUpper 2000.000000): MS1 and MS/MS frames
+  const std::vector<FakeTsfFrame> lc{{1.0, 0, {0, 1}, {1206.0f, 1197486.0f}}, {1.5, 2, {2}, {1256.0f}, 516.4264787230516}};
+  f.load(writeFakeTsf(tmp.getPath() + "/tsf.d", lc), exp);
+  TEST_STRING_EQUAL(windows(exp), "([100,2000])([100,2000])")
+
+  // no scan window without the keys, or with values that are not a range of m/z (m/z from the MzCalibration table)
+  int no_window = 0;
+  for (const std::string& change : {std::string("DELETE FROM GlobalMetadata WHERE Key IN ('MzAcqRangeLower', 'MzAcqRangeUpper')"),
+                                    std::string("DELETE FROM GlobalMetadata WHERE Key = 'MzAcqRangeUpper'"),
+                                    std::string("UPDATE GlobalMetadata SET Value = 'n/a' WHERE Key = 'MzAcqRangeLower'"),
+                                    std::string("UPDATE GlobalMetadata SET Value = '-1' WHERE Key = 'MzAcqRangeLower'"),
+                                    std::string("UPDATE GlobalMetadata SET Value = '100' WHERE Key = 'MzAcqRangeUpper'")})
+  {
+    const std::string d = writeFakeTsf(tmp.getPath() + "/no_window_" + std::to_string(++no_window) + ".d", lc);
+    {
+      SqliteConnector conn(d + "/analysis.tsf", SqliteConnector::SqlOpenMode::READWRITE);
+      conn.executeStatement(change + ";");
+    }
+    f.load(d, exp);
+    TEST_STRING_EQUAL(windows(exp), "()()")
+    MzMLFile().storeBuffer(mzml, exp);
+    TEST_FALSE(hasText(mzml, "scanWindowList"))
+  }
+}
+END_SECTION
+
 START_SECTION([EXTRA] spectra of MALDI runs have the spot of their frames)
 {
   // MaldiFrameInfo.SpotName was read for TSF data only, so the spectra of TDF MALDI runs had no spot name

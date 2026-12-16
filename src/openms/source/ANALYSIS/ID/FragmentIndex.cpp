@@ -221,6 +221,55 @@ namespace OpenMS
     }
   }
 
+  void FragmentIndex::checkSharedParameters(const Param& defaults, const std::vector<std::string>& not_shared)
+  {
+    const Param own = FragmentIndex().getDefaults();
+    const std::set<std::string> skipped(not_shared.begin(), not_shared.end());
+    std::vector<std::string> mismatches;
+    for (const std::string& name : skipped)
+    {
+      if (!own.exists(name))
+      {
+        mismatches.push_back("'" + name + "' is listed as not shared, but is no FragmentIndex parameter");
+      }
+    }
+    for (Param::ParamIterator it = own.begin(); it != own.end(); ++it)
+    {
+      const std::string name = it.getName();
+      if (skipped.count(name) > 0)
+      {
+        continue;
+      }
+      if (!defaults.exists(name))
+      {
+        mismatches.push_back("'" + name + "' is missing");
+        continue;
+      }
+      const Param::ParamEntry& entry = defaults.getEntry(name);
+      if (entry.value.valueType() != it->value.valueType())
+      {
+        mismatches.push_back("'" + name + "' has another value type");
+        continue;
+      }
+      if (std::set<std::string>(entry.valid_strings.begin(), entry.valid_strings.end())
+          != std::set<std::string>(it->valid_strings.begin(), it->valid_strings.end()))
+      {
+        mismatches.push_back("'" + name + "' has other valid strings");
+      }
+      if (entry.min_int != it->min_int || entry.max_int != it->max_int
+          || entry.min_float != it->min_float || entry.max_float != it->max_float)
+      {
+        mismatches.push_back("'" + name + "' has other bounds");
+      }
+    }
+    if (!mismatches.empty())
+    {
+      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "The parameters shared with the FragmentIndex differ from its own: " + ListUtils::concatenate(mismatches, "; ")
+        + ". Define them as the FragmentIndex does, or list them as not shared.");
+    }
+  }
+
   void FragmentIndex::checkSearchParameters(const Param& param, const std::string& name_prefix)
   {
     checkSearchRanges(param, name_prefix);
@@ -2160,6 +2209,68 @@ namespace OpenMS
     renderPeptidoform_(a, fasta_entries, rendering, tokens_a);
     renderPeptidoform_(b, fasta_entries, rendering, tokens_b);
     return tokens_a == tokens_b;
+  }
+
+  FragmentIndex::ChunkMerger::ChunkMerger(const FragmentIndex& index,
+                                           const std::vector<FASTAFile::FASTAEntry>& database, size_t offset)
+    : index_(index), database_(database), offset_(offset), rendering_(index.peptidoformRendering_())
+  {
+    if (index.isPeptideMassMode() || database.size() > std::numeric_limits<UInt32>::max() || offset > database.size())
+    {
+      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Invalid database for fragment-index merging");
+    }
+  }
+
+  void FragmentIndex::ChunkMerger::merge(const SpectrumMatchesTopN& local, std::vector<RankedPeptide>& retained) const
+  {
+    // trimHits() breaks ties by peptide index. Expand that index into the sort key used by
+    // sortPeptides_() and orderRunsByPosition() so ties are comparable across partitions.
+    // This also preserves the single-index preference for earlier FASTA entries
+    // (usually targets in an appended-decoy database) in otherwise exact ties.
+    const auto better = [](const RankedPeptide& a, const RankedPeptide& b)
+    {
+      if (a.matches != b.matches) return a.matches > b.matches;
+      if (std::abs(a.isotope) != std::abs(b.isotope)) return std::abs(a.isotope) < std::abs(b.isotope);
+      const auto& x = a.peptide;
+      const auto& y = b.peptide;
+      return std::tie(a.isotope, a.charge, x.precursor_mz_, x.protein_idx, x.sequence_.first, x.sequence_.second, x.mod_bitmask_)
+           < std::tie(b.isotope, b.charge, y.precursor_mz_, y.protein_idx, y.sequence_.first, y.sequence_.second, y.mod_bitmask_);
+    };
+
+    const Size limit = index_.max_processed_hits_;
+    if (limit == 0) return;
+    std::vector<uint32_t> lhs, rhs;
+    for (const auto& hit : local.hits_)
+    {
+      RankedPeptide c{index_.fi_peptides_[hit.peptide_idx_], hit.num_matched_, hit.precursor_charge_, hit.isotope_error_};
+      c.peptide.protein_idx += static_cast<UInt32>(offset_);
+      // Local hits are ranked and the worst retained rank only improves. As in build(),
+      // equivalence to one index assumes peptide renderings distinguish different masses.
+      // For collisions across partitions the string fallback keeps the first retained
+      // occurrence, which need not be the lowest-mass occurrence in the full index.
+      if (retained.size() == limit && !better(c, retained.back())) break;
+      if (index_.deduplicate_)
+      {
+        const auto duplicate = [&](const RankedPeptide& old)
+        {
+          if (c.charge != old.charge || c.isotope != old.isotope) return false;
+          if (!rendering_.runs_hold_peptidoforms)
+          {
+            return index_.reconstructModifiedSequence(c.peptide, database_).toString()
+                == index_.reconstructModifiedSequence(old.peptide, database_).toString();
+          }
+          return c.peptide.precursor_mz_ == old.peptide.precursor_mz_
+              && index_.samePeptidoform_(c.peptide, old.peptide, database_, rendering_, lhs, rhs);
+        };
+        if (std::any_of(retained.begin(), retained.end(), duplicate)) continue;
+      }
+      if (retained.size() == limit) retained.pop_back();
+      if (retained.capacity() < limit && retained.size() == retained.capacity())
+      {
+        retained.reserve(std::min(limit, std::max(Size(8), 2 * retained.size())));
+      }
+      retained.insert(std::lower_bound(retained.begin(), retained.end(), c, better), c);
+    }
   }
 
   Size FragmentIndex::deduplicateByString_(const std::vector<FASTAFile::FASTAEntry>& fasta_entries)

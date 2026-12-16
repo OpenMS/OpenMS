@@ -62,6 +62,7 @@
 			<UserParam type="stringList" name="spectra_data" value="[/home/user/OpenMS/src/tests/topp/MS1LabeledWorkflow_12_input.mzML]"/>
 			<UserParam type="int" name="fraction_group" value="1"/>
 			<UserParam type="int" name="fraction" value="1"/>
+			<UserParam type="string" name="protein_group_score_type" value="q-value"/>
 			<UserParam type="string" name="indistinguishable_proteins_0" value="0.25,PH_0"/>
 			<UserParam type="string" name="indistinguishable_proteins_1" value="0.25,PH_1"/>
 			<UserParam type="floatList" name="indistinguishable_proteins_1_file_channel_level_abundance" value="[2.37044192e08, 2.37044192e08, 2.37044192e08]"/>

@@ -34,6 +34,7 @@
 				<UserParam type="float" name="Posterior Probability_score" value="0.996"/>
 			</ProteinHit>
 			<UserParam type="stringList" name="spectra_data" value="[/home/sachsenb/Development/tmp3/OpenMS/OpenMS-build/src/tests/topp/tmp_path/MS1LabeledWorkflow_A_F1.mzML,/home/sachsenb/Development/tmp3/OpenMS/OpenMS-build/src/tests/topp/tmp_path/MS1LabeledWorkflow_B_F1.mzML]"/>
+			<UserParam type="string" name="protein_group_score_type" value="q-value"/>
 			<UserParam type="string" name="indistinguishable_proteins_0" value="0.333333333333333,PH_0"/>
 			<UserParam type="floatList" name="indistinguishable_proteins_0_file_channel_level_abundance" value="[1.4402612e07, 5.2800048e07, 1.4402612e07, 5.2800048e07]"/>
 			<UserParam type="floatList" name="indistinguishable_proteins_0_fraction_group_level_abundance" value="[1.4402612e07, 5.2800048e07, 1.4402612e07, 5.2800048e07]"/>

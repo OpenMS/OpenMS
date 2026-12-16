@@ -368,6 +368,7 @@ list(APPEND format_executables_list Arrow_test MSExperimentArrowExport_test Cons
   ParquetFile_test
   ProteinIdentificationArrowIO_test
   FeatureMapArrowIO_test
+  ArrowTableStream_test
   ConsensusMapArrowIO_test
   PSMArrowIO_test
   ModificationDefinitionIO_test
@@ -584,6 +585,7 @@ set(analysis_executables_list
   FIAMSDataProcessor_test
   FIAMSScheduler_test
   FLASHDeconvAlgorithm_test
+  TopDownIsobaricQuantification_test
   FLASHDeconvHelperStructs_test
   OpenSearchModificationAnalysis_test
   IDBoostGraph_test
@@ -603,6 +605,7 @@ set(analysis_executables_list
   IsobaricQuantitationMethod_test
   IsobaricQuantifier_test
   IsobaricQuantifierStatistics_test
+  IsobaricSpectrumQuantifier_test
   ItraqConstants_test
   ItraqFourPlexQuantitationMethod_test
   ItraqEightPlexQuantitationMethod_test

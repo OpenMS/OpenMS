@@ -328,13 +328,18 @@ namespace OpenMS::OpenDIA
         scale[k] = top > 0.0f ? 1.0 / top : 0.0;
       }
       const auto x_of = [&](std::size_t s, std::size_t k) { return normalized ? value(s, k) * scale[k] : static_cast<double>(value(s, k)); };
-      const auto total_of = [&](std::size_t s)
+      // All fragments share the same scaled consensus. Reuse the smoothing buffer for this region
+      // and sum once per scan in fragment order, instead of recomputing it for each correlation.
+      if (normalized && hi - lo >= 2)
       {
-        if (!normalized) return raw[s];
-        double t = 0.0;
-        for (std::size_t k = 0; k < fragments; ++k) t += value(s, k) * scale[k];
-        return t;
-      };
+        for (std::size_t s = lo; s <= hi; ++s)
+        {
+          double t = 0.0;
+          for (std::size_t k = 0; k < fragments; ++k) t += value(s, k) * scale[k];
+          tmp[s] = t;
+        }
+      }
+      const double* total = normalized ? tmp : raw;
       for (std::size_t k = 0; k < fragments && hi - lo >= 2; ++k)
       {
         double sx = 0.0, so = 0.0, sxx = 0.0, soo = 0.0, sxo = 0.0;
@@ -342,7 +347,7 @@ namespace OpenMS::OpenDIA
         for (std::size_t s = lo; s <= hi; ++s)
         {
           const double x = x_of(s, k);
-          const double o = total_of(s) - x;
+          const double o = total[s] - x;
           profile += x > 0.0;
           sx += x;
           so += o;

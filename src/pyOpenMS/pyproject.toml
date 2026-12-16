@@ -223,7 +223,10 @@ skip = "*-win32 *-musllinux_*"
 
 # Test the wheel after building
 test-requires = ["pytest", "numpy", "pandas>=3", "pyarrow", "matplotlib>=3.5"]
-test-command = "pytest \"{package}/tests\" --import-mode=importlib"
+test-command = [
+    "python -P \"{package}/check_bindings.py\" --installed",
+    "pytest \"{package}/tests\" --import-mode=importlib",
+]
 build-verbosity = 1
 
 # Override cmake options for wheel building with repair tools
@@ -249,16 +252,6 @@ before-all = [
 # Bundle shared libraries into wheel
 repair-wheel-command = [
     "auditwheel repair -w {dest_dir} {wheel}",
-]
-
-# Replaces the [tool.cibuildwheel.config-settings] table above on Linux, so it repeats
-# its entries. libOpenMS links vcpkg's static Arrow, and so must _arrow_zerocopy: the
-# standalone build does not see the OpenMS build's ARROW_USE_STATIC default.
-[tool.cibuildwheel.linux.config-settings]
-"override" = [
-    "cmake.options.NO_DEPENDENCIES=ON",
-    "cmake.options.PYOPENMS_PREPARE_WHEEL_REPAIR=ON",
-    "cmake.options.ARROW_USE_STATIC=ON",
 ]
 
 [tool.cibuildwheel.macos]

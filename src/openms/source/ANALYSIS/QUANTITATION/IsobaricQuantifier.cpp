@@ -20,7 +20,9 @@ namespace OpenMS
     setDefaultParams_();
   }
 
-  IsobaricQuantifier::IsobaricQuantifier(const IsobaricQuantifier& other) : DefaultParamHandler(other), quant_method_(other.quant_method_)
+  IsobaricQuantifier::IsobaricQuantifier(const IsobaricQuantifier& other) : DefaultParamHandler(other), quant_method_(other.quant_method_),
+    isotope_correction_enabled_(other.isotope_correction_enabled_), normalization_enabled_(other.normalization_enabled_),
+    virtual_reference_(other.virtual_reference_)
   {
   }
 
@@ -31,6 +33,9 @@ namespace OpenMS
 
     DefaultParamHandler::operator=(rhs);
     quant_method_ = rhs.quant_method_;
+    isotope_correction_enabled_ = rhs.isotope_correction_enabled_;
+    normalization_enabled_ = rhs.normalization_enabled_;
+    virtual_reference_ = rhs.virtual_reference_;
 
     return *this;
   }
@@ -49,6 +54,13 @@ namespace OpenMS
                        "Also the ratio of medians (from any channel and reference) is provided as control measure!");
     defaults_.setValidStrings("normalization", {"true", "false"});
 
+    defaults_.setValue("normalization_reference", "reference_channel",
+                       "What the normalization divides by: 'reference_channel', the reference channel of the labeling method "
+                       "(e.g. a pooled sample), or 'virtual', the mean of all channels of each feature (a virtual reference, "
+                       "for designs without a reference channel or with one that lacks signal). Each channel is then divided "
+                       "by the median of its ratios to that reference.");
+    defaults_.setValidStrings("normalization_reference", IsobaricNormalizer::names_of_reference);
+
     defaultsToParam_();
   }
 
@@ -56,6 +68,7 @@ namespace OpenMS
   {
     isotope_correction_enabled_ = getParameters().getValue("isotope_correction") == "true";
     normalization_enabled_ = getParameters().getValue("normalization") == "true";
+    virtual_reference_ = getParameters().getValue("normalization_reference") == "virtual";
   }
 
   void IsobaricQuantifier::quantify(const ConsensusMap& consensus_map_in, ConsensusMap& consensus_map_out)
@@ -90,7 +103,8 @@ namespace OpenMS
     // apply normalization if requested
     if (normalization_enabled_)
     {
-      IsobaricNormalizer normalizer(quant_method_);
+      IsobaricNormalizer normalizer(quant_method_, virtual_reference_ ? IsobaricNormalizer::Reference::VIRTUAL
+                                                                      : IsobaricNormalizer::Reference::CHANNEL);
       normalizer.normalize(consensus_map_out);
     }
   }

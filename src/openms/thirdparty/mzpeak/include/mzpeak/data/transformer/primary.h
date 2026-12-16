@@ -8,6 +8,7 @@ directory of this repository.
 
 #pragma once
 
+#include <cstdint>
 #include <utility>
 
 #include "mzpeak/data/array_index.h"

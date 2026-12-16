@@ -11,6 +11,7 @@ IsobaricNormalizer.cpp
 IsobaricQuantifier.cpp
 IsobaricQuantifierStatistics.cpp
 IsobaricQuantitationMethod.cpp
+IsobaricSpectrumQuantifier.cpp
 IsotopeLabelingMDVs.cpp
 ItraqConstants.cpp
 ItraqEightPlexQuantitationMethod.cpp

@@ -376,6 +376,7 @@
 				<UserParam type="float" name="q-value_score" value="8.72300872300872e-03"/>
 			</ProteinHit>
 			<UserParam type="stringList" name="spectra_data" value="[/Volumes/elements/Ph_analysis/data/Proteomics/5min_pH8/QExactiveHF02_03904.mzML,/Volumes/elements/Ph_analysis/data/Proteomics/5min_pH8/QExactiveHF02_03905.mzML]"/>
+			<UserParam type="string" name="protein_group_score_type" value="q-value"/>
 			<UserParam type="string" name="indistinguishable_proteins_0" value="0.02,PH_58"/>
 			<UserParam type="string" name="indistinguishable_proteins_1" value="0.02,PH_57"/>
 			<UserParam type="string" name="indistinguishable_proteins_2" value="0.02,PH_56"/>

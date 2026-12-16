@@ -391,6 +391,7 @@ void write_spectra_metadata_to_sink(
   std::vector<uint64_t> n_points;
   std::vector<uint64_t> n_peaks;
   std::vector<std::string> representation;
+  std::vector<std::optional<std::string>> spectrum_type;
   index.reserve(rows.size());
   id.reserve(rows.size());
   ms_level.reserve(rows.size());
@@ -412,6 +413,7 @@ void write_spectra_metadata_to_sink(
     n_points.push_back(r.number_of_data_points);
     n_peaks.push_back(r.number_of_peaks);
     representation.push_back(r.representation);
+    spectrum_type.push_back(r.spectrum_type);
   }
 
   // Emit the FLAT layout: plain column names at the top level, with the CV term
@@ -428,6 +430,7 @@ void write_spectra_metadata_to_sink(
       arrow::field("number_of_peaks", arrow::uint64(), /*nullable=*/true),
       arrow::field("spectrum_representation", arrow::utf8(),
                    /*nullable=*/true),
+      arrow::field("spectrum_type", arrow::utf8(), /*nullable=*/true),  // (OpenMS addition)
   }));
 
   std::vector<std::shared_ptr<arrow::Array>> columns{
@@ -439,6 +442,7 @@ void write_spectra_metadata_to_sink(
       build_array<arrow::UInt64Builder>(n_points),
       build_array<arrow::UInt64Builder>(n_peaks),
       build_array<arrow::StringBuilder>(representation),
+      build_optional_string_array<arrow::StringBuilder>(spectrum_type),
   };
 
   auto table(arrow::Table::Make(schema, columns));

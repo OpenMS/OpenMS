@@ -14,6 +14,7 @@
 #include <workflow/FastaWorkflow.h>
 #include <library/openswath/OpenSwathFormats.h>
 #include <library/preparation/Preparation.h>
+#include <library/preparation/PredictionStore.h>
 #include <results/Annotations.h>
 #include <results/QpxExport.h>
 #include <results/ReportExport.h>
@@ -67,12 +68,12 @@ namespace
   For each input run, OpenDIA performs the following steps:
   <ol>
     <li><b>Read the run and library.</b> Input spectra are read from supported DIA formats, and the library is loaded
-        from PQP or OpenDIA Parquet. With @p -fasta, one fixed target-decoy library is prepared once and reused for
+        from PQP, OpenSWATH TSV or OpenDIA Parquet. With @p -fasta, one fixed target-decoy library is prepared once and reused for
         every input run.</li>
     <li><b>Calibrate the coordinates.</b> Identification-free calibration uses a panel of target-decoy pairs (with @p -fasta: the pairs with the
         best survey evidence) to
         estimate the retention-time mapping, fragment and precursor m/z offsets and tolerances, ion-mobility mapping when available,
-        and peak-boundary limits. The fitted values are written to a per-run calibration JSON sidecar.</li>
+        and peak-boundary limits. The fitted values are written to a per-run calibration Parquet sidecar.</li>
     <li><b>Search candidate peaks.</b> The calibrated library is searched in the DIA data. Native-scan chromatograms
         are used to find candidate peaks, retaining the strongest candidate windows for each precursor and its decoy.
         Candidate selection is performed using the calibrated RT, m/z and mobility coordinates.</li>
@@ -106,7 +107,7 @@ namespace
 
   Provide one or more DIA files through @p -in and exactly one library source:
   <ul>
-    <li>@p -lib: an empirical PQP or OpenDIA Parquet library containing target and decoy assays.</li>
+    <li>@p -lib: an empirical PQP, OpenSWATH TSV or OpenDIA Parquet library containing target and decoy assays.</li>
     <li>@p -fasta: a FASTA file from which OpenDIA digests peptides, creates paired pseudo-reversed decoys and predicts
         RT, ion mobility and fragment intensities. This mode requires an OpenMS build with ONNX support. The survey
         prefilter retains a fixed number of target-decoy pairs before the final fragment prediction.</li>
@@ -120,6 +121,8 @@ namespace
   `precursor_matrix`, `peptides`, `peptide_matrix`, `protein_groups` and `protein_group_matrix` (TSV, Parquet or both,
   see @p -report:output_format), and `parameters.ini` with the effective settings. OpenDIA writes no per-run precursor
   table. The long `precursors` report has one row per run winner of a precursor. Each run has a `<run>.calibration.parquet` sidecar.
+  With @p -ipf:enable, the `peptidoforms` and `peptidoform_matrix` reports are written as well. `failed_runs.tsv` has one
+  line per run that was skipped (only the header when every run was analysed).
   The QPX Parquet views preserve candidate-level features, scores,
   q-values, quantities and provenance. The high-level reports apply @p -report:q, @p -report:peptide_q and
   @p -report:protein_q, while the underlying candidate evidence remains available for downstream inspection. Optional
@@ -210,6 +213,9 @@ protected:
                           "built earlier with the same FASTA, settings, runs, models and OpenMS revision is reused", false);
     registerStringOption_("fasta_library:model_dir", "<dir>", "", "Directory with peptdeep_{rt,ms2,ccs}_dynamic.onnx; empty uses the "
                           "installed models", false, true);
+    registerStringOption_("fasta_library:prediction_store", "<dir>", "", "Store of PeptDeep predictions shared by runs and "
+                          "experiments: only missing predictions are made. Empty: $OPENDIA_PREDICTION_STORE, else the user cache "
+                          "directory; 'none': no store", false, true);
     registerFlag_("fasta_library:survey_only", "Advanced: stop after the survey and write <fasta stem>.survey.<key hash>.tsv "
                   "(the log gives the full path)", true);
     registerFlag_("fasta_library:survey_normalized", "Advanced: survey co-elution on fragments scaled to their own maximum", true);
@@ -643,6 +649,7 @@ protected:
       for (const auto& in : inputs) kinds.insert(kind(in));
       auto& p = fo.prediction;
       p.model_directory = getStringOption_("fasta_library:model_dir");
+      p.store = OpenDIA::PredStore::root(getStringOption_("fasta_library:prediction_store"));
       p.instrument = getStringOption_("fasta_library:instrument");
       if (p.instrument == "auto")
       {

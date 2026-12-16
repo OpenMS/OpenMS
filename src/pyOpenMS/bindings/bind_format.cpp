@@ -265,8 +265,9 @@ Example::
         .def_static("isAvailable", &OpenMS::S3InputSource::isAvailable,
              "Whether OpenMS can read S3 URIs: it was built with an Arrow library that has S3 support")
         .def_static("finalize", &OpenMS::S3InputSource::finalize, nb::call_guard<nb::gil_scoped_release>(),
-             "Shuts down Arrow's S3 APIs, which OpenMS sets up when it opens its first S3 URI; no S3 URI can be opened "
-             "afterwards. pyOpenMS calls it when Python exits, so there is no need to call it");
+             "Shuts down Arrow's S3 APIs if OpenMS initialized them. "
+             "If Arrow is shared, this also ends S3 access for other users of that runtime. "
+             "pyOpenMS calls this at Python exit; callers normally do not need to call it");
 
 #ifdef WITH_SCIEX_WIFF
     // -----------------------------------------------------------------------
@@ -2496,6 +2497,10 @@ Attributes:
         .def("hasMSLevels", [](const OpenMS::PeakFileOptions& self) { return self.hasMSLevels(); }, "Returns true, if MS levels have been set")
         .def("containsMSLevel", [](const OpenMS::PeakFileOptions& self, int level) { return self.containsMSLevel(level); }, "level"_a, "Returns true, if MS level `level` has been set")
         .def("getMSLevels", [](const OpenMS::PeakFileOptions& self) -> const std::vector<int> & { return self.getMSLevels(); }, "Returns the set MS levels")
+        .def("setSkipPeaksMSLevels", [](OpenMS::PeakFileOptions& self, const std::vector<int>& levels) { return self.setSkipPeaksMSLevels(levels); }, "levels"_a, "Sets the MS levels whose spectra are read with their metadata but without peaks (SRM spectra keep theirs)")
+        .def("hasSkipPeaksMSLevels", [](const OpenMS::PeakFileOptions& self) { return self.hasSkipPeaksMSLevels(); }, "Returns true, if the peaks of at least one MS level are skipped")
+        .def("containsSkipPeaksMSLevel", [](const OpenMS::PeakFileOptions& self, int level) { return self.containsSkipPeaksMSLevel(level); }, "level"_a, "Returns true, if the spectra of MS level `level` are read without peaks")
+        .def("getSkipPeaksMSLevels", [](const OpenMS::PeakFileOptions& self) -> const std::vector<int> & { return self.getSkipPeaksMSLevels(); }, "Returns the MS levels whose spectra are read without peaks")
         .def("setCompression", [](OpenMS::PeakFileOptions& self, bool compress) { return self.setCompression(compress); }, "compress"_a, "Sets if data should be compressed when writing")
         .def("getCompression", [](const OpenMS::PeakFileOptions& self) { return self.getCompression(); }, "Returns true, if data should be compressed when writing")
         .def("setZstdCompression", [](OpenMS::PeakFileOptions& self, bool zstd) { self.setZstdCompression(zstd); }, "zstd"_a, "[mzML only] Sets if binary data should be compressed with Zstandard (zstd) instead of zlib when writing")

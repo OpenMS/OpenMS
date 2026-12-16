@@ -324,6 +324,13 @@ public:
 
       The file type to store the data in is determined by the file name. Supported formats for storing are mzML, mzXML, mzData and DTA2D. If the file format cannot be determined from the file name, the mzML format is used.
 
+      @note For mzPeak, each SRM chromatogram point is stored as an SRM spectrum with native ID
+      <tt>OpenMS_SRM_v1=trace:point:originalID</tt>. The first two fields are unsigned decimal
+      indices. The remainder is the original chromatogram ID, which may contain colons or be empty.
+      loadExperiment() uses these IDs to keep traces with equal precursor and product m/z separate.
+      Untagged SRM spectra retain the usual grouping by precursor and product m/z. Direct
+      MzPeakFile loading exposes the individual spectra.
+
       @param[in] filename The name of the file to store the data in.
       @param[out] exp The experiment to store.
       @param[in] allowed_types A vector of supported filetypes. If empty we try to guess based on the filename. If that fails we throw UnableToCreateFile. If there is only one allowed type, check whether it agrees with the filename, and throw UnableToCreateFile if they disagree.

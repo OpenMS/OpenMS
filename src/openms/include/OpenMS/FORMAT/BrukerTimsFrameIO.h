@@ -111,11 +111,11 @@ namespace OpenMS
         @brief Reads frame @p k into @p out.
 
         A frame that is not in range gets RT, MS level, spectrum type CENTROID and native ID only. A frame in range gets
-        also the drift-time unit (TDF), polarity, spot name ("maldi_spot_id") and, for a TSF MS/MS frame, the precursor,
-        as the loaders set them, and its peaks: for TDF in m/z order with, if @p with_mobility, the 1/K0 array (IM peak
-        type IM_PROFILE in either case); for TSF the line spectrum. With an ion-mobility range in the configuration, the
-        1/K0 of the peaks are computed whatever @p with_mobility says, the peaks outside the range are removed, and then
-        the array is removed if @p with_mobility is false. The spectrum is sorted by m/z.
+        also the drift-time unit (TDF), polarity, scan window, spot name ("maldi_spot_id") and, for a TSF MS/MS frame,
+        the precursor, as the loaders set them, and its peaks: for TDF in m/z order with, if @p with_mobility, the 1/K0
+        array (IM peak type IM_PROFILE in either case); for TSF the line spectrum. With an ion-mobility range in the
+        configuration, the 1/K0 of the peaks are computed whatever @p with_mobility says, the peaks outside the range
+        are removed, and then the array is removed if @p with_mobility is false. The spectrum is sorted by m/z.
 
         @param[in]     k             Position in the frame table, below frameCount().
         @param[in]     with_mobility Deliver the 1/K0 array of TDF data.

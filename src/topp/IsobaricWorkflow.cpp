@@ -14,10 +14,11 @@
 #include <OpenMS/ANALYSIS/QUANTITATION/IsobaricIsotopeCorrector.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/IsobaricNormalizer.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/IsobaricQuantifier.h>
-#include <OpenMS/ML/NNLS/NonNegativeLeastSquaresSolver.h>
+#include <OpenMS/ANALYSIS/QUANTITATION/IsobaricSpectrumQuantifier.h>
 #include <OpenMS/ANALYSIS/ID/BasicProteinInferenceAlgorithm.h>
 #include <OpenMS/ANALYSIS/ID/BayesianProteinInferenceAlgorithm.h>
 #include <OpenMS/ANALYSIS/ID/FalseDiscoveryRate.h>
+#include <OpenMS/ANALYSIS/ID/IDScoreSwitcherAlgorithm.h>
 #include <OpenMS/ANALYSIS/ID/IDMergerAlgorithm.h>
 #include <OpenMS/ANALYSIS/ID/PrecursorPurity.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
@@ -31,17 +32,24 @@
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/KERNEL/ConsensusMap.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #ifdef WITH_OPENTIMS
 #include <OpenMS/FORMAT/BrukerTimsFile.h>
 #endif
 #include <OpenMS/FORMAT/MzTabFile.h>
-#include <OpenMS/IONMOBILITY/IMTypes.h>
+#include <OpenMS/FORMAT/SVOutStream.h>
+#ifdef WITH_THERMO_RAW
+#include <OpenMS/FORMAT/ThermoRawFile.h>
+#endif
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/ANALYSIS/ID/IDConflictResolverAlgorithm.h>
 #include <OpenMS/PROCESSING/ID/IDFilter.h>
 #include <cmath>
+#include <map>
 #include <string>
 #include <vector>
+#include <algorithm> // for std::all_of
+#include <fstream>
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -108,11 +116,13 @@ using namespace std;
   identification per spectrum is still expected: pass the results of one search engine rather than
   concatenating those of several, whose scores are not comparable.
 
-  At least one of @p out, @p out_mzTab, or @p out_qpx must be specified; each output is optional individually.
+  At least one of @p out, @p out_mzTab, @p out_qpx, or @p out_tsv must be specified; each output is optional individually.
   The MS level for quantification is chosen automatically per PSM: if MS3 is present, the MS3 product spectrum of the identifying MS2 scan is used (SPS-MS3), otherwise the MS2 scan itself.
   Unlike @ref TOPP_IsobaricAnalyzer, this tool does NOT filter quantification scans by activation method (@p extraction:select_activation is ignored),
   because SPS-MS3 reporter scans are frequently labelled as plain CID rather than HCD; selection is therefore based on the MS-level structure alone.
   For intensity, the closest non-zero m/z signal to the theoretical position is taken as reporter ion abundance.
+  A signal is the reporter ion of the channel it is closest to only, even if it lies within @p reporter_mass_shift of a
+  neighbouring channel too (the closest channels of TMT 32plex and 35plex are only 0.0029 Th apart).
   The position (RT, m/z) of the consensus centroid is the precursor position in MS1 (from the MS2 spectrum);
   the consensus sub-elements correspond to the theoretical channel m/z (with m/z values of 113-121 Th for iTRAQ and 126-131 Th for TMT, respectively).
 
@@ -148,7 +158,37 @@ using namespace std;
   We thus use NNLS to get a non-negative solution, without the need to truncate negative values.
   In the (usual) case that inverse matrix multiplication yields only positive values, our NNLS will give the exact same optimal solution.
   Isotope correction can be switched off with @p quantification:isotope_correction. With @p quantification:normalization,
-  the channels of each input file are normalized to its reference channel (median of ratios, as in @ref TOPP_IsobaricAnalyzer).
+  the channels of each input file are normalized: each channel is divided by the median of its ratios to a reference (as in
+  @ref TOPP_IsobaricAnalyzer). The reference (@p quantification:normalization_reference) is the reference channel of the
+  labeling method, or 'virtual': the mean of all channels of each feature, which needs no channel with signal in every
+  feature (e.g. for designs without a pooled reference sample). This normalization equalizes the channels within a file; it
+  does not align the files (e.g. TMT plexes) with each other.
+
+  <B>Signal-to-noise ratios.</B> Thermo Orbitrap spectra carry the noise the instrument sampled along m/z. From it, each
+  reporter ion also gets a signal-to-noise ratio (S/N): the noise N and the baseline B are interpolated at the reporter
+  m/z, and S/N = (I - B) / N (I / N with @p quantification:sn_subtract_baseline false), corrected for the isotopic impurities
+  of the labels (with the noise of each channel taken into account, see IsobaricSpectrumQuantifier). The noise is in mzML files converted with noise arrays
+  (ThermoRawFileParser '-N', or @ref TOPP_FileConverter '-RawToMzML:include_noise'); a .raw file passed to @p in is
+  read with them when they are needed. With @p quantification:quant_value 'sn', the consensus features carry the S/N
+  instead of the intensities, and the normalization and the peptide and protein quantification use them. A spectrum
+  without S/N (e.g. without noise arrays), or with an S/N of zero in every channel, is then not quantified (its
+  identifications become unassigned): S/N values are never mixed with intensities. A spectrum file without any S/N is
+  an error. The QPX feature and protein group files of @p out_qpx state the quantity of their intensities in their file
+  metadata: the key 'intensity_quantity' is 'reporter_signal_to_noise' or 'reporter_intensity' (QPX itself has no field
+  for it). The other outputs do not record it.
+
+  <B>Reporter ion table.</B> @p out_tsv is a tab-separated table in long format, with one row per quantified spectrum
+  (consensus feature) and channel, after the filtering above. Its columns: the spectrum file, the native ID of the
+  quantification scan, RT, precursor m/z and charge, the peptidoform credited with the spectrum, its protein
+  accessions, score and score type, the precursor purities (0: no precursor signal in the isolation window, only
+  interference or nothing; 'NA': unknown, e.g. without a preceding survey scan), the channel name and m/z, and the reporter values
+  'intensity_uncorrected' (as extracted), 'intensity' (isotope-corrected, channels below
+  @p extraction:min_reporter_intensity zero), 'noise', 'baseline', 'sn_uncorrected', 'sn' (isotope-corrected) and
+  'value' (the value of the consensus feature: intensity or S/N, see @p quantification:quant_value, normalized with
+  @p quantification:normalization). Values that are not known (e.g. the S/N of a spectrum without noise arrays, or the
+  baseline if it is not subtracted and not measured) are 'NA'. The same per-channel values are stored as list meta
+  values on the consensus features with @p store_reporter_values ('reporter_intensity_uncorrected',
+  'reporter_intensity', 'reporter_noise', 'reporter_baseline', 'reporter_sn_uncorrected', 'reporter_sn').
 
   The correction matrices can be found (and changed) in the INI file (parameter @p correction_matrix of the corresponding labeling method).
   However, these matrices for both 4-plex and 8-plex iTRAQ are now stable, and every kit delivered should have the same isotope correction values.
@@ -181,6 +221,16 @@ class TOPPIsobaricWorkflow :
   public TOPPBase
 {
 private:
+  // the per-channel reporter values stored on the consensus features (list meta values, in channel order)
+  inline static const std::string REPORTER_INTENSITY_UNCORRECTED = "reporter_intensity_uncorrected";
+  inline static const std::string REPORTER_INTENSITY = "reporter_intensity";
+  inline static const std::string REPORTER_NOISE = "reporter_noise";
+  inline static const std::string REPORTER_BASELINE = "reporter_baseline";
+  inline static const std::string REPORTER_SN_UNCORRECTED = "reporter_sn_uncorrected";
+  inline static const std::string REPORTER_SN = "reporter_sn";
+  inline static const std::vector<std::string> REPORTER_VALUES = {REPORTER_INTENSITY_UNCORRECTED, REPORTER_INTENSITY, REPORTER_NOISE,
+                                                                  REPORTER_BASELINE, REPORTER_SN_UNCORRECTED, REPORTER_SN};
+
   std::string ID_RUN_NAME_ = "IsobaricWorkflow_";
   std::map<std::string, std::unique_ptr<IsobaricQuantitationMethod>> quant_methods_;
   std::map<std::string, std::string> quant_method_names_;
@@ -241,6 +291,13 @@ protected:
     setValidFormats_("out_mzTab", {"mzTab"});
 
     registerOutputDir_("out_qpx", "<directory>", "", "Optional output directory for QPX Parquet files (quantms.feature.parquet, quantms.psm.parquet, quantms.pg.parquet). At least one output must be specified.", false, false);
+    registerOutputFile_("out_tsv", "<file>", "", "Optional output: tab-separated table with one row per quantified spectrum and channel: "
+                        "uncorrected and isotope-corrected reporter intensities, noise, baseline, uncorrected and corrected "
+                        "signal-to-noise ratios and the final (normalized) value. At least one output must be specified.", false, false);
+    setValidFormats_("out_tsv", {"tsv"});
+    registerFlag_("store_reporter_values", "Store the per-channel reporter values of 'out_tsv' (uncorrected and corrected intensity, noise, baseline, "
+                  "uncorrected and corrected signal-to-noise ratio) as list meta values on the consensus features of 'out' "
+                  "(and thus as optional columns in 'out_mzTab'). Off by default: they make large files much larger.", true);
     registerFlag_("calculate_id_purity", "Calculate the purity of the precursor ion based on the MS1 spectrum. Only used for MS3, otherwise it is the same as the quant. precursor purity.");
     registerFlag_("count_sps_matches", "For SPS-MS3: count how many of the co-isolated MS3 precursors (SPS ions) match a b/y fragment ion of the identified peptide. The count is stored as meta value 'sps_matched_ions' on the consensus feature; a spectrum whose identifications name different peptides is not annotated. Off by default.", true);
     registerDoubleOption_("sps_fragment_mass_tolerance", "<tolerance>", 20.0, "Mass tolerance for matching MS3 SPS precursors to theoretical b/y fragment ions of the identified peptide (only used with 'count_sps_matches').", false, true);
@@ -324,7 +381,15 @@ protected:
     }
     else if (section == "quantification")
     {
-      return IsobaricQuantifier(temp_quant.get()).getParameters();
+      Param p = IsobaricQuantifier(temp_quant.get()).getParameters();
+      p.setValue("quant_value", "intensity", "The reporter value the consensus features carry, which the normalization and the "
+                 "peptide and protein quantification use: 'intensity', or 'sn', the signal-to-noise ratio from the noise sampled by "
+                 "the instrument (Thermo Orbitrap data with noise arrays). With 'sn', spectra without noise are not quantified.");
+      p.setValidStrings("quant_value", {"intensity", "sn"});
+      p.setValue("sn_subtract_baseline", "true", "Signal-to-noise ratio of a reporter ion: subtract the baseline sampled by the "
+                 "instrument from its intensity, (I - B) / N ('false': I / N).");
+      p.setValidStrings("sn_subtract_baseline", {"true", "false"});
+      return p;
     }
     else
     {
@@ -337,118 +402,6 @@ protected:
     }
   }
 
-  inline std::tuple<int, int, int> getSpecIdxs_(int pep_idx, const MSExperiment& exp, bool has_ms3)
-  {
-      int quant_spec_idx = -1;
-      int id_spec_idx = pep_idx;
-      int ms1_spec_idx = exp.getPrecursorSpectrum(pep_idx);
-
-      if (has_ms3)
-      {
-        quant_spec_idx = exp.getFirstProductSpectrum(pep_idx);
-      }
-      else
-      {
-        quant_spec_idx = pep_idx;
-      }
-
-      return std::make_tuple(quant_spec_idx, id_spec_idx, ms1_spec_idx);
-  }
-
-  inline std::pair<double, double> getPurities_(
-    int quant_spec_idx,
-    int id_spec_idx,
-    int ms1_spec_idx,
-    const MSExperiment& exp,
-    bool has_ms3,
-    double max_precursor_isotope_deviation,
-    bool calc_id_purity,
-    bool interpolate_precursor_purity)
-  {
-    double quant_purity = -1.0;
-    double id_purity = -1.0;
-    if (has_ms3)
-    {
-      // TODO double-check that this is the correct way to compute the purity for MS3. Currently purities are very low.
-      std::vector<double> quant_purities = PrecursorPurity::computeSingleScanPrecursorPurities(quant_spec_idx, id_spec_idx, exp, max_precursor_isotope_deviation);
-      // average over all precursors
-      quant_purity = std::accumulate(quant_purities.begin(), quant_purities.end(), 0.0) / quant_purities.size();
-    }
-    if (calc_id_purity || !has_ms3)
-    {
-      double ms1_purity = -1.;
-      // FAIMS: the precursor spectrum must have the CV of the identified scan. Without a precursor spectrum reference,
-      // getPrecursorSpectrum() returns the preceding MS1 spectrum, which can be of another CV: then take the last MS1
-      // spectrum of the scan's CV before it (none: no purity). This applies only when that precursor MS1 spectrum
-      // carries a CV itself: files where only MS2 spectra carry the CV keep the plain preceding MS1, as in
-      // IsobaricChannelExtractor.
-      const MSSpectrum& id_spec = exp[id_spec_idx];
-      const bool faims = id_spec.getDriftTimeUnit() == DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE
-                         && ms1_spec_idx >= 0
-                         && exp[ms1_spec_idx].getDriftTimeUnit() == DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE;
-      const auto same_cv = [&id_spec, faims](const MSSpectrum& s)
-      {
-        if (!faims) return true;
-        return s.getDriftTimeUnit() == DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE
-               && std::fabs(s.getDriftTime() - id_spec.getDriftTime()) < 0.01;
-      };
-      if (faims && ms1_spec_idx >= 0 && !same_cv(exp[ms1_spec_idx]))
-      {
-        int idx = id_spec_idx - 1;
-        while (idx >= 0 && !(exp[idx].getMSLevel() == 1 && same_cv(exp[idx]))) { --idx; }
-        ms1_spec_idx = idx;
-      }
-      // An MS2 with no preceding MS1 has no survey scan to measure isolation purity against --
-      // an acquisition that starts mid-cycle, or an mzML filtered down to a spectrum subset.
-      // MSExperiment::getPrecursorSpectrum() reports that as -1, which is NOT a spectrum index:
-      // passing it on reached MSSpectrum::MZBegin() on a spectrum before the start of the
-      // experiment and segfaulted inside PrecursorPurity. -1.0 is the value this function
-      // already returns for "purity unavailable", and fillConsensusFeature_() only writes the
-      // metavalue when it is > 0, so the feature is quantified without a purity annotation
-      // instead of the tool dying.
-      if (ms1_spec_idx < 0)
-      {
-        ms1_purity = -1.;
-      }
-      else if (!interpolate_precursor_purity)
-      {
-        ms1_purity = PrecursorPurity::computeSingleScanPrecursorPurities(id_spec_idx, ms1_spec_idx, exp, max_precursor_isotope_deviation)[0];
-      }
-      else
-      {
-        // The next MS1 spectrum of the same FAIMS compensation voltage: with FAIMS, the CVs alternate from one MS1
-        // spectrum to the next, and a survey scan of another CV holds other ions
-        Size next_ms1_spec = quant_spec_idx;
-        do
-        {
-          next_ms1_spec++;
-          if (next_ms1_spec >= exp.size())
-          {
-            // No more MS1 spectra found, use the original MS1 spectrum
-            next_ms1_spec = ms1_spec_idx;
-            break;
-          }
-          else if (exp[next_ms1_spec].getMSLevel() == 1 && same_cv(exp[next_ms1_spec]))
-          {
-            break;
-          }
-        } while (next_ms1_spec < exp.size());
-        ms1_purity = PrecursorPurity::computeInterpolatedPrecursorPurity(id_spec_idx, ms1_spec_idx, next_ms1_spec, exp, max_precursor_isotope_deviation)[0];
-      }
-
-      if (has_ms3)
-      {
-        id_purity = ms1_purity;
-      }
-      else
-      {
-        quant_purity = ms1_purity;
-        id_purity = ms1_purity;
-      }
-    }
-    return std::make_pair(quant_purity, id_purity);
-  }
-
   /**
    * @brief Fills an existing ConsensusFeature with all kinds of information of an identified and isobarically quantified spectrum.
    *
@@ -457,19 +410,21 @@ protected:
    * @param[in] exp the MSExperiment to extract information about spectra
    * @param[in] id_spec_idx index of the identifying spectrum
    * @param[in] quant_spec_idx index of the quantifying spectrum
-   * @param[in] itys the extracted intensities from the quant. spec.
+   * @param[in] quant the quantification of the spectrum: reporter intensities and S/N (isotope-corrected, below-threshold
+   *            channels zero), the uncorrected ones, noise, baseline and the precursor purities
    * @param[in] quant_method the quantification method used (for channel information), e.g. TMT10plex
-   * @param[in] quant_purity purity of the quant. precursor(s) (if available, else -1.)
-   * @param[in] id_purity purity of the id precursor
-   * @param[in] min_reporter_intensity minimum intensity of a reporter ion to be considered
+   * @param[in] use_sn whether the channels carry the S/N (@p quant must have it) instead of the intensities
+   * @param[in] keep_reporter_values whether to store the per-channel reporter values as meta values (for -out_tsv or
+   *            -store_reporter_values)
    * @param[in] file_idx index of the file in the input list
-   * @param[in] spec_idx index of the spectrum over all files
    */
   void inline fillConsensusFeature_(ConsensusFeature & cf, PeptideIdentificationList& peps,
-   const MSExperiment& exp, Size id_spec_idx, Size quant_spec_idx, const std::vector<double>& itys,
-   const std::unique_ptr<IsobaricQuantitationMethod>& quant_method, double quant_purity, double id_purity,
-   double min_reporter_intensity, Size file_idx)
+   const MSExperiment& exp, Size id_spec_idx, Size quant_spec_idx, const IsobaricSpectrumQuantifier::Result& quant,
+   const std::unique_ptr<IsobaricQuantitationMethod>& quant_method, bool use_sn, bool keep_reporter_values, Size file_idx)
   {
+      const std::vector<double>& itys = use_sn ? quant.sn : quant.intensities;
+      const double quant_purity = quant.quant_purity;
+      const double id_purity = quant.id_purity;
       const auto& quant_spec = exp[quant_spec_idx];
       const auto& id_spec = exp[id_spec_idx];
       //cf.setUniqueId(spec_idx);
@@ -491,13 +446,7 @@ protected:
         // set mz-position of channel
         channel_value.setMZ(cl_it->center);
 
-        // discard contribution of this channel as it is below the required intensity threshold
-        if (itys[map_index] < min_reporter_intensity)
-        {
-          channel_value.setIntensity(0);
-        } else {
-          channel_value.setIntensity(itys[map_index]);
-        }
+        channel_value.setIntensity(itys[map_index]);
 
         overall_intensity += channel_value.getIntensity();
 
@@ -508,13 +457,14 @@ protected:
         ++map_index;
       } // ! channel_iterator
 
-      // add purity information if we could compute it
+      // add purity information if we could compute it (-1: unknown, e.g. no survey scan; 0 is a measurement: no
+      // precursor signal in the isolation window, only interference or nothing, as on filtering with min_precursor_purity)
       // TODO we should reuse the faster and more efficient quality field of ConsensusFeature
-      if (id_purity > 0.0)
+      if (id_purity >= 0.0)
       {
         cf.setMetaValue("precursor_purity", id_purity);
       }
-      if (quant_purity > 0.0)
+      if (quant_purity >= 0.0)
       {
         cf.setMetaValue("quant_precursor_purity", quant_purity);
       }
@@ -523,6 +473,21 @@ protected:
       cf.setMetaValue("scan_id", quant_spec.getNativeID());
       // ...as well as additional meta information
       cf.setMetaValue("precursor_intensity", id_spec.getPrecursors()[0].getIntensity());
+
+      // the reporter values of all kinds, for -out_tsv (removed before writing the other outputs without
+      // -store_reporter_values); not set at all if neither is requested: they take memory for each feature
+      if (keep_reporter_values)
+      {
+        cf.setMetaValue(REPORTER_INTENSITY_UNCORRECTED, quant.uncorrected_intensities);
+        cf.setMetaValue(REPORTER_INTENSITY, quant.intensities);
+      }
+      if (keep_reporter_values && !quant.sn.empty())
+      {
+        cf.setMetaValue(REPORTER_NOISE, quant.noise);
+        cf.setMetaValue(REPORTER_BASELINE, quant.baseline);
+        cf.setMetaValue(REPORTER_SN_UNCORRECTED, quant.uncorrected_sn);
+        cf.setMetaValue(REPORTER_SN, quant.sn);
+      }
 
       cf.setCharge(id_spec.getPrecursors()[0].getCharge());
       cf.setIntensity(overall_intensity);
@@ -640,6 +605,192 @@ protected:
     return conflicting_features;
   }
 
+  /// Temporary meta values that link the identifications and hits of the map to those of its PSM-level FDR population
+  /// (snapshotPSMs_(), applyPSMFDR_())
+  static constexpr const char* PSM_FDR_ID_INDEX_ = "IsobaricWorkflow:psm_fdr_id";
+  static constexpr const char* PSM_FDR_HIT_INDEX_ = "IsobaricWorkflow:psm_fdr_hit";
+
+  /**
+   * @brief The population of the PSM-level FDR: a copy of the identifications of @p cmap (those of the features and
+   * the unassigned ones) as they are now, i.e. before the features without reporter signal are dropped and before
+   * protein inference.
+   *
+   * Dropping a feature without reporter signal drops its identifications, a decoy's too. Protein inference removes
+   * hits: those of the proteins it drops (e.g. the hit of an unassigned decoy identification, the only one of its
+   * protein, as it counts the peptides of the features only) or whose peptides it assigns to other proteins. A
+   * PSM-level FDR after either would be calibrated on the targets and decoys left, not on all of them. Its q-values are
+   * therefore computed on this copy (applyPSMFDR_()); identifications no longer in @p cmap get none. The
+   * identifications and hits of @p cmap and of the copy are numbered with temporary meta values for that.
+   *
+   * @param[in,out] cmap the consensus map (its identifications and hits get the numbers)
+   * @return a map with the protein identifications of @p cmap, a feature with the identifications of each of its
+   *         features that has some, and its unassigned identifications, in the order of
+   *         ConsensusMap::applyFunctionOnPeptideIDs(). As in @p cmap, the FDR takes the score orientation from the
+   *         identifications of the features, and IDScoreSwitcherAlgorithm looks for the score type in the first
+   *         identification with hits of each feature.
+   */
+  static ConsensusMap snapshotPSMs_(ConsensusMap& cmap)
+  {
+    ConsensusMap population;
+    population.setProteinIdentifications(cmap.getProteinIdentifications());
+    unsigned long long id_index = 0, hit_index = 0;
+    const auto number = [&](PeptideIdentification& id)
+    {
+      id.setMetaValue(PSM_FDR_ID_INDEX_, id_index++);
+      for (auto& hit : id.getHits()) { hit.setMetaValue(PSM_FDR_HIT_INDEX_, hit_index++); }
+    };
+    for (auto& cf : cmap)
+    {
+      if (cf.getPeptideIdentifications().empty()) { continue; }
+      ConsensusFeature copy;
+      for (auto& id : cf.getPeptideIdentifications())
+      {
+        number(id);
+        copy.getPeptideIdentifications().push_back(id);
+      }
+      population.push_back(std::move(copy));
+    }
+    for (auto& id : cmap.getUnassignedPeptideIdentifications())
+    {
+      number(id);
+      population.getUnassignedPeptideIdentifications().push_back(id);
+    }
+    return population;
+  }
+
+  /**
+   * @brief The PSM-level FDR of @p fdr (FDR_type 'PSM': applyBasic(), 'PSM+peptide': applyBasicPeptideLevel(), with the
+   * unassigned identifications) of the identifications of @p cmap, computed on @p population (snapshotPSMs_() of
+   * @p cmap before protein inference)
+   *
+   * With Bayesian inference, the FDR is computed on the PEPs, as on the map, which that inference switches to the PEP
+   * first (BayesianProteinInferenceAlgorithm::inferPosteriorProbabilities(): e.g. from a main q-value to the PEP of
+   * a meta value) and whose hits it then sorts best first by it (the FDR rates the first hit of each identification).
+   * Its filters (e.g. 'psm_probability_cutoff') are not applied to @p population.
+   *
+   * With @p best_psm_per_peptide (Bayesian inference with 'keep_best_PSM_only' and without 'extended_model'), the
+   * inference keeps only the best PSM per peptide in the map (IDFilter::keepBestPerPeptidePerRun(): unmodified
+   * sequence, any charge, among the first @p top_psms hits of each identification), and the PSM-level FDR was
+   * computed on those. So it is here: @p population is annotated the same way (IDFilter::annotateBestPerPeptidePerRun(),
+   * no hit is removed), the FDR is calibrated on the best hit of each identification that is the best of its peptide,
+   * and every hit gets the q-value of its score. This matters for the hits of the map whose peptide's best PSM is no
+   * longer in it (e.g. in a feature without reporter signal). The peptide-level FDR already counts one PSM per peptide
+   * (unmodified sequence, the best one).
+   *
+   * The identifications of @p cmap get the score type of theirs in @p population if the FDR set it (the peptide-level
+   * FDR leaves an identification without hits, or whose hits it removes, as it is), and their hits the score (FDR or
+   * q-value), in the order of the FDR, and keep their score before as a meta value (as the FDR names it). A hit the FDR
+   * removed (a decoy hit without 'add_decoy_peptides'; with the peptide-level FDR, the hits that are not the best one)
+   * is removed, and the hits that protein inference removed stay removed. The temporary numbers are removed.
+   *
+   * @param[in,out] cmap the consensus map after protein inference
+   * @param[in] population its PSMs before protein inference (taken by value: moved in, it is freed on return)
+   * @param[in] fdr the FDR (its parameters)
+   * @param[in] peptide_level whether the peptide-level FDR is used (FDR_type 'PSM+peptide')
+   * @param[in] bayesian whether Bayesian protein inference was used
+   * @param[in] best_psm_per_peptide whether that inference kept only the best PSM per peptide (see above)
+   * @param[in] top_psms its 'top_PSMs' (0: all hits of an identification)
+   */
+  static void applyPSMFDR_(ConsensusMap& cmap, ConsensusMap population, FalseDiscoveryRate& fdr, bool peptide_level,
+                           bool bayesian, bool best_psm_per_peptide, Size top_psms)
+  {
+    if (bayesian)
+    {
+      IDScoreSwitcherAlgorithm switcher;
+      Size counter = 0;
+      switcher.switchToGeneralScoreType(population, IDScoreSwitcherAlgorithm::ScoreType::PEP, counter);
+      population.applyFunctionOnPeptideIDs([](PeptideIdentification& id) { id.sort(); }, true);
+    }
+    // the score types before the FDR, by number: an identification whose score type the FDR leaves as it is (the
+    // peptide-level FDR skips one without hits, and one whose hits it removes) keeps its own in the map, as with an FDR
+    // run on the map (with Bayesian inference, the posterior probability there and the PEP here)
+    std::vector<std::string> score_types_before;
+    population.applyFunctionOnPeptideIDs([&](const PeptideIdentification& id) { score_types_before.push_back(id.getScoreType()); }, true);
+    if (peptide_level) { fdr.applyBasicPeptideLevel(population, true); }
+    else if (best_psm_per_peptide)
+    {
+      IDFilter::annotateBestPerPeptidePerRun(population, true, true, top_psms);
+      // Of each identification, only its best hit that is the best of its peptide is counted (as the first hit left
+      // in the map after the inference): the others are marked as not the best. The FDR then counts every hit marked
+      // (use_all_hits), and sets the q-values of all hits by their score.
+      PeptideIdentificationList ids;
+      population.applyFunctionOnPeptideIDs([&ids](PeptideIdentification& id)
+      {
+        bool counted = false;
+        for (auto& hit : id.getHits())
+        {
+          if (static_cast<int>(hit.getMetaValue("best_per_peptide", 0)) != 1) { continue; }
+          if (counted) { hit.setMetaValue("best_per_peptide", 0); }
+          counted = true;
+        }
+        ids.push_back(std::move(id));
+      }, true);
+      // the score orientation from the identifications of the features, as FalseDiscoveryRate::applyBasic(ConsensusMap&)
+      bool higher_better = false;
+      for (const auto& cf : population)
+      {
+        if (!cf.getPeptideIdentifications().empty())
+        {
+          higher_better = cf.getPeptideIdentifications()[0].isHigherScoreBetter();
+          break;
+        }
+      }
+      FalseDiscoveryRate best_fdr;
+      Param p = fdr.getParameters();
+      p.setValue("use_all_hits", "true");
+      best_fdr.setParameters(p);
+      best_fdr.applyBasic(ids, higher_better, 0, "", true);
+      Size k = 0;
+      population.applyFunctionOnPeptideIDs([&](PeptideIdentification& id) { id = std::move(ids[k++]); }, true);
+    }
+    else { fdr.applyBasic(population, true); }
+
+    // the identifications of the population by number
+    std::vector<const PeptideIdentification*> population_ids;
+    population.applyFunctionOnPeptideIDs([&](const PeptideIdentification& id) { population_ids.push_back(&id); }, true);
+    cmap.applyFunctionOnPeptideIDs([&](PeptideIdentification& id)
+    {
+      if (!id.metaValueExists(PSM_FDR_ID_INDEX_))
+      {
+        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                      "A peptide identification is not in the population of the PSM-level FDR.", "");
+      }
+      const Size index = static_cast<Size>(static_cast<unsigned long long>(id.getMetaValue(PSM_FDR_ID_INDEX_)));
+      const PeptideIdentification& scored = *population_ids.at(index);
+      id.removeMetaValue(PSM_FDR_ID_INDEX_);
+      // The FDR keeps the score a hit had before as a meta value named after that score type (applyBasic(): with
+      // '_score' appended). That is the score of the hit here, which Bayesian inference converts (PEP to posterior
+      // probability, renaming the score type): as an FDR run on this map would have, keep it, not the snapshot's.
+      const std::string old_score_type = id.getScoreType();
+      const std::string old_score_key = peptide_level ? old_score_type : old_score_type + "_score";
+      if (scored.getScoreType() != score_types_before.at(index))
+      {
+        id.setScoreType(scored.getScoreType());
+        id.setHigherScoreBetter(scored.isHigherScoreBetter());
+      }
+
+      // the hits that are left (after protein inference), by number
+      std::map<unsigned long long, PeptideHit*> left;
+      for (auto& hit : id.getHits())
+      {
+        left.emplace(static_cast<unsigned long long>(hit.getMetaValue(PSM_FDR_HIT_INDEX_)), &hit);
+      }
+      std::vector<PeptideHit> hits;
+      hits.reserve(left.size());
+      for (const auto& scored_hit : scored.getHits())
+      {
+        const auto it = left.find(static_cast<unsigned long long>(scored_hit.getMetaValue(PSM_FDR_HIT_INDEX_)));
+        if (it == left.end()) { continue; }
+        PeptideHit hit = std::move(*it->second);
+        hit.removeMetaValue(PSM_FDR_HIT_INDEX_);
+        hit.setMetaValue(old_score_key, hit.getScore());
+        hit.setScore(scored_hit.getScore());
+        hits.push_back(std::move(hit));
+      }
+      id.setHits(std::move(hits));
+    }, true);
+  }
+
   std::string addTimeStamp_(std::string& s) const
   {
     std::array<char, 64> buffer;
@@ -654,8 +805,27 @@ protected:
   /// Load a spectrum file. mzML and Thermo .raw go through FileHandler; Bruker .d additionally
   /// centroids MS1 along m/z and ion mobility (as in ProteomicsLFQ), since the MS1 spectra are only
   /// used for precursor purity and would otherwise contain one peak per ion mobility scan.
-  void loadSpectra_(const std::string& mz_file, PeakMap& exp) const
+  /// With @p noise, a Thermo .raw file is read with the noise sampled by the instrument (for the S/N).
+  void loadSpectra_(const std::string& mz_file, PeakMap& exp, bool noise) const
   {
+#ifdef WITH_THERMO_RAW
+    // FileHandler reads .raw without the noise arrays; the options otherwise as there (Thermo's peak picking)
+    if (noise && FileHandler::getType(mz_file) == FileTypes::RAW)
+    {
+      ThermoRawFile raw;
+      raw.setLogType(log_type_);
+      ThermoRawFile::Options options = raw.getOptions();
+      options.centroid = true;
+      options.checksum = false;
+      options.noise_data = true;
+      raw.setOptions(options);
+      raw.load(mz_file, exp);
+      exp.updateRanges();
+      return;
+    }
+#else
+    (void)noise;
+#endif
 #ifdef WITH_OPENTIMS
     // TSF data (timsTOF without ion mobility) is loaded below, as its spectra have no ion mobility to centroid along
     if (FileHandler::getType(mz_file) == FileTypes::BRUKER_TDF
@@ -674,6 +844,84 @@ protected:
     FileHandler().loadExperiment(mz_file, exp, {FileTypes::MZML, FileTypes::BRUKER_TDF, FileTypes::RAW}, log_type_);
   }
 
+  /**
+   * @brief Writes the reporter values of the consensus features (see fillConsensusFeature_) as a long-format table
+   *
+   * @throws Exception::UnableToCreateFile if writing to @p os fails (e.g. a full disk)
+   */
+  void writeReporterTable_(std::ostream& os, const std::string& filename, const ConsensusMap& cmap,
+                           const IsobaricQuantitationMethod& quant_method) const
+  {
+    const auto& channels = quant_method.getChannelInformation();
+    const Size n_channels = channels.size();
+    // writes through the buffer of os, but has a state of its own: write errors show up here
+    // (a tab in a text field, e.g. in a file name, is written as '_', so that every row keeps its columns)
+    SVOutStream out(os, "\t", "_", QuotingMethod::NONE);
+    out << "file" << "scan" << "rt" << "precursor_mz" << "charge" << "sequence" << "proteins" << "score" << "score_type"
+        << "precursor_purity" << "quant_precursor_purity" << "channel" << "channel_mz"
+        << "intensity_uncorrected" << "intensity" << "noise" << "baseline" << "sn_uncorrected" << "sn" << "value" << nl;
+    const auto write_number = [&out](double value)
+    {
+      if (std::isfinite(value)) { out << value; }
+      else { out << "NA"; }
+    };
+    const auto list = [](const ConsensusFeature& cf, const std::string& name)
+    {
+      return cf.metaValueExists(name) ? cf.getMetaValue(name).toDoubleList() : DoubleList();
+    };
+    const double na = std::numeric_limits<double>::quiet_NaN();
+    for (const ConsensusFeature& cf : cmap)
+    {
+      // the peptidoform credited with the spectrum: the first identification with a hit
+      const PeptideHit* hit = nullptr;
+      const PeptideIdentification* pep = nullptr;
+      for (const auto& id : cf.getPeptideIdentifications())
+      {
+        if (!id.getHits().empty()) { pep = &id; hit = &id.getHits()[0]; break; }
+      }
+      std::string proteins;
+      if (hit != nullptr)
+      {
+        for (const auto& accession : hit->extractProteinAccessionsSet())
+        {
+          proteins += (proteins.empty() ? "" : ";") + accession;
+        }
+      }
+      std::vector<DoubleList> values;
+      for (const std::string& name : REPORTER_VALUES) { values.push_back(list(cf, name)); }
+      for (const FeatureHandle& handle : cf)
+      {
+        const Size channel = handle.getMapIndex() % n_channels;
+        const auto header = cmap.getColumnHeaders().find(handle.getMapIndex());
+        out << (header == cmap.getColumnHeaders().end() ? std::string() : File::basename(header->second.filename))
+            << cf.getMetaValue("scan_id", "").toString();
+        write_number(cf.getRT());
+        write_number(cf.getMZ());
+        out << cf.getCharge()
+            << (hit == nullptr ? std::string() : hit->getSequence().toString())
+            << proteins;
+        write_number(hit == nullptr ? na : hit->getScore());
+        out << (pep == nullptr ? std::string() : pep->getScoreType());
+        write_number(cf.metaValueExists("precursor_purity") ? double(cf.getMetaValue("precursor_purity")) : na);
+        write_number(cf.metaValueExists("quant_precursor_purity") ? double(cf.getMetaValue("quant_precursor_purity")) : na);
+        out << channels[channel].name;
+        write_number(channels[channel].center);
+        for (const DoubleList& value : values)
+        {
+          write_number(channel < value.size() ? value[channel] : na);
+        }
+        write_number(handle.getIntensity());
+        out << nl;
+      }
+    }
+    out.flush();
+    if (!out)
+    {
+      throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename,
+                                          "Writing the reporter ion table failed (e.g. the disk is full).");
+    }
+  }
+
   ExitCodes main_(int, const char**) override
   {
     ID_RUN_NAME_ = addTimeStamp_(ID_RUN_NAME_);
@@ -683,10 +931,11 @@ protected:
     const std::string out = getStringOption_("out");
     const std::string out_mzTab = getStringOption_("out_mzTab");
     const std::string out_qpx = getOutputDirOption("out_qpx");
-    if (out.empty() && out_mzTab.empty() && out_qpx.empty())
+    const std::string out_tsv = getStringOption_("out_tsv");
+    if (out.empty() && out_mzTab.empty() && out_qpx.empty() && out_tsv.empty())
     {
       throw Exception::RequiredParameterNotGiven(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                                 "out/out_mzTab/out_qpx");
+                                                 "out/out_mzTab/out_qpx/out_tsv");
     }
 
     const std::string exp_design = getStringOption_("exp_design");
@@ -703,8 +952,6 @@ protected:
     // set the parameters for this method
     quant_method->setParameters(getParam_().copy(quant_method->getMethodName() + ":", true));
 
-    bool calc_id_purity = getParam_().getValue("calculate_id_purity").toBool();
-
     bool count_sps_matches = getParam_().getValue("count_sps_matches").toBool();
     double sps_fragment_mass_tolerance = getDoubleOption_("sps_fragment_mass_tolerance");
     bool sps_fragment_mass_tolerance_unit_ppm = getStringOption_("sps_fragment_mass_tolerance_unit") == "ppm";
@@ -713,7 +960,6 @@ protected:
     Param extract_param(getParam_().copy("extraction:", true));
     IsobaricChannelExtractor channel_extractor(quant_method.get());
     channel_extractor.setParameters(extract_param);
-    double min_reporter_intensity = channel_extractor.getParameters().getValue("min_reporter_intensity");
 
     // IsobaricWorkflow selects the quantification spectrum per identified PSM purely by MS level
     // (the MS3 product spectrum if MS3 is present, otherwise the identifying MS2 scan). It does NOT
@@ -733,24 +979,39 @@ protected:
     }
 
     // The 'quantification' subsection holds the IsobaricQuantifier parameters, but its steps are done
-    // here: isotope correction per spectrum (NNLS) and normalization per file (IsobaricNormalizer).
+    // here: isotope correction per spectrum (NNLS, in IsobaricSpectrumQuantifier) and normalization per
+    // file (IsobaricNormalizer).
     const bool isotope_correction = getParam_().getValue("quantification:isotope_correction").toBool();
     const bool normalization = getParam_().getValue("quantification:normalization").toBool();
-    // the correction matrix is only parsed (and validated) if it is used, as in IsobaricQuantifier
-    Matrix<double> correction_matrix;
-    if (isotope_correction)
-    {
-      correction_matrix = quant_method->getIsotopeCorrectionMatrix();
-    }
-    else
+    const IsobaricNormalizer::Reference normalization_reference =
+      getParam_().getValue("quantification:normalization_reference").toString() == "virtual" ? IsobaricNormalizer::Reference::VIRTUAL
+                                                                                           : IsobaricNormalizer::Reference::CHANNEL;
+    // the channels carry the S/N instead of the intensities
+    const bool use_sn = getParam_().getValue("quantification:quant_value").toString() == "sn";
+    // the per-channel reporter values are only kept on the features if they are written
+    const bool keep_reporter_values = !out_tsv.empty() || getFlag_("store_reporter_values");
+    // a .raw file is read with the noise arrays only if the S/N is used or reported
+    const bool need_noise = use_sn || keep_reporter_values;
+    if (!isotope_correction)
     {
       OPENMS_LOG_WARN << "Warning: Isotope correction is disabled ('quantification:isotope_correction false'), "
                          "the reporter intensities are reported as extracted." << std::endl;
     }
 
-    // TODO this should go to the purity class or just be a parameter
-    bool interpolate_precursor_purity = channel_extractor.getParameters().getValue("purity_interpolation").toBool();
-    double max_precursor_isotope_deviation = channel_extractor.getParameters().getValue("precursor_isotope_deviation");
+    // The quantification of each identified spectrum: the extraction parameters it uses, the isotope correction
+    // (the correction matrix is only parsed, and validated, if it is used) and the purity of SPS-MS3 identifications
+    IsobaricSpectrumQuantifier quantifier(*quant_method);
+    {
+      Param quantifier_param = quantifier.getParameters();
+      for (const std::string name : {"reporter_mass_shift", "min_reporter_intensity", "precursor_isotope_deviation", "purity_interpolation"})
+      {
+        quantifier_param.setValue(name, extract_param.getValue(name));
+      }
+      quantifier_param.setValue("isotope_correction", isotope_correction ? "true" : "false");
+      quantifier_param.setValue("calculate_id_purity", getFlag_("calculate_id_purity") ? "true" : "false");
+      quantifier_param.setValue("sn_subtract_baseline", getParam_().getValue("quantification:sn_subtract_baseline").toString());
+      quantifier.setParameters(quantifier_param);
+    }
 
     //const std::string& exp_design = getStringOption_("exp_design");
     IDMergerAlgorithm merger(ID_RUN_NAME_, false);
@@ -789,7 +1050,7 @@ protected:
 
       // load spectra (mzML or vendor format)
       PeakMap exp;
-      loadSpectra_(mz_file, exp);
+      loadSpectra_(mz_file, exp, need_noise);
       std::unordered_map<std::string, Size> ms2scan_to_index;
 
       bool has_ms3 = false;
@@ -921,135 +1182,25 @@ protected:
                            " identifications in the file that survives filtering." << endl;
       }
 
-      std::vector<ChannelQC> qc;
-      qc.resize(quant_method->getNumberOfChannels());
-      for (Size i = 0; i < qc.size(); ++i)
-      {
-        qc[i].mz_deltas = std::vector<double>(ids_per_spectrum.size());
-      }
-
       cur_cmap.resize(ids_per_spectrum.size());
 
       channel_extractor.registerChannelsInOutputMap(cmap, mz_file);
 
+      // The MS2 spectrum of each identified spectrum. An identified spectrum missing from the mzML means that the
+      // identifications and the spectra do not belong together (wrong file pairing, or a filtered mzML).
+      std::vector<Size> ms2_indices(ids_per_spectrum.size());
       Size missing_spectra = 0;
       std::string first_missing_spectrum;
-      #pragma omp parallel for /*num_threads(inner_threads)*/
-      for (int64_t spec_idx = 0; spec_idx < static_cast<int64_t>(ids_per_spectrum.size()); ++spec_idx)
+      for (Size spec_idx = 0; spec_idx < ids_per_spectrum.size(); ++spec_idx)
       {
-        auto& peps = ids_per_spectrum[spec_idx];
-        const std::string& spec_ref = spectrum_refs[spec_idx];
-        auto ms2spec_it = ms2scan_to_index.find(spec_ref);
-        if (ms2spec_it != ms2scan_to_index.end())
+        const auto ms2spec_it = ms2scan_to_index.find(spectrum_refs[spec_idx]);
+        if (ms2spec_it == ms2scan_to_index.end())
         {
-          std::vector<std::pair<double,unsigned>> channel_qc(quant_method->getNumberOfChannels(), std::make_pair(std::numeric_limits<double>::quiet_NaN(), 0));
-
-          auto [quant_spec_idx, id_spec_idx, ms1_spec_idx] = getSpecIdxs_(ms2spec_it->second, exp, has_ms3);
-
-          // Check if MS3 spectrum is missing for MS2 spectrum
-          if (has_ms3 && quant_spec_idx == -1)
-          {
-            #pragma omp critical(unassigned_pep_ids_collection)
-            {
-              OPENMS_LOG_WARN << "MS2 spectrum " << spec_ref << " at index " << ms2spec_it->second
-                              << " does not have a corresponding MS3 spectrum. Skipping quantification and adding to unassigned.\n";
-              for (auto& pep : peps) { keep_unassigned(pep); }
-            }
-            continue;
-          }
-
-          // A reporter scan that does not reach every reporter m/z would report zero for the channels it misses.
-          if (!IsobaricChannelExtractor::scanWindowCoversChannels(exp[quant_spec_idx], *quant_method,
-                                                                  channel_extractor.getParameters().getValue("reporter_mass_shift")))
-          {
-            #pragma omp critical(unassigned_pep_ids_collection)
-            {
-              OPENMS_LOG_WARN << "The scan window of spectrum " << exp[quant_spec_idx].getNativeID()
-                              << " does not cover all reporter ions. Skipping quantification and adding to unassigned.\n";
-              for (auto& pep : peps) { keep_unassigned(pep); }
-            }
-            continue;
-          }
-
-          auto [quant_purity, id_purity] = getPurities_(quant_spec_idx, id_spec_idx, ms1_spec_idx, exp, has_ms3, max_precursor_isotope_deviation, calc_id_purity, interpolate_precursor_purity);
-
-          if (has_ms3 && exp[quant_spec_idx].getMSLevel() != 3)
-          {
-            throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "MS3 spectrum expected but not found.",StringUtils::toStr(exp[quant_spec_idx].getMSLevel()));
-          }
-
-          std::vector<double> itys = channel_extractor.extractSingleSpec(quant_spec_idx, exp, channel_qc);
-
-          // For SPS-MS3: optionally count how many of the co-isolated MS3 precursors (SPS ions)
-          // match a theoretical b/y fragment ion of the identified peptide. This estimates how many
-          // of the ions selected for MS3 originate from true fragments of the identified peptide.
-          // Skipped if the identifications name different peptides: the credited one is only decided
-          // after filtering (creditBestPeptidoform_).
-          const AASequence* sps_seq = nullptr;
-          if (count_sps_matches && has_ms3)
-          {
-            for (const auto& pep : peps)
-            {
-              if (pep.getHits().empty()) { continue; }
-              const AASequence& seq = pep.getHits()[0].getSequence();
-              if (sps_seq == nullptr) { sps_seq = &seq; }
-              else if (seq != *sps_seq) { sps_seq = nullptr; break; }
-            }
-          }
-          int sps_matched_ions = -1;
-          int sps_precursor_count = -1;
-          if (sps_seq != nullptr)
-          {
-            const AASequence& seq = *sps_seq;
-            const auto& sps_precursors = exp[quant_spec_idx].getPrecursors();
-            // SPS fragments of a precursor of charge z are typically singly to (z-1) charged
-            const int id_charge = exp[id_spec_idx].getPrecursors().empty() ? 1 : exp[id_spec_idx].getPrecursors()[0].getCharge();
-            const int max_fragment_charge = std::max(1, id_charge - 1);
-            sps_precursor_count = static_cast<int>(sps_precursors.size());
-            sps_matched_ions = static_cast<int>(PrecursorPurity::countSPSPrecursorsMatchingPeptideFragments(
-              sps_precursors, seq, sps_fragment_mass_tolerance, sps_fragment_mass_tolerance_unit_ppm, max_fragment_charge));
-          }
-
-          // TODO if itys are all zero we can actually skip correction and quantification
-          std::vector<double> corrected = itys;
-          if (isotope_correction)
-          {
-            // NNLS modifies input, so we need a copy of the correction matrix
-            Matrix<double> m = correction_matrix;
-            NonNegativeLeastSquaresSolver::solve(m, itys, corrected);
-          }
-          fillConsensusFeature_(cur_cmap[spec_idx], peps, exp, id_spec_idx, quant_spec_idx, corrected, quant_method, quant_purity, id_purity, min_reporter_intensity, i);
-          if (sps_matched_ions >= 0)
-          {
-            cur_cmap[spec_idx].setMetaValue("sps_matched_ions", sps_matched_ions);
-            cur_cmap[spec_idx].setMetaValue("sps_precursor_count", sps_precursor_count);
-          }
-          for (Size i = 0; i < channel_qc.size(); ++i)
-          {
-            // TODO ProteomeDiscoverer also outputs:
-            //  - Reporter S/N but with S/N they mean the intensity corrected for the noise value from the raw thermo Orbitrap files
-            //    (and I dont think we read them, see https://github.com/compomics/ThermoRawFileParser/blob/c293d4aa1b04bfd62124ff42c512572427a4316a/Writer/MzMlSpectrumWriter.cs#L1664)
-            //  - For SPS-MS3 the number of precursor windows that actually surround a fragment from the identified peptide.
-            //    This is available (opt-in) via the 'count_sps_matches' flag and stored as meta value 'sps_matched_ions'.
-            qc[i].mz_deltas[spec_idx] = channel_qc[i].first;
-            if (channel_qc[i].second > 1)
-            {
-              #pragma omp atomic
-              qc[i].signal_not_unique++;
-            }
-          }
+          if (missing_spectra == 0) { first_missing_spectrum = spectrum_refs[spec_idx]; }
+          ++missing_spectra;
+          continue;
         }
-        else
-        {
-          // An identified spectrum missing from the mzML means that the identifications and the
-          // spectra do not belong together (wrong file pairing, or a filtered mzML). Reported after
-          // the loop, since an exception must not leave an OpenMP region.
-          #pragma omp critical(unassigned_pep_ids_collection)
-          {
-            if (missing_spectra == 0) { first_missing_spectrum = spec_ref; }
-            ++missing_spectra;
-          }
-        }
+        ms2_indices[spec_idx] = ms2spec_it->second;
       }
       if (missing_spectra > 0)
       {
@@ -1058,7 +1209,142 @@ protected:
           + " are not in the spectrum file " + mz_file + ". Check that the identification and spectrum files"
             " are given in matching order and that the mzML is the one that was searched.");
       }
-      channel_extractor.printStatsWithMissing(qc);
+
+      IsobaricSpectrumQuantifier::Summary quant_summary;
+      std::vector<IsobaricSpectrumQuantifier::Result> quants = quantifier.quantify(exp, ms2_indices, &quant_summary);
+      // why spectra have no S/N, e.g. "3 without noise arrays, 2 with a reporter ion outside the sampled noise"
+      std::string sn_missing_reasons;
+      for (const auto& [count, reason] : std::vector<std::pair<Size, std::string>>{
+             {quant_summary.sn_no_noise_data, "without usable noise arrays"},
+             {quant_summary.sn_outside_noise_grid, "with a reporter ion outside the m/z range of the sampled noise"},
+             {quant_summary.sn_nonpositive_noise, "with a noise of zero at a reporter ion"},
+             {quant_summary.sn_no_baseline, "without a baseline array (see 'quantification:sn_subtract_baseline')"}})
+      {
+        if (count == 0) continue;
+        sn_missing_reasons += (sn_missing_reasons.empty() ? "" : ", ") + std::to_string(count) + " " + reason;
+      }
+      if (use_sn)
+      {
+        if (quant_summary.quantified > 0 && quant_summary.with_sn == 0)
+        {
+          throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+            "'quantification:quant_value' is 'sn', but no reporter scan of " + mz_file + " has the noise sampled by the instrument"
+            " at all reporter ions (" + sn_missing_reasons + "). Convert Thermo .raw files with noise arrays"
+            " (ThermoRawFileParser '-N', FileConverter '-RawToMzML:include_noise'), or pass the .raw file itself.");
+        }
+        if (const Size without_sn = quant_summary.quantified - quant_summary.with_sn; without_sn > 0)
+        {
+          OPENMS_LOG_WARN << "Warning: " << without_sn << " of " << quant_summary.quantified << " quantified spectra of " << mz_file
+                          << " have no signal-to-noise ratios (" << sn_missing_reasons << "). They are not quantified; their"
+                             " identifications are kept as unassigned ones." << std::endl;
+        }
+      }
+      else if (!out_tsv.empty())
+      {
+        OPENMS_LOG_INFO << quant_summary.with_sn << " of " << quant_summary.quantified << " quantified spectra of " << mz_file
+                        << " have signal-to-noise ratios"
+                        << (sn_missing_reasons.empty() ? std::string() : " (without: " + sn_missing_reasons + ")") << "." << std::endl;
+      }
+
+      Size zero_sn_spectra = 0; // with S/N, but zero in every channel
+      #pragma omp parallel for
+      for (int64_t spec_idx = 0; spec_idx < static_cast<int64_t>(ids_per_spectrum.size()); ++spec_idx)
+      {
+        auto& peps = ids_per_spectrum[spec_idx];
+        const IsobaricSpectrumQuantifier::Result& quant = quants[spec_idx];
+
+        // Check if MS3 spectrum is missing for MS2 spectrum
+        if (quant.status == IsobaricSpectrumQuantifier::Status::NO_MS3)
+        {
+          #pragma omp critical(unassigned_pep_ids_collection)
+          {
+            OPENMS_LOG_WARN << "MS2 spectrum " << spectrum_refs[spec_idx] << " at index " << quant.id_index
+                            << " does not have a corresponding MS3 spectrum. Skipping quantification and adding to unassigned.\n";
+            for (auto& pep : peps) { keep_unassigned(pep); }
+          }
+          continue;
+        }
+
+        // A reporter scan that does not reach every reporter m/z would report zero for the channels it misses.
+        if (quant.status == IsobaricSpectrumQuantifier::Status::SCAN_WINDOW_INCOMPLETE)
+        {
+          #pragma omp critical(unassigned_pep_ids_collection)
+          {
+            OPENMS_LOG_WARN << "The scan window of spectrum " << exp[quant.quant_index].getNativeID()
+                            << " does not cover all reporter ions. Skipping quantification and adding to unassigned.\n";
+            for (auto& pep : peps) { keep_unassigned(pep); }
+          }
+          continue;
+        }
+        // (Status::NOT_MS2 cannot occur: the indices are those of MS2 spectra)
+
+        // S/N values are not mixed with intensities: without S/N, the spectrum is not quantified (counted above).
+        // Neither is one whose S/N is zero in every channel (e.g. all reporters at or below the baseline): its feature
+        // would be removed with its identifications below, as one without reporter signal.
+        if (use_sn && (quant.sn.empty() || std::all_of(quant.sn.begin(), quant.sn.end(), [](double v) { return v <= 0.0; })))
+        {
+          if (!quant.sn.empty())
+          {
+            #pragma omp atomic
+            ++zero_sn_spectra;
+          }
+          #pragma omp critical(unassigned_pep_ids_collection)
+          {
+            for (auto& pep : peps) { keep_unassigned(pep); }
+          }
+          continue;
+        }
+
+        // For SPS-MS3: optionally count how many of the co-isolated MS3 precursors (SPS ions)
+        // match a theoretical b/y fragment ion of the identified peptide. This estimates how many
+        // of the ions selected for MS3 originate from true fragments of the identified peptide.
+        // Skipped if the identifications name different peptides: the credited one is only decided
+        // after filtering (creditBestPeptidoform_).
+        const AASequence* sps_seq = nullptr;
+        if (count_sps_matches && has_ms3)
+        {
+          for (const auto& pep : peps)
+          {
+            if (pep.getHits().empty()) { continue; }
+            const AASequence& seq = pep.getHits()[0].getSequence();
+            if (sps_seq == nullptr) { sps_seq = &seq; }
+            else if (seq != *sps_seq) { sps_seq = nullptr; break; }
+          }
+        }
+        int sps_matched_ions = -1;
+        int sps_precursor_count = -1;
+        if (sps_seq != nullptr)
+        {
+          const AASequence& seq = *sps_seq;
+          const auto& sps_precursors = exp[quant.quant_index].getPrecursors();
+          // SPS fragments of a precursor of charge z are typically singly to (z-1) charged
+          const int id_charge = exp[quant.id_index].getPrecursors().empty() ? 1 : exp[quant.id_index].getPrecursors()[0].getCharge();
+          const int max_fragment_charge = std::max(1, id_charge - 1);
+          sps_precursor_count = static_cast<int>(sps_precursors.size());
+          sps_matched_ions = static_cast<int>(PrecursorPurity::countSPSPrecursorsMatchingPeptideFragments(
+            sps_precursors, seq, sps_fragment_mass_tolerance, sps_fragment_mass_tolerance_unit_ppm, max_fragment_charge));
+        }
+
+        // Like ProteomeDiscoverer, the tool reports the reporter S/N from the noise sampled by the instrument
+        // ('quantification:quant_value', 'out_tsv') and, for SPS-MS3, the number of precursor windows that surround a
+        // fragment of the identified peptide (opt-in 'count_sps_matches', meta value 'sps_matched_ions').
+        fillConsensusFeature_(cur_cmap[spec_idx], peps, exp, quant.id_index, quant.quant_index, quant, quant_method, use_sn,
+                              keep_reporter_values, i);
+        if (sps_matched_ions >= 0)
+        {
+          cur_cmap[spec_idx].setMetaValue("sps_matched_ions", sps_matched_ions);
+          cur_cmap[spec_idx].setMetaValue("sps_precursor_count", sps_precursor_count);
+        }
+      }
+      if (zero_sn_spectra > 0)
+      {
+        OPENMS_LOG_WARN << "Warning: " << zero_sn_spectra << " spectra of " << mz_file << " have a signal-to-noise ratio of zero"
+                           " in every channel (no reporter ion above the baseline). They are not quantified; their"
+                           " identifications are kept as unassigned ones." << std::endl;
+      }
+      // the reporter intensities are in the consensus features now: free them before the statistics are computed
+      std::vector<IsobaricSpectrumQuantifier::Result>().swap(quants);
+      quantifier.printStats(quant_summary);
 
       if (!unassigned_pep_ids.empty())
       {
@@ -1087,7 +1373,7 @@ protected:
                         << "channels (their peptide identifications are kept in the unassigned IDs)." << std::endl;
       }
 
-      // Normalize the channels of this file to its reference channel (median of ratios). The
+      // Normalize the channels of this file to its reference (median of ratios). The
       // normalizer finds the channels through the column headers, which so far are only in 'cmap'.
       if (normalization && !cur_cmap.empty())
       {
@@ -1096,7 +1382,7 @@ protected:
         {
           cur_cmap.getColumnHeaders()[col_offset + channel] = cmap.getColumnHeaders().at(col_offset + channel);
         }
-        IsobaricNormalizer(quant_method.get()).normalize(cur_cmap);
+        IsobaricNormalizer(quant_method.get(), normalization_reference).normalize(cur_cmap);
       }
 
       // Always use insert (not move assignment) to preserve column headers registered at line 577.
@@ -1152,12 +1438,6 @@ protected:
     
     addDataProcessing_(cmap, dp);
 
-    // Drop features that carry no reporter signal (zero total intensity). Structurally empty
-    // (unquantified) features were already removed per input file before merging above; this remaining
-    // filter only affects real, identified features whose reporter channels were all below threshold.
-    // TODO expose this as a proper min-intensity filtering setting.
-    const auto empty_feat = [](const ConsensusFeature& c){return c.getIntensity() <= 0.;};
-    cmap.erase(remove_if(cmap.begin(), cmap.end(), empty_feat), cmap.end());
     // unique IDs for the map and for every consensus feature (consensusElement/@id is xs:ID)
     cmap.applyMemberFunction(&UniqueIdInterface::ensureUniqueId);
     std::vector<ProteinIdentification> merged_prot_ids;
@@ -1166,6 +1446,18 @@ protected:
     merger.returnResultsAndClear(merged_prot_ids[0], _);
     std::cout << "Merged " << merged_prot_ids[0].getHits().size() << " proteins." << std::endl;
     cmap.setProteinIdentifications(merged_prot_ids);
+
+    // the population of the PSM-level FDR: all targets and decoys, before the features without reporter signal and
+    // the hits protein inference removes are gone
+    ConsensusMap psm_population = snapshotPSMs_(cmap);
+
+    // Drop features that carry no reporter signal (zero total intensity). Structurally empty
+    // (unquantified) features were already removed per input file before merging above; this remaining
+    // filter only affects real, identified features whose reporter channels were all below threshold.
+    // Their identifications still count in the PSM-level FDR (psm_population).
+    // TODO expose this as a proper min-intensity filtering setting.
+    const auto empty_feat = [](const ConsensusFeature& c){return c.getIntensity() <= 0.;};
+    cmap.erase(remove_if(cmap.begin(), cmap.end(), empty_feat), cmap.end());
 
     // Only fall back to deriving a design from the map when none was supplied. Calling
     // fromConsensusMap() unconditionally logged "No fractions annotated in consensusXML.
@@ -1227,15 +1519,18 @@ protected:
     }
     
     // Unassigned identifications (e.g. of an MS2 without MS3) are PSMs too: -psmFDR filters them below
-    // and they are exported, so they get FDRs/q-values like the others (as in ProteomicsLFQ).
-    if (getStringOption_("FDR_type") == "PSM+peptide")
-    { 
-      fdr.applyBasicPeptideLevel(cmap, true);
-    }
-    else 
-    {
-      fdr.applyBasic(cmap, true);
-    }
+    // and they are exported, so they get FDRs/q-values like the others (as in ProteomicsLFQ). The FDR is
+    // computed on the PSMs as they were before the features without reporter signal were dropped and
+    // before protein inference, which removed hits (see snapshotPSMs_()).
+    // the snapshot is moved in, so that its copy of the identifications is freed before quantification and export
+    // With Bayesian inference, the PSM-level FDR is calibrated on the PSMs that inference keeps: by default the best
+    // per peptide (see applyPSMFDR_()).
+    const bool best_psm_per_peptide = bayesian
+      && getParam_().getValue("BayesianProteinInference:keep_best_PSM_only").toString() == "true"
+      && !getParam_().getValue("BayesianProteinInference:model_parameters:extended_model").toBool();
+    const Size top_psms = static_cast<Size>(getParam_().getValue("BayesianProteinInference:top_PSMs"));
+    applyPSMFDR_(cmap, std::move(psm_population), fdr, getStringOption_("FDR_type") == "PSM+peptide", bayesian,
+                 best_psm_per_peptide, top_psms);
     
 
     bool rm_pep = getFlag_("delete_unreferenced_peptide_hits");
@@ -1361,6 +1656,47 @@ protected:
     prot_quantifier.annotateQuantificationsToProteins(
       protein_quants, inferred_proteins, false);
 
+    // The table is written here, while the features still carry the reporter values. Once created, it is removed again
+    // if writing it or a later output fails (as the QPX export removes its files), so no complete-looking or truncated
+    // table is left behind.
+    struct RemoveUnlessKept
+    {
+      std::string file;
+      bool keep = false;
+      ~RemoveUnlessKept()
+      {
+        if (keep || file.empty()) return;
+        if (!File::remove(file))
+        {
+          OPENMS_LOG_ERROR << "Error: could not remove the incomplete reporter ion table '" << file
+                           << "'. Delete it: its contents are not valid." << std::endl;
+        }
+      }
+    } tsv_guard;
+    if (!out_tsv.empty())
+    {
+      std::ofstream tsv(to_path(out_tsv));
+      if (!tsv)
+      {
+        throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, out_tsv);
+      }
+      tsv_guard.file = out_tsv;
+      writeReporterTable_(tsv, out_tsv, cmap, *quant_method);
+      tsv.close(); // flushes what is left in the buffer: a failure shows up here
+      if (tsv.fail())
+      {
+        throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, out_tsv,
+                                            "Writing the reporter ion table failed (e.g. the disk is full).");
+      }
+    }
+    if (!getFlag_("store_reporter_values"))
+    {
+      for (ConsensusFeature& cf : cmap)
+      {
+        for (const std::string& name : REPORTER_VALUES) { cf.removeMetaValue(name); }
+      }
+    }
+
     {
       if (!out_qpx.empty())
       {
@@ -1387,9 +1723,13 @@ protected:
         // Collected while the feature rows are built, then handed to the psm view so it can fill
         // psm.feature_id. One pass produces both directions, which is what keeps them reciprocal.
         QPXIdentity::FeatureLinks feature_links;
+        // the quantity of the intensities of the feature and pg views (QPX has no field for it): reporter intensities
+        // or S/N, which a reader must not combine
+        ParquetWriteConfig quantity_config;
+        quantity_config.qpx_metadata["intensity_quantity"] = use_sn ? "reporter_signal_to_noise" : "reporter_intensity";
         if (!ConsensusMapArrowExport::exportToParquetStreaming(cmap, out_qpx + "/quantms.feature.parquet",
                                                                /*batch_size=*/1000000,
-                                                               ParquetWriteConfig{},
+                                                               quantity_config,
                                                                /*n_threads=*/0,
                                                                &feature_links))
         {
@@ -1435,7 +1775,7 @@ protected:
         // Pass the design that drove quantification: QPX 1.1 keys the pg view on the set of
         // files aggregated into one quantity, and the design is what defines that grouping and
         // the sample numbering the protein abundances are stored under.
-        if (!ProteinGroupArrowExport::exportToParquet(cmap, design, out_qpx + "/quantms.pg.parquet"))
+        if (!ProteinGroupArrowExport::exportToParquet(cmap, design, out_qpx + "/quantms.pg.parquet", quantity_config))
         {
           OPENMS_LOG_ERROR << "Failed to write protein groups Parquet file" << std::endl;
           return CANNOT_WRITE_OUTPUT_FILE;
@@ -1468,6 +1808,7 @@ protected:
                         report_not_only_best_psm_per_spectrum);
     }
 
+    tsv_guard.keep = true;
     return EXECUTION_OK;
   }
 
