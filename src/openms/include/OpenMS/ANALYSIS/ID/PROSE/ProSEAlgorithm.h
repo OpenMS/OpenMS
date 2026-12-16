@@ -1062,7 +1062,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       uint16_t applied_charge = 0; ///< precursor charge used for this PSM
       uint16_t matched_prefix_ions = 0; ///< number of matched prefix ions (a/b/c)
       uint16_t matched_suffix_ions = 0; ///< number of matched suffix ions (x/y/z)
-      UInt32 index_peptide = 0; ///< the candidate: its index in FragmentIndex::getPeptides() of the searched index (protein mapping)
+      UInt32 index_peptide = 0; ///< Index in getPeptides() only for unpartitioned mapping. A merged hit has a transient shortlist position.
 
       static bool hasBetterScore(const AnnotatedHit_& a, const AnnotatedHit_& b)
       {
@@ -1102,7 +1102,9 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       double best = 0.0;        ///< best reportable candidate score (HyperScore is non-negative, so 0 doubles as "none seen")
       double second_best = 0.0; ///< runner-up reportable candidate score
       Size count = 0;           ///< number of candidates scored
-      /// Exact peptide/charge/isotope keys already scored in earlier database chunks.
+      /// Bounded global shortlist for chunked fragment indexes. No pointers into expired partitions.
+      std::vector<FragmentIndex::RankedPeptide> shortlist;
+      /// Only the nonspecific peptide-mass path scores realized prefixes before merging.
       /// Empty in non-chunked searches; full keys resolve hash collisions by equality.
       std::unordered_set<std::string> seen_candidates;
       /// OpenMP thread number that last scored this spectrum (its hits are freed on that thread: see search())
@@ -1546,6 +1548,11 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      * @param[in] progress_label Label shown by the progress logger for this scoring pass.
      * @param[in] query_spectra Optional spectra for candidate retrieval, aligned with @p spectra
      *                          (fragment:query_spectrum=raw); scoring always uses @p spectra.
+     * @param[in] full_db Complete database for chunked searches. Fragment candidates are merged
+     *                     across chunks and scored after the last chunk. Null for a single index.
+     * @pre For protein partitions, pass contiguous slices of full_db in ascending order, starting at
+     *      offset zero. Reuse the same pool_stats across calls. Only the last slice triggers scoring.
+     * @param[in] offset Zero-based index of the first protein of @p db in @p full_db.
      */
     void scoreSpectraAgainstIndex_(
         const PeakMap& spectra,
@@ -1558,7 +1565,9 @@ class OPENMS_DLLAPI ProSEAlgorithm :
         std::vector<std::vector<AnnotatedHit_>>& annotated_hits,
         std::vector<CandidatePoolStats_>& pool_stats,
         const std::string& progress_label,
-        const PeakMap* query_spectra = nullptr) const;
+        const PeakMap* query_spectra = nullptr,
+        const std::vector<FASTAFile::FASTAEntry>* full_db = nullptr,
+        Size offset = 0) const;
 
     /**
      * @brief The order in which scoreSpectraAgainstIndex_() scores the spectra: the scan indices sorted by the neutral
