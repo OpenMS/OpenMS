@@ -52,6 +52,9 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <boost/sort/sort.hpp>
+#ifdef OPENMS_WITH_IPS4O // thirdparty/ips4o (src/openms/CMakeLists.txt)
+  #include <ips4o.hpp>
+#endif
 #if defined(__linux__)
   #include <cstdint>
   #include <type_traits>
@@ -2178,6 +2181,31 @@ namespace OpenMS
       }
 
       OPENMS_LOG_INFO << "Sorting peptides..." << std::endl;
+#ifdef OPENMS_WITH_IPS4O
+      // (precursor_mz_, protein_idx, start, length, mod_bitmask_) is a total order (see below): any sort gives the order
+      // of sortPeptides_() + orderRunsByPosition(). ips4o sorts in place on all threads, in one pass. Only with finite
+      // non-negative masses, whose bits order like their values (else the two steps below). On threads of its own: its
+      // OpenMP pool waits forever for a team smaller than asked for (a thread limit, a nested or dynamic team). Like the
+      // allocations in the parallel regions above, a failed allocation of ips4o's buffers ends the program.
+      uint32_t max_mz_bits = 0;
+      #pragma omp parallel for reduction(max : max_mz_bits)
+      for (SignedSize i = 0; i < static_cast<SignedSize>(fi_peptides_.size()); ++i)
+      {
+        max_mz_bits = std::max(max_mz_bits, std::bit_cast<uint32_t>(fi_peptides_[i].precursor_mz_));
+      }
+      if (max_mz_bits <= 0x7F800000 && fi_peptides_.size() > 65536 && num_threads > 1)
+      {
+        ips4o::parallel::sort(fi_peptides_.begin(), fi_peptides_.end(), [](const Peptide& a, const Peptide& b)
+        {
+          const uint64_t ka = (uint64_t(std::bit_cast<uint32_t>(a.precursor_mz_)) << 32) | a.protein_idx;
+          const uint64_t kb = (uint64_t(std::bit_cast<uint32_t>(b.precursor_mz_)) << 32) | b.protein_idx;
+          if (ka != kb) return ka < kb;
+          return std::tie(a.sequence_.first, a.sequence_.second, a.mod_bitmask_) < std::tie(b.sequence_.first, b.sequence_.second, b.mod_bitmask_);
+        }, ips4o::StdThreadPool(static_cast<int>(num_threads)));
+        OPENMS_LOG_INFO << "done." << std::endl;
+        return;
+      }
+#endif
       sortPeptides_(fi_peptides_);
       // sortPeptides_() orders by (precursor_mz_, protein_idx) only and leaves the peptides of one protein with equal
       // precursor_mz_ (site isomers of a variable modification, windows of equal composition) in the order its unstable

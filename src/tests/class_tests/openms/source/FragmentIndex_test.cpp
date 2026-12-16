@@ -4015,6 +4015,78 @@ START_SECTION(([EXTRA] peptidoform deduplication keeps the first entry of every 
 }
 END_SECTION
 
+START_SECTION(([EXTRA] several threads sort the peptides as one does, also inside a parallel region))
+{
+  // More than 65536 entries: several threads sort them in one pass (ips4o, where built with it), one thread as
+  // sortPeptides_() and orderRunsByPosition() do. With peptide:deduplicate, repeated proteins (span repeats) and the site
+  // isomers of phosphopeptides (runs of more than 64 entries of equal precursor m/z). Inside a parallel region, whose
+  // nested regions get one thread, the build still asks for the threads of the thread that calls it.
+  std::mt19937 rng(29);
+  const string residues = "ACDEFGHIKLMNPQRSTVWYSSTT";
+  vector<FASTAFile::FASTAEntry> db;
+  for (int i = 0; i < 100; ++i)
+  {
+    string sequence;
+    for (int k = 0; k < 200; ++k) sequence += residues[rng() % residues.size()];
+    db.push_back({"P" + std::to_string(i), "", sequence});
+    if (i % 10 == 0) db.push_back({"R" + std::to_string(i), "", sequence});
+  }
+  const auto build = [&db](FragmentIndex& fi)
+  {
+    Param p = fi.getParameters();
+    p.setValue("decoys", "false");
+    p.setValue("modifications:variable", vector<string>{"Oxidation (M)", "Phospho (S)", "Phospho (T)", "Phospho (Y)"});
+    p.setValue("modifications:variable_max_per_peptide", 3);
+    p.setValue("peptide:deduplicate", "true");
+    fi.setParameters(p);
+    fi.build(db);
+  };
+  const auto same = [](const FragmentIndex& a, const FragmentIndex& b)
+  {
+    bool equal = a.getPeptides().size() == b.getPeptides().size() && a.getRemovedOccurrences().size() == b.getRemovedOccurrences().size();
+    for (Size i = 0; equal && i < a.getPeptides().size(); ++i)
+    {
+      const FragmentIndex::Peptide& x = a.getPeptides()[i];
+      const FragmentIndex::Peptide& y = b.getPeptides()[i];
+      equal = x.protein_idx == y.protein_idx && x.mod_bitmask_ == y.mod_bitmask_ && x.sequence_ == y.sequence_ && x.precursor_mz_ == y.precursor_mz_;
+    }
+    return equal;
+  };
+#ifdef _OPENMP
+  const int max_threads = omp_get_max_threads();
+  const int max_levels = omp_get_max_active_levels();
+  omp_set_num_threads(1);
+#endif
+  FragmentIndex_test one;
+  build(one);
+  const auto& peptides = one.getPeptides();
+  Size longest_run = 0;
+  for (Size i = 0, first = 0; i < peptides.size(); ++i)
+  {
+    if (peptides[i].precursor_mz_ != peptides[first].precursor_mz_) first = i;
+    longest_run = std::max(longest_run, i - first + 1);
+  }
+  TEST_TRUE(peptides.size() > 65536)
+  TEST_TRUE(longest_run > 64)
+  TEST_TRUE(one.spanRepeatCount() > 0)
+#ifdef _OPENMP
+  omp_set_num_threads(4);
+  FragmentIndex several, nested;
+  build(several);
+  omp_set_max_active_levels(1);
+  #pragma omp parallel num_threads(2)
+  {
+    #pragma omp single
+    build(nested);
+  }
+  omp_set_max_active_levels(max_levels);
+  omp_set_num_threads(max_threads);
+  TEST_TRUE(same(one, several))
+  TEST_TRUE(same(one, nested))
+#endif
+}
+END_SECTION
+
 START_SECTION((static void checkFixedModifications(const StringList& fixed_modifications)))
 {
   // A fixed terminal modification is one N- or C-terminal mass for every peptide. Those that apply to some peptides
