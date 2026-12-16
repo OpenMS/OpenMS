@@ -34,7 +34,8 @@ namespace Internal
 
   Ion images and window sums need every spectrum sorted by m/z (see MSImagingExperiment). The
   experiment returns the spectra as the reader decodes them: ImzMLImagingReader sorts them unless
-  its options switch this off (PeakFileOptions::setSortSpectraByMZ(false)).
+  its options switch this off (PeakFileOptions::setSortSpectraByMZ(false)); BrukerTimsImagingReader
+  always sorts them.
 
   The class is immutable: copies share the reader and the geometry, and getGeometry() returns
   the same object for the lifetime of the experiment and its copies. Several threads may use one

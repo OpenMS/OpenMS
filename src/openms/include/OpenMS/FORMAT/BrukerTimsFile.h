@@ -24,6 +24,11 @@ namespace OpenMS
 {
   class FullSwathFileConsumer;
 
+  namespace Internal
+  {
+    class BrukerFrameSource;
+  }
+
   /**
    * @brief Reader for Bruker TimsTOF .d directories via opentims.
    *
@@ -477,10 +482,11 @@ namespace OpenMS
     /// @throws Exception::ParseError for Bruker data that cannot be read: BAF data (see detectFormat()), TDF data
     ///         that is not zstd-compressed (TimsCompressionType other than 2), TSF data with a TimsCompressionType
     ///         other than 3 or frame data that does not match analysis.tsf, a '.d.zip' archive without a .d
-    ///         directory, an analysis.tdf (analysis.tsf) that lacks a table or column the reader needs, an
+    ///         directory, an analysis.tdf (analysis.tsf) that lacks a table or column the reader needs, a Frames.Id
+    ///         that is not stored as an integer, is negative or above INT_MAX, or occurs in more than one row, an
     ///         analysis.tdf_bin that ends before the last of its frames (e.g. not completely copied), or frames that
-    ///         cannot be decoded. The other read functions throw the same; readDIAMetadata() and loadDIAStreaming()
-    ///         also for TSF data.
+    ///         cannot be decoded. The other read
+    ///         functions throw the same; readDIAMetadata() and loadDIAStreaming() also for TSF data.
     /// @throws Exception::InvalidFileType for a MALDI imaging run, unless the export mode is FRAME (see above), as
     ///         do transform() and, in every export mode, readDIAMetadata() and loadDIAStreaming()
     /// @throws Exception::InvalidParameter for TSF data and an option that does not apply to it (see above), as
@@ -510,6 +516,9 @@ namespace OpenMS
     void transform(const std::string& path, Interfaces::IMSDataConsumer* consumer, const Config& config);
 
   private:
+    // reads frame by frame (BrukerTimsFrameIO.h) with unpack_(), UnpackedArchive, TSFRun and loadExperimentalSettings_()
+    friend class Internal::BrukerFrameSource;
+
     /// Receives the spectra a loader emits, one after the other. It may move from the spectrum.
     using SpectrumSink = std::function<void(MSSpectrum&)>;
 
