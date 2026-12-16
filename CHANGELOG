@@ -68,7 +68,7 @@ Major changes:
     acquisition calibration (#11044, #11088)
   - Corrected results: FalseDiscoveryRate's conservative FDR is (D+1)/T and no FDR exceeds 1 (#10874, #10878);
     IsobaricNormalizer keeps the reference channel's intensities instead of setting them to 1 (#11224); a reporter
-    ion counts only for its closest channel (#11137); iBAQ counts the peptides of 6 to 30 amino acids (#10999)
+    ion counts only for its closest channel (#11137); iBAQ counts peptides of 6 to 30 amino acids by default (#10999)
   - New defaults: FeatureFinderMetaboIdent -detect:peak_width 20 s instead of 60 s (#10926), FeatureLinkerUnlabeledKD
     selects its LOWESS span by cross-validation (#10996), UniPEFF maps canonical annotations onto isoforms (#10887)
 
