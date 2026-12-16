@@ -28,6 +28,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <set>
 
 using namespace OpenMS;
 using namespace std;
@@ -426,6 +427,66 @@ START_SECTION([EXTRA] store(): the file content and the software as CV terms)
   TEST_TRUE(contents.find("\"accession\":\"MS:1000294\"") != std::string::npos) // mass spectrum
   TEST_TRUE(contents.find("\"accession\":\"MS:1000582\"") != std::string::npos) // SIM spectrum
   TEST_EQUAL(contents.find("\"MS:1000579\""), std::string::npos)
+}
+END_SECTION
+
+START_SECTION([EXTRA] FileHandler preserves independent SRM traces and unique spectrum IDs in mzPeak)
+{
+  PeakMap input;
+  MSSpectrum ordinary;
+  ordinary.setRT(1.0);
+  ordinary.setNativeID("index=1"); // the old fallback ID of the first synthesized scan
+  ordinary.emplace_back(500.0, 3.0f);
+  input.addSpectrum(ordinary);
+
+  // Also reserve an existing ID in the generated namespace. Its scan mode is not SRM.
+  ordinary.setRT(4.0);
+  ordinary.setNativeID("OpenMS_SRM_v1=0:0:transition=1:light");
+  input.addSpectrum(ordinary);
+
+  const vector<string> ids{"transition=1:light", "transition=2 heavy", "", ""};
+  for (Size i = 0; i < ids.size(); ++i)
+  {
+    MSChromatogram trace;
+    trace.setChromatogramType(ChromatogramSettings::ChromatogramType::SELECTED_REACTION_MONITORING_CHROMATOGRAM);
+    trace.setNativeID(ids[i]);
+    trace.getPrecursor().setMZ(300.0);
+    trace.getProduct().setMZ(100.0);
+    trace.emplace_back(2.0, 10.0f + i);
+    trace.emplace_back(3.0, 20.0f + i);
+    input.addChromatogram(trace);
+  }
+
+  string path;
+  NEW_TMP_FILE_EXT(path, ".mzpeak");
+  FileHandler().storeExperiment(path, input, {FileTypes::MZPEAK});
+  PeakMap raw;
+  MzPeakFile().load(path, raw);
+  ABORT_IF(raw.size() != 2 + 2 * ids.size())
+  TEST_STRING_EQUAL(raw[0].getNativeID(), "index=1")
+  set<string> names;
+  for (const auto& scan : raw) { names.insert(scan.getNativeID()); }
+  TEST_EQUAL(names.size(), raw.size())
+
+  PeakMap result;
+  FileHandler().loadExperiment(path, result, {FileTypes::MZPEAK});
+  ABORT_IF(result.size() != 2)
+  TEST_STRING_EQUAL(result[0].getNativeID(), "index=1")
+  TEST_STRING_EQUAL(result[1].getNativeID(), ordinary.getNativeID())
+  TEST_EQUAL(result.getChromatograms().size(), ids.size())
+  ABORT_IF(result.getChromatograms().size() != ids.size())
+  for (Size i = 0; i < ids.size(); ++i)
+  {
+    const auto& trace = result.getChromatograms()[i];
+    TEST_STRING_EQUAL(trace.getNativeID(), ids[i])
+    ABORT_IF(trace.size() != 2)
+    TEST_REAL_SIMILAR(trace.getPrecursor().getMZ(), 300.0)
+    TEST_REAL_SIMILAR(trace.getProduct().getMZ(), 100.0)
+    TEST_REAL_SIMILAR(trace[0].getRT(), 2.0)
+    TEST_REAL_SIMILAR(trace[1].getRT(), 3.0)
+    TEST_REAL_SIMILAR(trace[0].getIntensity(), 10.0 + i)
+    TEST_REAL_SIMILAR(trace[1].getIntensity(), 20.0 + i)
+  }
 }
 END_SECTION
 
