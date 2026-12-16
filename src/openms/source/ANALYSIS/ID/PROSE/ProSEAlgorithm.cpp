@@ -1346,6 +1346,7 @@ namespace OpenMS
     // shared SearchContext and the algorithm instance are both clean for subsequent per-file searches in the
     // multi-file wrapper: on the return paths below, and when an exception leaves this function (e.g. a worker
     // exception that the scoring or calibration loop rethrows) for a caller that catches it.
+    bool index_restored = false; // front_done_: the index parameters are restored before the next search may change them
     auto restore_fi_params = [&]()
     {
       if (fi_params_modified)
@@ -1353,7 +1354,7 @@ namespace OpenMS
         fi_params_modified = false;
         precursor_mass_tolerance_lower_ = orig_precursor_mass_tolerance_lower;
         precursor_mass_tolerance_upper_ = orig_precursor_mass_tolerance_upper;
-        fragment_index_.setParameters(fi_params_original);
+        if (!index_restored) { fragment_index_.setParameters(fi_params_original); }
       }
     };
     const OnScopeExit restore_on_exit([&restore_fi_params]() noexcept
@@ -1508,6 +1509,15 @@ namespace OpenMS
     if (ctx.release_fragment_index_after_scoring)
     {
       fragment_index_.clear();
+    }
+    // The index is not used from here on: the search of the next file may start (see the multi-file search)
+    if (front_done_)
+    {
+      if (fi_params_modified) { fragment_index_.setParameters(fi_params_original); }
+      index_restored = true;
+      sw_search.stop(); // (the wait in front_done_() is not search time)
+      front_done_();
+      sw_search.resume();
     }
 
     takeBackThreadsOfEndedRead();
@@ -2576,10 +2586,132 @@ namespace OpenMS
         }
       };
 
-      for (Size i = 0; i < in_spectra_files.size(); ++i)
+      // The rest of a file's search (in the loop, or after the next file's search started): its result
+      const auto finish_file = [&](const Size i, SearchResult& result, PeakMap& spectra, const ProSEAlgorithm& algo)
       {
         const std::string& in_spectra = in_spectra_files[i];
         const std::string per_file_base = (i < output_base_names.size()) ? output_base_names[i] : std::string("");
+
+        if (result.exit_code != ExitCodes::EXECUTION_OK)
+        {
+          OPENMS_LOG_WARN << "[ProSE] Search failed for " << in_spectra
+                          << " (exit code " << static_cast<int>(result.exit_code) << "). Continuing." << std::endl;
+          result.stats = algo.last_run_stats_;
+          result.percolator = algo.last_percolator_;
+          result.stats.input_file = File::basename(in_spectra);
+          mfres.per_file.push_back(std::move(result));
+          return;
+        }
+
+        result.stats = algo.last_run_stats_;
+        result.percolator = algo.last_percolator_;
+        result.stats.input_file = File::basename(in_spectra);
+        if (keepPreRescoringPsms_()) { result.pre_fdr_peptide_ids = std::move(algo.pre_fdr_peptide_ids_); }
+        algo.pre_fdr_peptide_ids_ = PeptideIdentificationList();
+        result.inference_only_peptide_ids = std::move(algo.inference_only_peptide_ids_);
+        algo.inference_only_peptide_ids_ = PeptideIdentificationList();
+
+        if (!result.protein_ids.empty())
+          result.protein_ids[0].setPrimaryMSRunPath({in_spectra}, spectra);
+
+        if (result.is_open_search)
+        {
+          OPENMS_LOG_INFO << "[ProSE] Running detailed modification analysis for " << in_spectra << std::endl;
+          OpenSearchModificationAnalysis mod_analyzer;
+          std::string output_file = per_file_base.empty() ? "" : per_file_base + "_ModificationAnalysis.idXML";
+          result.modification_analysis = mod_analyzer.analyzeModificationsWithStatistics(
+            result.peptide_ids, algo.last_mod_match_tolerance_used_,
+            precursor_mass_tolerance_unit_ == "ppm", false, output_file);
+          mod_analysis_of_file[mfres.per_file.size()] = {algo.last_mod_match_tolerance_used_, output_file};
+        }
+        else
+        {
+          OPENMS_LOG_INFO << "[ProSE] Closed search mode - per-file modification analysis skipped" << std::endl;
+        }
+        // After the last file, its spectra are released by a helper thread, which the caller then writes the results
+        // next to (0.5 s for the 250,000 spectra of a timsTOF run at 64 threads, most of it in the kernel returning their
+        // memory); the holder joins it like the hits that the rescoring dropped (see released_hits_). Otherwise here.
+        bool released_later = false;
+#if !defined(OPENMS_WINDOWSPLATFORM) && defined(_OPENMP) // Windows: the holder may go under the loader lock (a static object of a DLL), where joining deadlocks
+        if (i + 1 == in_spectra_files.size() && spectra.size() >= 1024 && omp_get_max_threads() > 1 && !helpersOversubscribe())
+        {
+          try
+          {
+            auto release = std::make_shared<SpectraRelease>();
+            release->before = released_hits_;
+            // with a quarter of the threads of this thread, as the dropped hits (the release of the database and the
+            // output after this use parallel regions of their own)
+            release->thread = std::thread([to_release = std::move(spectra), threads = std::max(1, omp_get_max_threads() / 4)]() mutable
+            {
+              omp_set_num_threads(threads);
+              freeInParallel(to_release);
+            });
+            released_hits_ = std::move(release);
+            released_later = true;
+          }
+          catch (...) {} // the spectra (if not moved into the thread's function, and released with it) are released here
+        }
+#endif
+        if (!released_later) { freeInParallel(spectra); }
+        // after the last file, the database the index was built from
+        if (i + 1 == in_spectra_files.size()) { freeInParallel(ctx.db); }
+
+        if (algo.reuse_defer_) { reuse_deferred.push_back(mfres.per_file.size()); }
+        mfres.per_file.push_back(std::move(result));
+        // (per_file holds all files' places, reserved above: the consumer's result stays where it is)
+        // (with pool_rescoring_, a file that Percolator did not rescore on its own, or whose own model it rejected, may
+        // still change: rescoreFilesTogether_())
+        if (file_result_consumer_ && !algo.reuse_defer_ && i + 1 < in_spectra_files.size()
+            && mfres.per_file.back().exit_code == ExitCodes::EXECUTION_OK
+            && (!pool_rescoring_ || !needsFallbackRescoring_(mfres.per_file.back().percolator)))
+        {
+          file_results.start(file_result_consumer_, i, mfres.per_file.back());
+        }
+      };
+
+      // The search of file i + 1 starts once that of file i no longer needs the index (front_done_), while file i is
+      // post-processed (protein mapping, Percolator, FDR) on its own thread with a quarter of the threads (at least the 9
+      // Percolator trains on), which come on top of those of the search; one post-processing at a time. Each search runs
+      // on a copy of this instance, which holds the members a search writes (a logger set with setLogger() gets the
+      // progress of the files, not that of their searches). A deferred read of the next file (read_next()) starts when
+      // its spectra are taken then, next to the post-processing. From 12 threads on (below, the post-processing would
+      // take most of them), not with low_memory (two files in memory), and only where each thread has its own OpenMP
+      // thread count.
+#ifdef _OPENMP
+      const bool overlap_files = !reuse_across_files && !chimericSearch_() && !peptdeep_enable_ && in_spectra_files.size() > 1
+                                 && threads_started >= 12 && !SysInfo::ompThreadCountIsGlobal() && !param_.getValue("low_memory").toBool();
+      struct InFlight
+      {
+        Size i = 0;
+        SearchResult result;
+        PeakMap spectra;
+        std::unique_ptr<ProSEAlgorithm> algo;
+        std::promise<void> front;
+        std::promise<void> go; // the post-processing of the file before has ended (Percolator keeps global state)
+        bool reached_point = false; // the search reached front_done_ (written before front is set)
+        std::exception_ptr error;
+        std::thread thread;
+        void letGo() { try { go.set_value(); } catch (const std::future_error&) {} }
+        ~InFlight() { letGo(); if (thread.joinable()) { thread.join(); } }
+      };
+      const int search_threads = static_cast<int>(threads_started); // (the first file's read may have borrowed threads of this thread)
+      const int back_threads = std::max(9, search_threads / 4);
+      if (overlap_files) { OPENMS_LOG_INFO << "[ProSE] The post-processing of a file runs next to the search of the next one, with " << back_threads << " threads." << std::endl; }
+      std::unique_ptr<InFlight> pending;
+      // (next: the file whose post-processing may start once that of the pending one has ended)
+      const auto finish_pending = [&](InFlight* next)
+      {
+        pending->thread.join();
+        if (pending->error) { std::rethrow_exception(pending->error); }
+        if (next) { next->letGo(); }
+        finish_file(pending->i, pending->result, pending->spectra, *pending->algo);
+        if (pending->algo->released_hits_) { released_hits_ = std::move(pending->algo->released_hits_); } // (joins the one before)
+        pending.reset();
+      };
+#endif
+      for (Size i = 0; i < in_spectra_files.size(); ++i)
+      {
+        const std::string& in_spectra = in_spectra_files[i];
 
         // One progress step per input file, identified by its label, so that a progress display can tell which file
         // is searched. It ends with this iteration, whichever way it is left: the end, the continue of a failed
@@ -2616,84 +2748,47 @@ namespace OpenMS
         // before the post-processing allocates) instead of the context's destructor at the end.
         ctx.release_fragment_index_after_scoring = i + 1 == in_spectra_files.size();
         reset_run_name_ = in_spectra_files[i]; // names the RESET stem table of the run (reset:stem_table a directory)
-        result.exit_code = search(spectra, ctx, result.protein_ids, result.peptide_ids);
-
-        if (result.exit_code != ExitCodes::EXECUTION_OK)
+#ifdef _OPENMP
+        if (overlap_files)
         {
-          OPENMS_LOG_WARN << "[ProSE] Search failed for " << in_spectra
-                          << " (exit code " << static_cast<int>(result.exit_code) << "). Continuing." << std::endl;
-          result.stats = last_run_stats_;
-          result.percolator = last_percolator_;
-          result.stats.input_file = File::basename(in_spectra);
-          mfres.per_file.push_back(std::move(result));
+          // the search on a copy of this instance, on a thread of its own; this file's progress step ends where the next starts
+          auto job = std::make_unique<InFlight>();
+          job->i = i;
+          job->result = std::move(result);
+          job->spectra = std::move(spectra);
+          job->algo = std::make_unique<ProSEAlgorithm>(*this);
+          job->algo->released_hits_.reset(); // (this instance's, kept here)
+          const bool last = i + 1 == in_spectra_files.size();
+          InFlight* j = job.get();
+          j->algo->front_done_ = [j, last, back_threads, go = j->go.get_future().share()]()
+          {
+            if (!last) { omp_set_num_threads(back_threads); }
+            j->reached_point = true;
+            j->front.set_value();
+            go.wait(); // one post-processing at a time
+          };
+          std::future<void> front_done = j->front.get_future();
+          j->thread = std::thread([j, &ctx, search_threads]()
+          {
+            omp_set_num_threads(search_threads);
+            try { j->result.exit_code = j->algo->search(j->spectra, ctx, j->result.protein_ids, j->result.peptide_ids); }
+            catch (...) { j->error = std::current_exception(); }
+            try { j->front.set_value(); } catch (const std::future_error&) {} // a search that ended before the point
+          });
+          front_done.wait();
+          if (pending) { finish_pending(j); } // file i - 1, post-processed meanwhile
+          job->letGo();
+          pending = std::move(job);
+          if (!pending->reached_point) { finish_pending(nullptr); } // ended or failed before the point: reported before the next file
           continue;
         }
-
-        result.stats = last_run_stats_;
-        result.percolator = last_percolator_;
-        result.stats.input_file = File::basename(in_spectra);
-        if (keepPreRescoringPsms_()) { result.pre_fdr_peptide_ids = std::move(pre_fdr_peptide_ids_); }
-        pre_fdr_peptide_ids_ = PeptideIdentificationList();
-        result.inference_only_peptide_ids = std::move(inference_only_peptide_ids_);
-        inference_only_peptide_ids_ = PeptideIdentificationList();
-
-        if (!result.protein_ids.empty())
-          result.protein_ids[0].setPrimaryMSRunPath({in_spectra}, spectra);
-
-        if (result.is_open_search)
-        {
-          OPENMS_LOG_INFO << "[ProSE] Running detailed modification analysis for " << in_spectra << std::endl;
-          OpenSearchModificationAnalysis mod_analyzer;
-          std::string output_file = per_file_base.empty() ? "" : per_file_base + "_ModificationAnalysis.idXML";
-          result.modification_analysis = mod_analyzer.analyzeModificationsWithStatistics(
-            result.peptide_ids, last_mod_match_tolerance_used_,
-            precursor_mass_tolerance_unit_ == "ppm", false, output_file);
-          mod_analysis_of_file[mfres.per_file.size()] = {last_mod_match_tolerance_used_, output_file};
-        }
-        else
-        {
-          OPENMS_LOG_INFO << "[ProSE] Closed search mode - per-file modification analysis skipped" << std::endl;
-        }
-        // After the last file, its spectra are released by a helper thread, which the caller then writes the results
-        // next to (0.5 s for the 250,000 spectra of a timsTOF run at 64 threads, most of it in the kernel returning their
-        // memory); the holder joins it like the hits that the rescoring dropped (see released_hits_). Otherwise here.
-        bool released_later = false;
-#if !defined(OPENMS_WINDOWSPLATFORM) && defined(_OPENMP) // Windows: the holder may go under the loader lock (a static object of a DLL), where joining deadlocks
-        if (i + 1 == in_spectra_files.size() && spectra.size() >= 1024 && omp_get_max_threads() > 1 && !helpersOversubscribe())
-        {
-          try
-          {
-            auto release = std::make_shared<SpectraRelease>();
-            release->before = released_hits_;
-            // with a quarter of the threads of this thread, as the dropped hits (the release of the database and the
-            // output after this use parallel regions of their own)
-            release->thread = std::thread([to_release = std::move(spectra), threads = std::max(1, omp_get_max_threads() / 4)]() mutable
-            {
-              omp_set_num_threads(threads);
-              freeInParallel(to_release);
-            });
-            released_hits_ = std::move(release);
-            released_later = true;
-          }
-          catch (...) {} // the spectra (if not moved into the thread's function, and released with it) are released here
-        }
 #endif
-        if (!released_later) { freeInParallel(spectra); }
-        // after the last file, the database the index was built from
-        if (i + 1 == in_spectra_files.size()) { freeInParallel(ctx.db); }
-
-        if (reuse_defer_) { reuse_deferred.push_back(mfres.per_file.size()); }
-        mfres.per_file.push_back(std::move(result));
-        // (per_file holds all files' places, reserved above: the consumer's result stays where it is)
-        // (with pool_rescoring_, a file that Percolator did not rescore on its own, or whose own model it rejected, may
-        // still change: rescoreFilesTogether_())
-        if (file_result_consumer_ && !reuse_defer_ && i + 1 < in_spectra_files.size()
-            && mfres.per_file.back().exit_code == ExitCodes::EXECUTION_OK
-            && (!pool_rescoring_ || !needsFallbackRescoring_(mfres.per_file.back().percolator)))
-        {
-          file_results.start(file_result_consumer_, i, mfres.per_file.back());
-        }
+        result.exit_code = search(spectra, ctx, result.protein_ids, result.peptide_ids);
+        finish_file(i, result, spectra, *this);
       }
+#ifdef _OPENMP
+      if (pending) { finish_pending(nullptr); }
+#endif
       file_results.finish();
       finishDeferredRescoring_(mfres, reuse_deferred); // 'joint': all files (nothing without rescore_reuse)
     }

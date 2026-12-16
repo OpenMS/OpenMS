@@ -3560,7 +3560,10 @@ START_SECTION((MultiFileSearchResult searchWithModificationAnalysis(const std::v
   }
   ProSEAlgorithm::MultiFileSearchResult res = algo.searchWithModificationAnalysis(files, fasta_file, vector<std::string>{}, "", false);
 #ifdef _OPENMP
+  omp_set_num_threads(12); // from 12 threads on, the first file is post-processed next to the search of the second one
+  const ProSEAlgorithm::MultiFileSearchResult overlapped = algo.searchWithModificationAnalysis(files, fasta_file, vector<std::string>{}, "", false);
   omp_set_num_threads(threads);
+  for (Size f = 0; f < files.size(); ++f) { TEST_TRUE(f < overlapped.per_file.size() && same_psms(overlapped.per_file[f].peptide_ids, expected_analysed[f])) }
 #endif
   ABORT_IF(res.per_file.size() != files.size())
   for (Size f = 0; f < files.size(); ++f)

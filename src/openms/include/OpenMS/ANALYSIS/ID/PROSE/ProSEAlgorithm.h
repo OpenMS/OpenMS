@@ -1990,6 +1990,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     /// meanwhile (see applyPsmFDR_()); the holder joins it when it goes (at the next rescoring of this object, or with
     /// the last copy of this object that shares it).
     mutable std::shared_ptr<void> released_hits_;
+    /// Called by search() where it no longer needs the fragment index (the multi-file search starts the next file then)
+    mutable std::function<void()> front_done_;
 
     /// rescore_reuse: how the PSMs of a run are scored instead of training Percolator on them (defined in the .cpp file)
     struct ReuseScoring_;
