@@ -2,7 +2,16 @@
 
 Source: https://github.com/okohlbacher/mzpeak-openms, branch `trunk`, commit
 `a740241433f7e33b6d48703b04a8f7008ce826ff` (16 Dec 2026), a fork of
-https://github.com/OpenMS/mzpeak. License: BSD-3-Clause (`LICENSE`); the third-party notes of the
+https://github.com/OpenMS/mzpeak. The pinned revision shares upstream base
+`d70ce3ac21ff885efb23bb3b49f148907e7a5e3b` and predates six upstream commits
+through `abba612` (25 Nov 2026). The later fork merge `14c18d6` integrates
+that history while retaining the fork's per-reader Parquet handles, StatsIndex
+planner and bulk metadata cache. This pin does not include that merge.
+Upstream `0777091` changes the separate Plan implementation. The fork already
+checks for missing page indexes and falls back to scanning when statistics
+cannot exclude a row group. Keep the local planner fixes below.
+
+License: BSD-3-Clause (`LICENSE`); the third-party notes of the
 library are in `THIRD_PARTY.upstream.md`.
 
 The library implements the mzPeak format of HUPO-PSI (https://github.com/HUPO-PSI/mzPeak):
@@ -17,12 +26,21 @@ meson files). Built by `CMakeLists.txt` here as the static library `OpenMS_mzpea
 PRIVATE into libOpenMS when `OPENMS_ENABLE_MZPEAK` is ON; `OpenMS/FORMAT/MzPeakFile.h` is
 the OpenMS interface.
 
-The fork includes the optional `spectrum_type` column (MS:1000559) from OpenMS #11259.
-Keep the OpenMS member order in the writer structs and their aggregate initializers:
-the local ion mobility and filter fields precede `spectrum_type` here.
-
 ## Local changes (keep when updating)
 
+- Spectrum type (OpenMS #11259) is present in both trees. In OpenMS,
+  `include/mzpeak/writer.h` places `SpectrumData::spectrum_type` after
+  `filter_string` and before `polarity`. The fork appends it after `precursors`.
+  In `include/mzpeak/util/parquet_writer.h`, OpenMS appends it after the local
+  mobility and filter fields of `SpectrumMetaRow`. Keep the positional initializer
+  in `src/writer.cpp` in the same order. Several fields are optional strings, so
+  the compiler cannot detect a swap. OpenMS lists the type **after** representation
+  in both mass spectrum mappings, whereas the fork lists it **before**.
+- Scan filter string: `include/mzpeak/writer.h`, `include/mzpeak/util/parquet_writer.h`,
+  `src/writer.cpp` and `src/util/parquet_writer.cpp` carry `filter_string` into the
+  scans table. `include/mzpeak/spectrum_metadata.h` and `src/util/metadata_model.cpp`
+  retain it at `MetadataDetail::Full`.
+- `src/util/manager.cpp`: use `major_version` to avoid the glibc `major()` macro.
 - `src/util/numpress.cpp`: includes `OpenMS/FORMAT/MSNUMPRESS/MSNumpress.h` (the copy that
   libOpenMS compiles) instead of the meson subproject's `MSNumpress.hpp`.
 - `src/util/planner.cpp`: the unused `#include <print>` is dropped (libstdc++ 13 has no
@@ -88,7 +106,9 @@ the local ion mobility and filter fields precede `spectrum_type` here.
 Before refreshing, capture the complete local changes relative to the **currently
 pinned** fork revision. Use an empty temporary directory outside both repositories.
 Set `fork` to the absolute path of the fork checkout, `vendor` to this directory,
-`pin` to the commit above and `next` to the proposed revision.
+`pin` to the commit above and `next` to the proposed revision. In the fork checkout, fetch the upstream repository
+as `upstream` and check `git log "$pin"..upstream/trunk -- include src` and
+`git diff "$pin" "$next" -- include src` before applying any changes.
 
 ```sh
 set -eu
@@ -97,13 +117,23 @@ git -C "$fork" archive "$pin" include src | tar -xf - -C base
 cp -R "$vendor/include" "$vendor/src" local/
 git diff --no-index --binary base local >openms.patch || test $? = 1
 git -C "$fork" archive "$next" include src | tar -xf - -C fresh
-(cd fresh && git apply -p2 ../openms.patch)
+if test -s openms.patch; then
+  grep '^diff --git' openms.patch
+  (cd fresh && git apply -p2 ../openms.patch)
+fi
 diff -ru local fresh
 ```
 
-With `next=$pin` the final diff must be empty. For a new revision, review the
-diff and reconcile conflicts or patches already included in the fork before
-replacing the vendored trees. Regenerate `sources.cmake` from `lib_sources` in
+With `next=$pin` the final diff must be empty. This checks the recipe only.
+Compare every patch path and hunk with the list above. For a new revision,
+review the final diff (exit 1 indicates differences). If application fails,
+start from the clean new archive and port only the remaining local changes,
+file by file. A three-way merge from the old `1d487a3` pin can silently add
+a second type mapping on the other side of the representation entry.
+Verify exactly one MS:1000559 mapping per spectrum table in
+`spectra_index_json()` and `build_run_members()` (including a separate
+wavelength mapping). Check `metadata_row()` against the struct field order
+before replacing the vendored trees. Regenerate `sources.cmake` from `lib_sources` in
 `meson.build` if needed. Update the pin and local changes here. Run the fork's
 `run_writer` test and OpenMS `MzPeakFile_test` with mzPeak enabled, including
 the SRM, unknown and unmapped spectrum type checks.
