@@ -2,6 +2,7 @@ name: Weekly OpenMS Patch Release
 
 on:
   schedule:
+    - cron: '0 3 * * 1' # Mondays 03:00 UTC: only start Build and Test on the branch head if it has no run
     - cron: '0 3 * * 2' # Runs every Tuesday at 03:00 UTC (4:00 AM CET)
   workflow_dispatch:
     inputs:
@@ -11,10 +12,10 @@ on:
         default: true
 
 # Pushes use the GitHub App token (so that the tag starts the Release workflow);
-# GITHUB_TOKEN only reads the Build and Test runs of the branch.
+# GITHUB_TOKEN reads the Build and Test runs of the branch and starts one if there is none.
 permissions:
   contents: write
-  actions: read
+  actions: write
 
 jobs:
   weekly_patch:
@@ -112,26 +113,41 @@ jobs:
           fi
 
       # Step 4: Release only a branch head that Build and Test (test.yml) passed on.
-      # test.yml runs on every push to releases/*; it can also be started by hand:
-      #   gh workflow run test.yml --ref releases/vN.M.0
+      # A push event runs the test.yml of the pushed branch, and a release branch cut before
+      # releases/* was added there (releases/v3.6.0) is not tested on push. So if the head has no
+      # run at all, this step starts one (workflow_dispatch, which every test.yml accepts). The
+      # Monday run does only that, so that the Tuesday run finds the result.
       - name: Require a green Build and Test run on the branch head
         id: tested
         if: steps.analyze.outputs.changes_exist == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          PREPARE_ONLY: ${{ github.event.schedule == '0 3 * * 1' }}
         run: |
           RUNS=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/test.yml/runs?head_sha=${HEAD_SHA}&per_page=100" \
             --jq '[.workflow_runs[] | {status, conclusion, html_url}]')
           if jq -e 'any(.[]; .conclusion == "success")' <<<"$RUNS" >/dev/null; then
             echo "Build and Test passed on $BRANCH_NAME at $HEAD_SHA: $(jq -r '[.[] | select(.conclusion == "success")][0].html_url' <<<"$RUNS")"
-            echo "passed=true" >> "$GITHUB_OUTPUT"
+            if [[ "$PREPARE_ONLY" == "true" ]]; then
+              echo "Monday run: nothing to prepare; Tuesday's run releases."
+              echo "passed=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "passed=true" >> "$GITHUB_OUTPUT"
+            fi
           elif jq -e 'any(.[]; .status != "completed")' <<<"$RUNS" >/dev/null; then
-            echo "::warning::Build and Test is still running on $BRANCH_NAME at $HEAD_SHA; no patch release this time."
+            echo "::warning::Build and Test is still running on $BRANCH_NAME at $HEAD_SHA: $(jq -r '[.[] | select(.status != "completed")][0].html_url' <<<"$RUNS"). No patch release in this run."
             echo "passed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "::error::No successful Build and Test run on $BRANCH_NAME at $HEAD_SHA, so no patch release. Fix the branch, or run 'gh workflow run test.yml --ref $BRANCH_NAME' and wait for it to pass."
+          elif jq -e 'length > 0' <<<"$RUNS" >/dev/null; then
+            echo "::error::Build and Test did not pass on $BRANCH_NAME at $HEAD_SHA, so no patch release. Fix the branch, or re-run the failed run if it failed for reasons outside the branch."
             jq -r '.[] | "  \(.conclusion // .status): \(.html_url)"' <<<"$RUNS"
             exit 1
+          elif [[ "$DRY_RUN" == "true" ]]; then
+            echo "::warning::Build and Test has no run on $BRANCH_NAME at $HEAD_SHA. Dry run: not starting one."
+            echo "passed=false" >> "$GITHUB_OUTPUT"
+          else
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/test.yml/dispatches" -f ref="$BRANCH_NAME"
+            echo "::warning::Build and Test had no run on $BRANCH_NAME at $HEAD_SHA, so this run started one. The patch release follows in the next weekly run after it passes, or re-run this workflow then."
+            echo "passed=false" >> "$GITHUB_OUTPUT"
           fi
 
       # Step 5: Run the version bump and write the CHANGELOG section of the patch release
