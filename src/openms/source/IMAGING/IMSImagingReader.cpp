@@ -15,6 +15,16 @@ namespace OpenMS
 {
   MSSpectrum IMSImagingReader::getSpectrum(SpectrumIndex k) const
   {
+    const Size n = getNrSpectra();
+    if (k.value() >= n)
+    {
+      throw Exception::IndexOverflow(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, static_cast<SignedSize>(k.value()), n);
+    }
+    return getSpectrum_(k);
+  }
+
+  MSSpectrum IMSImagingReader::getSpectrum_(SpectrumIndex k) const
+  {
     const std::unique_ptr<SpectrumCursor::Backend> backend = makeCursorBackend(SpectrumContent::Full);
     if (! backend)
     {
