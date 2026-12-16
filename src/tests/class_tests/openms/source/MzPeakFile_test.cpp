@@ -429,6 +429,62 @@ START_SECTION([EXTRA] store(): the file content and the software as CV terms)
 }
 END_SECTION
 
+START_SECTION([EXTRA] store(): the spectrum type of each spectrum round-trips)
+{
+  // Regression: store() wrote no spectrum type (MS:1000559), so the scan modes were lost and an SRM spectrum was
+  // read back as a plain one (FileHandler then did not turn it into a chromatogram)
+  using SM = InstrumentSettings::ScanMode;
+  PeakMap typed;
+  const std::vector<SM> scan_modes = {SM::UNKNOWN, SM::MS1SPECTRUM, SM::SIM, SM::SRM, SM::SRM};
+  for (Size i = 0; i < scan_modes.size(); ++i)
+  {
+    MSSpectrum s;
+    s.setRT(1.0 + static_cast<double>(i));
+    s.setMSLevel(scan_modes[i] == SM::SRM ? 2 : 1);
+    s.setNativeID("scan=" + std::to_string(i + 1));
+    s.getInstrumentSettings().setScanMode(scan_modes[i]);
+    if (scan_modes[i] == SM::SRM)
+    {
+      Precursor precursor;
+      precursor.setMZ(300.0);
+      s.setPrecursors({precursor});
+    }
+    s.emplace_back(scan_modes[i] == SM::SRM ? 100.0 : 500.0, 5.0f);
+    typed.addSpectrum(s);
+  }
+  // a spectrum type the reader has no scan mode for comes back as the meta value "spectrum type"; it is written again
+  MSSpectrum other;
+  other.setRT(10.0);
+  other.setNativeID("scan=10");
+  other.setMetaValue("spectrum type", "MS:1000620"); // PDA spectrum
+  other.emplace_back(600.0, 1.0f);
+  typed.addSpectrum(other);
+
+  std::string tmp;
+  NEW_TMP_FILE_EXT(tmp, ".mzpeak");
+  MzPeakFile file;
+  file.store(tmp, typed);
+  PeakMap exp;
+  file.load(tmp, exp);
+  TEST_EQUAL(exp.size(), typed.size())
+  ABORT_IF(exp.size() != typed.size())
+  for (Size i = 0; i < scan_modes.size(); ++i)
+  {
+    TEST_EQUAL(static_cast<int>(exp[i].getInstrumentSettings().getScanMode()), static_cast<int>(scan_modes[i]))
+  }
+  TEST_EQUAL(static_cast<int>(exp[5].getInstrumentSettings().getScanMode()), static_cast<int>(SM::UNKNOWN))
+  TEST_STRING_EQUAL(exp[5].getMetaValue("spectrum type").toString(), "MS:1000620")
+
+  // loaded through FileHandler, the two SRM spectra (one transition) become a chromatogram, as from mzML
+  PeakMap handled;
+  FileHandler().loadExperiment(tmp, handled, {FileTypes::MZPEAK});
+  TEST_EQUAL(handled.size(), 4)
+  TEST_EQUAL(handled.getChromatograms().size(), 1)
+  ABORT_IF(handled.getChromatograms().size() != 1)
+  TEST_EQUAL(handled.getChromatograms()[0].size(), 2)
+}
+END_SECTION
+
 START_SECTION((void transform(const std::string& filename, Interfaces::IMSDataConsumer* consumer)))
 {
   PeakMap exp;

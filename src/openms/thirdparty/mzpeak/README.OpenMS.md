@@ -30,6 +30,11 @@ the OpenMS interface.
   `ion_mobility_value` / `ion_mobility_type` columns that the reader already joins
   (`include/mzpeak/writer.h`, `include/mzpeak/util/parquet_writer.h`,
   `src/util/parquet_writer.cpp`, `src/writer.cpp`).
+- Writer: `SpectrumData` / `Util::SpectrumMetaRow` carry an optional spectrum type (MS:1000559 CURIE,
+  `spectrum_type`), written to the spectra metadata table as the `spectrum_type` column (declared in the index's
+  `column_mapping`) that the reader already reads into `SpectrumMetadata::spectrum_type`; without it an SRM spectrum
+  was read back as a plain one (`include/mzpeak/writer.h`, `include/mzpeak/util/parquet_writer.h`,
+  `src/util/parquet_writer.cpp`, `src/writer.cpp`).
 - Writer: `Util::minutes_from_seconds()` picks the stored minutes so that the reader's
   `* 60.0` returns the seconds exactly (`src/util/parquet_writer.cpp`, used for spectra,
   chromatograms and wavelength spectra).
