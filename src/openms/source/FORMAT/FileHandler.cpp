@@ -81,6 +81,11 @@
 #include <OpenMS/FORMAT/SciexWiffFile.h>
 #endif
 
+#include <charconv>
+#include <map>
+#include <set>
+#include <string_view>
+#include <tuple>
 #include <cstdint>
 #include <functional>
 #include <cstring>
@@ -96,6 +101,58 @@ namespace OpenMS
 
   namespace
   {
+    // mzPeak has no writer for precursor/product chromatogram metadata yet. Keep the
+    // transition identity on the SRM scans we synthesize, even after sorting by RT.
+    // The final field is opaque and can itself contain colons or be empty.
+    constexpr std::string_view mzPeakSRMPrefix = "OpenMS_SRM_v1=";
+
+    bool parseMzPeakSRMId(std::string_view id, Size& trace, std::string_view& native_id)
+    {
+      if (!id.starts_with(mzPeakSRMPrefix)) return false;
+      id.remove_prefix(mzPeakSRMPrefix.size());
+      Size point{};
+      for (Size* number : {&trace, &point})
+      {
+        const auto end = id.data() + id.size();
+        const auto [ptr, error] = std::from_chars(id.data(), end, *number);
+        if (error != std::errc{} || ptr == end || *ptr != ':') return false;
+        id.remove_prefix(ptr - id.data() + 1);
+      }
+      native_id = id;
+      return true;
+    }
+
+    void restoreMzPeakSRMTraces(PeakMap& exp)
+    {
+      // Only decode our single-point scans. Ordinary SRM spectra still use
+      // ChromatogramTools, including multi-product and metadata-only spectra.
+      // Keep the mass pair in the key as well, in case files with overlapping trace numbers were combined.
+      std::map<std::tuple<Size, std::string, double, double>, MSChromatogram> traces;
+      std::erase_if(exp.getSpectra(), [&](const MSSpectrum& scan)
+      {
+        if (scan.getInstrumentSettings().getScanMode() != InstrumentSettings::ScanMode::SRM ||
+            scan.size() != 1 || scan.getPrecursors().size() != 1) return false;
+        Size number;
+        std::string_view id;
+        if (!parseMzPeakSRMId(scan.getNativeID(), number, id)) return false;
+
+        auto& trace = traces[{number, std::string(id), scan.getPrecursors().front().getMZ(), scan.front().getMZ()}];
+        if (trace.empty())
+        {
+          trace.setNativeID(std::string(id));
+          trace.setChromatogramType(ChromatogramSettings::ChromatogramType::SELECTED_REACTION_MONITORING_CHROMATOGRAM);
+          trace.setPrecursor(scan.getPrecursors().front());
+          trace.getProduct().setMZ(scan.front().getMZ());
+          trace.setInstrumentSettings(scan.getInstrumentSettings());
+          trace.setAcquisitionInfo(scan.getAcquisitionInfo());
+          trace.setSourceFile(scan.getSourceFile());
+        }
+        trace.emplace_back(scan.getRT(), scan.front().getIntensity());
+        return true;
+      });
+      for (auto& entry : traces) exp.addChromatogram(std::move(entry.second));
+    }
+
     /// Keep only the peaks inside the m/z and intensity ranges of @p options.
     void filterPeaks(const PeakFileOptions& options, MSSpectrum& spectrum)
     {
@@ -1166,6 +1223,7 @@ namespace OpenMS
         f.load(filename, exp);
         // as for mzML: SRM scans become chromatograms, and the ranges the reader computed are refreshed
         const Size spectra = exp.size();
+        restoreMzPeakSRMTraces(exp);
         ChromatogramTools().convertSpectraToChromatograms<PeakMap>(exp, true);
         if (exp.size() != spectra) { exp.updateRanges(); } // (SRM scans without a precursor are removed without a chromatogram)
       }
@@ -1504,15 +1562,39 @@ namespace OpenMS
         if (std::any_of(exp.getChromatograms().begin(), exp.getChromatograms().end(), is_srm))
         {
           PeakMap exp2 = exp;
-          PeakMap srm;
+          // Reserve trace numbers already present in native IDs (e.g. spectra
+          // loaded directly with MzPeakFile), without renaming existing scans.
+          std::set<Size> reserved;
+          for (const auto& scan : exp)
+          {
+            Size number;
+            std::string_view id;
+            if (parseMzPeakSRMId(scan.getNativeID(), number, id)) reserved.insert(number);
+          }
+
+          Size number = 0;
           std::vector<MSChromatogram> other;
           for (MSChromatogram& c : exp2.getChromatograms())
           {
-            if (is_srm(c)) { srm.addChromatogram(std::move(c)); }
-            else { other.push_back(std::move(c)); }
+            if (!is_srm(c))
+            {
+              other.push_back(std::move(c));
+              continue;
+            }
+
+            while (reserved.contains(number)) ++number;
+            const auto prefix = std::string(mzPeakSRMPrefix) + std::to_string(number++) + ":";
+            const auto id = c.getNativeID();
+            PeakMap srm;
+            srm.addChromatogram(std::move(c));
+            ChromatogramTools().convertChromatogramsToSpectra<PeakMap>(srm);
+            Size point = 0;
+            for (auto& scan : srm)
+            {
+              scan.setNativeID(prefix + std::to_string(point++) + ":" + id);
+              exp2.addSpectrum(std::move(scan));
+            }
           }
-          ChromatogramTools().convertChromatogramsToSpectra<PeakMap>(srm);
-          for (MSSpectrum& spectrum : srm) { exp2.addSpectrum(std::move(spectrum)); }
           exp2.setChromatograms(std::move(other));
           exp2.sortSpectra(false); // by RT (stable: the order of spectra with equal RT is kept)
           f.store(filename, exp2);
