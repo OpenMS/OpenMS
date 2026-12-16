@@ -55,8 +55,8 @@ class TestImzMLFile(unittest.TestCase):
         img, ref = pyopenms.MSImagingExperiment(), pyopenms.MSImagingExperiment()
         pyopenms.FileHandler().loadImagingExperiment(self.imzml_path, img)
         pyopenms.ImzMLFile().load(self.imzml_path, ref)
-        self.assertGreater(img.getNumberOfPixels(), 0)
-        self.assertEqual(img.getNumberOfPixels(), ref.getNumberOfPixels())
+        self.assertGreater(img.getGeometry().getNumberOfPixels(), 0)
+        self.assertEqual(img.getGeometry().getNumberOfPixels(), ref.getGeometry().getNumberOfPixels())
 
     def test_file_types(self):
         t = pyopenms.FileHandler.getType(self.imzml_path)
@@ -67,10 +67,10 @@ class TestImzMLFile(unittest.TestCase):
         pyopenms.ImzMLFile().load(self.imzml_path, imaging)
         self.assertEqual(imaging.getGeometry().getWidth(), 3)
         self.assertEqual(imaging.getGeometry().getHeight(), 3)
-        self.assertTrue(imaging.hasPixel(0, 0))
-        self.assertGreater(imaging.getSpectrum(0, 0).size(), 0)
-        self.assertTrue(imaging.hasPixel(2, 2))
-        self.assertGreater(imaging.getSpectrum(2, 2).size(), 0)
+        self.assertIsNotNone(imaging.getGeometry().find(x=0, y=0))
+        self.assertGreater(imaging.getSpectrum(x=0, y=0).size(), 0)
+        self.assertIsNotNone(imaging.getGeometry().find(x=2, y=2))
+        self.assertGreater(imaging.getSpectrum(x=2, y=2).size(), 0)
 
     def test_load_spectra_index(self):
         meta, index, _spectra = pyopenms.ImzMLFile().loadSpectraIndex(self.imzml_path)
@@ -182,7 +182,7 @@ class TestImzMLFile(unittest.TestCase):
         f.setOptions(opts)
         md = pyopenms.MSImagingExperiment()
         f.load(self.imzml_path, md)
-        self.assertEqual(md.getNumberOfSpectra(), ram.getNrSpectra())
+        self.assertEqual(md.getNrSpectra(), ram.getNrSpectra())
         self.assertEqual(md.getGeometry().getNumberOfPixels(), img.getGeometry().getNumberOfPixels())
         for i in range(ram.getNrSpectra()):
             spec = md.getMSExperiment().getSpectrum(i)
@@ -300,7 +300,7 @@ class TestImzMLFile(unittest.TestCase):
             f.load(out_path, img)
             self.assertEqual(img.getMSExperiment().getNrSpectra(), 2)
             self.assertEqual(img.getGeometry().getNumberOfPixels(), 1)
-            self.assertEqual(img.getGeometry().getSpectrumIndex(0, 0), 0)
+            self.assertEqual(img.getGeometry().find(x=0, y=0), 0)
 
             # The imaging overload must round-trip the same dataset: the duplicate spectrum
             # is not in the geometry, but it is still written out with its coordinates.
@@ -340,7 +340,7 @@ class TestImzMLFile(unittest.TestCase):
             f.load(out_path, img)
             self.assertEqual(img.getMSExperiment().getNrSpectra(), 2)
             self.assertEqual(img.getGeometry().getNumberOfPixels(), 1)
-            self.assertEqual(img.getGeometry().getSpectrumIndex(0, 0), 0)
+            self.assertEqual(img.getGeometry().find(x=0, y=0), 0)
         finally:
             for p in (out_path, ibd_path):
                 if os.path.isfile(p):

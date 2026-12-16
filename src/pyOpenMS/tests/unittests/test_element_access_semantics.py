@@ -594,15 +594,6 @@ def test_param_entry_and_node_finders_return_copies():
     assert node.findParentOf("missing") is None
 
 
-def test_imaging_geometry_getters_return_copies():
-    from pyopenms import MSImagingGeometry, MSImagingRegion
-
-    geom = MSImagingGeometry()
-    geom.addRegion(MSImagingRegion.rectangle(1, "r", 0, 0, 1, 1))
-    assert geom.getRegions()[0] is not geom.getRegions()[0]
-    assert geom.getRegion(1) is not geom.getRegion(1)
-
-
 # ---------------------------------------------------------------------------
 # NASequence element access: the stored elements are pointers into the
 # process-wide RibonucleotideDB, so every accessor has to copy, and the
@@ -664,8 +655,8 @@ def test_msexperiment_named_getters_bounds_checked():
 
 
 # ---------------------------------------------------------------------------
-# MSImagingExperiment: the per-pixel getter copies, so a per-pixel setter is
-# the write-back route.
+# MSImagingExperiment: a container of spectra by spectrum index; the per-pixel
+# getter copies, so a per-pixel setter is the write-back route.
 # ---------------------------------------------------------------------------
 
 def test_imaging_experiment_per_pixel_write_back():
@@ -677,22 +668,19 @@ def test_imaging_experiment_per_pixel_write_back():
         spec = MSSpectrum()
         spec.setRT(1.0)
         exp.addSpectrum(spec)
-    geom = MSImagingGeometry()
-    geom.setDimensions(2, 2)
-    geom.addPixel(0, 0, 0)
-    geom.addPixel(1, 0, 1)
-    geom.addPixel(0, 1, 2)
-    mie = MSImagingExperiment(exp)
-    mie.setGeometry(geom)
+    geom = MSImagingGeometry.fromPixels([0, 1, 0], [0, 0, 1], [0, 1, 2], width=2, height=2)
+    mie = MSImagingExperiment(exp, geom)
 
-    got = mie.getSpectrum(0, 1)
+    got = mie.getSpectrum(x=0, y=1)
     got.setRT(99.0)
-    assert mie.getSpectrum(0, 1).getRT() == 1.0, "per-pixel getter aliases"
-    mie.setSpectrum(0, 1, got)
-    assert mie.getSpectrum(0, 1).getRT() == 99.0
-    assert mie.getSpectrum(0, 0).getRT() == 1.0, "wrong pixel touched"
-    with pytest.raises(Exception):
-        mie.setSpectrum(1, 1, got)                    # pixel not in the geometry
+    assert mie.getSpectrum(x=0, y=1).getRT() == 1.0, "per-pixel getter aliases"
+    mie.setSpectrum(got, x=0, y=1)
+    assert mie.getSpectrum(x=0, y=1).getRT() == 99.0
+    assert mie.getSpectrum(x=0, y=0).getRT() == 1.0, "wrong pixel touched"
+    with pytest.raises(ValueError):
+        mie.setSpectrum(got, x=1, y=1)                # pixel not in the geometry
+    with pytest.raises(ValueError):
+        mie[1, 1] = got
 
 
 def _imaging_experiment(rts: tuple[float, ...] = (1.0, 2.0)) -> "pyopenms.MSImagingExperiment":
@@ -700,16 +688,13 @@ def _imaging_experiment(rts: tuple[float, ...] = (1.0, 2.0)) -> "pyopenms.MSImag
                           MSImagingGeometry)
 
     exp = MSExperiment()
-    geom = MSImagingGeometry()
-    geom.setDimensions(len(rts), 1)
-    for i, rt in enumerate(rts):
+    for rt in rts:
         spec = MSSpectrum()
         spec.setRT(rt)
         exp.addSpectrum(spec)
-        geom.addPixel(i, 0, i)
-    mie = MSImagingExperiment(exp)
-    mie.setGeometry(geom)
-    return mie
+    n = len(rts)
+    geom = MSImagingGeometry.fromPixels(list(range(n)), [0] * n, list(range(n)), width=n, height=1)
+    return MSImagingExperiment(exp, geom)
 
 
 def test_imaging_experiment_getitem_returns_copy():
@@ -736,18 +721,20 @@ def test_imaging_experiment_write_back_via_setitem():
     spec.setRT(42.0)
     mie[0] = spec
     assert mie[0].getRT() == pytest.approx(42.0)
-    assert mie.getSpectrum(0, 0).getRT() == pytest.approx(42.0)
+    assert mie.getSpectrum(x=0, y=0).getRT() == pytest.approx(42.0)
     with pytest.raises(IndexError):
         mie[2] = spec
 
 
-def test_imaging_experiment_getspectrum_needs_coordinates():
-    # mie[i] indexes pixels, so there is no getSpectrum(i): on MSExperiment that
-    # name takes a spectrum index.
+def test_imaging_experiment_getspectrum_takes_a_spectrum_index():
+    # one integer is a spectrum index, as on MSExperiment; a position is given by keywords
     mie = _imaging_experiment()
-    assert mie.getSpectrum(1, 0).getRT() == pytest.approx(2.0)
+    assert mie.getSpectrum(1).getRT() == pytest.approx(2.0)
+    assert mie.getSpectrum(x=1, y=0).getRT() == pytest.approx(2.0)
     with pytest.raises(TypeError):
-        mie.getSpectrum(1)
+        mie.getSpectrum(1, 0)
+    with pytest.raises(IndexError):
+        mie.getSpectrum(2)
     with pytest.raises(IndexError):
         mie[2]
 
@@ -760,48 +747,42 @@ def test_imaging_experiment_len():
     assert len(_imaging_experiment(rts=(1.0, 2.0, 3.0))) == 3
 
 
-def test_imaging_experiment_is_a_container_of_pixels():
-    """len, [i] and iteration follow the geometry's pixels, not the spectra."""
+def test_imaging_experiment_is_a_container_of_spectra():
+    """len, [i] and iteration follow the spectrum index, not the geometry's pixels."""
     from pyopenms import MSImagingGeometry
 
     mie = _imaging_experiment(rts=(1.0, 2.0, 3.0))
-    geom = MSImagingGeometry()
-    geom.setDimensions(2, 1)
-    geom.addPixel(0, 0, 2)                            # pixel 0 -> spectrum 2
-    geom.addPixel(1, 0, 0)                            # pixel 1 -> spectrum 0; spectrum 1 has no pixel
+    geom = MSImagingGeometry.fromPixels([0, 1], [0, 0], [2, 0])   # pixel (0, 0) -> spectrum 2, (1, 0) -> 0; spectrum 1 has no pixel
     mie.setGeometry(geom)
 
-    assert len(mie) == 2
-    assert mie.getNumberOfSpectra() == 3
-    assert [spec.getRT() for spec in mie] == pytest.approx([3.0, 1.0])
-    assert mie[0].getRT() == pytest.approx(3.0)
-    assert mie[1].getRT() == pytest.approx(1.0)
-    assert mie.experiment_view()[1].getRT() == pytest.approx(2.0)   # spectrum index 1
-    assert mie[-1].getRT() == pytest.approx(1.0)
-    assert mie[-2].getRT() == pytest.approx(3.0)
-    with pytest.raises(IndexError):
-        mie[-3]
+    assert len(mie) == 3
+    assert mie.getNrSpectra() == 3
+    assert [spec.getRT() for spec in mie] == pytest.approx([1.0, 2.0, 3.0])
+    assert mie[0].getRT() == pytest.approx(1.0)
+    assert mie[1].getRT() == pytest.approx(2.0)                       # spectrum 1, without a pixel
+    assert mie[0, 0].getRT() == pytest.approx(3.0)                    # pixel (x=0, y=0)
+    for i in (-1, -3, -4):                                            # a spectrum index is not counted from the end
+        with pytest.raises(IndexError):
+            mie[i]
 
-    spec = mie[-1]
+    spec = mie[2]
     spec.setRT(42.0)
-    mie[-1] = spec
-    assert mie.getMSExperiment().getSpectrum(0).getRT() == pytest.approx(42.0)
-    with pytest.raises(IndexError):
-        mie[-3] = spec
+    mie[2] = spec
+    assert mie.getMSExperiment().getSpectrum(2).getRT() == pytest.approx(42.0)
+    for i in (-1, -4):
+        with pytest.raises(IndexError):
+            mie[i] = spec
+    assert mie.getMSExperiment().getSpectrum(2).getRT() == pytest.approx(42.0)
 
 
 def test_imaging_experiment_stale_pixel_raises():
     from pyopenms import MSImagingGeometry
 
     mie = _imaging_experiment()
-    geom = MSImagingGeometry()
-    geom.setDimensions(1, 1)
-    geom.addPixel(0, 0, 99)                           # spectrum 99 does not exist
-    mie.setGeometry(geom)
-    with pytest.raises(Exception):
-        mie[0]
-    with pytest.raises(Exception):
-        list(mie)
+    geom = MSImagingGeometry.fromPixels([0], [0], [99])  # spectrum 99 does not exist
+    with pytest.raises(RuntimeError):
+        mie.setGeometry(geom)
+    assert mie.getGeometry().getNumberOfPixels() == 2    # unchanged
 
 
 # ---------------------------------------------------------------------------

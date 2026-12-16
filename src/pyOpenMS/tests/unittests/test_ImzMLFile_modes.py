@@ -109,14 +109,14 @@ class TestImzMLAllModes(unittest.TestCase):
         imaging = pyopenms.MSImagingExperiment()
         pyopenms.ImzMLFile().load(self.continuous_path, imaging)
 
-        self.assertEqual(imaging.getNumberOfSpectra(), self.CONTINUOUS_SPECTRA)
-        self.assertEqual(imaging.getNumberOfPixels(), self.CONTINUOUS_SPECTRA)
+        self.assertEqual(imaging.getNrSpectra(), self.CONTINUOUS_SPECTRA)
+        self.assertEqual(imaging.getGeometry().getNumberOfPixels(), self.CONTINUOUS_SPECTRA)
         self.assertEqual(imaging.getGeometry().getWidth(), self.GRID)
         self.assertEqual(imaging.getGeometry().getHeight(), self.GRID)
-        self.assertTrue(imaging.hasPixel(0, 0))
-        self.assertTrue(imaging.hasPixel(2, 2))
-        self.assertGreater(imaging.getSpectrum(0, 0).size(), 0)
-        self.assertGreater(imaging.getSpectrum(2, 2).size(), 0)
+        self.assertIsNotNone(imaging.getGeometry().find(x=0, y=0))
+        self.assertIsNotNone(imaging.getGeometry().find(x=2, y=2))
+        self.assertGreater(imaging.getSpectrum(x=0, y=0).size(), 0)
+        self.assertGreater(imaging.getSpectrum(x=2, y=2).size(), 0)
 
     def test_cross_mode_peak_count_consistency(self):
         img = pyopenms.MSImagingExperiment()
@@ -130,7 +130,7 @@ class TestImzMLAllModes(unittest.TestCase):
         idx = _find_spectrum_index_by_imzml_coord(exp, px, py)
         spec = exp.getSpectrum(idx)
         full_size = spec.size()
-        ram_size = imaging.getSpectrum(px - 1, py - 1).size()
+        ram_size = imaging.getSpectrum(x=px - 1, y=py - 1).size()
 
         self.assertGreater(full_size, 0)
         self.assertEqual(ram_size, full_size)

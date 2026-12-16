@@ -153,7 +153,12 @@ namespace OpenMS
       range is switched off in the handler so that every spectrum is parsed), while the
       streaming load still trims them.
 
-      Use @p MSImagingExperiment::getSpectrum(x, y) to fetch spectra by pixel
+      The peaks of every spectrum are sorted by m/z unless the options switch this off
+      (PeakFileOptions::setSortSpectraByMZ(false)); then they keep the file's order, and an
+      ion image of an unsorted spectrum has a wrong sum without an error unless it is sorted
+      first (MSSpectrum::sortByPosition()).
+
+      Use @p MSImagingExperiment::getSpectrum(PixelCoord) to fetch spectra by pixel
       without re-reading the @c .ibd file.
 
       @param[in] filename Path to the @c .imzML file.
@@ -275,7 +280,11 @@ namespace OpenMS
       the spectra that own a pixel: each spectrum that owns a pixel gets
       @p geometry.toFile(pixel) as its coordinates. Other spectra keep their coordinate keys.
       Spectra that carry @p filtered_by_load_option are not written, as in the @p MSExperiment
-      overload. imzML coordinates start at 1: if the smallest coordinate of an axis over all
+      overload. MSImagingExperiment::setSpectrum with a spectrum that has peaks removes that MetaValue
+      (by index it also keeps the coordinate keys of a spectrum without a pixel), so that the spectrum
+      is written at its position; peaks added in place (MSImagingExperiment::transformSpectra(),
+      MSImagingExperiment::getMSExperiment()) keep the MetaValue, and such a spectrum is not written.
+      imzML coordinates start at 1: if the smallest coordinate of an axis over all
       written spectra is below 1, every coordinate of that axis is shifted by the same amount
       so that the smallest becomes 1 (a written spectrum with coordinate_x/y and without
       coordinate_z has z = 1, as in the @p MSExperiment overload).
