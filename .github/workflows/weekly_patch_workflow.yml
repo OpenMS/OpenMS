@@ -193,6 +193,13 @@ jobs:
               # The section's text lies between the rule under its heading and the rule above the next one.
               return not any(l.strip() for l in lines[i + 2:next_heading(i) - 1])
 
+          def is_generated(i):
+              # A section this workflow wrote: only "Fixed:" and commit subjects since the last tag.
+              # A retry after a failed tag push rewrites it, so that fixes merged since then are listed.
+              text = [l.strip() for l in lines[i + 2:next_heading(i) - 1] if l.strip()]
+              return (len(text) > 1 and text[0] == "Fixed:" and
+                      all(l.startswith("- ") and l[2:] in fixes + ["(no changes listed)"] for l in text[1:]))
+
           # An update script that always adds a heading puts an empty one above a section written by hand.
           for i in reversed(sections()):
               if len(sections()) > 1 and is_empty(i):
@@ -201,7 +208,7 @@ jobs:
           if sections():
               i = sections()[0]
               lines[i] = heading
-              if is_empty(i):
+              if is_empty(i) or is_generated(i):
                   lines[i + 2:next_heading(i) - 1] = body
           else:
               first = next(j for j, l in enumerate(lines) if re.match(r"^-{10,}", l))
