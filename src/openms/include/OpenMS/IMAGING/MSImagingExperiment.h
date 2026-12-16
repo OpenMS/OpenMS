@@ -212,6 +212,8 @@ public:
   /**
     @brief Replaces the spectrum acquired at a raster cell, and writes the cell's file coordinates onto it.
 
+    If the new spectrum has peaks, the MetaValue @p filtered_by_load_option is removed from it, as
+    setSpectrum(SpectrumIndex, MSSpectrum) does.
     The spectrum is stored sorted by m/z (MSSpectrum::sortByPosition(), data arrays kept aligned).
     @param[in] pixel    Raster cell.
     @param[in] spectrum The new spectrum (moved in).
@@ -225,6 +227,13 @@ public:
   /**
     @brief Replaces spectrum @p k, and writes its pixel's file coordinates onto it if it has a pixel.
 
+    If @p k has no pixel and the replaced spectrum has @p coordinate_x and @p coordinate_y, these and its
+    @p coordinate_z (1 if it has none) are written onto the new spectrum, so that it keeps the position;
+    otherwise the new spectrum keeps the keys it brings. The geometry is not changed: the spectrum still has no pixel.
+    If the new spectrum has peaks, the MetaValue @p filtered_by_load_option is removed from it, so that
+    ImzMLFile::store writes it; a new spectrum without peaks keeps the MetaValue if it brings it. Peaks added
+    in place (transformSpectra(), getMSExperiment()) keep the MetaValue, and ImzMLFile::store leaves such a
+    spectrum out: a setter is the way to fill a spectrum that a load option emptied.
     The spectrum is stored sorted by m/z (MSSpectrum::sortByPosition(), data arrays kept aligned).
     @param[in] k        Spectrum index.
     @param[in] spectrum The new spectrum (moved in).

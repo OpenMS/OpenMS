@@ -482,6 +482,15 @@ START_SECTION((void setSpectrum(PixelCoord pixel, MSSpectrum spectrum)))
   TEST_EXCEPTION(Exception::IndexOverflow, mie.setSpectrum(PixelCoord {0, 2}, MSSpectrum()))
   TEST_EXCEPTION(Exception::InvalidValue, mie.setSpectrum(PixelCoord {1, 0}, MSSpectrum())) // no pixel
 
+  // a new spectrum with peaks loses filtered_by_load_option; one without peaks keeps it
+  MSSpectrum flagged = makeSpec({{400.0, 2.0}});
+  flagged.setMetaValue(MSImagingKeys::FILTERED_BY_LOAD_OPTION, true);
+  mie.setSpectrum(PixelCoord {1, 1}, flagged);
+  TEST_FALSE(mie.getMSExperiment()[1].metaValueExists(MSImagingKeys::FILTERED_BY_LOAD_OPTION))
+  flagged.clear(false);
+  mie.setSpectrum(PixelCoord {1, 1}, flagged);
+  TEST_TRUE(mie.getMSExperiment()[1].metaValueExists(MSImagingKeys::FILTERED_BY_LOAD_OPTION))
+
   // an unsorted spectrum is stored sorted, with its ion mobility array aligned
   mie.setSpectrum(PixelCoord {0, 0}, makeUnsorted());
   TEST_EQUAL(mie.getMSExperiment()[0].isSorted(), true)
@@ -508,6 +517,35 @@ START_SECTION((void setSpectrum(SpectrumIndex k, MSSpectrum spectrum)))
   TEST_REAL_SIMILAR(extractIonImage(mie, around_100).getIntensity(0, 0), 5.0)
   mie.setSpectrum(SpectrumIndex(0), makeUnsortedIM());
   TEST_REAL_SIMILAR(mie.getMSExperiment()[0].getFloatDataArrays()[0][0], 1.0) // the value of m/z 100
+
+  // spectra without a pixel: 1 was emptied by a load option (coordinate keys without z), 2 has no coordinate keys
+  MSExperiment exp;
+  exp.addSpectrum(withCoordinate(makeSpec({{100.0, 1.0}}), 1, 1));
+  MSSpectrum emptied = withCoordinate(MSSpectrum(), 2, 1);
+  emptied.setMetaValue(MSImagingKeys::FILTERED_BY_LOAD_OPTION, true);
+  exp.addSpectrum(emptied);
+  exp.addSpectrum(makeSpec({{100.0, 1.0}}));
+  MSImagingExperiment no_pixel(exp);
+  TEST_FALSE(no_pixel.getGeometry().getPixelOfSpectrum(SpectrumIndex(1)).has_value())
+
+  // a new spectrum without keys gets the position of the replaced one; with peaks it loses filtered_by_load_option
+  no_pixel.setSpectrum(SpectrumIndex(1), makeSpec({{500.0, 3.0}}));
+  const MSSpectrum& filled = no_pixel.getMSExperiment()[1];
+  TEST_EQUAL(static_cast<Int>(filled.getMetaValue(MSImagingKeys::COORDINATE_X)), 2)
+  TEST_EQUAL(static_cast<Int>(filled.getMetaValue(MSImagingKeys::COORDINATE_Y)), 1)
+  TEST_EQUAL(static_cast<Int>(filled.getMetaValue(MSImagingKeys::COORDINATE_Z)), 1)
+  TEST_FALSE(filled.metaValueExists(MSImagingKeys::FILTERED_BY_LOAD_OPTION))
+  TEST_FALSE(no_pixel.getGeometry().getPixelOfSpectrum(SpectrumIndex(1)).has_value()) // the geometry is not changed
+
+  // keys a new spectrum brings are replaced by those of the replaced spectrum; one without peaks keeps the flag
+  no_pixel.setSpectrum(SpectrumIndex(1), withCoordinate(emptied, 7, 7));
+  TEST_EQUAL(static_cast<Int>(no_pixel.getMSExperiment()[1].getMetaValue(MSImagingKeys::COORDINATE_X)), 2)
+  TEST_TRUE(no_pixel.getMSExperiment()[1].metaValueExists(MSImagingKeys::FILTERED_BY_LOAD_OPTION))
+
+  // the replaced spectrum has no coordinate keys: the new one keeps its own
+  no_pixel.setSpectrum(SpectrumIndex(2), withCoordinate(makeSpec({{100.0, 1.0}}), 5, 5));
+  TEST_EQUAL(static_cast<Int>(no_pixel.getMSExperiment()[2].getMetaValue(MSImagingKeys::COORDINATE_X)), 5)
+  TEST_FALSE(no_pixel.getMSExperiment()[2].metaValueExists(MSImagingKeys::COORDINATE_Z))
 }
 END_SECTION
 

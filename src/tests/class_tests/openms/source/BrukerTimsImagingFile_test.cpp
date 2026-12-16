@@ -615,6 +615,21 @@ START_SECTION([EXTRA] load: one spectrum per frame in frame order on the lowest 
 }
 END_SECTION
 
+START_SECTION([EXTRA] load: two MaldiFrameInfo rows for one frame are rejected)
+{
+  // a real MaldiFrameInfo has a primary key on Frame; the fixture table has none
+  const std::string d = createFakeD(tmp.getPath(), "tsf_duplicate_frame", "Imaging",
+                                    {{1, 0, 0, 0}, {2, 1, 0, 0}, {2, 2, 0, 0}, {3, 3, 0, 0}}, false, "20", "analysis.tsf");
+  addTsfFrames(d, 3);
+  BrukerTimsImagingFile f;
+  MSImagingExperiment exp;
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, f.load(d, exp),
+                              "MaldiFrameInfo has more than one row for frame 2 in: " + d + "/analysis.tsf")
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, BrukerTimsImagingFile::readMaldiFrameInfo(d),
+                              "MaldiFrameInfo has more than one row for frame 2 in: " + d + "/analysis.tsf")
+}
+END_SECTION
+
 START_SECTION([EXTRA] load: a MaldiFrameInfo row without a frame is left out with a warning)
 {
   const std::string d = createFakeD(tmp.getPath(), "tsf_missing_frame", "Imaging",

@@ -277,6 +277,9 @@ A spectrum that a load option emptied (meta value ``filtered_by_load_option``) i
 has fewer spectra than the experiment: in a reload, the spectra after the first one left out have lower spectrum
 indices, and the raster is computed from the written spectra only, so it can be smaller than the raster of the
 experiment and can start at another file coordinate, which changes the pixel coordinates of the reloaded spectra
-(their file coordinates stay the same).
+(their file coordinates stay the same). ``img[i] = s`` and ``img[y, x] = s`` with a spectrum ``s`` that has peaks
+remove the meta value, and ``img[i] = s`` keeps the coordinate keys of spectrum ``i``, so the new spectrum is written
+at the position it replaces. Peaks added in place through ``spectrum_view`` or ``experiment_view`` keep the meta
+value, and such a spectrum is not written.
 
 The :term:`TOPP tools` and :term:`TOPPView` do not read imzML files yet.
