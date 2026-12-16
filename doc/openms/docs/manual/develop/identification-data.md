@@ -368,8 +368,10 @@ converts the identifications of feature and consensus maps (`importMapIdentifica
 detail from the AccurateMassSearch meta values (`description`, `chemical_formula`, `adduct`), which
 OpenMS 3.6 wrote for compound runs and AccurateMassSearch still writes next to the details; a
 formula or adduct that does not parse, or an adduct of another charge than the hit, stays metadata
-only. `exportIDs` writes peptide runs through `toLegacy`, and oligonucleotide and compound runs in
-the idXML convention. With a
+only. A hit of AccurateMassSearch's legacy annotation stands for all database entries of its
+formula and adduct and lists one name per entry; with several entries it gets formula and adduct
+but no name. `exportIDs` writes peptide runs through `toLegacy`, and oligonucleotide and compound
+runs in the idXML convention. With a
 `LossPolicy` it is strict in the same way: what the legacy classes cannot hold (e.g. the definition
 of a second score such as a q-value, whose values stay meta values of the hits; source identifiers;
 database metadata; a second database of a run) is rejected, or with `LossPolicy::ALLOW` returned as
