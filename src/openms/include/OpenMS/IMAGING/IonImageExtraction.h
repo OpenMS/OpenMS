@@ -27,18 +27,17 @@ namespace Internal
   @brief Build an IonImage by summing peak intensities in an m/z window over a
          pixel subset.
 
-  A single extraction kernel shared by @p MSImagingExperiment and
-  @p OnDiscImzMLExperiment. The only substantive difference between the two
-  callers is how a spectrum is obtained:
+  A single extraction kernel for in-memory and on-disc callers (today
+  @p MSImagingExperiment). The only substantive difference between the two
+  kinds of caller is how a spectrum is obtained. The in-memory experiment passes:
 
   @code
   // In-memory (no copy): lambda must declare an explicit return type to avoid
   // the silent decay-to-value footgun:
   [this](Size i) -> const MSSpectrum& { return experiment_[i]; }
-
-  // On-disc (value, function-lifetime-extended):
-  [this](Size i) -> MSSpectrum { return pimpl_->decodeSpectrum(i); }
   @endcode
+
+  An on-disc caller would return the decoded spectrum by value (@c -> @c MSSpectrum).
 
   The @c const @c auto& binding inside the loop does the right thing for both
   cases: it binds the reference directly (no copy, in-memory) or

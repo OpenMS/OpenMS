@@ -15,7 +15,6 @@
 #include <OpenMS/IMAGING/MSImagingKeys.h>
 #include <OpenMS/INTERFACES/IMSDataConsumer.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
-#include <OpenMS/KERNEL/OnDiscImzMLExperiment.h>
 #include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/SYSTEM/TempFiles.h>
 #include <OpenMS/openms_data_path.h> // OPENMS_DOC_PATH (location of bundled tutorial data)
@@ -142,7 +141,7 @@ int main(int argc, const char** argv)
   std::cout << "spectra streamed: " << consumer.count << "\n";
 
   // ------------------------------------------------------------------
-  // Mode 3: index only (feeds OnDiscImzMLExperiment)
+  // Mode 3: index only
   // ------------------------------------------------------------------
   std::cout << "\n=== Mode 3: loadSpectraIndex ===\n";
   ImzMLMeta meta;
@@ -150,22 +149,6 @@ int main(int argc, const char** argv)
   MSExperiment index_spectra;
   loader.loadSpectraIndex(path, meta, index, index_spectra);
   std::cout << "index entries: " << index.size() << ", mode: " << meta.imaging_mode << "\n";
-
-  // ------------------------------------------------------------------
-  // Mode 4: on-disc random access (1-based imzML coordinates)
-  // ------------------------------------------------------------------
-  std::cout << "\n=== Mode 4: OnDiscImzMLExperiment ===\n";
-  OnDiscImzMLExperiment od;
-  od.open(path);
-  std::cout << "grid: " << od.gridWidth() << " x " << od.gridHeight()
-            << ", spectra: " << od.getNrSpectra() << "\n";
-  if (od.getNrSpectra() > 0)
-  {
-    const auto& e0 = od.getIndex(0);
-    MSSpectrum disc = od.getSpectrumAtCoord(e0.x, e0.y, e0.z);
-    std::cout << "pixel (" << e0.x << "," << e0.y << "," << e0.z << ") peaks:\n";
-    printPeaks(disc);
-  }
 
   // ------------------------------------------------------------------
   // Mode 5: in-memory pixel lookup (zero-based geometry coordinates)

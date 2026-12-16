@@ -24,9 +24,9 @@ namespace OpenMS
 /**
   @brief Pixel grid metadata and (x, y) -> spectrum_index lookup for MSI data.
 
-  Coordinates are zero-based. imzML files are one-based; the Phase 2 loader
-  (ImzMLFile) is responsible for normalizing those to zero-based coordinates
-  before populating this geometry.
+  Coordinates are zero-based. The imaging loaders build the geometry with
+  fromCoordinates(), which maps the minimum file coordinate of the lowest z plane
+  to pixel (0, 0).
 
   3D MSI is intentionally not modeled here. Serial-section experiments
   should be handled as a collection of MSImagingExperiment objects (one
@@ -186,7 +186,8 @@ public:
   */
   Size getSpectrumIndex(UInt x, UInt y) const;
 
-  /// @brief Pixels in insertion order.
+  /// @brief Pixels in ascending spectrum index for a geometry made by fromCoordinates() or
+  /// fromPixels(); in insertion order for a geometry filled with the setters.
   /// @return Reference to the internal pixel list.
   const std::vector<Pixel>& getPixels() const;
 

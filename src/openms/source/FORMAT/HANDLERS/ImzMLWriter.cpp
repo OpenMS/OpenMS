@@ -72,7 +72,7 @@ namespace
     return result;
   }
 
-  struct PixelCoord
+  struct ImzMLCoord
   {
     uint32_t x {1};
     uint32_t y {1};
@@ -93,7 +93,7 @@ namespace
 
   struct SpectrumWritePlan
   {
-    PixelCoord pixel;
+    ImzMLCoord pixel;
     uint64_t mz_offset {0};
     uint64_t mz_count {0};
     uint64_t mz_encoded {0};
@@ -183,9 +183,9 @@ namespace
     return imzml_path + ".ibd";
   }
 
-  PixelCoord readPixelCoord_(const MSSpectrum& spec)
+  ImzMLCoord readPixelCoord_(const MSSpectrum& spec)
   {
-    PixelCoord p;
+    ImzMLCoord p;
     p.x = static_cast<uint32_t>(static_cast<Int>(spec.getMetaValue(MSImagingKeys::COORDINATE_X)));
     p.y = static_cast<uint32_t>(static_cast<Int>(spec.getMetaValue(MSImagingKeys::COORDINATE_Y)));
     if (spec.metaValueExists(MSImagingKeys::COORDINATE_Z))
@@ -468,6 +468,12 @@ namespace
 
   void applyStoreOptions_(MSExperiment& exp, const PeakFileOptions& options)
   {
+    // a spectrum that a load option emptied is not written (it has no peaks; a continuous file could not hold it)
+    exp.getSpectra().erase(
+      std::remove_if(exp.getSpectra().begin(), exp.getSpectra().end(),
+                     [](const MSSpectrum& s) { return s.metaValueExists(MSImagingKeys::FILTERED_BY_LOAD_OPTION); }),
+      exp.getSpectra().end());
+
     if (options.hasMSLevels())
     {
       exp.getSpectra().erase(
@@ -1386,6 +1392,11 @@ namespace
   }
 
 } // namespace
+
+void ImzMLWriter::applyStoreOptions(MSExperiment& exp, const PeakFileOptions& options)
+{
+  applyStoreOptions_(exp, options);
+}
 
 void ImzMLWriter::store(const std::string& imzml_path,
                           const MSExperiment& exp,

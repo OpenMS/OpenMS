@@ -20,6 +20,7 @@
 namespace OpenMS
 {
   class MSSpectrum;
+  class PeakFileOptions;
 
   /**
     @brief Dataset-level metadata for imzML mass spectrometry imaging files.
@@ -31,7 +32,7 @@ namespace OpenMS
     @p ImzMLFile::load stores these fields on the loaded @p MSExperiment as
     MetaValues (see @p ImzMLFile documentation).
 
-    @see ImzMLFile, OnDiscImzMLExperiment, Internal::ImzMLHandler
+    @see ImzMLFile, Internal::ImzMLHandler
     @ingroup FileIO
   */
   struct OPENMS_DLLAPI ImzMLMeta
@@ -102,7 +103,7 @@ namespace OpenMS
     Records the byte offset and element count for the m/z and intensity
     arrays in the companion .ibd file, together with the pixel (x,y,z)
     coordinates and zlib-compression flags (@c MS:1000574).  Built during
-    ImzMLHandler parsing and stored inside OnDiscImzMLExperiment so that
+    ImzMLHandler parsing and held by Internal::ImzMLSpectrumDecoder so that
     random-access spectrum decoding requires only a single fseek + fread
     per call. Compressed m/z, intensity, and auxiliary arrays (any child of
     @c MS:1000572 other than uncompressed @c MS:1000576) are rejected at
@@ -110,7 +111,7 @@ namespace OpenMS
 
     Optional @p aux entries describe additional external arrays (ion mobility
     and other @c FloatDataArray values). Both in-memory @p ImzMLFile::load and
-    @p OnDiscImzMLExperiment::getSpectrum() attach those as @c FloatDataArray
+    @p Internal::ImzMLSpectrumDecoder::decode() attach those as @c FloatDataArray
     on the returned spectrum when present.
 
     @ingroup FileIO
@@ -266,7 +267,7 @@ namespace OpenMS
 
   /**
     @brief Per-spectrum rules shared by every imzML access path (in-memory, streaming,
-    metadata-only, index-only and @p OnDiscImzMLExperiment), so they cannot drift apart.
+    metadata-only, index-only and @p Internal::ImzMLSpectrumDecoder), so they cannot drift apart.
 
     @ingroup FileIO
   */
@@ -284,6 +285,35 @@ namespace OpenMS
       @return The time (>= 0), or the (negative) RT if the spectrum has none.
     */
     static double scanStartTime(const MSSpectrum& s);
+
+    /**
+      @brief Whether a spectrum-dropping option of @p options empties @p spectrum.
+
+      Evaluated on a spectrum parsed with the spectrum filters off. True if
+      - an MS-level filter is set and the MS level of @p spectrum is not in it (a spectrum for
+        which the file names no MS level counts as level 1);
+      - a retention-time range is set, scanStartTime() gives a time and the range does not
+        enclose it (a spectrum without a time, or with a negative one, is kept);
+      - a precursor range is set and the range does not enclose the m/z of a tested precursor.
+        With getPrecursorMZSelectedIon(), a precursor is tested if it carries the MetaValue
+        "isolation window target m/z" (its m/z is then the selected ion); without it, if its
+        m/z (the isolation window target) is not 0.
+
+      An ion-mobility range does not make a spectrum filtered.
+
+      Besides the three cases in parentheses above, the in-memory load differs from the
+      streaming load (which drops spectra in the handler) in two more ways:
+      - a spectrum with several scan start times is tested on the last one only, where the
+        handler tests each;
+      - with a retention-time range, the in-memory imaging load does not trim chromatogram
+        peaks, because the range is switched off in the handler, while the streaming load
+        still trims them.
+
+      @param[in] options  The caller's load options.
+      @param[in] spectrum The spectrum with its metadata.
+      @return True if the spectrum is emptied.
+    */
+    static bool isFiltered(const PeakFileOptions& options, const MSSpectrum& spectrum);
 
     /**
       @brief Whether an external auxiliary array is read from the .ibd for a spectrum
