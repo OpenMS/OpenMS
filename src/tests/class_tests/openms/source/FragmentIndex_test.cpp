@@ -3920,6 +3920,141 @@ START_SECTION(([EXTRA] optional peptidoform deduplication preserves modification
 }
 END_SECTION
 
+START_SECTION(([EXTRA] ChunkMerger keeps the global top candidates when later partitions displace retained ones))
+{
+  // Proteins of two tryptic peptides each; some peptides recur in several proteins, so that deduplication has to
+  // collapse copies that lie in different partitions.
+  const vector<FASTAFile::FASTAEntry> db = {
+    {"P0", "", "PEPTIDEKAMDEQLLK"}, {"P1", "", "QPEPTIDEMRGGQMSTMLK"}, {"P2", "", "PEPTIDEKCMQEDLLK"},
+    {"P3", "", "MSTQMPEPKQQMMCLLR"}, {"P4", "", "AMDEQLLKSAMPLELER"}, {"P5", "", "GGQMSTMLKMPEPCIDEMK"},
+    {"P6", "", "CMQEDLLKAMDEQLLK"}, {"P7", "", "QQMMCLLRSAMPLELER"}};
+  const Size cap = 5;
+  const vector<pair<int, int>> hypotheses = {{2, 0}, {3, 0}, {2, -1}, {3, 1}};
+
+  // The documented order of trimHits(): matches descending, |isotope error|, isotope error, charge, peptide index.
+  struct Hit
+  {
+    uint32_t matches;
+    int16_t isotope;
+    uint16_t charge;
+    Size peptide_idx;
+  };
+  const auto by_rank = [](const Hit& a, const Hit& b)
+  {
+    if (a.matches != b.matches) return a.matches > b.matches;
+    if (std::abs(a.isotope) != std::abs(b.isotope)) return std::abs(a.isotope) < std::abs(b.isotope);
+    return std::tie(a.isotope, a.charge, a.peptide_idx) < std::tie(b.isotope, b.charge, b.peptide_idx);
+  };
+  const auto fnv = [](const string& s)
+  {
+    uint32_t h = 2166136261u;
+    for (unsigned char c : s) { h = (h ^ c) * 16777619u; }
+    return h;
+  };
+  // "rising": every hypothesis of a later protein outranks those of earlier ones, so each partition displaces all
+  // retained candidates. "peptidoform": a function of the peptidoform and the hypothesis (as for a real spectrum, copies
+  // of a peptidoform in different proteins match equally), with many ties at the cut.
+  const auto score = [&](const string& mode, const FragmentIndex::Peptide& global_peptide, const string& rendered,
+                         int charge, int isotope) -> uint32_t
+  {
+    if (mode == "rising") return 10 + global_peptide.protein_idx;
+    return 5 + fnv(rendered + "/" + std::to_string(charge) + "/" + std::to_string(isotope)) % 4;
+  };
+  const auto describe = [](const FragmentIndex::Peptide& peptide, int charge, int isotope, uint32_t matches)
+  {
+    return std::to_string(peptide.protein_idx) + ":" + std::to_string(peptide.sequence_.first) + "+"
+         + std::to_string(peptide.sequence_.second) + ":" + std::to_string(peptide.mod_bitmask_) + " z" + std::to_string(charge)
+         + " i" + std::to_string(isotope) + " m" + std::to_string(matches);
+  };
+  // One query as querySpectrum() returns it: ranked and cut at the cap.
+  const auto query = [&](const FragmentIndex& index, const vector<FASTAFile::FASTAEntry>& entries, Size offset,
+                         const string& mode)
+  {
+    vector<Hit> hits;
+    for (Size i = 0; i < index.getPeptides().size(); ++i)
+    {
+      FragmentIndex::Peptide global_peptide = index.getPeptides()[i];
+      global_peptide.protein_idx += static_cast<UInt32>(offset);
+      const string rendered = index.reconstructModifiedSequence(index.getPeptides()[i], entries).toString();
+      for (const auto& [charge, isotope] : hypotheses)
+      {
+        hits.push_back({score(mode, global_peptide, rendered, charge, isotope), static_cast<int16_t>(isotope),
+                        static_cast<uint16_t>(charge), i});
+      }
+    }
+    std::sort(hits.begin(), hits.end(), by_rank);
+    if (hits.size() > cap) hits.resize(cap);
+    return hits;
+  };
+
+  Size runs = 0;
+  for (const string mode : {"rising", "peptidoform"})
+  {
+    for (const string dedup : {"false", "true"})
+    {
+      // "rising" gives copies of one peptidoform different match counts, which no spectrum does
+      if (mode == "rising" && dedup == "true") continue;
+      Param p = FragmentIndex().getParameters();
+      p.setValue("decoys", "false");
+      p.setValue("peptide:missed_cleavages", 0);
+      p.setValue("modifications:fixed", vector<string> {"Carbamidomethyl (C)"});
+      p.setValue("modifications:variable", vector<string> {"Oxidation (M)"});
+      p.setValue("modifications:variable_max_per_peptide", 1);
+      p.setValue("peptide:deduplicate", dedup);
+      p.setValue("scoring:max_candidates_per_spectrum", static_cast<int>(cap));
+
+      // Reference: one index over the whole database.
+      FragmentIndex full;
+      full.setParameters(p);
+      full.build(db);
+      ABORT_IF(full.getPeptides().size() * hypotheses.size() <= 2 * cap)
+      vector<string> expected;
+      for (const Hit& hit : query(full, db, 0, mode))
+      {
+        expected.push_back(describe(full.getPeptides()[hit.peptide_idx], hit.charge, hit.isotope, hit.matches));
+      }
+
+      for (Size chunk_size : {Size(1), Size(2), Size(3), Size(5)})
+      {
+        vector<FragmentIndex::RankedPeptide> retained;
+        for (Size offset = 0; offset < db.size(); offset += chunk_size)
+        {
+          const vector<FASTAFile::FASTAEntry> chunk(db.begin() + offset, db.begin() + std::min(db.size(), offset + chunk_size));
+          FragmentIndex part;
+          part.setParameters(p);
+          part.build(chunk);
+          FragmentIndex::SpectrumMatchesTopN local;
+          for (const Hit& hit : query(part, chunk, offset, mode))
+          {
+            auto& sm = local.hits_.emplace_back();
+            sm.num_matched_ = hit.matches;
+            sm.precursor_charge_ = hit.charge;
+            sm.isotope_error_ = hit.isotope;
+            sm.peptide_idx_ = hit.peptide_idx;
+          }
+          FragmentIndex::ChunkMerger(part, db, offset).merge(local, retained);
+          TEST_EQUAL(retained.size() <= cap, true)
+        }
+        vector<string> observed;
+        for (const auto& candidate : retained)
+        {
+          observed.push_back(describe(candidate.peptide, candidate.charge, candidate.isotope, candidate.matches));
+        }
+        TEST_EQUAL(observed.size(), cap)
+        TEST_EQUAL(ListUtils::concatenate(observed, ", "), ListUtils::concatenate(expected, ", "))
+        if (mode == "rising")
+        {
+          // Everything retained comes from the last protein: all earlier candidates were displaced.
+          for (const auto& candidate : retained) { TEST_EQUAL(candidate.peptide.protein_idx, db.size() - 1) }
+        }
+        ++runs;
+      }
+    }
+  }
+  TEST_EQUAL(runs, 12)
+}
+END_SECTION
+
 START_SECTION(([EXTRA] peptidoform deduplication keeps the first entry of every rendered peptidoform))
 {
   // peptide:deduplicate compares entries within runs of equal precursor m/z, residue by residue and modification by
