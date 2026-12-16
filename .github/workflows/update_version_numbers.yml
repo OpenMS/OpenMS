@@ -51,16 +51,7 @@ jobs:
           
           echo "Bumping version from $MAJOR.$MINOR.$PATCH to $NEW_VERSION"
           
-          # Never move develop backwards: a tag of an older release line (e.g. a patch release
-          # of X.(Y-1) after X.Y is out) computes a version develop is already past.
-          CURRENT_VERSION=$(sed -nE 's/^set\(OPENMS_PACKAGE_VERSION_(MAJOR|MINOR|PATCH) "([0-9]+)"\)$/\2/p' CMakeLists.txt | paste -sd. -)
-          if [[ "$(printf '%s\n' "$CURRENT_VERSION" "$NEW_VERSION" | sort -V | tail -n 1)" != "$NEW_VERSION" ]]; then
-            echo "develop is at $CURRENT_VERSION, past $NEW_VERSION. Nothing to bump."
-            exit 0
-          fi
-
-          # Execute your update script (for the version develop already has, it only brings
-          # lagging files up to date and adds no second CHANGELOG heading)
+          # Execute your update script
           bash tools/update_version_numbers.sh "$NEW_MAJOR" "$NEW_MINOR" "$NEW_PATCH"
           
           # Push variables to GITHUB_ENV so they populate next step seamlessly

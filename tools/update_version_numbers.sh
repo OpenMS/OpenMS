@@ -45,6 +45,16 @@ package_version="$1.$2.$3"
 
 echo "Setting version $package_version"
 
+# Never move the tree backwards. update_version_numbers.yml runs this script on develop for every
+# release tag, and for a tag of an older release line (e.g. a patch of X.(Y-1) after X.Y is out)
+# it computes a version develop is already past. A tag push runs the workflow file of the tagged
+# commit, so only this script, which the workflow takes from develop, can stop that for every line.
+current_version=$(sed -nE 's/^set\(OPENMS_PACKAGE_VERSION_(MAJOR|MINOR|PATCH) "([0-9]+)"\)$/\2/p' CMakeLists.txt | paste -sd. -)
+if [[ -n "$current_version" && "$(printf '%s\n' "$current_version" "$package_version" | sort -V | tail -n 1)" != "$package_version" ]]; then
+  echo "This tree is at $current_version, past $package_version. Not moving it backwards."
+  exit 0
+fi
+
 ################################################################################
 # update main cmakelist
 sed -i -e "s#.*set(OPENMS_PACKAGE_VERSION_MAJOR.*#set(OPENMS_PACKAGE_VERSION_MAJOR \"$package_version_major\")#" CMakeLists.txt
