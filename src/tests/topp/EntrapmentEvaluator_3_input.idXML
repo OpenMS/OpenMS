@@ -22,6 +22,7 @@
 			<ProteinHit id="PH_5" accession="P10599|THIO_HUMAN" score="0.02" sequence="" >
 				<UserParam type="string" name="target_decoy" value="target"/>
 			</ProteinHit>
+			<UserParam type="string" name="protein_group_score_type" value="q-value"/>
 			<UserParam type="string" name="indistinguishable_proteins_0" value="0.001,PH_0"/>
 			<UserParam type="string" name="indistinguishable_proteins_1" value="0.004,PH_1"/>
 			<UserParam type="string" name="indistinguishable_proteins_2" value="0.004,PH_2"/>

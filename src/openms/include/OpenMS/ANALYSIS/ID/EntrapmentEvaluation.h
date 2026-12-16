@@ -58,7 +58,8 @@ namespace OpenMS
     whether the nominal FDR holds within each class. A peptide takes the class of its best PSM.
 
     Protein inference results (for example from Epifany with protein q-values) are evaluated with evaluateProteins(),
-    either per protein or per indistinguishable protein group. A protein is entrapment if its accession carries the
+    either per protein or per indistinguishable protein group. Groups need their own q-values (hasProteinGroupQValues()).
+    A protein is entrapment if its accession carries the
     entrapment prefix; a group is entrapment if all its non-decoy members are. The combined estimate uses the ratio of
     target to entrapment proteins (estimateProteinTERatio()). Shuffled entrapment proteins (DecoyDatabase
     -entrapment_ratio) share no peptides with the targets: they test protein-level FDR control, but not how shared
@@ -246,10 +247,19 @@ namespace OpenMS
       @brief Whether the protein hits of @p prot_id carry q-values
 
       True if the score type of @p prot_id is a q-value (its name contains "q-value"), or if any hit has the meta value
-      "q-value". Indistinguishable groups carry q-values only in the first case (FalseDiscoveryRate sets the group
-      probabilities and the score type together).
+      "q-value". This says nothing about the indistinguishable groups (see hasProteinGroupQValues()).
     */
     static bool hasProteinQValues(const ProteinIdentification& prot_id);
+
+    /**
+      @brief Whether the indistinguishable protein groups of @p prot_id carry q-values
+
+      True if there are groups and their score type, recorded by FalseDiscoveryRate in the meta value
+      Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE, is a q-value. The protein score type alone does not tell: an FDR
+      on the protein hits only (e.g. FalseDiscoveryRate -protein true without -proteingroup true) sets it to q-value,
+      but keeps the old group scores, e.g. posterior probabilities.
+    */
+    static bool hasProteinGroupQValues(const ProteinIdentification& prot_id);
 
     /**
       @brief Evaluate a protein inference result at a q-value threshold
@@ -258,13 +268,14 @@ namespace OpenMS
       @param q_threshold Accept proteins or groups with q <= this value
       @param entrapment_prefix Accession prefix of entrapment proteins
       @param te_ratio Ratio of target to entrapment proteins (see estimateProteinTERatio())
-      @param level Count protein hits or indistinguishable groups. Groups need the score type of @p prot_id to be a
-             q-value; a group whose members are all decoys is skipped.
+      @param level Count protein hits or indistinguishable groups. Groups need group q-values (see
+             hasProteinGroupQValues()); a group whose members are all decoys is skipped.
       @param decoy_string Decoy string of the database; proteins annotated as decoy (target_decoy) or whose accession
              carries it are skipped
       @param decoy_is_prefix Whether @p decoy_string is a prefix (else a suffix)
       @return The result (no paired counts)
-      @throws Exception::MissingInformation if a hit has no q-value, or groups are requested but carry no q-values
+      @throws Exception::MissingInformation if a hit has no q-value, or groups are requested but hasProteinGroupQValues()
+              is false
     */
     static Result evaluateProteins(const ProteinIdentification& prot_id,
                                    double q_threshold,

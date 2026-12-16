@@ -11,6 +11,10 @@
 
 ///////////////////////////
 #include <OpenMS/ANALYSIS/ID/EntrapmentEvaluation.h>
+#include <OpenMS/ANALYSIS/ID/FalseDiscoveryRate.h>
+#include <OpenMS/CONCEPT/Constants.h>
+#include <OpenMS/DATASTRUCTURES/StringUtils.h>
+#include <OpenMS/PROCESSING/ID/IDFilter.h>
 
 #include <cmath>
 #include <limits>
@@ -318,6 +322,68 @@ START_SECTION((static bool hasProteinQValues(const ProteinIdentification& prot_i
 }
 END_SECTION
 
+START_SECTION((static bool hasProteinGroupQValues(const ProteinIdentification& prot_id)))
+{
+  // an inference result: posterior probabilities for proteins and groups
+  ProteinIdentification run;
+  run.setIdentifier("run");
+  run.setScoreType("Posterior Probability");
+  run.setHigherScoreBetter(true);
+  const std::vector<std::pair<std::string, double>> hits {
+    {"P1", 0.999}, {"P2", 0.99}, {"P3", 0.9}, {"P4", 0.5}, {"DECOY_P1", 0.4}, {"P5", 0.3}, {"DECOY_P2", 0.1}};
+  for (const auto& [acc, p] : hits)
+  {
+    ProteinHit hit;
+    hit.setAccession(acc);
+    hit.setScore(p);
+    hit.setTargetDecoyType(StringUtils::hasPrefix(acc, "DECOY_") ? ProteinHit::TargetDecoyType::DECOY : ProteinHit::TargetDecoyType::TARGET);
+    run.insertHit(hit);
+  }
+  for (const auto& [acc, p] : hits)
+  {
+    ProteinIdentification::ProteinGroup g;
+    g.accessions = {acc};
+    g.probability = p;
+    run.getIndistinguishableProteins().push_back(g);
+  }
+  TEST_EQUAL(EntrapmentEvaluation::hasProteinGroupQValues(run), false)
+
+  // regression: an FDR on the protein hits only makes the protein score type a q-value, but keeps the group
+  // posteriors. Read as q-values, they would accept the group with posterior 0.001 and reject the one with 0.999.
+  FalseDiscoveryRate fdr;
+  ProteinIdentification proteins_only = run;
+  fdr.applyBasic(proteins_only, false);
+  TEST_EQUAL(proteins_only.getScoreType(), "q-value")
+  TEST_EQUAL(EntrapmentEvaluation::hasProteinQValues(proteins_only), true)
+  TEST_REAL_SIMILAR(proteins_only.getIndistinguishableProteins()[0].probability, 0.999)
+  TEST_EQUAL(EntrapmentEvaluation::hasProteinGroupQValues(proteins_only), false)
+  TEST_EXCEPTION(Exception::MissingInformation, EntrapmentEvaluation::evaluateProteins(proteins_only, 0.01, "ENTRAP_", 1.0, EntrapmentEvaluation::ProteinLevel::PROTEIN_GROUP, "DECOY_", true))
+  // the protein level is fine
+  // (q-values are (D+1)/T: 1/4 for the four targets above the first decoy)
+  auto r = EntrapmentEvaluation::evaluateProteins(proteins_only, 0.25, "ENTRAP_", 1.0, EntrapmentEvaluation::ProteinLevel::PROTEIN, "DECOY_", true);
+  TEST_EQUAL(r.accepted, 4)
+
+  // with groups, FalseDiscoveryRate records that the group scores are q-values (basic and picked FDR)
+  ProteinIdentification with_groups = run;
+  fdr.applyBasic(with_groups, true);
+  TEST_EQUAL(with_groups.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE, "").toString(), "q-value")
+  TEST_EQUAL(EntrapmentEvaluation::hasProteinGroupQValues(with_groups), true)
+  TEST_REAL_SIMILAR(with_groups.getIndistinguishableProteins()[0].probability, 0.25)
+  r = EntrapmentEvaluation::evaluateProteins(with_groups, 0.25, "ENTRAP_", 1.0, EntrapmentEvaluation::ProteinLevel::PROTEIN_GROUP, "DECOY_", true);
+  TEST_EQUAL(r.accepted, 4) // the four target groups above the first decoy
+  ProteinIdentification picked = run;
+  fdr.applyPickedProteinFDR(picked, "DECOY_", true, true);
+  TEST_EQUAL(EntrapmentEvaluation::hasProteinGroupQValues(picked), true)
+
+  // rebuilding the groups (e.g. a new inference) forgets the group score type
+  IDFilter::removeGroupScoreThreshold(with_groups);
+  TEST_EQUAL(EntrapmentEvaluation::hasProteinGroupQValues(with_groups), false)
+  // no groups: nothing to evaluate
+  picked.getIndistinguishableProteins().clear();
+  TEST_EQUAL(EntrapmentEvaluation::hasProteinGroupQValues(picked), false)
+}
+END_SECTION
+
 START_SECTION((static Result evaluateProteins(const ProteinIdentification& prot_id, double q_threshold, const std::string& entrapment_prefix, double te_ratio, ProteinLevel level = ProteinLevel::PROTEIN, const std::string& decoy_string = "", bool decoy_is_prefix = true)))
 {
   // q-values as main score, as FalseDiscoveryRate writes them
@@ -360,6 +426,9 @@ START_SECTION((static Result evaluateProteins(const ProteinIdentification& prot_
   g4.probability = 0.004; g4.accessions = {"DECOY_P3"};              // decoy only: skipped
   g5.probability = 0.02;  g5.accessions = {"ENTRAP_P2"};
   prot_id.getIndistinguishableProteins() = {g1, g2, g3, g4, g5};
+  // the protein score type does not say what the group scores are: without the recorded group score type, no groups
+  TEST_EXCEPTION(Exception::MissingInformation, EntrapmentEvaluation::evaluateProteins(prot_id, 0.01, "ENTRAP_", 1.0, EntrapmentEvaluation::ProteinLevel::PROTEIN_GROUP, "DECOY_", true))
+  prot_id.setMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE, "q-value");
   r = EntrapmentEvaluation::evaluateProteins(prot_id, 0.01, "ENTRAP_", 1.0, EntrapmentEvaluation::ProteinLevel::PROTEIN_GROUP, "DECOY_", true);
   TEST_EQUAL(r.accepted, 3)
   TEST_EQUAL(r.entrapment, 1)

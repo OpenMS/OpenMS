@@ -27,6 +27,7 @@
 				<UserParam type="float" name="Posterior Probability_score" value="0.97"/>
 			</ProteinHit>
 			<UserParam type="stringList" name="spectra_data" value="[TMTTenPlexMethod_test.mzML]"/>
+			<UserParam type="string" name="protein_group_score_type" value="q-value"/>
 			<UserParam type="string" name="indistinguishable_proteins_0" value="0.5,PH_0"/>
 			<UserParam type="floatList" name="indistinguishable_proteins_0_file_channel_level_abundance" value="[41.178905487060547, 37.369537353515625, 40.786567687988281, 40.012077331542969, 28.49165153503418, 43.368972778320312, 61.374973297119141, 39.504810333251953, 51.217117309570312, 44.109508514404297]"/>
 			<UserParam type="floatList" name="indistinguishable_proteins_0_fraction_group_level_abundance" value="[41.178905487060547, 37.369537353515625, 40.786567687988281, 40.012077331542969, 28.49165153503418, 43.368972778320312, 61.374973297119141, 39.504810333251953, 51.217117309570312, 44.109508514404297]"/>

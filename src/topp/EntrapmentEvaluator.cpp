@@ -54,8 +54,10 @@ entrapment", Nat. Methods (2025). With N accepted discoveries, N_E of them entra
 
 Two levels are reported: "psm" (the top hit of each spectrum) and "peptide" (distinct unmodified sequences, I = L).
 If the protein hits of a file carry q-values (for example from Epifany -protein_fdr true, or FalseDiscoveryRate
--protein true), two protein levels are reported for that file: "protein" (protein hits) and "protein_group"
-(indistinguishable groups, if annotated; a group is entrapment when all its non-decoy members are). Their combined
+-protein true), the level "protein" (protein hits) is reported for that file. The level "protein_group"
+(indistinguishable groups; a group is entrapment when all its non-decoy members are) is reported only if the groups
+carry q-values too, as recorded by the FDR calculation (Epifany or ProteinInference -protein_fdr true, or
+FalseDiscoveryRate -proteingroup true); an FDR on the protein hits alone keeps the old group scores. Their combined
 estimate uses the ratio of target to entrapment proteins, from @p -database or @p -protein_te_ratio. Shuffled
 entrapment proteins share no peptides with the targets, so these rows test protein-level FDR control but not the
 resolution of peptides shared between true and false proteins; use a related proteome as entrapment for that.
@@ -243,7 +245,7 @@ protected:
     {
       std::vector<std::pair<std::string, EntrapmentEvaluation::ProteinLevel>> protein_levels = {
         {"protein", EntrapmentEvaluation::ProteinLevel::PROTEIN}};
-      if (prot_id.getScoreType().find("q-value") != std::string::npos && !prot_id.getIndistinguishableProteins().empty())
+      if (EntrapmentEvaluation::hasProteinGroupQValues(prot_id))
       {
         protein_levels.emplace_back("protein_group", EntrapmentEvaluation::ProteinLevel::PROTEIN_GROUP);
       }

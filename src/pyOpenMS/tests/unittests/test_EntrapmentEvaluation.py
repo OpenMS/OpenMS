@@ -7,6 +7,7 @@ Run from /tmp to avoid path shadowing between the source and the build pyopenms/
 """
 
 import math
+import pytest
 
 import pyopenms as oms
 
@@ -181,6 +182,12 @@ def test_protein_levels():
 
     prot_id = _protein_run()
     assert EE.hasProteinQValues(prot_id)
+    # the groups count only once their q-values are recorded (as FalseDiscoveryRate does)
+    assert not EE.hasProteinGroupQValues(prot_id)
+    with pytest.raises(Exception):
+        EE.evaluateProteins(prot_id, 0.05, "ENTRAP_", 1.0, level=EE.ProteinLevel.PROTEIN_GROUP, decoy_string="DECOY_")
+    prot_id.setMetaValue("protein_group_score_type", "q-value")
+    assert EE.hasProteinGroupQValues(prot_id)
     res = EE.evaluateProteins(prot_id, 0.01, "ENTRAP_", 1.0)
     assert (res.accepted, res.entrapment) == (3, 1)
     assert math.isclose(res.combinedFDP(), 2 / 3)

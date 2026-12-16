@@ -378,6 +378,12 @@ namespace OpenMS
                        [](const ProteinHit& h) { return h.metaValueExists("q-value"); });
   }
 
+  bool EntrapmentEvaluation::hasProteinGroupQValues(const ProteinIdentification& prot_id)
+  {
+    return !prot_id.getIndistinguishableProteins().empty() &&
+           prot_id.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE, "").toString().find("q-value") != std::string::npos;
+  }
+
   EntrapmentEvaluation::Result EntrapmentEvaluation::evaluateProteins(const ProteinIdentification& prot_id,
                                                                       double q_threshold,
                                                                       const std::string& entrapment_prefix,
@@ -429,10 +435,13 @@ namespace OpenMS
       return r;
     }
 
-    if (!score_is_q)
+    if (!hasProteinGroupQValues(prot_id))
     {
       throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        "The protein groups carry no q-values (the score type of the proteins is '" + prot_id.getScoreType() + "').");
+        "The protein groups carry no q-values: no groups, or their score type ('" +
+        prot_id.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE, "").toString() +
+        "', recorded by FalseDiscoveryRate) is not a q-value. Calculate the FDR for the groups too "
+        "(e.g. Epifany -protein_fdr true, or FalseDiscoveryRate -proteingroup true).");
     }
     for (const auto& group : prot_id.getIndistinguishableProteins())
     {

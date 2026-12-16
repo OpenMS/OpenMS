@@ -610,6 +610,9 @@ Convert DeconvolvedSpectrum to MSSpectrum.
         .def_static("hasProteinQValues", [](const OpenMS::ProteinIdentification& prot_id) {
             return EE::hasProteinQValues(prot_id);
           }, "prot_id"_a, "Whether the protein hits carry q-values (q-value score type or 'q-value' meta values)")
+        .def_static("hasProteinGroupQValues", [](const OpenMS::ProteinIdentification& prot_id) {
+            return EE::hasProteinGroupQValues(prot_id);
+          }, "prot_id"_a, "Whether the indistinguishable protein groups carry q-values (group score type recorded by FalseDiscoveryRate)")
         .def_static("evaluateProteins", [](const OpenMS::ProteinIdentification& prot_id, double q_threshold,
                                            const std::string& entrapment_prefix, double te_ratio, EE::ProteinLevel level,
                                            const std::string& decoy_string, bool decoy_is_prefix) {
