@@ -187,7 +187,9 @@ DecoyGenerator::DecoyGenerator()
 void DecoyGenerator::setSeed(UInt64 seed)
 {
   seed_ = seed;
-  shuffler_.seed(seed);
+  // Seeding the engine is about as costly as shuffling a short peptide, and callers often create a generator per
+  // peptide and set its seed right away: so the engine is seeded with seed_ only when it is first used.
+  shuffler_seeded_ = false;
 }
 
 AASequence DecoyGenerator::reverseProtein(const AASequence& protein) const
@@ -225,25 +227,32 @@ std::vector<AASequence> DecoyGenerator::shuffle(const AASequence& protein, const
 
   const std::vector<AASequence> peptides = digestForDecoy_(protein, protease);
 
+  // each peptide is shuffled as shufflePeptides(peptide, protease) does it, so digest it once for all variants
+  std::vector<std::vector<AASequence>> peptide_digests(peptides.size());
+  for (Size i = 0; i < peptides.size(); ++i)
+  {
+    if (peptides[i].size() > 2) peptide_digests[i] = digestForDecoy_(peptides[i], protease);
+  }
+
   // generate decoy_factor number of complete decoy proteins
   std::vector<AASequence> decoy_proteins;
   for (int variant = 0; variant < decoy_factor; ++variant)
   {
     std::string decoy_sequence;
-    for (const auto & aas : peptides)
+    for (Size i = 0; i < peptides.size(); ++i)
     {
-      if (aas.size() <= 2)
+      if (peptides[i].size() <= 2)
       {
-        decoy_sequence += aas.toUnmodifiedString();
+        decoy_sequence += peptides[i].toUnmodifiedString();
         continue;
       }
 
-      // Important: create DecoyGenerator instance per peptide with same seed
+      // Important: a fresh shuffler with the same seed (and an empty cache) per peptide.
       // Otherwise same peptides end up creating different decoys -> much more decoys than targets
       // But: we add variant to seed to get different decoys in multiple decoy generation
-      DecoyGenerator dg;
-      dg.setSeed(4711 + variant); // + variant to get different decoys in multiple decoy generation
-      decoy_sequence += dg.shufflePeptides(aas, protease).toUnmodifiedString();
+      Math::RandomShuffler shuffler(4711 + variant);
+      std::unordered_map<std::string, std::string> cache;
+      decoy_sequence += shuffleDigest_(peptide_digests[i], shuffler, cache, 100); // shufflePeptides' default attempts
     }
     decoy_proteins.push_back(AASequence::fromString(decoy_sequence));
   }
@@ -259,7 +268,18 @@ AASequence DecoyGenerator::shufflePeptides(
   OPENMS_PRECONDITION(!protein.isModified(), "Decoy generation only supports unmodified proteins.");
   if (protein.empty()) return protein;
 
-  const std::vector<AASequence> peptides = digestForDecoy_(protein, protease);
+  if (!shuffler_seeded_)
+  {
+    shuffler_.seed(seed_);
+    shuffler_seeded_ = true;
+  }
+  return AASequence::fromString(shuffleDigest_(digestForDecoy_(protein, protease), shuffler_, td_cache_, max_attempts));
+}
+
+// static
+std::string DecoyGenerator::shuffleDigest_(const std::vector<AASequence>& peptides, Math::RandomShuffler& shuffler,
+                                           std::unordered_map<std::string, std::string>& cache, const int max_attempts)
+{
   std::string protein_shuffled;
   for (Size i = 0; i < peptides.size(); ++i)
   {
@@ -269,8 +289,8 @@ AASequence DecoyGenerator::shufflePeptides(
     bool cached(false);
     #pragma omp critical (td_cache_)
     {
-      auto it = td_cache_.find(peptide_string);
-      if (it != td_cache_.end())
+      auto it = cache.find(peptide_string);
+      if (it != cache.end())
       {
         protein_shuffled += it->second; // add if cached
         cached = true;
@@ -281,32 +301,40 @@ AASequence DecoyGenerator::shufflePeptides(
     // The enzymatic cutting site (last AA) of a peptide stays in place; a perfect shuffle then only matches there.
     // The last peptide of a protein has no cutting site, so it is fully shuffled and a perfect shuffle has no match.
     const bool is_last = (i + 1 == peptides.size());
+    const Size n = peptide_string.size();
     std::string peptide_string_shuffled = peptide_string;
     const auto shuffle_end = is_last ? peptide_string_shuffled.end() : std::prev(peptide_string_shuffled.end());
-    const double perfect_identity = is_last ? 0.0 : 1.0 / peptide_string_shuffled.size() + 1e-6;
-    double lowest_identity(1.0);
+    const double perfect_identity = is_last ? 0.0 : 1.0 / n + 1e-6;
+    // Sequence identity is the larger fraction of matching AAs, compared forward and against the reversed decoy.
+    // As all candidates have length n, a lower identity means a lower match count, so count matches only until
+    // they reach the best (lowest) count so far: such a candidate cannot be better.
+    Size lowest_matches = n; // identity 1.0
     std::string lowest_identity_string(peptide_string_shuffled);
     for (int attempt = 0; attempt < max_attempts; ++attempt) // try to find sequence with low identity
     {
-      shuffler_.portable_random_shuffle(peptide_string_shuffled.begin(), shuffle_end);
-      double identity = SequenceIdentity_(peptide_string_shuffled, peptide_string);
-      if (identity < lowest_identity)
+      shuffler.portable_random_shuffle(peptide_string_shuffled.begin(), shuffle_end);
+      Size match = 0, rev_match = 0;
+      Size k = 0;
+      for (; k < n && match < lowest_matches && rev_match < lowest_matches; ++k)
       {
-        lowest_identity = identity;
-        lowest_identity_string = peptide_string_shuffled;
-        if (identity <= perfect_identity)
-        {
-          break; // found perfect shuffle
-        }
+        match += (peptide_string[k] == peptide_string_shuffled[k]);
+        rev_match += (peptide_string[k] == peptide_string_shuffled[n - 1 - k]);
+      }
+      if (k < n || match >= lowest_matches || rev_match >= lowest_matches) continue; // not better
+      lowest_matches = std::max(match, rev_match);
+      lowest_identity_string = peptide_string_shuffled;
+      if ((double) lowest_matches / n <= perfect_identity)
+      {
+        break; // found perfect shuffle
       }
     }
     protein_shuffled += lowest_identity_string;
     #pragma omp critical (td_cache_)
     {
-      td_cache_[peptide_string] = lowest_identity_string;
+      cache[peptide_string] = lowest_identity_string;
     }
   }
-  return AASequence::fromString(protein_shuffled);
+  return protein_shuffled;
 }
 
 // static
@@ -315,25 +343,19 @@ std::vector<AASequence> DecoyGenerator::digestForDecoy_(const AASequence& protei
   // 'unspecific cleavage': no enzymatic termini to keep, and its digest is every subsequence of the protein, not a
   // partition of it. So the whole protein is used as one sequence, as for a non-specific search.
   if (protease == EnzymaticDigestion::UnspecificCleavage) return {protein};
-  ProteaseDigestion ed;
-  ed.setMissedCleavages(0); // decoys are generated between all cutting sites
-  ed.setEnzyme(protease);
-  ed.setSpecificity(EnzymaticDigestion::SPEC_FULL);
-  std::vector<AASequence> peptides;
-  ed.digest(protein, peptides);
-  return peptides;
-}
-
-// static
-double DecoyGenerator::SequenceIdentity_(const std::string& decoy, const std::string& target)
-{
-  // matching AAs, compared both forward and against the reversed decoy
-  const Size n = target.size();
-  Size match = 0, rev_match = 0;
-  for (Size i = 0; i < n; ++i)
+  // The digestion is set up once per protease (and thread): setEnzyme compiles the cleavage regex, which cost more
+  // than the digest itself when decoys are made peptide by peptide.
+  thread_local std::unordered_map<std::string, ProteaseDigestion> digestions;
+  auto it = digestions.find(protease);
+  if (it == digestions.end())
   {
-    if (target[i] == decoy[i]) { ++match; }
-    if (target[i] == decoy[n - 1 - i]) { ++rev_match; }
+    ProteaseDigestion ed;
+    ed.setMissedCleavages(0); // decoys are generated between all cutting sites
+    ed.setEnzyme(protease); // throws for an unknown protease (nothing is cached then)
+    ed.setSpecificity(EnzymaticDigestion::SPEC_FULL);
+    it = digestions.emplace(protease, std::move(ed)).first;
   }
-  return (double) std::max(match, rev_match) / n;
+  std::vector<AASequence> peptides;
+  it->second.digest(protein, peptides);
+  return peptides;
 }

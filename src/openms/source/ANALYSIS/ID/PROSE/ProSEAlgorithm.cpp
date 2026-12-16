@@ -367,7 +367,7 @@ namespace OpenMS
                        "the main score (the SVM score and PEP are kept as meta values), Percolator rescores the top "
                        "'rescoring:top_hits' hits of each spectrum and only its best one per spectrum is kept, "
                        "and FDR:PSM and FDR:protein are applied to the rescored PSMs. Needs decoys (see 'decoys') and at least "
-                       "100 PSMs: a run without them, or for which Percolator fails, is not rescored and keeps its search engine "
+                       "100 PSMs. In the default per_file mode, a run without them, or for which Percolator fails, is not rescored and keeps its search engine "
                        "scores, which the FDR filters then use (the ProSE tool warns). If that happens to some files of a "
                        "multi-file search, the files rescored on their own keep their results (unless Percolator's sanity check rejected "
                        "the model learned on the file: then it is treated as these), and the others get the "
@@ -599,7 +599,7 @@ namespace OpenMS
                        {"advanced"});
     defaults_.setValue("rescore_reuse:mode", "per_file",
                        "Which PSMs train the Percolator model of a run ('rescore'). 'per_file': the run itself, with Percolator's "
-                       "three-fold cross-validation. The other modes cross-fit: the spectra are split into two halves at random "
+                       "three-fold cross-validation. The remaining modes cross-fit: the spectra are split into two halves at random "
                        "(by Percolator's seed), one model is trained per half on about 'rescore_reuse:max_train' PSMs, and every PSM is "
                        "scored by the model of the other half, so that no PSM is scored by a model that was trained on it (5 % of the "
                        "spectra of each half are not trained on: their decoys put the scores of their own half's model on one scale; they are scored by the other model). 'joint' (a "
@@ -607,7 +607,7 @@ namespace OpenMS
                        "rescored once all are searched (mokapot's joint model). 'static' (a multi-file search): they are drawn from the first "
                        "'rescore_reuse:static_files' files, and every later file is rescored with these models after its search, unless "
                        "the features of its PSMs differ from those of the training PSMs by more than 'rescore_reuse:max_shift': "
-                       "then it is rescored as with 'per_file'. 'own': every file trains its two models on its own PSMs. In every mode the "
+                       "then it is rescored as with 'per_file'. 'own': every file trains its two models on its own PSMs. By default, the "
                        "q-values and PEPs of a file come from its own target-decoy competition (Percolator's, as with 'per_file'). 'joint' and "
                        "'static' need an unchunked closed search of several files and keep all files' PSMs in memory until they are "
                        "rescored; otherwise 'per_file' applies.",
@@ -647,6 +647,14 @@ namespace OpenMS
                        "0.01), a loose evidence threshold of the intermediates with FDR:protein 0 (e.g. 0.1; see there).");
     defaults_.setMinFloat("FDR:PSM", 0.0);
     defaults_.setMaxFloat("FDR:PSM", 1.0);
+    defaults_.setValue("FDR:PSM_scope", "auto",
+                       "Scope of PSM and peptide q-values. 'auto' keeps per-file FDR unless all files need the shared "
+                       "Percolator fallback and at least 10 inputs (a majority) each have 1-99 target winners, too few "
+                       "to reach FDR:PSM even without decoys. Then it pools with a warning. 'per_file' disables pooling. 'pooled' runs "
+                       "Percolator once over comparable fractions before filtering. The FDR applies across all inputs, "
+                       "with no guarantee for any one fraction. Requires the default rescore_reuse:mode, a closed search "
+                       "and decoys. All candidates must fit in memory.", {"advanced"});
+    defaults_.setValidStrings("FDR:PSM_scope", {"auto", "per_file", "pooled"});
     defaults_.setValue("FDR:PSM_groups", "scored_charges",
                        "Target-decoy competitions of FDR:PSM. 'pooled' ranks all PSMs together. 'scored_charges' computes q-values "
                        "separately for PSMs scored with different numbers of fragment charges (scoring:fragment_charges): HyperScore "
@@ -823,14 +831,17 @@ namespace OpenMS
       "Split the protein database into chunks of at most this many proteins for fragment index "
       "building. 0 = disabled (load entire database at once). Enable for very large databases "
       "(e.g. MHC-II immunopeptidomics with variants) that exceed available memory. Each chunk "
-      "builds its own fragment index; results are merged across chunks before post-processing. "
+      "builds its own fragment index. Fragment-index searches merge candidates across chunks "
+      "before detailed scoring, applying scoring:max_candidates_per_spectrum once per spectrum. "
+      "Nonspecific peptide-mass searches retain per-chunk scoring. "
       "Calibration (when enabled) runs on a strided, size-bounded sample of the full "
       "decoy-augmented database — sample size is tied to chunk_size so calibration memory "
       "respects the same budget as main-search chunks. In multi-file mode (-in a.mzML b.mzML), "
-      "the chunk-major path builds each chunk's fragment index once and scores all files "
+      "the chunk-major path builds each chunk's fragment index once and queries all files "
       "against it before moving to the next chunk. Note that chunk_size bounds only the "
       "fragment-index memory: the chunk-major schedule holds ALL input files' preprocessed "
-      "MS2 spectra in memory for the whole search, so budget for their sum as well, or split "
+      "MS2 spectra and retained candidates in memory. Allow about 24 bytes per retained candidate "
+      "(up to scoring:max_candidates_per_spectrum per spectrum), plus container overhead, or split "
       "very large cohorts across separate ProSE invocations.");
     defaults_.setMinInt("database:chunk_size", 0);
 
@@ -1112,6 +1123,12 @@ namespace OpenMS
     reuse_max_train_ = static_cast<Size>(static_cast<int>(param_.getValue("rescore_reuse:max_train")));
     reuse_static_files_ = static_cast<Size>(static_cast<int>(param_.getValue("rescore_reuse:static_files")));
     reuse_max_shift_ = param_.getValue("rescore_reuse:max_shift");
+    pooled_psm_fdr_ = param_.getValue("FDR:PSM_scope").toString() == "pooled";
+    if (pooled_psm_fdr_ && (reuse_mode_ != "per_file" || !rescore_ || percolator_extra_.exists("algorithm") || decoy_mode_ == DecoyMode_::IGNORE || isOpenSearchMode_()))
+    {
+      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "FDR:PSM_scope pooled requires a closed search with rescore_reuse:mode per_file, rescore true, rescore_method percolator and decoys auto or generate.");
+    }
     if (percolator_extra_.exists("algorithm") && reuse_mode_ != "per_file")
     {
       OPENMS_LOG_WARN << "[ProSE] rescore_reuse:mode '" << reuse_mode_ << "' does not apply with rescore_method 'reset' (the "
@@ -2313,29 +2330,12 @@ namespace OpenMS
                                     fragment_mass_tolerance_unit_ppm, open_search_mode,
                                     per_file_hits[i], per_file_pool_stats[i],
                                     "  file " + StringUtils::toStr(i + 1) + " chunk " + StringUtils::toStr(chunk_idx),
-                                    query_raw_spectrum_ ? &all_query_spectra[i] : nullptr);
+                                    query_raw_spectrum_ ? &all_query_spectra[i] : nullptr, &full_db, start);
         }
         // Restore base FI params for next chunk (in case calibration modified them).
         if (calibration_enabled_ && !open_search_mode)
           chunk_fi.setParameters(base_fi_params);
 
-        // Per-chunk pruning for each file.
-        const Size keep = std::max(searchTopHits_(), Size(2));
-        for (Size i = 0; i < in_spectra_files.size(); ++i)
-        {
-#pragma omp parallel for default(none) shared(per_file_hits, i, keep)
-          for (SignedSize si = 0; si < (SignedSize)per_file_hits[i].size(); ++si)
-          {
-            if (per_file_hits[i][si].size() > keep)
-            {
-              std::partial_sort(per_file_hits[i][si].begin(),
-                                per_file_hits[i][si].begin() + keep,
-                                per_file_hits[i][si].end(),
-                                AnnotatedHit_::hasBetterScore);
-              per_file_hits[i][si].resize(keep);
-            }
-          }
-        }
       } // end chunk loop
 
       // Phase 3: Per-file postprocess with per-file calibrated tolerances.

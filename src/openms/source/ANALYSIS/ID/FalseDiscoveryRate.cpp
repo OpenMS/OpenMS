@@ -12,6 +12,7 @@
 
 #include <OpenMS/ANALYSIS/ID/FalseDiscoveryRate.h>
 #include <OpenMS/ANALYSIS/ID/IDScoreGetterSetter.h>
+#include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/PROCESSING/ID/IDFilter.h>
@@ -1138,6 +1139,7 @@ namespace OpenMS
       {
         IDScoreGetterSetter::setScores_(scores_to_FDR, id.getIndistinguishableProteins(), score_type, false, higher_score_better, q_value);
         IDFilter::removeGroupScoreThreshold(id); // it applied to the old group scores
+        id.setMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE, score_type);
       }
     }
 
@@ -1535,6 +1537,7 @@ namespace OpenMS
       calculateFDRBasic_(scores_to_FDR, scores_labels, q_value, higher_score_better);
       IDScoreGetterSetter::setScores_(scores_to_FDR, id.getIndistinguishableProteins(), score_type, false, higher_score_better, q_value);
       IDFilter::removeGroupScoreThreshold(id); // it applied to the old group scores
+      id.setMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE, score_type);
       scores_to_FDR.clear();
       scores_labels.clear();
     }

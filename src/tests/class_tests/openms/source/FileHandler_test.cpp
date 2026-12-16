@@ -1450,4 +1450,69 @@ START_SECTION(([EXTRA] skipping the peaks of an MS level keeps the chromatograms
 }
 END_SECTION
 
+START_SECTION([EXTRA] loadExperiment() refreshes the spectrum ranges after turning SRM scans of an mzML file into chromatograms)
+{
+  // Regression: MzMLFile caches the ranges before the SRM scans are removed, so their peaks used to stay in the
+  // spectrum ranges (e.g. Resampler -align_sampling then built its m/z grid from them).
+  PeakMap mixed;
+  MSSpectrum survey;
+  survey.setRT(1.0);
+  survey.setMSLevel(1);
+  survey.setNativeID("scan=1");
+  survey.push_back(Peak1D(500.0, 10.0f));
+  survey.push_back(Peak1D(501.0, 20.0f));
+  mixed.addSpectrum(survey);
+  for (const double rt : {2.0, 3.0})
+  {
+    MSSpectrum scan;
+    scan.setRT(rt);
+    scan.setMSLevel(2);
+    scan.setNativeID("scan=" + std::to_string(static_cast<int>(rt)));
+    scan.getInstrumentSettings().setScanMode(InstrumentSettings::ScanMode::SRM);
+    Precursor precursor;
+    precursor.setMZ(300.0);
+    scan.setPrecursors({precursor});
+    scan.push_back(Peak1D(100.0, 5.0f));
+    mixed.addSpectrum(scan);
+  }
+  std::string mixed_file;
+  NEW_TMP_FILE(mixed_file);
+  mixed_file += ".mzML";
+  MzMLFile().store(mixed_file, mixed);
+
+  PeakMap loaded;
+  FileHandler().loadExperiment(mixed_file, loaded);
+  TEST_EQUAL(loaded.size(), 1) // only the survey scan is left as a spectrum
+  TEST_EQUAL(loaded.getChromatograms().size(), 1) // the SRM transition became a chromatogram
+  ABORT_IF(loaded.getChromatograms().size() != 1)
+  TEST_EQUAL(loaded.getChromatograms()[0].size(), 2)
+  TEST_REAL_SIMILAR(loaded.spectrumRanges().getMinMZ(), 500.0)
+  TEST_REAL_SIMILAR(loaded.spectrumRanges().getMaxMZ(), 501.0)
+  TEST_REAL_SIMILAR(loaded.spectrumRanges().getMinRT(), 1.0)
+  TEST_REAL_SIMILAR(loaded.spectrumRanges().getMaxRT(), 1.0)
+
+  // SRM scans without a precursor are removed without becoming chromatograms; the ranges must still be refreshed
+  PeakMap no_precursor;
+  no_precursor.addSpectrum(survey);
+  MSSpectrum orphan;
+  orphan.setRT(4.0);
+  orphan.setMSLevel(2);
+  orphan.setNativeID("scan=4");
+  orphan.getInstrumentSettings().setScanMode(InstrumentSettings::ScanMode::SRM);
+  orphan.push_back(Peak1D(50.0, 5.0f));
+  no_precursor.addSpectrum(orphan);
+  std::string no_precursor_file;
+  NEW_TMP_FILE(no_precursor_file);
+  no_precursor_file += ".mzML";
+  MzMLFile().store(no_precursor_file, no_precursor);
+
+  PeakMap loaded_no_precursor;
+  FileHandler().loadExperiment(no_precursor_file, loaded_no_precursor);
+  TEST_EQUAL(loaded_no_precursor.size(), 1)
+  TEST_EQUAL(loaded_no_precursor.getChromatograms().size(), 0)
+  TEST_REAL_SIMILAR(loaded_no_precursor.spectrumRanges().getMinMZ(), 500.0)
+  TEST_REAL_SIMILAR(loaded_no_precursor.spectrumRanges().getMaxRT(), 1.0)
+}
+END_SECTION
+
 END_TEST

@@ -10,9 +10,12 @@
 #include <OpenMS/TestFileValidation.h>
 #include <OpenMS/ANALYSIS/ID/IDBoostGraph.h>
 #include <OpenMS/ANALYSIS/ID/IDScoreGetterSetter.h>
+#include <OpenMS/CHEMISTRY/AASequence.h>
+#include <OpenMS/CONCEPT/Constants.h>
+#include <OpenMS/KERNEL/ConsensusMap.h>
+#include <OpenMS/METADATA/ExperimentalDesign.h>
 #include <OpenMS/PROCESSING/ID/IDFilter.h>
 #include <OpenMS/FORMAT/IdXMLFile.h>
-#include <OpenMS/KERNEL/ConsensusMap.h>
 #include <OpenMS/METADATA/ID/IdentificationDataAdapter.h>
 #include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/test_config.h>
@@ -298,6 +301,94 @@ START_TEST(IDBoostGraph, "$Id$")
       runIBGResolve(prots, peps);
       IdXMLFile().store(tmp_filename, prots, peps);
       TEST_FILE_SIMILAR(OPENMS_GET_TEST_DATA_PATH("PeptideProteinResolution_out2_ibg.idXML"), tmp_filename);
+    }
+    END_SECTION
+
+    START_SECTION([EXTRA] run information with fewer hits than top_PSMs and a user-supplied design)
+    {
+      auto makeProteins = [](ProteinIdentification& prot)
+      {
+        prot.setIdentifier("run");
+        prot.setPrimaryMSRunPath({"a.mzML"});
+        ProteinHit p1, p2;
+        p1.setAccession("P1");
+        p1.setMetaValue("target_decoy", "target");
+        p2.setAccession("P2");
+        p2.setMetaValue("target_decoy", "target");
+        prot.setHits({p1, p2});
+      };
+      auto makeHit = [](const std::string& seq, double score, const std::string& acc)
+      {
+        PeptideHit h;
+        h.setSequence(AASequence::fromString(seq));
+        h.setScore(score);
+        PeptideEvidence ev;
+        ev.setProteinAccession(acc);
+        h.addPeptideEvidence(ev);
+        return h;
+      };
+      auto makeSpectrum = [](const std::vector<PeptideHit>& hits)
+      {
+        PeptideIdentification pid;
+        pid.setIdentifier("run");
+        pid.setScoreType("Posterior Probability"); // identification data (of the ConsensusMap) requires a score type
+        pid.setHigherScoreBetter(true);
+        pid.setMetaValue(Constants::UserParam::ID_MERGE_INDEX, 0);
+        pid.setHits(hits);
+        return pid;
+      };
+      // spectrum 1 has a single hit, i.e. fewer than top_PSMs = 2 (this used to read past the end of the hits).
+      // spectrum 2 has three hits; only the first two are used, the third would add PEPTIDEC to P1.
+      const PeptideIdentification spec1 = makeSpectrum({makeHit("PEPTIDEK", 0.9, "P1")});
+      const PeptideIdentification spec2 = makeSpectrum({makeHit("PEPTIDER", 0.9, "P2"),
+                                                        makeHit("PEPTIDEA", 0.5, "P2"),
+                                                        makeHit("PEPTIDEC", 0.1, "P1")});
+
+      // PeptideIdentifications, design derived from the identifications
+      {
+        ProteinIdentification prot;
+        makeProteins(prot);
+        PeptideIdentificationList peps;
+        peps.push_back(spec1);
+        peps.push_back(spec2);
+        IDBoostGraph idb{prot, peps, 2, true, false};
+        // 1 + 2 PSMs and 2 proteins
+        TEST_EQUAL(boost::num_vertices(idb.getComponent(0)), 5)
+        idb.computeConnectedComponents();
+        TEST_EQUAL(idb.getNrConnectedComponents(), 2)
+      }
+
+      // ConsensusMap with a column that has a fraction but no fraction group: the design cannot be
+      // derived from the map, but a user-supplied design must still be accepted.
+      {
+        ProteinIdentification prot;
+        makeProteins(prot);
+        ConsensusMap cmap;
+        cmap.setExperimentType("label-free");
+        ConsensusMap::ColumnHeader ch;
+        ch.filename = "a.mzML";
+        ch.setMetaValue("fraction", 1);
+        cmap.getColumnHeaders()[0] = ch;
+        ConsensusFeature cf;
+        cf.setUniqueId(1);
+        cmap.push_back(cf);
+        // spectrum 1 is linked by the feature, spectrum 2 is unassigned
+        MapPeptideIdentifications ids;
+        ids.proteins = {prot};
+        ids.features[{0}].push_back(spec1);
+        ids.unassigned.push_back(spec2);
+        IdentificationDataConverter::importMapIdentifications(cmap, ids);
+
+        TEST_EXCEPTION(Exception::MissingInformation, ExperimentalDesign::fromConsensusMap(cmap))
+        const ExperimentalDesign ed = ExperimentalDesign::fromIdentifications({prot});
+        ProteinIdentification proteins = IdentificationDataAdapter::pooledInferenceResult(cmap.getIdentificationData())->proteins;
+
+        IDBoostGraph with_unassigned{proteins, cmap, 2, true, true, false, ed};
+        TEST_EQUAL(boost::num_vertices(with_unassigned.getComponent(0)), 5)
+
+        IDBoostGraph without_unassigned{proteins, cmap, 2, true, false, false, ed};
+        TEST_EQUAL(boost::num_vertices(without_unassigned.getComponent(0)), 2)
+      }
     }
     END_SECTION
 

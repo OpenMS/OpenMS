@@ -23,7 +23,6 @@
 #include <OpenMS/ANALYSIS/ID/ConsensusMapMergerAlgorithm.h>
 #include <OpenMS/ANALYSIS/ID/FalseDiscoveryRate.h>
 #include <OpenMS/ANALYSIS/ID/IDMergerAlgorithm.h>
-#include <OpenMS/ANALYSIS/ID/PeptideProteinResolution.h>
 #include <OpenMS/ANALYSIS/ID/IDScoreSwitcherAlgorithm.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <vector>
@@ -146,15 +145,6 @@ protected:
                        " Also adds the resolved ambiguity groups to output.", false, false);
     setValidStrings_("greedy_group_resolution", {"none","remove_associations_only","remove_proteins_wo_evidence"});
 
-    registerDoubleOption_("min_psms_extreme_probability",
-        "<float>",
-        0.0,
-        "Set PSMs with probability lower than this to this minimum probability.", false, true);
-    registerDoubleOption_("max_psms_extreme_probability",
-        "<float>",
-        1.0,
-        "Set PSMs with probability higher than this to this maximum probability.", false, false);
-
     addEmptyLine_();
 
     registerSubsection_("algorithm", "Parameters for the Algorithm section");
@@ -163,74 +153,6 @@ protected:
   Param getSubsectionDefaults_(const std::string& /*section*/) const override
   {
     return BayesianProteinInferenceAlgorithm().getParameters();
-  }
-
-  pair<double,double> checkExtremePSMScores_(PeptideIdentificationList& mergedpeps)
-  {
-    double minscore = 2.;
-    double maxscore = -1.;
-    //convert all scores to PPs
-    for (auto& pep_id : mergedpeps)
-    {
-      for (auto& pep_hit : pep_id.getHits())
-      {
-        double newScore = pep_hit.getScore();
-        if (newScore > 0)
-        {
-          minscore = std::min(minscore, newScore);
-        }
-        if (newScore < 1.)
-        {
-          maxscore = std::max(maxscore, newScore);
-        }
-      }
-    }
-    return {minscore, maxscore};
-  }
-
-  void convertPSMScores_(PeptideIdentificationList& mergedpeps)
-  {
-    //convert all scores to PPs
-    for (auto& pep_id : mergedpeps)
-    {
-      std::string score_l = pep_id.getScoreType();
-      score_l = StringUtils::toLower(score_l);
-      if (score_l == "pep" || score_l == "posterior error probability")
-      {
-        for (auto& pep_hit : pep_id.getHits())
-        {
-          double newScore = 1. - pep_hit.getScore();
-          pep_hit.setScore(newScore);
-        }
-        pep_id.setScoreType("Posterior Probability");
-        pep_id.setHigherScoreBetter(true);
-      }
-      else
-      {
-        if (score_l != "Posterior Probability")
-        {
-          throw OpenMS::Exception::InvalidParameter(
-              __FILE__,
-              __LINE__,
-              OPENMS_PRETTY_FUNCTION,
-              "Epifany needs Posterior (Error) Probabilities in the Peptide Hits. Use Percolator with PEP score"
-              "or run IDPosteriorErrorProbability first.");
-        }
-      }
-    }
-  }
-
-  void removeExtremeValues_(PeptideIdentificationList& mergedpeps, double minscore, double maxscore)
-  {
-    //convert all scores to PPs
-    for (auto& pep_id : mergedpeps)
-    {
-      for (auto& pep_hit : pep_id.getHits())
-      {
-        double score = pep_hit.getScore();
-        pep_hit.setScore(std::min(std::max(score,minscore),maxscore));
-      }
-    }
   }
 
   ExitCodes main_(int, const char**) override

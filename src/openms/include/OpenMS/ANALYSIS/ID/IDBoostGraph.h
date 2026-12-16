@@ -8,9 +8,6 @@
 
 #pragma once
 
-// define to get timings for connected components
-//#define INFERENCE_BENCH
-
 #include <OpenMS/CONCEPT/Types.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/KERNEL/StandardTypes.h>
@@ -21,17 +18,18 @@
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 
 #include <deque>
+#include <functional>
+#include <limits>
 #include <optional>
-#include <vector>
-#include <unordered_map>
 #include <queue>
+#include <set>
+#include <unordered_map>
+#include <vector>
 
-#include <boost/function.hpp>
 #include <boost/blank.hpp>
 #include <boost/serialization/strong_typedef.hpp>
 #include <boost/graph/adjacency_list.hpp>
 #include <boost/graph/depth_first_search.hpp>
-#include <boost/graph/filtered_graph.hpp>
 #include <boost/graph/properties.hpp>
 #include <boost/variant.hpp>
 #include <boost/variant/detail/hash_variant.hpp>
@@ -115,20 +113,14 @@ namespace OpenMS
     //typedefs
     //TODO rename ProteinGroup type since it collides with the actual OpenMS ProteinGroup
     typedef boost::variant<ProteinHit*, ProteinGroup, PeptideCluster, Peptide, RunIndex, Charge, PSM*> IDPointer;
-    typedef boost::variant<const ProteinHit*, const ProteinGroup*, const PeptideCluster*, const Peptide, const RunIndex, const Charge, const PSM*> IDPointerConst;
     //TODO check the impact of different data structures to store nodes/edges
     // Directed graphs would make the internal computations much easier (less in/out edge checking) but boost
     // does not allow computation of "non-strongly" connected components for directed graphs, which is what we would
     // need. We can think about after/while copying to CCs, to insert it into a directed graph!
     typedef boost::adjacency_list <boost::setS, boost::vecS, boost::undirectedS, IDPointer> Graph;
     typedef std::vector<Graph> Graphs;
-    typedef boost::adjacency_list <boost::setS, boost::vecS, boost::undirectedS, IDPointer> GraphConst;
 
     typedef boost::graph_traits<Graph>::vertex_descriptor vertex_t;
-    typedef boost::graph_traits<Graph>::edge_descriptor edge_t;
-
-    typedef std::set<IDBoostGraph::vertex_t> ProteinNodeSet;
-    typedef std::set<IDBoostGraph::vertex_t> PeptideNodeSet;
 
 
     /// A boost dfs visitor that copies connected components into a vector of graphs
@@ -136,44 +128,38 @@ namespace OpenMS
         public boost::default_dfs_visitor
     {
     public:
-      dfs_ccsplit_visitor(Graphs& vgs)
-          :  gs(vgs), curr_v(0), next_v(0), m()
+      /// @param[in] vgs the vector to append the connected components to
+      /// @param[in] nr_vertices number of vertices of the graph to be split
+      dfs_ccsplit_visitor(Graphs& vgs, std::size_t nr_vertices)
+          :  gs(vgs), m(nr_vertices, unmapped())
       {}
 
       template < typename Vertex, typename Graph >
       void start_vertex(Vertex u, const Graph & tg)
       {
         gs.emplace_back();
-        next_v = boost::add_vertex(tg[u], gs.back());
-        m[u] = next_v;
-      }
-
-      template < typename Vertex, typename Graph >
-      void discover_vertex(Vertex /*u*/, const Graph & /*tg*/)
-      {
-        curr_v = next_v;
+        m[u] = boost::add_vertex(tg[u], gs.back());
       }
 
       template < typename Edge, typename Graph >
       void examine_edge(Edge e, const Graph & tg)
       {
-        if (!m.contains(e.m_target))
+        vertex_t& target = m[e.m_target];
+        if (target == unmapped())
         {
-          next_v = boost::add_vertex(tg[e.m_target], gs.back());
-          m[e.m_target] = next_v;
-        }
-        else
-        {
-          next_v = m[e.m_target];
+          target = boost::add_vertex(tg[e.m_target], gs.back());
         }
 
-        boost::add_edge(m[e.m_source], next_v, gs.back());
+        boost::add_edge(m[e.m_source], target, gs.back());
       }
 
       Graphs& gs;
-      vertex_t curr_v, next_v;
-      /// A mapping from old node id to new node id to not duplicate existing ones in the new graph
-      std::map<vertex_t, vertex_t> m;
+      /// A mapping from old node id (dense, since vertices are stored in a vecS) to new node id
+      /// to not duplicate existing ones in the new graph
+      std::vector<vertex_t> m;
+
+    private:
+      static constexpr vertex_t unmapped() { return std::numeric_limits<vertex_t>::max(); }
     };
 
     ///@brief Visits nodes in the boost graph (ptrs to an ID Object) and depending on their type creates a label
@@ -218,56 +204,6 @@ namespace OpenMS
         return "chg" + StringUtils::toStr(chg);
       }
 
-    };
-
-    /// @brief Visits nodes in the boost graph (ptrs to an ID Object) and depending on their type prints the address.
-    /// For debugging purposes only
-    template<class CharT>
-    class PrintAddressVisitor:
-        public boost::static_visitor<>
-    {
-    public:
-
-      explicit PrintAddressVisitor(std::basic_ostream<CharT> stream):
-          stream_(stream)
-      {}
-
-      void operator()(PSM* pep) const
-      {
-        stream_ << pep->unmodified_sequence << ": " << pep << std::endl;
-      }
-
-      void operator()(ProteinHit* prot) const
-      {
-        stream_ << prot->getAccession() << ": " << prot << std::endl;
-      }
-
-      void operator()(const ProteinGroup& /*protgrp*/) const
-      {
-        stream_ << "PG" << std::endl;
-      }
-
-      void operator()(const PeptideCluster& /*pc*/) const
-      {
-        stream_ << "PepClust" << std::endl;
-      }
-
-      void operator()(const Peptide& peptide) const
-      {
-        stream_ << peptide << std::endl;
-      }
-
-      void operator()(const RunIndex& ri) const
-      {
-        stream_ << "rep" << ri << std::endl;
-      }
-
-      void operator()(const Charge& chg) const
-      {
-        stream_ << "chg" << chg << std::endl;
-      }
-
-      std::basic_ostream<CharT> stream_;
     };
 
     /// @brief Visits nodes in the boost graph (either ptrs to an ID Object or some lightweight surrogates)
@@ -357,13 +293,20 @@ namespace OpenMS
 
           std::pair<double,bool> operator()(ProteinHit* prot) const
           {
+            return {prot->getScore(), isTargetOrThrow(prot)};
+          }
+
+          /// Returns true for a target ProteinHit, false for a decoy (or target+decoy).
+          /// @throw Exception::MissingInformation if the target/decoy status is unknown
+          static bool isTargetOrThrow(const ProteinHit* prot)
+          {
             const ProteinHit::TargetDecoyType td = prot->getTargetDecoyType();
             if (td == ProteinHit::TargetDecoyType::UNKNOWN)
             {
               throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
                 "ProteinHit lacks the 'target_decoy' meta value (run PeptideIndexer first); cannot compute FDR.");
             }
-            return {prot->getScore(), td == ProteinHit::TargetDecoyType::TARGET};
+            return td == ProteinHit::TargetDecoyType::TARGET;
           }
 
           std::pair<double,bool> operator()(ProteinGroup& pg) const
@@ -478,9 +421,6 @@ namespace OpenMS
     /// @return const ref to the protein ID run in this graph (can only be one)
     const ProteinIdentification& getProteinIDs();
 
-    //TODO docu
-    //void buildExtendedGraph(bool use_all_psms, std::pair<int,int> chargeRange, unsigned int nrReplicates);
-
     /// @brief Prints a graph (component or if not split, the full graph) in graphviz (i.e. dot) format
     /// @param[in] out an ostream to print to
     /// @param[in] fg the graph to print
@@ -515,7 +455,6 @@ namespace OpenMS
     /// Gets the scores and target decoy fraction from groups and score + binary values for singleton
     /// proteins. This function is usually used to create input for FDR calculations
     void getProteinGroupScoresAndTgtFraction(ScoreToTgtDecLabelPairs& scores_and_tgt_fraction);
-    void getProteinGroupScoresAndHitchhikingTgtFraction(ScoreToTgtDecLabelPairs& scores_and_tgt_fraction);
 
   private:
 
@@ -554,11 +493,6 @@ namespace OpenMS
     Graphs ccs_;
     /* ---------------------------------------------------------------------------- */
 
-    #ifdef INFERENCE_BENCH
-    /// nrNodes, nrEdges, nrMessages and times of last functor execution per connected component
-    std::vector<std::tuple<vertex_t, vertex_t, unsigned long, double>> sizes_and_times_{1};
-    #endif
-
 
     /* ----  Only used when run information was available --------- */
 
@@ -582,7 +516,11 @@ namespace OpenMS
     /// helper function to add a vertex if it is not present yet, otherwise return the present one
     /// needs a temporary filled vertex_map that is modifiable
     vertex_t addVertexWithLookup_(const IDPointer& ptr, std::unordered_map<IDPointer, vertex_t, boost::hash<IDPointer>>& vertex_map);
-    //vertex_t addVertexWithLookup_(IDPointerConst& ptr, std::unordered_map<IDPointerConst, vertex_t, boost::hash<IDPointerConst>>& vertex_map);
+
+    /// Applies @p functor on the full graph (if not split yet) or on every connected component (in parallel),
+    /// with progress logging under @p progress_label.
+    /// @throw Exception::MissingInformation if the graph is empty
+    void applyOnGraphOrCCs_(const std::function<void(Graph&)>& functor, const std::string& progress_label);
 
 
     /// internal function to annotate the underlying ID structures based on the given Graph
@@ -612,19 +550,21 @@ namespace OpenMS
                     bool best_psms_annotated,
                     const std::unordered_map<unsigned, unsigned>* index_to_group = nullptr);
 
-    /// Used during building
+    /// Used during building. If @p prefractionation_group is given, it is stored for the added PSM vertices.
     void addPeptideIDWithAssociatedProteins_(
         PeptideIdentification& spectrum,
         std::unordered_map<IDPointer, vertex_t, boost::hash<IDPointer>>& vertex_map,
         const std::unordered_map<std::string, ProteinHit*>& accession_map,
         Size use_top_psms,
-        bool best_psms_annotated);
+        bool best_psms_annotated,
+        std::optional<Size> prefractionation_group = std::nullopt);
 
+    /// As above, with the prefractionation group looked up from the id_merge_index of @p spectrum
     void addPeptideAndAssociatedProteinsWithRunInfo_(
         PeptideIdentification& spectrum,
-        std::unordered_map<unsigned, unsigned>& indexToPrefractionationGroup,
+        const std::unordered_map<unsigned, unsigned>& indexToPrefractionationGroup,
         std::unordered_map<IDPointer, vertex_t, boost::hash<IDPointer>>& vertex_map,
-        std::unordered_map<std::string, ProteinHit*>& accession_map,
+        const std::unordered_map<std::string, ProteinHit*>& accession_map,
         Size use_top_psms
         );
 
@@ -656,42 +596,6 @@ namespace OpenMS
 
     /// see equivalent public method
     void resolveGraphPeptideCentric_(Graph& fg, bool removeAssociationsInData);
-
-    template<class NodeType>
-    void getDownstreamNodes(const vertex_t& start, const Graph& graph, std::vector<NodeType>& result)
-    {
-      Graph::adjacency_iterator adjIt, adjIt_end;
-      boost::tie(adjIt, adjIt_end) = boost::adjacent_vertices(start, graph);
-      for (;adjIt != adjIt_end; ++adjIt)
-      {
-        if (graph[*adjIt].type() == typeid(NodeType))
-        {
-          result.emplace_back(boost::get<NodeType>(graph[*adjIt]));
-        }
-        else if (graph[*adjIt].which() > graph[start].which())
-        {
-          getDownstreamNodes(*adjIt, graph, result);
-        }
-      }
-    }
-
-    template<class NodeType>
-    void getUpstreamNodes(const vertex_t& start, const Graph graph, std::vector<NodeType>& result)
-    {
-      Graph::adjacency_iterator adjIt, adjIt_end;
-      boost::tie(adjIt, adjIt_end) = boost::adjacent_vertices(start, graph);
-      for (;adjIt != adjIt_end; ++adjIt)
-      {
-        if (graph[*adjIt].type() == typeid(NodeType))
-        {
-          result.emplace_back(boost::get<NodeType>(graph[*adjIt]));
-        }
-        else if (graph[*adjIt].which() < graph[start].which())
-        {
-          getUpstreamNodes(*adjIt, graph, result);
-        }
-      }
-    }
   };
 
     bool operator==(const IDBoostGraph::ProteinGroup& lhs, const IDBoostGraph::ProteinGroup& rhs);

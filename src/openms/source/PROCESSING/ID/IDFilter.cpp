@@ -1388,6 +1388,7 @@ namespace OpenMS
   {
     protein_id.removeMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD);
     protein_id.removeMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD_TYPE);
+    protein_id.removeMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE); // it described the old group scores
   }
 
   void IDFilter::filterPeptidesByLength(PeptideIdentificationList& peptides, Size min_length, Size max_length)

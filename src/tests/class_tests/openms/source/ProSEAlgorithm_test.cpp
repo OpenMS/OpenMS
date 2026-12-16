@@ -5262,6 +5262,36 @@ START_SECTION(([EXTRA] peptidoform deduplication preserves protein evidence and 
       TEST_TRUE(file.peptide_ids[0].getHits() == reference)
     }
   }
+  // More distinct matches than the cap. Put the best peptide in a later partition.
+  // Local scoring would inflate the pool (and its z-score and delta-score features).
+  std::rotate(db.begin(), db.begin() + 9, db.end());
+  p.setValue("scoring:max_candidates_per_spectrum", 2);
+  for (const auto& dedup : {"true", "false"})
+  {
+    p.setValue("peptide:deduplicate", dedup);
+    for (Int chunk_size : {0, 1, 3})
+    {
+      p.setValue("database:chunk_size", chunk_size);
+      algo.setParameters(p);
+      spectra = input;
+      PeptideIdentificationList ids;
+      algo.search(spectra, db, proteins, ids);
+      ABORT_IF(ids.size() != 1)
+      const auto& hits = ids[0].getHits();
+      ABORT_IF(hits.size() != 2)
+      TEST_EQUAL(hits[0].getSequence(), peptide)
+      TEST_REAL_SIMILAR(static_cast<double>(hits[0].getMetaValue(Constants::UserParam::LN_NUM_CANDIDATES)), std::log1p(2.0))
+      if (chunk_size == 0) reference = hits;
+      else TEST_TRUE(hits == reference)
+      const auto multi = algo.searchWithModificationAnalysis(vector<string> {input_file, input_file}, db, vector<string> {}, "", false);
+      TEST_EQUAL(multi.per_file.size(), 2)
+      for (const auto& file : multi.per_file)
+      {
+        ABORT_IF(file.peptide_ids.size() != 1)
+        TEST_TRUE(file.peptide_ids[0].getHits() == reference)
+      }
+    }
+  }
 }
 END_SECTION
 
@@ -8335,6 +8365,90 @@ START_SECTION(([EXTRA] files all too small for their own Percolator model are re
     TEST_EQUAL(peptide_q_values(file.peptide_ids, q_of_peptide), has_hits)
   }
   TEST_TRUE(with_psms > 0)
+
+  // Keep the joint model's PSM q-values. With at most 80 spectra per file, the per-file
+  // (decoys + 1) / targets estimate above cannot reach 1%, even with no decoys ahead.
+  Param params = algo.getParameters();
+  TEST_EQUAL(params.getValue("FDR:PSM_scope").toString(), "auto")
+  TEST_FALSE(result.pooled_psm_fdr)
+  params.setValue("FDR:PSM", 0.01);
+  params.setValue("FDR:protein", 0.0);
+  algo.setParameters(params);
+  auto few = algo.searchWithModificationAnalysis(files, merge_database_file);
+  TEST_FALSE(few.pooled_psm_fdr)
+  StringList many = files;
+  many.insert(many.end(), files.begin(), files.end());
+  auto automatic = algo.searchWithModificationAnalysis(many, merge_database_file);
+  TEST_TRUE(automatic.pooled_psm_fdr)
+  ABORT_IF(automatic.per_file.empty())
+  TEST_TRUE(automatic.per_file.front().percolator.warning.starts_with("Automatic pooled"))
+  params.setValue("FDR:PSM_scope", "per_file");
+  algo.setParameters(params);
+  auto forced = algo.searchWithModificationAnalysis(many, merge_database_file);
+  TEST_FALSE(forced.pooled_psm_fdr)
+  for (const auto& file : forced.per_file)
+  {
+    for (const auto& id : file.peptide_ids) { TEST_TRUE(id.getHits().empty()) }
+  }
+
+  params.setValue("FDR:PSM_scope", "pooled");
+  algo.setParameters(params);
+  auto joint = algo.searchWithModificationAnalysis(files, merge_database_file);
+  ABORT_IF(joint.per_file.size() != files.size())
+  Size accepted = 0;
+  for (const auto& file : joint.per_file)
+  {
+    TEST_TRUE(file.percolator.applied)
+    ABORT_IF(file.protein_ids.empty())
+    TEST_EQUAL(file.protein_ids.front().getSearchParameters().getMetaValue("FDR:PSM_scope").toString(), "pooled")
+    for (const auto& id : file.peptide_ids)
+    {
+      TEST_FALSE(id.metaValueExists(Constants::UserParam::ID_MERGE_INDEX))
+      for (const auto& hit : id.getHits())
+      {
+        TEST_TRUE(hit.getScore() <= 0.01)
+        TEST_REAL_SIMILAR(hit.getScore(), static_cast<double>(hit.getMetaValue("percolator_q_value")))
+        if (!hit.isDecoy()) ++accepted;
+      }
+    }
+  }
+  TEST_TRUE(accepted > 0)
+
+  std::map<std::string, double> before, after;
+  PeptideIdentificationList combined;
+  for (const auto& file : joint.per_file)
+  {
+    combined.insert(combined.end(), file.peptide_ids.begin(), file.peptide_ids.end());
+  }
+  TEST_TRUE(peptide_q_values(combined, before))
+  auto merged_pool = algo.mergeFileResults(joint, files, false);
+  TEST_TRUE(peptide_q_values(merged_pool.peptide_ids, after))
+  TEST_TRUE(before == after)
+  ABORT_IF(merged_pool.protein_ids.empty())
+  TEST_EQUAL(merged_pool.protein_ids.front().getSearchParameters().getMetaValue("FDR:PSM_scope").toString(), "pooled")
+
+  // With no PSM filter, independently recompute peptide q-values over the complete competition.
+  params.setValue("FDR:PSM", 0.0);
+  algo.setParameters(params);
+  auto unfiltered = algo.searchWithModificationAnalysis(files, merge_database_file);
+  combined.clear();
+  for (const auto& file : unfiltered.per_file)
+  {
+    combined.insert(combined.end(), file.peptide_ids.begin(), file.peptide_ids.end());
+  }
+  TEST_TRUE(run_peptide_q_values(combined))
+  for (const std::string mode : {"joint", "static", "own"})
+  {
+    params.setValue("rescore_reuse:mode", mode);
+    TEST_EXCEPTION(Exception::IllegalArgument, algo.setParameters(params))
+  }
+  params.setValue("rescore_reuse:mode", "per_file");
+  // A requested pooled analysis must not silently return unfiltered search scores.
+  params.setValue("rescore", "false");
+  TEST_EXCEPTION(Exception::IllegalArgument, algo.setParameters(params))
+  params.setValue("rescore", "true");
+  params.setValue("decoys", "ignore");
+  TEST_EXCEPTION(Exception::IllegalArgument, algo.setParameters(params))
 }
 END_SECTION
 
