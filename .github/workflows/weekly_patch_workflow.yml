@@ -116,7 +116,9 @@ jobs:
       # A push event runs the test.yml of the pushed branch, and a release branch cut before
       # releases/* was added there (releases/v3.6.0) is not tested on push. So if the head has no
       # run at all, this step starts one (workflow_dispatch, which every test.yml accepts). The
-      # Monday run does only that, so that the Tuesday run finds the result.
+      # Monday run does only that, so that the Tuesday run finds the result. Only push and
+      # workflow_dispatch runs count: a pull_request run with this head SHA (e.g. a merge-back PR
+      # of the release branch into develop) tested the head merged into another branch.
       - name: Require a green Build and Test run on the branch head
         id: tested
         if: steps.analyze.outputs.changes_exist == 'true'
@@ -125,7 +127,7 @@ jobs:
           PREPARE_ONLY: ${{ github.event.schedule == '0 3 * * 1' }}
         run: |
           RUNS=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/test.yml/runs?head_sha=${HEAD_SHA}&per_page=100" \
-            --jq '[.workflow_runs[] | {status, conclusion, html_url}]')
+            --jq '[.workflow_runs[] | select(.event != "pull_request") | {status, conclusion, html_url}]')
           if jq -e 'any(.[]; .conclusion == "success")' <<<"$RUNS" >/dev/null; then
             echo "Build and Test passed on $BRANCH_NAME at $HEAD_SHA: $(jq -r '[.[] | select(.conclusion == "success")][0].html_url' <<<"$RUNS")"
             if [[ "$PREPARE_ONLY" == "true" ]]; then
