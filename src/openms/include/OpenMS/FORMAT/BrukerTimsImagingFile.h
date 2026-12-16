@@ -98,7 +98,7 @@ namespace OpenMS
       @throws Exception::InvalidValue if the dataset is not MALDI imaging and
               @c strict_imaging_only is true.
       @throws Exception::ParseError if @c MaldiFrameInfo is absent or empty, if it has two rows for one frame, if a '.d.zip'
-              archive holds no .d directory with @c analysis.tdf, or if a frame id (@c Frames.Id,
+              archive holds no .d directory with @c analysis.tdf, if a frame id (@c Frames.Id,
               @c MaldiFrameInfo.Frame) is negative or above INT_MAX or another value of these
               tables does not fit an Int, or if a @c Frames.Id is not stored as an integer or occurs
               in more than one row; checked before any spectrum is read.
