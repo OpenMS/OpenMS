@@ -482,6 +482,24 @@ START_SECTION([EXTRA] store(): the spectrum type of each spectrum round-trips)
   TEST_EQUAL(handled.getChromatograms().size(), 1)
   ABORT_IF(handled.getChromatograms().size() != 1)
   TEST_EQUAL(handled.getChromatograms()[0].size(), 2)
+
+  // stored again through FileHandler, the SRM chromatogram is written as SRM spectra (the writer has no chromatograms),
+  // so loading the second file rebuilds it instead of losing the transition
+  std::string tmp2;
+  NEW_TMP_FILE_EXT(tmp2, ".mzpeak");
+  FileHandler().storeExperiment(tmp2, handled, {FileTypes::MZPEAK});
+  PeakMap reloaded;
+  FileHandler().loadExperiment(tmp2, reloaded, {FileTypes::MZPEAK});
+  TEST_EQUAL(reloaded.size(), 4)
+  TEST_EQUAL(reloaded.getChromatograms().size(), 1)
+  ABORT_IF(reloaded.getChromatograms().size() != 1)
+  TEST_EQUAL(reloaded.getChromatograms()[0].size(), 2)
+  TEST_REAL_SIMILAR(reloaded.getChromatograms()[0][0].getRT(), 4.0)
+  TEST_REAL_SIMILAR(reloaded.getChromatograms()[0][1].getRT(), 5.0)
+  TEST_REAL_SIMILAR(reloaded.getChromatograms()[0][0].getIntensity(), 5.0)
+  TEST_REAL_SIMILAR(reloaded.getChromatograms()[0].getPrecursor().getMZ(), 300.0)
+  TEST_REAL_SIMILAR(reloaded.getChromatograms()[0].getProduct().getMZ(), 100.0)
+  for (Size i = 1; i < reloaded.size(); ++i) { TEST_TRUE(reloaded[i - 1].getRT() <= reloaded[i].getRT()) }
 }
 END_SECTION
 

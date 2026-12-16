@@ -1496,7 +1496,31 @@ namespace OpenMS
         MzPeakFile f;
         f.getOptions() = options_;
         f.setLogType(log);
-        f.store(filename, exp);
+        // The mzPeak writer has no chromatograms yet. SRM chromatograms (e.g. the SRM spectra that loadExperiment()
+        // turned into chromatograms) are written as SRM spectra again, as for mzXML and mzData, so that loading
+        // rebuilds them; other chromatograms (TIC, ...) stay chromatograms, which the writer reports as not written.
+        const auto is_srm = [](const MSChromatogram& c)
+        { return c.getChromatogramType() == ChromatogramSettings::ChromatogramType::SELECTED_REACTION_MONITORING_CHROMATOGRAM; };
+        if (std::any_of(exp.getChromatograms().begin(), exp.getChromatograms().end(), is_srm))
+        {
+          PeakMap exp2 = exp;
+          PeakMap srm;
+          std::vector<MSChromatogram> other;
+          for (MSChromatogram& c : exp2.getChromatograms())
+          {
+            if (is_srm(c)) { srm.addChromatogram(std::move(c)); }
+            else { other.push_back(std::move(c)); }
+          }
+          ChromatogramTools().convertChromatogramsToSpectra<PeakMap>(srm);
+          for (MSSpectrum& spectrum : srm) { exp2.addSpectrum(std::move(spectrum)); }
+          exp2.setChromatograms(std::move(other));
+          exp2.sortSpectra(false); // by RT (stable: the order of spectra with equal RT is kept)
+          f.store(filename, exp2);
+        }
+        else
+        {
+          f.store(filename, exp);
+        }
       }
       break;
 
