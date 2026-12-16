@@ -948,7 +948,8 @@ namespace OpenMS
       @brief Removes a protein group score cutoff recorded by recordGroupScoreThreshold() from @p protein_id.
 
       Call this when the protein groups are rebuilt or their scores recalculated (e.g. by protein inference or FDR
-      calculation): a cutoff on the old scores does not apply to the new ones.
+      calculation): a cutoff on the old scores does not apply to the new ones. Also removes the group score type
+      (Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE), which described the old scores.
     */
     static void removeGroupScoreThreshold(ProteinIdentification& protein_id);
 

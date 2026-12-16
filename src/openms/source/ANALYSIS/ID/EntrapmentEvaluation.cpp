@@ -14,6 +14,7 @@
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/METADATA/PeptideHit.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
+#include <OpenMS/METADATA/ProteinHit.h>
 
 #include <algorithm>
 #include <cctype>
@@ -354,4 +355,109 @@ namespace OpenMS
     }
     return results;
   }
+  double EntrapmentEvaluation::estimateProteinTERatio(const std::vector<FASTAFile::FASTAEntry>& db,
+                                                      const std::string& entrapment_prefix,
+                                                      const std::string& decoy_string,
+                                                      bool decoy_is_prefix)
+  {
+    Size n_target = 0, n_entrapment = 0;
+    for (const auto& entry : db)
+    {
+      if (isDecoyAccession(entry.identifier, decoy_string, decoy_is_prefix)) continue;
+      if (!entrapment_prefix.empty() && StringUtils::hasPrefix(entry.identifier, entrapment_prefix)) ++n_entrapment;
+      else ++n_target;
+    }
+    if (n_entrapment == 0) return 1.0;
+    return static_cast<double>(n_target) / static_cast<double>(n_entrapment);
+  }
+
+  bool EntrapmentEvaluation::hasProteinQValues(const ProteinIdentification& prot_id)
+  {
+    if (prot_id.getScoreType().find("q-value") != std::string::npos) return true;
+    return std::any_of(prot_id.getHits().begin(), prot_id.getHits().end(),
+                       [](const ProteinHit& h) { return h.metaValueExists("q-value"); });
+  }
+
+  bool EntrapmentEvaluation::hasProteinGroupQValues(const ProteinIdentification& prot_id)
+  {
+    return !prot_id.getIndistinguishableProteins().empty() &&
+           prot_id.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE, "").toString().find("q-value") != std::string::npos;
+  }
+
+  EntrapmentEvaluation::Result EntrapmentEvaluation::evaluateProteins(const ProteinIdentification& prot_id,
+                                                                      double q_threshold,
+                                                                      const std::string& entrapment_prefix,
+                                                                      double te_ratio,
+                                                                      ProteinLevel level,
+                                                                      const std::string& decoy_string,
+                                                                      bool decoy_is_prefix)
+  {
+    const bool score_is_q = prot_id.getScoreType().find("q-value") != std::string::npos;
+    auto isEntrapment = [&](const std::string& acc)
+    {
+      return !entrapment_prefix.empty() && StringUtils::hasPrefix(acc, entrapment_prefix);
+    };
+    // decoys by annotation or by accession
+    std::unordered_set<std::string> decoys;
+    for (const auto& hit : prot_id.getHits())
+    {
+      if (hit.getTargetDecoyType() == ProteinHit::TargetDecoyType::DECOY ||
+          isDecoyAccession(hit.getAccession(), decoy_string, decoy_is_prefix))
+      {
+        decoys.insert(hit.getAccession());
+      }
+    }
+    auto isDecoy = [&](const std::string& acc)
+    {
+      return decoys.count(acc) > 0 || isDecoyAccession(acc, decoy_string, decoy_is_prefix);
+    };
+
+    Result r;
+    r.te_ratio = te_ratio;
+    if (level == ProteinLevel::PROTEIN)
+    {
+      for (const auto& hit : prot_id.getHits())
+      {
+        if (isDecoy(hit.getAccession())) continue;
+        double q;
+        if (score_is_q) q = hit.getScore();
+        else if (hit.metaValueExists("q-value")) q = static_cast<double>(hit.getMetaValue("q-value"));
+        else
+        {
+          throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+            "Protein hit '" + hit.getAccession() + "' has no q-value. Run the protein inference with protein FDR "
+            "(e.g. Epifany -protein_fdr true, or FalseDiscoveryRate -protein true).");
+        }
+        if (q > q_threshold) continue;
+        ++r.accepted;
+        if (isEntrapment(hit.getAccession())) ++r.entrapment;
+      }
+      return r;
+    }
+
+    if (!hasProteinGroupQValues(prot_id))
+    {
+      throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "The protein groups carry no q-values: no groups, or their score type ('" +
+        prot_id.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE, "").toString() +
+        "', recorded by FalseDiscoveryRate) is not a q-value. Calculate the FDR for the groups too "
+        "(e.g. Epifany -protein_fdr true, or FalseDiscoveryRate -proteingroup true).");
+    }
+    for (const auto& group : prot_id.getIndistinguishableProteins())
+    {
+      if (group.probability > q_threshold) continue;
+      bool any_target = false, all_entrapment = true;
+      for (const auto& acc : group.accessions)
+      {
+        if (isDecoy(acc)) continue;
+        any_target = true;
+        all_entrapment &= isEntrapment(acc);
+      }
+      if (!any_target) continue;
+      ++r.accepted;
+      if (all_entrapment) ++r.entrapment;
+    }
+    return r;
+  }
+
 } // namespace OpenMS

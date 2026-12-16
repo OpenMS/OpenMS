@@ -716,6 +716,34 @@ protected:
                           const PeptidoformRendering_& rendering, std::vector<uint32_t>& tokens_a,
                           std::vector<uint32_t>& tokens_b) const;
 
+  public:
+    /// A fragment-index match that survives destruction of its index. Protein positions refer to the full database.
+    struct RankedPeptide
+    {
+      Peptide peptide;
+      uint32_t matches;
+      uint16_t charge;
+      int16_t isotope;
+    };
+
+    /** Merge the sorted local shortlists of a fragment-index search in FASTA order.
+        The index and database must outlive the merger. All chunks must use identical digestion and modifications.
+        The merger owns no per-spectrum state and can be shared by threads working on different spectra. */
+    class OPENMS_DLLAPI ChunkMerger
+    {
+    public:
+      ChunkMerger(const FragmentIndex& index, const std::vector<FASTAFile::FASTAEntry>& database, size_t offset);
+      /// Keep at most scoring:max_candidates_per_spectrum distinct hypotheses, in retrieval order.
+      void merge(const SpectrumMatchesTopN& local, std::vector<RankedPeptide>& retained) const;
+
+    private:
+      const FragmentIndex& index_;
+      const std::vector<FASTAFile::FASTAEntry>& database_;
+      size_t offset_;
+      PeptidoformRendering_ rendering_;
+    };
+
+  protected:
     /**@brief Keeps the first entry of fi_peptides_ of every reconstructModifiedSequence(...).toString(), in order.
      *
      * peptide:deduplicate for configurations in which equal peptidoforms need not lie in one run of equal

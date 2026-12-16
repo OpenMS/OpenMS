@@ -521,9 +521,10 @@ def test_residuedb_getmodifiedresidue_accepts_database_modification():
     [
         lambda qm: pyopenms.IsobaricQuantifier(qm),
         lambda qm: pyopenms.IsobaricNormalizer(qm),
+        lambda qm: pyopenms.IsobaricNormalizer(qm, pyopenms.IsobaricNormalizer.Reference.VIRTUAL),
         lambda qm: pyopenms.IsobaricChannelExtractor(qm),
     ],
-    ids=["IsobaricQuantifier", "IsobaricNormalizer", "IsobaricChannelExtractor"],
+    ids=["IsobaricQuantifier", "IsobaricNormalizer", "IsobaricNormalizerVirtual", "IsobaricChannelExtractor"],
 )
 def test_isobaric_wrapper_keeps_quant_method_alive(factory):
     qm = pyopenms.ItraqFourPlexQuantitationMethod()

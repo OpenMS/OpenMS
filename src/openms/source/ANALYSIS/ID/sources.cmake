@@ -28,7 +28,6 @@ IDScoreGetterSetter.cpp
 IDScoreSwitcherAlgorithm.cpp
 IdentificationDataInference.cpp
 IonIdentityMolecularNetworking.cpp
-MessagePasserFactory.cpp
 MetaboliteSpectralMatching.cpp
 MorpheusScore.cpp
 OpenSearchModificationAnalysis.cpp

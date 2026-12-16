@@ -392,6 +392,15 @@ namespace OpenMS
       */
       inline const std::string   PROTEIN_GROUP_SCORE_THRESHOLD_TYPE = "protein_group_score_threshold_type";
 
+      /** User parameter name for the score type of the indistinguishable protein group probabilities of a
+          ProteinIdentification, when they were calculated by FalseDiscoveryRate (e.g. "q-value"). The protein score
+          type alone does not tell: an FDR on the protein hits only sets it, but keeps the old group scores.
+          Removed by IDFilter::removeGroupScoreThreshold(), which is called whenever the groups are rebuilt or their
+          scores recalculated.
+              String
+      */
+      inline const std::string   PROTEIN_GROUP_SCORE_TYPE = "protein_group_score_type";
+
       /** User parameter name for a delta score: a score ratio between a rank x hit and the rank x+1 hit
               String
       */

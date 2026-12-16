@@ -126,12 +126,15 @@ namespace OpenMS
       // 'unspecific cleavage' yields the whole protein as a single sequence
       static std::vector<AASequence> digestForDecoy_(const AASequence& protein, const std::string& protease);
 
-      // sequence identity by matching AAs
-      static double SequenceIdentity_(const std::string& decoy, const std::string& target);
+      // shuffle consecutive @p peptides of a protein (all but the last keep their C-terminal cutting site) and
+      // concatenate them; looks up and stores shuffles of identical peptides in @p cache
+      static std::string shuffleDigest_(const std::vector<AASequence>& peptides, Math::RandomShuffler& shuffler,
+                                        std::unordered_map<std::string, std::string>& cache, int max_attempts);
 
       // portable shuffle
       Math::RandomShuffler shuffler_;
       UInt64 seed_ = 0;
+      bool shuffler_seeded_ = false; ///< whether shuffler_ is seeded with seed_ (done when it is first used)
 
       // ensures that shuffling same peptide (in different proteins) leads to same decoy
       std::unordered_map<std::string, std::string> td_cache_;
