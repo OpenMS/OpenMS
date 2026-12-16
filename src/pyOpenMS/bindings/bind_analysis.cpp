@@ -3620,7 +3620,10 @@ Compute the logOccupancyProb score, similar to the match_odds, a score based on 
     // -----------------------------------------------------------------------
     // IsobaricNormalizer
     // -----------------------------------------------------------------------
-    auto isobaricnormalizer_class = nb::class_<OpenMS::IsobaricNormalizer>(m, "IsobaricNormalizer", "OpenMS class IsobaricNormalizer");
+    auto isobaricnormalizer_class = nb::class_<OpenMS::IsobaricNormalizer>(m, "IsobaricNormalizer",
+        "Median normalization of the channels of an isobaric labeling experiment: each channel is divided by the median of its ratios "
+        "to a reference, the reference channel of the quantitation method (Reference.CHANNEL, the default) or the mean of all "
+        "channels of each feature (Reference.VIRTUAL, which needs no channel with signal in every feature, e.g. no pooled sample)");
     // bound before the constructors, whose default argument needs the type
     nb::enum_<OpenMS::IsobaricNormalizer::Reference>(isobaricnormalizer_class, "Reference",
                                                     "What the channels are normalized to")
@@ -3640,7 +3643,10 @@ Compute the logOccupancyProb score, similar to the match_odds, a score based on 
         .def(nb::init<const OpenMS::TMTTenPlexQuantitationMethod*, OpenMS::IsobaricNormalizer::Reference>(),
              "quant_method"_a, "reference"_a = OpenMS::IsobaricNormalizer::Reference::CHANNEL, nb::keep_alive<1, 2>())
         .def("normalize", &OpenMS::IsobaricNormalizer::normalize, "consensus_map"_a,
-             "Normalize consensus map: each channel is divided by the median of its ratios to the reference")
+             "Normalize consensus map: each channel is divided by the median of its ratios to the reference over all features that have "
+             "one. With Reference.CHANNEL, the reference channel keeps its intensities and features without it are left as they are; "
+             "with Reference.VIRTUAL, the channels are put on the scale of the mean of the channels. A channel without a usable median "
+             "ratio is left as it is. The intensity of each normalized feature is set to the sum of its channels")
         ;
 
 
