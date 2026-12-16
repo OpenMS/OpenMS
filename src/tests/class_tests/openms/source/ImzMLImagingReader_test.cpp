@@ -372,6 +372,14 @@ START_SECTION((std::unique_ptr<SpectrumCursor::Backend> makeCursorBackend(Spectr
 }
 END_SECTION
 
+START_SECTION(([EXTRA] getSpectrum with an index not below getNrSpectra() throws IndexOverflow))
+{
+  const ImzMLImagingReader reader(processed_path); // nine spectra
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::IndexOverflow, reader.getSpectrum(SpectrumIndex(9)), "the given index was too large: 9 (size = 9)")
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::IndexOverflow, reader.getSpectrum(SpectrumIndex(10)), "the given index was too large: 10 (size = 9)")
+}
+END_SECTION
+
 START_SECTION(([EXTRA] parity with ImzMLFile::load))
 {
   PeakFileOptions defaults;

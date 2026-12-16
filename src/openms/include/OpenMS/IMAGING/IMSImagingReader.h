@@ -26,7 +26,7 @@ namespace OpenMS
     A reader is a data provider for one file: it reports the number of spectra, the coordinate
     records, the pixel size and the settings, and hands out cursor backends. It builds no
     geometry and knows nothing about regions or access by position. A new format implements the
-    five pure virtual members; getSpectrum() and sumWindows() have default bodies.
+    five pure virtual members; the protected getSpectrum_() and sumWindows_() have default bodies.
 
     A reader is immutable: an implementation has no public non-const member, and the options of
     its format are fixed at construction. Several threads may call a reader at once, each with
@@ -71,12 +71,13 @@ namespace OpenMS
     /**
       @brief An owned copy of spectrum @p k, with every array.
 
-      The default reads through a temporary backend from makeCursorBackend() with SpectrumContent::Full.
-      @param[in] k Spectrum index; the caller has checked that it is below getNrSpectra().
+      Checks @p k, then calls getSpectrum_().
+      @param[in] k Spectrum index.
       @return The spectrum.
-      @throws Exception::NullPointer if makeCursorBackend() returns no backend.
+      @throws Exception::IndexOverflow if @p k is not below getNrSpectra().
+      @throws Exception::NullPointer if the default getSpectrum_() gets no backend from makeCursorBackend().
     */
-    virtual MSSpectrum getSpectrum(SpectrumIndex k) const;
+    MSSpectrum getSpectrum(SpectrumIndex k) const;
 
     /**
       @brief For each listed spectrum and each window, assigns the summed intensity inside the closed window to one output cell.
@@ -105,6 +106,14 @@ namespace OpenMS
     IMSImagingReader(IMSImagingReader&&) = default;
     IMSImagingReader& operator=(const IMSImagingReader&) = default;
     IMSImagingReader& operator=(IMSImagingReader&&) = default;
+
+    /**
+      @brief The body of getSpectrum(); @p k has been checked.
+
+      The default reads through a temporary backend from makeCursorBackend() with SpectrumContent::Full.
+      @throws Exception::NullPointer if makeCursorBackend() returns no backend (default body).
+    */
+    virtual MSSpectrum getSpectrum_(SpectrumIndex k) const;
 
     /**
       @brief The body of sumWindows(); the arguments have been checked and @p windows is not empty.

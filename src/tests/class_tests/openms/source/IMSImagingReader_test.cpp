@@ -51,7 +51,7 @@ START_TEST(IMSImagingReader, "$Id$")
 
 /////////////////////////////////////////////////////////////
 
-START_SECTION((virtual MSSpectrum getSpectrum(SpectrumIndex k) const))
+START_SECTION((MSSpectrum getSpectrum(SpectrumIndex k) const))
 {
   // the default body reads through one temporary backend with every array
   const ImagingTestReader reader = makeReader();
@@ -68,6 +68,15 @@ START_SECTION((virtual MSSpectrum getSpectrum(SpectrumIndex k) const))
   ImagingTestReader no_backend = makeReader();
   no_backend.null_backends = true;
   TEST_EXCEPTION(Exception::NullPointer, no_backend.getSpectrum(SpectrumIndex(0)))
+}
+END_SECTION
+
+START_SECTION(([EXTRA] getSpectrum with an index not below getNrSpectra() throws IndexOverflow before any read))
+{
+  const ImagingTestReader reader = makeReader(); // three spectra
+  TEST_EXCEPTION(Exception::IndexOverflow, reader.getSpectrum(SpectrumIndex(3)))
+  TEST_EXCEPTION(Exception::IndexOverflow, reader.getSpectrum(SpectrumIndex(4)))
+  TEST_EQUAL(reader.backends_made.load(), 0)
 }
 END_SECTION
 

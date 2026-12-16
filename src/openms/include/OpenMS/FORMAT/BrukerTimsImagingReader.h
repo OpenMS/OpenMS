@@ -117,7 +117,7 @@ namespace OpenMS
               without @c analysis.tsf; for other data that
               BrukerTimsFile::load() cannot read; for a frame id that is negative, above INT_MAX or not stored as an
               integer; for a @c Frames.Id that occurs in more than one row; for a @c Frames.MsMsType outside the Int
-              range; and for a missing or empty @c MaldiFrameInfo table.
+              range; and for a missing or empty @c MaldiFrameInfo table or one with two rows for one frame.
     */
     explicit BrukerTimsImagingReader(const std::string& path, const BrukerTimsImagingFile::Config& config = BrukerTimsImagingFile::Config());
 
@@ -142,24 +142,25 @@ namespace OpenMS
     const ExperimentalSettings& getExperimentalSettings() const override;
 
     /**
-      @brief An owned copy of spectrum @p k, with every array: the spectrum a SpectrumContent::Full backend reads.
-
-      Each call makes a new decode state (TDF: a decompression context and the decode buffers; TSF: a stream on
-      @c analysis.tsf_bin), so a cursor (makeCursorBackend()) reads many spectra faster.
-      @param[in] k Spectrum index; the caller has checked that it is below getNrSpectra().
-      @return The spectrum.
-      @throws Exception::ParseError if the frame data cannot be read or decoded
-      @throws Exception::FileNotReadable if @c analysis.tsf_bin cannot be opened
-    */
-    MSSpectrum getSpectrum(SpectrumIndex k) const override;
-
-    /**
       @brief A new cursor backend; it borrows the reader.
       @param[in] content What the caller needs (see class description).
       @return The backend. Its read() throws Exception::ParseError if the frame data cannot be read or decoded, and
               Exception::FileNotReadable if @c analysis.tsf_bin cannot be opened.
     */
     std::unique_ptr<SpectrumCursor::Backend> makeCursorBackend(SpectrumContent content) const override;
+
+  protected:
+    /**
+      @brief The read behind getSpectrum(): an owned copy of spectrum @p k, with every array, as a SpectrumContent::Full backend reads it.
+
+      Each call makes a new decode state (TDF: a decompression context and the decode buffers; TSF: a stream on
+      @c analysis.tsf_bin), so a cursor (makeCursorBackend()) reads many spectra faster.
+      @param[in] k Spectrum index; getSpectrum() has checked that it is below getNrSpectra().
+      @return The spectrum.
+      @throws Exception::ParseError if the frame data cannot be read or decoded
+      @throws Exception::FileNotReadable if @c analysis.tsf_bin cannot be opened
+    */
+    MSSpectrum getSpectrum_(SpectrumIndex k) const override;
 
   private:
     struct Impl;

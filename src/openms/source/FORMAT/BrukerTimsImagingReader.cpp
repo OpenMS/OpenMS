@@ -284,7 +284,7 @@ const ExperimentalSettings& BrukerTimsImagingReader::getExperimentalSettings() c
   return impl_->source.settings();
 }
 
-MSSpectrum BrukerTimsImagingReader::getSpectrum(SpectrumIndex k) const
+MSSpectrum BrukerTimsImagingReader::getSpectrum_(SpectrumIndex k) const
 {
   // the spectrum of a Full backend's read() (the default of IMSImagingReader), read into the result: no backend to copy from
   MSSpectrum spectrum;

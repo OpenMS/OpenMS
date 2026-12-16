@@ -833,6 +833,25 @@ START_SECTION(([EXTRA] a folder with two z planes maps the lower one and logs on
 }
 END_SECTION
 
+START_SECTION(([EXTRA] getSpectrum with an index not below getNrSpectra() throws IndexOverflow))
+{
+  const BrukerTimsImagingReader reader(tdf);
+  TEST_EXCEPTION(Exception::IndexOverflow, reader.getSpectrum(SpectrumIndex(reader.getNrSpectra())))
+  TEST_EXCEPTION(Exception::IndexOverflow, reader.getSpectrum(SpectrumIndex(reader.getNrSpectra() + 1)))
+}
+END_SECTION
+
+START_SECTION(([EXTRA] two MaldiFrameInfo rows for one frame throw ParseError at construction))
+{
+  // a real MaldiFrameInfo has a primary key on Frame; the fixture table has none
+  const std::string d = createFakeD(tmp.getPath(), "duplicate_frame", "Imaging",
+                                    {{1, 0, 0, 0}, {2, 1, 0, 0}, {2, 2, 0, 0}, {3, 3, 0, 0}}, false, "20", "analysis.tsf");
+  addTsfFrames(d, 3);
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, BrukerTimsImagingReader {d},
+                              "MaldiFrameInfo has more than one row for frame 2 in: " + File::absolutePath(d) + "/analysis.tsf")
+}
+END_SECTION
+
 START_SECTION(([EXTRA] a MaldiFrameInfo row whose frame does not exist is left out as BrukerTimsImagingFile::load leaves it out))
 {
   // three rows, two frames

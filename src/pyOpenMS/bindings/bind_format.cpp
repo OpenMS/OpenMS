@@ -680,7 +680,7 @@ class is only available when OpenMS is built with WITH_OPENTIMS=ON.
            "experimental settings; no peaks are held. The config is copied. Releases the interpreter lock. Raises RuntimeError "
            "if path does not exist or its status cannot be read, for an option that is rejected (see the class description), "
            "if strict_imaging_only is set and the data is not MALDI imaging, and if the data cannot be read (for example a .d without frame data, or a "
-           "missing or empty MaldiFrameInfo table).");
+           "missing or empty MaldiFrameInfo table or one with two rows for one frame).");
 #endif // WITH_OPENTIMS
 
     // -----------------------------------------------------------------------
@@ -1379,7 +1379,8 @@ Use store() to export imzML + UUID-linked companion .ibd (binary precision via P
         }, "filename"_a, "exp"_a, "Store an MSImagingExperiment as imzML (.imzML + .ibd); coordinates come from its MSImagingGeometry. "
            "A spectrum that carries filtered_by_load_option (one that a load option emptied) is not written, so a reload has fewer "
            "spectra, with lower indices for the spectra after the first one left out, and its raster can be smaller and start at "
-           "another file coordinate, which changes the pixel coordinates (the file coordinates stay the same).")
+           "another file coordinate, which changes the pixel coordinates (the file coordinates stay the same). exp[i] = s and "
+           "exp[y, x] = s with a spectrum s that has peaks remove the meta value; peaks added in place keep it.")
         .def("getOptions", [](OpenMS::ImzMLFile& self) -> OpenMS::PeakFileOptions { return self.getOptions(); },
              "Returns the options for loading")
         .def("setOptions", [](OpenMS::ImzMLFile& self, const OpenMS::PeakFileOptions& opts) { self.setOptions(opts); }, "options"_a,

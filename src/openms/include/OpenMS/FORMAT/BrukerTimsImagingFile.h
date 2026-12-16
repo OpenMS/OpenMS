@@ -97,7 +97,7 @@ namespace OpenMS
               or its status cannot be read (for example without search permission, or a name that is too long).
       @throws Exception::InvalidValue if the dataset is not MALDI imaging and
               @c strict_imaging_only is true.
-      @throws Exception::ParseError if @c MaldiFrameInfo is absent or empty, if a '.d.zip'
+      @throws Exception::ParseError if @c MaldiFrameInfo is absent or empty, if it has two rows for one frame, if a '.d.zip'
               archive holds no .d directory with @c analysis.tdf, or if a frame id (@c Frames.Id,
               @c MaldiFrameInfo.Frame) is negative or above INT_MAX or another value of these
               tables does not fit an Int, or if a @c Frames.Id is not stored as an integer or occurs
@@ -130,7 +130,7 @@ namespace OpenMS
               or its status cannot be read (for example without search permission, or a name that is too long).
       @throws Exception::InvalidValue if the dataset is not MALDI imaging and
               @c strict_imaging_only is true.
-      @throws Exception::ParseError if @c MaldiFrameInfo is absent or empty, if a '.d.zip'
+      @throws Exception::ParseError if @c MaldiFrameInfo is absent or empty, if it has two rows for one frame, if a '.d.zip'
               archive holds no .d directory with @c analysis.tdf, if a frame id (@c Frames.Id,
               @c MaldiFrameInfo.Frame) is negative or above INT_MAX or another value of these
               tables does not fit an Int, if a @c Frames.Id is not stored as an integer or occurs in
@@ -162,7 +162,7 @@ namespace OpenMS
       @param[in] d_folder The path to the Bruker .d directory or '.d.zip' archive.
       @return Pixel rows sorted ascending by frame id.
       @throws Exception::FileNotReadable if @c analysis.tdf cannot be opened.
-      @throws Exception::ParseError if @c MaldiFrameInfo is missing or empty, if a frame is
+      @throws Exception::ParseError if @c MaldiFrameInfo is missing or empty, if it has two rows for one frame, if a frame is
               negative or above INT_MAX or a coordinate does not fit an Int, or if a '.d.zip'
               archive holds no .d directory with @c analysis.tdf.
     */
