@@ -120,11 +120,18 @@ START_SECTION(void switchToGeneralScoreType(ConsensusMap& cmap, ScoreType type, 
   TEST_REAL_SIMILAR(switched.unassigned[0].getHits()[0].getScore(), 0.5)
   TEST_EQUAL(c, 2)
 
-  // only identifications without matches, with a PEP as the main score: nothing to switch
+  // only identifications without matches, with a PEP: nothing to switch (their run has no score, export restores the PEP)
   ConsensusMap hitless_only = makeMap({{hitless_id("Posterior Error Probability")}}, {});
   c = 0;
   switcher.switchToGeneralScoreType(hitless_only, IDScoreSwitcherAlgorithm::ScoreType::PEP, c);
-  TEST_EQUAL(hitless_only.getIdentificationData().getPrimaryScoreDefinition()->name, "Posterior Error Probability")
+  TEST_FALSE(hitless_only.getIdentificationData().getPrimaryScoreDefinition().has_value())
+  TEST_EQUAL(IdentificationDataConverter::exportMapIdentifications(hitless_only).at({0})[0].getScoreType(), "Posterior Error Probability")
+  TEST_EQUAL(c, 0)
+
+  // features with identifications without matches, with a PEP, and unassigned ones with a q-value: nothing to switch
+  ConsensusMap hitless_features = makeMap({{hitless_id("Posterior Error Probability")}}, {qvalue_id(0.01, 0.5)});
+  switcher.switchToGeneralScoreType(hitless_features, IDScoreSwitcherAlgorithm::ScoreType::PEP, c);
+  TEST_EQUAL(hitless_features.getIdentificationData().getPrimaryScoreDefinition()->name, "q-value")
   TEST_EQUAL(c, 0)
 
   // only identifications without matches, with a q-value as the main score: no PEP to switch to

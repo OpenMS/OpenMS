@@ -9,6 +9,7 @@
 #include <OpenMS/ANALYSIS/ID/IDScoreSwitcherAlgorithm.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/METADATA/ID/IdentificationDataAdapter.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <algorithm>
 #include <unordered_map>
 
@@ -64,12 +65,11 @@ namespace OpenMS
     std::string new_type;
     // The first identification with matches of a feature, as a peptide identification (with its scores as meta values),
     // tells which score to switch to; features are tried in order until one has it.
-    bool any_linked = false, any_matches = false;
+    bool any_matches = false;
     for (const auto& feature : cmap)
     {
       if (! primary) break;
       const auto linked = feature.getLinkedIdentifications(data);
-      any_linked = any_linked || ! linked.empty();
       const auto with_matches = std::find_if(linked.begin(), linked.end(),
                                              [](const ID::QueryMatches& id) { return ! id.matches.empty(); });
       if (with_matches == linked.end()) continue;
@@ -92,14 +92,13 @@ namespace OpenMS
         break;
       }
     }
-    // An identification without matches has no match to tell the score: only if no identification has matches, the
-    // main score (that of the identifications without matches) is checked.
-    if (new_type.empty() && any_linked && ! any_matches)
+    // An identification without matches has no match to tell the score: only if no identification of a feature has
+    // matches, the score type of the first one of each feature is checked, as export restores it (it need not be the
+    // main score, and a run without matches has none, see IdentificationDataAdapter::importLegacy()).
+    if (new_type.empty() && ! any_matches)
     {
-      PeptideIdentification id;
-      id.setScoreType(primary->name);
-      id.setHigherScoreBetter(primary->higher_better);
-      if (findScoreType(id, type).is_main_score_type) return;
+      for (const auto& [path, identifications] : IdentificationDataConverter::exportMapIdentifications(cmap).features)
+        if (! identifications.empty() && findScoreType(identifications.front(), type).is_main_score_type) return;
     }
     if (new_type.empty())
     {
