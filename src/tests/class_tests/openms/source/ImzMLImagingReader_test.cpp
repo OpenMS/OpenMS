@@ -519,6 +519,27 @@ START_SECTION(([EXTRA] ion images of the on-disc experiment equal those of the i
 }
 END_SECTION
 
+START_SECTION(([EXTRA] an ion image of a window bounded in m/z and ion mobility on disc equals the in-memory one and the hand sum))
+{
+  // the fixture's mobility is mz / 100: the window keeps 1/K0 in [0.95, 1.55], so 160 (1.6) and 170 (1.7) are excluded
+  // although m/z in [95, 175] alone includes them
+  const vector<PeakWindow> windows {PeakWindow {95.0, 175.0, 0.95, 1.55}};
+  MSImagingExperiment mem;
+  ImzMLFile().load(fixture_path, mem);
+  const OnDiscMSImagingExperiment disc(make_shared<const ImzMLImagingReader>(fixture_path));
+  const IonImageStack a = extractIonImages(disc, windows);
+  const IonImageStack b = extractIonImages(mem, windows);
+  TEST_TRUE(std::ranges::equal(a.getData(), b.getData()))
+  // 3 x 2 raster, row-major: (1,1) 1 + 2 (spectrum 0, the first of the two on this pixel keeps it), (2,1) 16, (3,1) none, (1,2) none, (2,2) 128 + 256, (3,2) 64
+  const vector<double> expected {3.0, 16.0, 0.0, 0.0, 384.0, 64.0};
+  TEST_EQUAL(a.getData().size(), expected.size())
+  for (Size i = 0; i < expected.size(); ++i)
+  {
+    TEST_REAL_SIMILAR(a.getData()[i], expected[i])
+  }
+}
+END_SECTION
+
 START_SECTION(([EXTRA] several threads, each with its own cursor and file handle on one reader, return the spectra of a serial read))
 {
   for (const std::string& path : {processed_path, fixture_path})
