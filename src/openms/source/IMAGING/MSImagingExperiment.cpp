@@ -210,6 +210,10 @@ void MSImagingExperiment::setSpectrum(PixelCoord pixel, MSSpectrum spectrum)
   }
   spectrum.sortByPosition();
   setCoordinateKeys(spectrum, geometry_->toFile(pixel));
+  if (! spectrum.empty())
+  {
+    spectrum.removeMetaValue(MSImagingKeys::FILTERED_BY_LOAD_OPTION); // a spectrum with peaks is not one a load option emptied
+  }
   experiment_[k->value()] = std::move(spectrum);
 }
 
@@ -224,6 +228,18 @@ void MSImagingExperiment::setSpectrum(SpectrumIndex k, MSSpectrum spectrum)
   if (const std::optional<PixelCoord> pixel = geometry_->getPixelOfSpectrum(k))
   {
     setCoordinateKeys(spectrum, geometry_->toFile(*pixel));
+  }
+  else if (const MSSpectrum& old = experiment_[k.value()];
+           old.metaValueExists(MSImagingKeys::COORDINATE_X) && old.metaValueExists(MSImagingKeys::COORDINATE_Y))
+  {
+    // no pixel: the replaced spectrum's position stays (a missing coordinate_z is 1, as in getCoordinates())
+    spectrum.setMetaValue(MSImagingKeys::COORDINATE_X, old.getMetaValue(MSImagingKeys::COORDINATE_X));
+    spectrum.setMetaValue(MSImagingKeys::COORDINATE_Y, old.getMetaValue(MSImagingKeys::COORDINATE_Y));
+    spectrum.setMetaValue(MSImagingKeys::COORDINATE_Z, old.getMetaValue(MSImagingKeys::COORDINATE_Z, 1));
+  }
+  if (! spectrum.empty())
+  {
+    spectrum.removeMetaValue(MSImagingKeys::FILTERED_BY_LOAD_OPTION); // a spectrum with peaks is not one a load option emptied
   }
   experiment_[k.value()] = std::move(spectrum);
 }

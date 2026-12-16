@@ -2264,6 +2264,81 @@ START_SECTION([EXTRA] load: with two spectra at one pixel an MS-level filter tha
 END_SECTION
 
 
+START_SECTION([EXTRA] store: a spectrum emptied by a load option and replaced through a setter is written with its peaks)
+{
+  MSExperiment original;
+  const std::vector<std::pair<Int, Int>> coords {{1, 1}, {2, 1}, {1, 2}, {2, 2}};
+  for (Size i = 0; i < coords.size(); ++i)
+  {
+    MSSpectrum s = makePixelSpectrum_(coords[i].first, coords[i].second, 100.0 + i, 10.0f);
+    s.setMSLevel(i == 1 ? 2 : 1);
+    original.addSpectrum(s);
+  }
+  original.setMetaValue("imzml:imaging_mode", "processed");
+  std::string tmp_imzml;
+  NEW_TMP_FILE_EXT(tmp_imzml, ".imzML");
+  ImzMLFile().store(tmp_imzml, original);
+
+  PeakFileOptions opts;
+  opts.setMSLevels({1});
+  ImzMLFile filtering;
+  filtering.setOptions(opts);
+
+  // by pixel: a copy of the emptied spectrum 1 with a peak replaces the spectrum at pixel (0, 0)
+  {
+    MSImagingExperiment img;
+    filtering.load(tmp_imzml, img);
+    MSSpectrum s = img.getMSExperiment()[1];
+    s.push_back(Peak1D(500.0, 30.0f));
+    img.setSpectrum(PixelCoord{0, 0}, s);
+    std::string out;
+    NEW_TMP_FILE_EXT(out, ".imzML");
+    ImzMLFile().store(out, img);
+
+    MSImagingExperiment back;
+    ImzMLFile().load(out, back);
+    TEST_EQUAL(back.getMSExperiment().getNrSpectra(), 3) // spectrum 1 is still emptied and not written
+    ABORT_IF(back.getMSExperiment().getNrSpectra() == 0)
+    const MSSpectrum& s0 = back.getMSExperiment()[0];
+    ABORT_IF(s0.empty())
+    TEST_REAL_SIMILAR(s0[0].getMZ(), 500.0)
+    TEST_EQUAL(static_cast<Int>(s0.getMetaValue("coordinate_x")), 1)
+    TEST_EQUAL(static_cast<Int>(s0.getMetaValue("coordinate_y")), 1)
+    remove(ibdPathFor_(out).c_str());
+  }
+
+  // by index: spectrum 1 is replaced by an edited copy of itself (claim 2) or by a newly built spectrum without keys
+  // (claim 1); the edited copy comes first, as the store of claim 1 throws where the coordinate keys are lost
+  for (const bool edited_copy : {true, false})
+  {
+    MSImagingExperiment img;
+    filtering.load(tmp_imzml, img);
+    TEST_TRUE(img.getMSExperiment()[1].metaValueExists("filtered_by_load_option"))
+    MSSpectrum s = edited_copy ? img.getMSExperiment()[1] : MSSpectrum();
+    s.push_back(Peak1D(500.0, 30.0f));
+    img.setSpectrum(SpectrumIndex(1), s);
+    std::string out;
+    NEW_TMP_FILE_EXT(out, ".imzML");
+    ImzMLFile().store(out, img);
+
+    MSImagingExperiment back;
+    ImzMLFile().load(out, back);
+    TEST_EQUAL(back.getMSExperiment().getNrSpectra(), 4)
+    ABORT_IF(back.getMSExperiment().getNrSpectra() < 2)
+    const MSSpectrum& s1 = back.getMSExperiment()[1];
+    TEST_EQUAL(s1.size(), 1)
+    ABORT_IF(s1.empty())
+    TEST_REAL_SIMILAR(s1[0].getMZ(), 500.0)
+    TEST_EQUAL(static_cast<Int>(s1.getMetaValue("coordinate_x")), 2)
+    TEST_EQUAL(static_cast<Int>(s1.getMetaValue("coordinate_y")), 1)
+    TEST_TRUE(back.getGeometry().find(PixelCoord{1, 0}) == SpectrumIndex(1))
+    remove(ibdPathFor_(out).c_str());
+  }
+  remove(ibdPathFor_(tmp_imzml).c_str());
+}
+END_SECTION
+
+
 START_SECTION([EXTRA] load: an MS-level filter on a file that names no MS level empties every spectrum)
 {
   // the bundled continuous example names no MS level: its spectra count as level 1
