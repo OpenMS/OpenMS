@@ -208,7 +208,13 @@ jobs:
         run: |
           NEW_TAG="v$VERSION"
           git add .
-          git commit -m "Bump version to $VERSION"
+          # A run whose tag push failed after its branch push left the bump on the branch: then
+          # nothing changes, and the tag goes on the branch head, which already is that bump.
+          if git diff --cached --quiet; then
+            echo "$BRANCH_NAME is already at $VERSION; tagging its head."
+          else
+            git commit -m "Bump version to $VERSION"
+          fi
           git tag -a "$NEW_TAG" -m "OpenMS $VERSION"
 
           if [[ "$DRY_RUN" == "true" ]]; then
