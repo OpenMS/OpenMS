@@ -76,9 +76,8 @@ public:
     whose score type is not empty and is that of no identification with hits of its protein run joins the run of that
     protein run instead (a run of its own would declare a score that the one score schema of the data rejects); its
     score type stays metadata of the identification ("identification:legacy_score_type",
-    "identification:legacy_higher_score_better"), which export restores while it has no matches. In a protein run
-    without any hits, the score types of the hits of the other protein runs decide; if its identifications have none of
-    them, its run is scoreless.
+    "identification:legacy_higher_score_better"), which export restores while it has no matches. Only identifications
+    with hits declare scores, so the run of a protein run without hits is scoreless.
   */
   static ImportResult importLegacy(const std::vector<ProteinIdentification>& proteins, const PeptideIdentificationList& peptides);
   /// Convenience import without the optional legacy-order mapping.

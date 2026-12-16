@@ -176,8 +176,8 @@ START_SECTION([EXTRA] an identification without hits of a score type that no hit
   // identifications with hits of another score type are rejected, as before
   TEST_EXCEPTION(Exception::InvalidValue, Adapter::importLegacy({protein()}, {unidentified, identified, peptide("PEP", 0.2)}))
 
-  // A protein run without any hits (e.g. a file in which nothing was identified) whose identifications have none of
-  // the score types of the hits of the other runs is scoreless; its identifications keep their score type.
+  // Only identifications with hits declare scores: the run of a protein run without any hits (e.g. a file in which
+  // nothing was identified) is scoreless, and its identifications keep their score type.
   auto blank = protein();
   blank.setIdentifier("blank");
   auto blank_unidentified = unidentified;
@@ -199,16 +199,34 @@ START_SECTION([EXTRA] an identification without hits of a score type that no hit
   ABORT_IF(separate_exported.proteins.size() != 2)
   TEST_TRUE(separate_exported.proteins[0] == blank)
   TEST_TRUE(separate_exported.proteins[1] == protein())
-  // with the score type of the hits of another run, or without hits in any run, it keeps a run of its score
+  // also with the score type of the hits of another run, whose score definition may still differ (here in the version
+  // of the search engine, which produced the score), and without hits in any run, with one or several score types
+  auto newer = protein();
+  newer.setSearchEngineVersion("2.0");
+  auto older = blank;
+  older.setSearchEngineVersion("1.0");
   auto blank_same = same;
   blank_same.setIdentifier("blank");
-  const auto shared = Adapter::importLegacy({blank, protein()}, {blank_same, identified});
-  ABORT_IF(shared.data.getRuns().size() != 2)
-  TEST_EQUAL(shared.data.getRuns()[0].getScoreDefinitions().size(), 1)
-  TEST_TRUE(Adapter::toLegacy(shared.data).peptides == PeptideIdentificationList({blank_same, identified}))
-  const auto alone = Adapter::importLegacy({blank}, {blank_unidentified});
-  ABORT_IF(alone.data.getRuns().size() != 1 || ! alone.data.getRuns()[0].getPrimaryScore())
-  TEST_EQUAL(alone.data.getRuns()[0].getScoreDefinition(*alone.data.getRuns()[0].getPrimaryScore()).name, "PEP")
+  auto blank_unscored = unscored;
+  blank_unscored.setIdentifier("blank");
+  auto other_unidentified = unidentified;
+  other_unidentified.setScoreType("q-value");
+  for (const auto& [legacy_proteins, legacy_peptides] : std::vector<std::pair<std::vector<ProteinIdentification>, PeptideIdentificationList>> {
+         {{older, newer}, {blank_same, identified}},
+         {{blank}, {blank_unidentified}},
+         {{blank, protein()}, {blank_unidentified, other_unidentified, blank_same, blank_unscored}},
+         {{protein()}, {unidentified, other_unidentified}}})
+  {
+    const auto imported = Adapter::importLegacy(legacy_proteins, legacy_peptides);
+    for (const auto& run : imported.data.getRuns())
+    {
+      TEST_EQUAL(run.getScoreDefinitions().size(), run.getNumberOfMatches() ? 1 : 0)
+    }
+    const auto exported = Adapter::toLegacy(imported.data);
+    TEST_TRUE(exported.losses.empty())
+    TEST_TRUE(exported.peptides == legacy_peptides)
+    TEST_TRUE(exported.proteins == legacy_proteins)
+  }
   // hits of different score types in different runs are still rejected
   auto blank_identified = peptide("PEP", 0.2);
   blank_identified.setIdentifier("blank");
