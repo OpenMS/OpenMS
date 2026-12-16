@@ -58,11 +58,19 @@ namespace
     that no identification:* value gives, normalised as AccurateMassSearch does (canonical formula, parsed adduct). The meta
     values stay, as AccurateMassSearch keeps them next to the details. A formula or adduct that does not parse, and an adduct
     whose charge is not that of the hit, stay metadata only. 3.6 wrote string lists without escaping commas, so a name with
-    commas comes back as several elements; they are joined again.
+    commas comes back as several elements; they are joined again. A hit of AccurateMassSearch's legacy annotation stands
+    for all database entries of its formula and adduct ("identifier", or the identifier_* values) and lists one name per
+    entry; with several entries it names no single compound, so it gets no name (formula and adduct are those of all).
   */
   void importCompoundMetaValues(const PeptideHit& hit, ID::MatchData& match)
   {
-    if (! hit.metaValueExists("identification:name") && hit.metaValueExists("description"))
+    Size entries = match.details.value_or_default().identifiers.size();
+    if (hit.metaValueExists("identifier"))
+    {
+      const auto& value = hit.getMetaValue("identifier");
+      entries = std::max(entries, value.valueType() == DataValue::STRING_LIST ? value.toStringList().size() : Size(1));
+    }
+    if (entries <= 1 && ! hit.metaValueExists("identification:name") && hit.metaValueExists("description"))
     {
       const auto& value = hit.getMetaValue("description");
       std::string name;

@@ -217,11 +217,25 @@ START_SECTION(([EXTRA] compound idXML in the AccurateMassSearch convention gets 
   invalid.setMetaValue("adduct", "M-H;1-");
   auto unparsed = hit("HMDB:4");
   unparsed.setMetaValue("adduct", "no adduct");
+  // AccurateMassSearch's legacy annotation: one hit for all entries of a formula, one name per entry; it names no single
+  // compound (both forms of its identifiers)
+  auto entries = hit("HMDB:5");
+  entries.setMetaValue("identifier", StringList {"HMDB:5", "HMDB:6"});
+  entries.setMetaValue("description", StringList {"LysoPC(18:1(9Z))", "LysoPC(18:1(11Z))"});
+  entries.setMetaValue("chemical_formula", "C26H52NO7P");
+  entries.setMetaValue("adduct", "M+H;1+");
+  auto accessions = hit("HMDB:7");
+  accessions.setMetaValue("identification:identifier_databases", StringList {"HMDB", "HMDB"});
+  accessions.setMetaValue("identification:identifier_accessions", StringList {"HMDB:7", "HMDB:8"});
+  accessions.setMetaValue("description", StringList {"first", "second"});
+  auto one_entry = hit("HMDB:9");
+  one_entry.setMetaValue("identifier", StringList {"HMDB:9"});
+  one_entry.setMetaValue("description", StringList {"only"});
   PeptideIdentification identification;
   identification.setIdentifier("ams");
   identification.setScoreType("MassErrorPPMScore");
   identification.setHigherScoreBetter(false);
-  identification.setHits({convention, own, invalid, unparsed});
+  identification.setHits({convention, own, invalid, unparsed, entries, accessions, one_entry});
   PeptideIdentificationList peptides;
   peptides.push_back(identification);
 
@@ -237,7 +251,7 @@ START_SECTION(([EXTRA] compound idXML in the AccurateMassSearch convention gets 
     return result;
   };
   const auto imported = matches(data);
-  ABORT_IF(imported.size() != 4)
+  ABORT_IF(imported.size() != 7)
   TEST_TRUE(data.getRuns().front().getMoleculeKind() == ID::MoleculeKind::COMPOUND)
   const auto& first = imported.at("HMDB:1").details.value_or_default();
   TEST_EQUAL(first.name, "1,2-Propanediol")
@@ -259,6 +273,14 @@ START_SECTION(([EXTRA] compound idXML in the AccurateMassSearch convention gets 
   TEST_EQUAL(imported.at("HMDB:3").getMetaValue("adduct"), "M-H;1-")
   TEST_FALSE(imported.at("HMDB:4").details.has_value())
   TEST_EQUAL(imported.at("HMDB:4").getMetaValue("adduct"), "no adduct")
+  const auto& several = imported.at("HMDB:5").details.value_or_default();
+  TEST_EQUAL(several.name, "")
+  TEST_EQUAL(several.formula.value_or(""), "C26H52N1O7P1")
+  ABORT_IF(! several.adduct)
+  TEST_EQUAL(several.adduct->getName(), "M+H;1+")
+  TEST_EQUAL(imported.at("HMDB:7").details.value_or_default().identifiers.size(), 2)
+  TEST_EQUAL(imported.at("HMDB:7").details.value_or_default().name, "")
+  TEST_EQUAL(imported.at("HMDB:9").details.value_or_default().name, "only")
 
   // Export writes the details as identification:* values next to the meta values; importing that again changes nothing.
   std::vector<ProteinIdentification> proteins2;
@@ -267,7 +289,7 @@ START_SECTION(([EXTRA] compound idXML in the AccurateMassSearch convention gets 
   ID again;
   IdentificationDataConverter::importIDs(again, proteins2, peptides2);
   const auto reimported = matches(again);
-  ABORT_IF(reimported.size() != 4)
+  ABORT_IF(reimported.size() != 7)
   for (const auto& [representation, match] : imported)
     TEST_TRUE(reimported.at(representation).details == match.details)
 }
