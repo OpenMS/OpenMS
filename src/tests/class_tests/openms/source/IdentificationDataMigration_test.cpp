@@ -4,9 +4,9 @@
 // $Authors: Timo Sachsenberg $
 #include <OpenMS/CONCEPT/ClassTest.h>
 #include <OpenMS/CHEMISTRY/EmpiricalFormula.h>
-#include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/FORMAT/FeatureXMLFile.h>
 #include <OpenMS/FORMAT/FileHandler.h>
+#include <OpenMS/FORMAT/MzTabM.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
 #include <OpenMS/METADATA/ID/IdentificationData.h>
 #include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
@@ -15,7 +15,9 @@
 #include <cmath>
 #include <iterator>
 #include <map>
+#include <set>
 #include <sstream>
+#include <tuple>
 
 // Migration of OpenMS 3.6 .oms files: identifications that OpenMS 3.6 converted from .oms test files the way the
 // migration notes (doc/openms/docs/manual/develop/identification-data.md) tell users to convert theirs
@@ -89,17 +91,18 @@ std::string text(const Compound& compound)
 }
 
 /**
-  A candidate of the 3.6 route, in the AccurateMassSearch convention of idXML: the database identifier is the label, name,
-  formula and adduct are meta values, and so is the second score. 3.6 wrote string lists without escaping commas, so a
-  name with commas comes back as several elements; AccurateMassSearch writes one name.
+  A candidate of the 3.6 route, in the AccurateMassSearch convention of idXML: the database identifier is the label, and
+  the second score is a meta value. Name, formula and adduct are meta values too ("description", "chemical_formula",
+  "adduct"), which import turns into molecule details.
 */
 Compound migratedCompound(const ID::Run& run, const ID::Match& match)
 {
   Compound result;
   result.identifier = match.representation;
-  result.name = ListUtils::concatenate(match.getMetaValue("description").toStringList(), ",");
-  result.formula = EmpiricalFormula(match.getMetaValue("chemical_formula").toString()).toString();
-  result.adduct = match.getMetaValue("adduct").toString();
+  const auto& details = match.details.value_or_default();
+  result.name = details.name;
+  result.formula = EmpiricalFormula(details.formula.value_or("")).toString();
+  result.adduct = details.adduct ? details.adduct->getName() : "";
   result.charge = match.charge;
   result.ppm = *run.getScores(match).at(0);
   result.dalton = static_cast<double>(match.getMetaValue("MassErrorDaScore"));
@@ -357,6 +360,16 @@ START_SECTION(([EXTRA] compound featureXML of OpenMS 3.6 (from MzTabMFile_input_
   TEST_EQUAL(first.representation, "HMDB:HMDB34366")
   TEST_TRUE(first.encoding == ID::Encoding::DATABASE_ID)
   TEST_EQUAL(first.charge, 1)
+  // Name, formula and adduct of the AccurateMassSearch meta values are molecule details (the formula in canonical
+  // element order, as AccurateMassSearch stores it); the meta values stay, as in the native fixture.
+  TEST_TRUE(first.details.has_value())
+  TEST_EQUAL(first.details.value_or_default().name, "()-Valine")
+  TEST_EQUAL(first.details.value_or_default().formula.value_or(""), "C5H11N1O2")
+  ABORT_IF(! first.details.value_or_default().adduct)
+  TEST_EQUAL(first.details->adduct->getName(), "M+H;1+")
+  TEST_EQUAL(first.details->adduct->getCharge(), 1)
+  TEST_EQUAL(first.details->adduct->getEmpiricalFormula().toString(), "H1")
+  TEST_EQUAL(first.getMetaValue("chemical_formula"), "C5H11NO2")
   Size links = 0;
   for (const auto& feature : map)
   {
@@ -412,6 +425,19 @@ START_SECTION(([EXTRA] compound featureXML of OpenMS 3.6 (from MzTabMFile_input_
     TEST_TRUE(close(query->mz, found->second->mz))
     TEST_EQUAL(query->getMatches().size(), found->second->getMatches().size())
   }
+  // mzTab-M reads the molecule details, so both routes report the same names, formulas and adducts.
+  const auto evidence = [](const FeatureMap& features) {
+    std::multiset<std::tuple<std::string, std::string, std::string, std::string>> result;
+    const auto tab = MzTabM::exportFeatureMapToMzTabM(features);
+    for (const auto& row : tab.getMSmallMoleculeEvidenceSectionRows())
+      result.emplace(row.database_identifier.toCellString(), row.chemical_name.toCellString(), row.chemical_formula.toCellString(),
+                     row.adduct.toCellString());
+    return result;
+  };
+  const auto migrated_evidence = evidence(map), native_evidence = evidence(native);
+  TEST_EQUAL(migrated_evidence.size(), 312)
+  TEST_TRUE(migrated_evidence == native_evidence)
+  TEST_EQUAL(std::get<1>(*migrated_evidence.begin()).empty(), false)
 }
 END_SECTION
 

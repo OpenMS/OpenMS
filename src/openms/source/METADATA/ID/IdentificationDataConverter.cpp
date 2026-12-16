@@ -6,9 +6,12 @@
 // $Authors: Hendrik Weisser $
 // --------------------------------------------------------------------------
 
+#include <OpenMS/CHEMISTRY/AdductInfo.h>
+#include <OpenMS/CHEMISTRY/EmpiricalFormula.h>
 #include <OpenMS/CHEMISTRY/NASequence.h>
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/CONCEPT/LogStream.h>
+#include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/KERNEL/ConsensusMap.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
@@ -48,6 +51,46 @@ namespace
     if (restored.empty() || ! metadata.metaValueExists(name)) return;
     const auto& value = metadata.getMetaValue(name);
     if (value.valueType() == DataValue::STRING_VALUE && value.toString() == restored) metadata.removeMetaValue(name);
+  }
+  /**
+    The molecule details of a compound hit in the convention of AccurateMassSearch, which OpenMS 3.6 also wrote for compound
+    runs: name, formula and adduct are the meta values "description", "chemical_formula" and "adduct". They fill the details
+    that no identification:* value gives, normalised as AccurateMassSearch does (canonical formula, parsed adduct). The meta
+    values stay, as AccurateMassSearch keeps them next to the details. A formula or adduct that does not parse, and an adduct
+    whose charge is not that of the hit, stay metadata only. 3.6 wrote string lists without escaping commas, so a name with
+    commas comes back as several elements; they are joined again.
+  */
+  void importCompoundMetaValues(const PeptideHit& hit, ID::MatchData& match)
+  {
+    if (! hit.metaValueExists("identification:name") && hit.metaValueExists("description"))
+    {
+      const auto& value = hit.getMetaValue("description");
+      std::string name;
+      if (value.valueType() == DataValue::STRING_LIST) name = ListUtils::concatenate(value.toStringList(), ",");
+      else if (value.valueType() == DataValue::STRING_VALUE) name = value.toString();
+      if (! name.empty()) match.details.emplace().name = name;
+    }
+    if (! hit.metaValueExists("identification:formula") && hit.metaValueExists("chemical_formula"))
+    {
+      try
+      {
+        match.details.emplace().formula = EmpiricalFormula(hit.getMetaValue("chemical_formula").toString()).toString();
+      }
+      catch (const Exception::BaseException&)
+      {
+      }
+    }
+    if (! hit.metaValueExists("identification:adduct_formula") && hit.metaValueExists("adduct"))
+    {
+      try
+      {
+        auto adduct = AdductInfo::parseAdductString(hit.getMetaValue("adduct").toString());
+        if (adduct.getCharge() == match.charge) match.details.emplace().adduct = std::move(adduct);
+      }
+      catch (const Exception::BaseException&)
+      {
+      }
+    }
   }
   std::string targetDecoyText(ID::TargetDecoy value)
   {
@@ -181,6 +224,7 @@ namespace
           match.details.emplace().adduct
             = AdductInfo(hit.getMetaValue("adduct").toString(), EmpiricalFormula(hit.getMetaValue("identification:adduct_formula").toString()),
                          match.charge, static_cast<int>(hit.getMetaValue("identification:adduct_multiplier")));
+        if (kind == ID::MoleculeKind::COMPOUND) importCompoundMetaValues(hit, match);
         if (hit.getTargetDecoyType() == PeptideHit::TargetDecoyType::TARGET) match.target_decoy = ID::TargetDecoy::TARGET;
         else if (hit.getTargetDecoyType() == PeptideHit::TargetDecoyType::DECOY)
           match.target_decoy = ID::TargetDecoy::DECOY;
