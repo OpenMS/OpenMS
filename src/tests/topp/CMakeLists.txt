@@ -6538,6 +6538,10 @@ set_tests_properties("TOPP_EntrapmentEvaluator_1_out" PROPERTIES DEPENDS "TOPP_E
 add_test("TOPP_EntrapmentEvaluator_2" ${TOPP_BIN_PATH}/EntrapmentEvaluator -test -in ${DATA_DIR_TOPP}/EntrapmentEvaluator_2_input.idXML -database ${DATA_DIR_TOPP}/DecoyDatabase_10_out.fasta -out ${TESTS_TEMP_DIR}/EntrapmentEvaluator_2.tmp.tsv -q_value 0.005 0.01)
 add_test("TOPP_EntrapmentEvaluator_2_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/EntrapmentEvaluator_2.tmp.tsv -in2 ${DATA_DIR_TOPP}/EntrapmentEvaluator_2_output.tsv )
 set_tests_properties("TOPP_EntrapmentEvaluator_2_out" PROPERTIES DEPENDS "TOPP_EntrapmentEvaluator_2")
+# protein and protein-group levels from protein q-values (as Epifany -protein_fdr true writes them)
+add_test("TOPP_EntrapmentEvaluator_3" ${TOPP_BIN_PATH}/EntrapmentEvaluator -test -in ${DATA_DIR_TOPP}/EntrapmentEvaluator_3_input.idXML -database ${DATA_DIR_TOPP}/DecoyDatabase_10_out.fasta -out ${TESTS_TEMP_DIR}/EntrapmentEvaluator_3.tmp.tsv -q_value 0.01 0.05)
+add_test("TOPP_EntrapmentEvaluator_3_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/EntrapmentEvaluator_3.tmp.tsv -in2 ${DATA_DIR_TOPP}/EntrapmentEvaluator_3_output.tsv )
+set_tests_properties("TOPP_EntrapmentEvaluator_3_out" PROPERTIES DEPENDS "TOPP_EntrapmentEvaluator_3")
 
 # ... RNA reverse with keep_terminal_nucleotides
 add_test("TOPP_DecoyDatabase_rna_terminal" ${TOPP_BIN_PATH}/DecoyDatabase -test -type RNA -in ${DATA_DIR_TOPP}/DecoyDatabase_4.fasta -out ${TESTS_TEMP_DIR}/DecoyDatabase_rna_terminal.tmp.fasta -decoy_string "DECOY_SEQ_" -decoy_string_position "prefix" -method reverse -seed 42 -keep_terminal_nucleotides)

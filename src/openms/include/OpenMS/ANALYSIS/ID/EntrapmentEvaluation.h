@@ -12,6 +12,7 @@
 #include <OpenMS/CONCEPT/Types.h>
 #include <OpenMS/FORMAT/FASTAFile.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
+#include <OpenMS/METADATA/ProteinIdentification.h>
 
 #include <map>
 #include <string>
@@ -56,6 +57,14 @@ namespace OpenMS
     Results can be stratified by a meta value of the peptide hits (for example a modification class), which shows
     whether the nominal FDR holds within each class. A peptide takes the class of its best PSM.
 
+    Protein inference results (for example from Epifany with protein q-values) are evaluated with evaluateProteins(),
+    either per protein or per indistinguishable protein group. A protein is entrapment if its accession carries the
+    entrapment prefix; a group is entrapment if all its non-decoy members are. The combined estimate uses the ratio of
+    target to entrapment proteins (estimateProteinTERatio()). Shuffled entrapment proteins (DecoyDatabase
+    -entrapment_ratio) share no peptides with the targets: they test protein-level FDR control, but not how shared
+    peptides between true and false proteins are resolved. For that, use a related proteome (for example of another
+    species) with the entrapment prefix as entrapment.
+
     @ingroup Analysis_ID
   */
   class OPENMS_DLLAPI EntrapmentEvaluation
@@ -74,6 +83,13 @@ namespace OpenMS
     {
       PSM,     ///< the top hit of each spectrum
       PEPTIDE  ///< distinct unmodified peptide sequences (I = L)
+    };
+
+    /// what is counted as one discovery in a protein inference result
+    enum class ProteinLevel
+    {
+      PROTEIN,       ///< protein hits
+      PROTEIN_GROUP  ///< indistinguishable protein groups
     };
 
     /// result for one class at one q-value threshold and level
@@ -213,5 +229,49 @@ namespace OpenMS
                                                   const std::string& score_meta_value = "",
                                                   const std::string& decoy_string = "",
                                                   bool decoy_is_prefix = true);
+
+    /**
+      @brief Estimate T/E at the protein level: the ratio of target to entrapment proteins in a database
+
+      Decoy proteins (@p decoy_string, as for estimateTERatio()) are skipped.
+
+      @return T/E, or 1 if the database has no entrapment proteins
+    */
+    static double estimateProteinTERatio(const std::vector<FASTAFile::FASTAEntry>& db,
+                                         const std::string& entrapment_prefix,
+                                         const std::string& decoy_string,
+                                         bool decoy_is_prefix);
+
+    /**
+      @brief Whether the protein hits of @p prot_id carry q-values
+
+      True if the score type of @p prot_id is a q-value (its name contains "q-value"), or if any hit has the meta value
+      "q-value". Indistinguishable groups carry q-values only in the first case (FalseDiscoveryRate sets the group
+      probabilities and the score type together).
+    */
+    static bool hasProteinQValues(const ProteinIdentification& prot_id);
+
+    /**
+      @brief Evaluate a protein inference result at a q-value threshold
+
+      @param prot_id The protein identification run, with q-values (see hasProteinQValues())
+      @param q_threshold Accept proteins or groups with q <= this value
+      @param entrapment_prefix Accession prefix of entrapment proteins
+      @param te_ratio Ratio of target to entrapment proteins (see estimateProteinTERatio())
+      @param level Count protein hits or indistinguishable groups. Groups need the score type of @p prot_id to be a
+             q-value; a group whose members are all decoys is skipped.
+      @param decoy_string Decoy string of the database; proteins annotated as decoy (target_decoy) or whose accession
+             carries it are skipped
+      @param decoy_is_prefix Whether @p decoy_string is a prefix (else a suffix)
+      @return The result (no paired counts)
+      @throws Exception::MissingInformation if a hit has no q-value, or groups are requested but carry no q-values
+    */
+    static Result evaluateProteins(const ProteinIdentification& prot_id,
+                                   double q_threshold,
+                                   const std::string& entrapment_prefix,
+                                   double te_ratio,
+                                   ProteinLevel level = ProteinLevel::PROTEIN,
+                                   const std::string& decoy_string = "",
+                                   bool decoy_is_prefix = true);
   };
 } // namespace OpenMS
