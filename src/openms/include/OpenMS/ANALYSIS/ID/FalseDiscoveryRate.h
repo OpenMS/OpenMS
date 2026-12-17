@@ -188,6 +188,9 @@ public:
     /**
        @brief Calculate FDR on the level of observation matches (e.g. peptide-spectrum matches) for "general" identification data
 
+       Unless parameter "use_all_hits" is set, only the best match of each observation (IdentificationData::getBestMatchPerObservation) is used and scored.
+       If a target and a decoy match of an observation tie exactly for the best score, the decoy is used (target-decoy competition).
+
        @param[in,out] id_data Identification data
        @param[in] score_ref Key of the score to use for FDR calculation
 
