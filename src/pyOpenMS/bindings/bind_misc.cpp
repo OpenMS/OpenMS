@@ -2544,6 +2544,28 @@ min(1, e * detectability / f).
 :param pseudo_count: Weight of the pooled fraction in the estimate, in runs
 :returns: Per accession, a list of (peptide sequence, detectability)
 )doc")
+        .def("setIntensityCalibration", &OpenMS::BayesianProteinInferenceAlgorithm::setIntensityCalibration,
+            "reference_runs"_a, "enzyme"_a, "nr_bins"_a = 10,
+            R"doc(
+Scales the detectabilities of each protein by its abundance, from the MS1 intensities of its PSMs
+
+Learns from reference runs how the fraction of observed theoretical peptides of a present protein
+(at least two of its unique theoretical peptides observed, as cleavage products of a PSM's sequence)
+depends on the log10 of the highest precursor intensity A among its other observed peptides: the
+pairs (A, observed) are split into nr_bins bins of equal size; the observed fraction per bin, made
+non-decreasing by isotonic regression, gives f(A) (linearly interpolated, constant beyond the bins), with the pooled
+fraction f. In the inference, A of a protein is the highest log10 precursor intensity (meta value
+``BayesianProteinInferenceAlgorithm.PRECURSOR_INTENSITY`` of the PeptideIdentification) of its
+PSMs with a posterior probability of at least 0.5; proteins without one get the 10% quantile of the
+calibration's A. Its detectabilities d become min(1, d * f(A) / f). Call setTheoreticalPeptides
+first. An empty list (or one without a present protein) turns the scaling off.
+
+:param reference_runs: Per reference run, a list of (peptide sequence, precursor intensity; 0 if unknown)
+:param enzyme: Name of the enzyme of the theoretical peptides, e.g. "Trypsin"
+:param nr_bins: Number of bins of the calibration
+)doc")
+        .def_ro_static("PRECURSOR_INTENSITY", &OpenMS::BayesianProteinInferenceAlgorithm::PRECURSOR_INTENSITY,
+            "Meta value of a PeptideIdentification with the precursor intensity of its spectrum")
         ;
     def_ProgressLogger<OpenMS::BayesianProteinInferenceAlgorithm>(bayesianproteininferencealgorithm_class);
 

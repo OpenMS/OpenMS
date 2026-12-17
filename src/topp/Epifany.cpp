@@ -14,6 +14,8 @@
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
+#include <OpenMS/METADATA/SpectrumLookup.h>
+#include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/KERNEL/ConsensusMap.h>
 #include <OpenMS/FORMAT/FileTypes.h>
 #include <OpenMS/METADATA/ExperimentalDesign.h>
@@ -174,6 +176,22 @@ protected:
                            " another peptide of its protein (a unique one, if there is) that observe it, too, shrunk towards the pooled fraction and"
                            " scaled so that 'detectability' is the typical value.", false);
     setValidFormats_("missing_peptides:reference", {"idXML"});
+    registerInputFileList_("missing_peptides:reference_spectra", "<files>", StringList(),
+                           "Spectra of the reference runs (mzML, in the order of 'reference'), for their precursor intensities"
+                           " (by the spectrum references of the PSMs). Turns on scaling the detectabilities by abundance: from"
+                           " the reference runs, how the fraction of observed peptides of a present protein depends on the"
+                           " highest precursor intensity of its other peptides is learned, and each protein's detectabilities"
+                           " are scaled by the value at the highest precursor intensity of its PSMs (posterior probability"
+                           " >= 0.5) relative to the pooled fraction. Its PSMs need intensities: see 'spectra'.", false);
+    setValidFormats_("missing_peptides:reference_spectra", {"mzML"});
+    registerIntOption_("missing_peptides:intensity_bins", "<number>", 10,
+                       "Number of intensity bins (of equal size) of the calibration from 'reference_spectra'.", false, true);
+    setMinInt_("missing_peptides:intensity_bins", 1);
+    registerInputFileList_("missing_peptides:spectra", "<files>", StringList(),
+                           "Spectra of the input (mzML, in the order of 'in'; idXML input only), for the precursor intensities"
+                           " of the PSMs (see 'reference_spectra'). Without it, the PSMs need the meta value '"
+                           + BayesianProteinInferenceAlgorithm::PRECURSOR_INTENSITY + "' already.", false);
+    setValidFormats_("missing_peptides:spectra", {"mzML"});
     registerDoubleOption_("missing_peptides:pseudo_count", "<value>", 3.0,
                           "Weight of the pooled fraction in the estimate from reference runs, in runs.", false, true);
     setMinFloat_("missing_peptides:pseudo_count", 0.0);
@@ -219,6 +237,39 @@ protected:
     }
   }
 
+  /// Annotates each of @p peps with the precursor intensity of its spectrum in @p mzml (meta value
+  /// BayesianProteinInferenceAlgorithm::PRECURSOR_INTENSITY), found by its spectrum reference (native ID)
+  static void annotatePrecursorIntensities_(PeptideIdentificationList& peps, const std::string& mzml)
+  {
+    PeakMap exp;
+    FileHandler fh;
+    fh.getOptions().setFillData(false); // only the metadata (precursors)
+    fh.loadExperiment(mzml, exp, {FileTypes::MZML}, ProgressLogger::NONE, false, false);
+    SpectrumLookup lookup;
+    lookup.readSpectra(exp.getSpectra(), ""); // by native ID only
+    Size nr_annotated = 0, nr_not_found = 0;
+    for (auto& pep : peps)
+    {
+      try
+      {
+        const MSSpectrum& spectrum = exp[lookup.findByNativeID(pep.getSpectrumReference())];
+        if (spectrum.getPrecursors().empty()) continue;
+        pep.setMetaValue(BayesianProteinInferenceAlgorithm::PRECURSOR_INTENSITY, spectrum.getPrecursors()[0].getIntensity());
+        ++nr_annotated;
+      }
+      catch (Exception::ElementNotFound&)
+      {
+        ++nr_not_found;
+      }
+    }
+    OPENMS_LOG_INFO << "Precursor intensities from " << mzml << ": " << nr_annotated << " of " << peps.size()
+                    << " spectra." << std::endl;
+    if (nr_not_found > 0)
+    {
+      OPENMS_LOG_WARN << "Warning: " << nr_not_found << " spectrum references not found in " << mzml << "." << std::endl;
+    }
+  }
+
   /// Sets up the model of unobserved peptides (option section 'missing_peptides') for the proteins of @p run
   void setUpMissingPeptides_(BayesianProteinInferenceAlgorithm& bpi, const ProteinIdentification& run)
   {
@@ -245,16 +296,27 @@ protected:
       proteins.emplace_back(entry.identifier, entry.sequence);
     }
 
+    const StringList reference_files = getStringList_("missing_peptides:reference");
+    const StringList reference_spectra = getStringList_("missing_peptides:reference_spectra");
     std::vector<std::vector<std::string>> reference_runs;
-    for (const std::string& file : getStringList_("missing_peptides:reference"))
+    std::vector<std::vector<std::pair<std::string, double>>> reference_intensities; // for the intensity calibration
+    for (Size r = 0; r < reference_files.size(); ++r)
     {
       std::vector<ProteinIdentification> prots;
       PeptideIdentificationList peps;
-      FileHandler().loadIdentifications(file, prots, peps, {FileTypes::IDXML});
+      FileHandler().loadIdentifications(reference_files[r], prots, peps, {FileTypes::IDXML});
       std::vector<std::string>& sequences = reference_runs.emplace_back();
       for (const auto& pep : peps)
       {
         for (const auto& hit : pep.getHits()) sequences.push_back(hit.getSequence().toUnmodifiedString());
+      }
+      if (reference_spectra.empty()) continue;
+      annotatePrecursorIntensities_(peps, reference_spectra[r]);
+      auto& intensities = reference_intensities.emplace_back();
+      for (const auto& pep : peps)
+      {
+        const double intensity = pep.getMetaValue(BayesianProteinInferenceAlgorithm::PRECURSOR_INTENSITY, 0.0);
+        for (const auto& hit : pep.getHits()) intensities.emplace_back(hit.getSequence().toUnmodifiedString(), intensity);
       }
     }
 
@@ -264,6 +326,35 @@ protected:
     bpi.setTheoreticalPeptides(BayesianProteinInferenceAlgorithm::computeTheoreticalPeptides(
         proteins, enzyme, getIntOption_("missing_peptides:min_length"), getIntOption_("missing_peptides:max_length"),
         getDoubleOption_("missing_peptides:detectability"), reference_runs, getDoubleOption_("missing_peptides:pseudo_count")));
+    if (!reference_spectra.empty())
+    {
+      bpi.setIntensityCalibration(reference_intensities, enzyme, getIntOption_("missing_peptides:intensity_bins"));
+    }
+  }
+
+  /// Checks the options of the intensity calibration (see 'missing_peptides:reference_spectra')
+  bool checkIntensityOptions_(Size nr_inputs, bool consensus_input)
+  {
+    const StringList spectra = getStringList_("missing_peptides:spectra");
+    const StringList reference_spectra = getStringList_("missing_peptides:reference_spectra");
+    if (!reference_spectra.empty() &&
+        (getStringOption_("missing_peptides:fasta").empty() ||
+         reference_spectra.size() != getStringList_("missing_peptides:reference").size()))
+    {
+      OPENMS_LOG_FATAL_ERROR << "Error: 'missing_peptides:reference_spectra' needs 'missing_peptides:fasta' and one mzML"
+                                " file per file of 'missing_peptides:reference'.\n";
+      return false;
+    }
+    if (!spectra.empty() && (consensus_input || spectra.size() != nr_inputs))
+    {
+      OPENMS_LOG_FATAL_ERROR << "Error: 'missing_peptides:spectra' needs idXML input and one mzML file per input file.\n";
+      return false;
+    }
+    if (!spectra.empty() && reference_spectra.empty())
+    {
+      OPENMS_LOG_WARN << "Warning: 'missing_peptides:spectra' is only used with 'missing_peptides:reference_spectra'.\n";
+    }
+    return true;
   }
 
   ExitCodes main_(int, const char**) override
@@ -282,6 +373,8 @@ protected:
 
     FileTypes::Type in_type = FileHandler::getType(files[0]);
     std::string exp_des = getStringOption_("exp_design");
+    if (!checkIntensityOptions_(files.size(), in_type == FileTypes::CONSENSUSXML)) return ExitCodes::ILLEGAL_PARAMETERS;
+    const StringList spectra = getStringList_("missing_peptides:spectra");
 
     StopWatch sw;
     sw.start();
@@ -370,11 +463,12 @@ protected:
       PeptideIdentificationList mergedpeps;
       if (files.size() > 1)
       {
-        for (std::string& file : files)
+        for (Size f = 0; f < files.size(); ++f)
         {
           vector<ProteinIdentification> prots;
           PeptideIdentificationList peps;
-          FileHandler().loadIdentifications(file, prots, peps, {FileTypes::IDXML});
+          FileHandler().loadIdentifications(files[f], prots, peps, {FileTypes::IDXML});
+          if (!spectra.empty()) annotatePrecursorIntensities_(peps, spectra[f]);
           //TODO merger does not support groups yet, so clear them here right away.
           // Not so easy to implement at first sight. Merge groups whenever one protein overlaps?
           prots[0].getIndistinguishableProteins().clear();
@@ -386,6 +480,7 @@ protected:
       else
       {
         FileHandler().loadIdentifications(files[0], mergedprots, mergedpeps, {FileTypes::IDXML});
+        if (!spectra.empty()) annotatePrecursorIntensities_(mergedpeps, spectra[0]);
         //TODO For now we delete because we want to add new groups here.
         // Think about:
         // 1) keeping the groups and allow them to be used as a prior grouping (e.g. gene based)

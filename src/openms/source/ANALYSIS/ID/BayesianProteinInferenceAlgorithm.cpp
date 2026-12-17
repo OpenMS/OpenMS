@@ -1168,6 +1168,63 @@ namespace OpenMS
                     << mean.nr_psms << " spectra with a target as best PSM: " << probability << ").\n";
   }
 
+  template <typename ForEachPeptideID>
+  void BayesianProteinInferenceAlgorithm::collectProteinIntensities_(ForEachPeptideID&& for_each_peptide_id)
+  {
+    protein_log_intensity_.clear();
+    if (intensity_curve_.empty()) return;
+    Size nr_ids = 0, nr_with_intensity = 0;
+    for_each_peptide_id([this, &nr_ids, &nr_with_intensity](const PeptideIdentification& pep_id)
+    {
+      ++nr_ids;
+      if (!pep_id.metaValueExists(PRECURSOR_INTENSITY)) return;
+      const double intensity = pep_id.getMetaValue(PRECURSOR_INTENSITY);
+      if (!std::isfinite(intensity) || intensity <= 0.0) return;
+      ++nr_with_intensity;
+      const double log_intensity = std::log10(intensity);
+      for (const auto& hit : pep_id.getHits())
+      {
+        if (hit.getScore() < 0.5) continue; // posterior probabilities at this point
+        for (const auto& accession : hit.extractProteinAccessionsSet())
+        {
+          auto [it, inserted] = protein_log_intensity_.emplace(accession, log_intensity);
+          if (!inserted) it->second = std::max(it->second, log_intensity);
+        }
+      }
+    });
+    OPENMS_LOG_INFO << "Precursor intensities: " << nr_with_intensity << " of " << nr_ids << " spectra; "
+                    << protein_log_intensity_.size() << " proteins with an intensity (of a PSM with a posterior"
+                    " probability of at least 0.5).\n";
+    if (nr_with_intensity == 0)
+    {
+      OPENMS_LOG_WARN << "Warning: no spectrum has a precursor intensity (meta value '" << PRECURSOR_INTENSITY
+                      << "'): all proteins get the detectability scale of a low intensity.\n";
+    }
+  }
+
+  double BayesianProteinInferenceAlgorithm::intensityScale_(double log_intensity) const
+  {
+    const auto& curve = intensity_curve_;
+    double fraction;
+    if (log_intensity <= curve.front().first)
+    {
+      fraction = curve.front().second;
+    }
+    else if (log_intensity >= curve.back().first)
+    {
+      fraction = curve.back().second;
+    }
+    else
+    {
+      // the first point beyond log_intensity, and the one before (with a smaller A, so no division by 0)
+      const auto hi = std::upper_bound(curve.begin(), curve.end(), log_intensity,
+                                       [](double a, const std::pair<double, double>& point) { return a < point.first; });
+      const auto lo = hi - 1;
+      fraction = lo->second + (log_intensity - lo->first) / (hi->first - lo->first) * (hi->second - lo->second);
+    }
+    return fraction / intensity_pooled_fraction_;
+  }
+
   void BayesianProteinInferenceAlgorithm::inferPosteriorProbabilities(
       ConsensusMap& cmap,
       bool greedy_group_resolution, // TODO probably better to add it as a Param
@@ -1216,6 +1273,7 @@ namespace OpenMS
     //TODO filtering needs to account for run info if we allow running on a subset.
     cmap.applyFunctionOnPeptideIDs(checkConvertAndFilterPepHits_);
     //TODO BIG filter empty PeptideIDs afterwards
+    collectProteinIntensities_([&cmap](const auto& add) { cmap.applyFunctionOnPeptideIDs([&add](PeptideIdentification& id) { add(id); }); });
 
     bool keep_all_psms = param_.getValue("keep_best_PSM_only").toString() == "false";
     bool user_defined_priors = param_.getValue("user_defined_priors").toBool();
@@ -1405,6 +1463,155 @@ namespace OpenMS
     return result;
   }
 
+  void BayesianProteinInferenceAlgorithm::setIntensityCalibration(
+      const std::vector<std::vector<std::pair<std::string, double>>>& reference_runs,
+      const std::string& enzyme,
+      Size nr_bins)
+  {
+    intensity_curve_.clear();
+    intensity_pooled_fraction_ = 0.0;
+    intensity_low_ = 0.0;
+    if (reference_runs.empty()) return;
+    if (theoretical_peptides_.empty())
+    {
+      throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "The intensity calibration needs the theoretical peptides: call setTheoreticalPeptides() first.");
+    }
+    if (nr_bins == 0)
+    {
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "The intensity calibration needs at least one bin.", "0");
+    }
+    ProteaseDigestion digestion;
+    digestion.setEnzyme(enzyme);
+    digestion.setMissedCleavages(0);
+
+    // of how many proteins each theoretical peptide is
+    std::unordered_map<std::string, Size> nr_proteins;
+    for (const auto& entry : theoretical_peptides_)
+    {
+      for (const auto& peptide : entry.second) ++nr_proteins[peptide.first];
+    }
+
+    // per theoretical peptide of a present protein and run: (A of the protein's other observed peptides, observed)
+    std::vector<std::pair<double, double>> points;
+    std::vector<std::string_view> pieces;
+    std::vector<double> intensity; // per theoretical peptide of a protein: its intensity if observed (0 if unknown), else -1
+    for (const auto& run : reference_runs)
+    {
+      // the highest intensity of each observed cleavage product. Sequences are digested as they are and normalized
+      // (I/L) afterwards, as in computeTheoreticalPeptides().
+      std::unordered_map<std::string, double> observed;
+      for (const auto& [sequence, psm_intensity] : run)
+      {
+        const double value = std::isfinite(psm_intensity) && psm_intensity > 0.0 ? psm_intensity : 0.0;
+        const std::string unmodified = AASequence::fromString(sequence).toUnmodifiedString(); // the pieces point into it
+        digestion.digestUnmodified(unmodified, pieces);
+        for (const auto& piece : pieces)
+        {
+          auto [it, inserted] = observed.emplace(normalizedSequence(std::string(piece)), value);
+          if (!inserted) it->second = std::max(it->second, value);
+        }
+      }
+      for (const auto& [accession, peptides] : theoretical_peptides_)
+      {
+        intensity.assign(peptides.size(), -1.0);
+        Size nr_unique_observed = 0;
+        // the highest intensity (and the peptide it belongs to) and the second highest, to leave a peptide out
+        double highest = 0.0, second = 0.0;
+        Size highest_index = peptides.size();
+        for (Size k = 0; k < peptides.size(); ++k)
+        {
+          auto it = observed.find(peptides[k].first);
+          if (it == observed.end()) continue;
+          intensity[k] = it->second;
+          nr_unique_observed += nr_proteins[peptides[k].first] == 1;
+          if (it->second > highest)
+          {
+            second = highest;
+            highest = it->second;
+            highest_index = k;
+          }
+          else if (it->second > second)
+          {
+            second = it->second;
+          }
+        }
+        if (nr_unique_observed < 2) continue; // not present in this run
+        for (Size k = 0; k < peptides.size(); ++k)
+        {
+          const double others = k == highest_index ? second : highest;
+          if (others <= 0.0) continue; // no intensity of another observed peptide
+          points.emplace_back(std::log10(others), intensity[k] >= 0.0 ? 1.0 : 0.0);
+        }
+      }
+    }
+    if (points.empty())
+    {
+      OPENMS_LOG_WARN << "Warning: no protein with at least two observed unique peptides and precursor intensities in"
+                         " the reference runs: the detectabilities are not scaled by intensity.\n";
+      return;
+    }
+
+    // bins of equal size by A, with their mean A and observed fraction
+    std::sort(points.begin(), points.end());
+    const Size n = points.size();
+    nr_bins = std::min(nr_bins, n);
+    double nr_observed = 0.0;
+    for (const auto& point : points) nr_observed += point.second;
+    intensity_pooled_fraction_ = nr_observed / static_cast<double>(n);
+    std::vector<double> bin_size;
+    for (Size b = 0; b < nr_bins; ++b)
+    {
+      const Size begin = b * n / nr_bins, end = (b + 1) * n / nr_bins;
+      double sum_a = 0.0, sum_observed = 0.0;
+      for (Size i = begin; i < end; ++i)
+      {
+        sum_a += points[i].first;
+        sum_observed += points[i].second;
+      }
+      const double size = static_cast<double>(end - begin);
+      intensity_curve_.emplace_back(sum_a / size, sum_observed / size);
+      bin_size.push_back(size);
+    }
+    // the fractions made non-decreasing in A by isotonic regression (pool adjacent violators, weighted by bin size):
+    // the closest non-decreasing fit, with the same mean (unlike a running maximum, which a noisy first bin can lift)
+    struct Pool { double sum, weight; Size nr_bins; };
+    std::vector<Pool> pools;
+    for (Size b = 0; b < nr_bins; ++b)
+    {
+      pools.push_back({intensity_curve_[b].second * bin_size[b], bin_size[b], 1});
+      while (pools.size() > 1 &&
+             pools[pools.size() - 2].sum / pools[pools.size() - 2].weight > pools.back().sum / pools.back().weight)
+      {
+        const Pool last = pools.back();
+        pools.pop_back();
+        pools.back().sum += last.sum;
+        pools.back().weight += last.weight;
+        pools.back().nr_bins += last.nr_bins;
+      }
+    }
+    Size b = 0;
+    for (const Pool& pool : pools)
+    {
+      for (Size k = 0; k < pool.nr_bins; ++k) intensity_curve_[b++].second = pool.sum / pool.weight;
+    }
+    // the 10% quantile of A (linear interpolation)
+    const double position = 0.1 * static_cast<double>(n - 1);
+    const Size below = static_cast<Size>(position);
+    intensity_low_ = points[below].first +
+                     (position - static_cast<double>(below)) * (points[std::min(below + 1, n - 1)].first - points[below].first);
+
+    OPENMS_LOG_INFO << "Intensity calibration from " << reference_runs.size() << " reference runs (" << n
+                    << " theoretical peptides of present proteins): observed fraction " << intensity_pooled_fraction_
+                    << "; log10 intensity -> observed fraction:";
+    for (Size b = 0; b < intensity_curve_.size(); ++b)
+    {
+      OPENMS_LOG_INFO << (b == 0 ? " " : ", ") << intensity_curve_[b].first << " -> " << intensity_curve_[b].second;
+    }
+    OPENMS_LOG_INFO << "; log10 intensity of proteins without one: " << intensity_low_ << ".\n";
+  }
+
   void BayesianProteinInferenceAlgorithm::inferPosteriorProbabilities_(
       IDBoostGraph& ibg)
   {
@@ -1413,9 +1620,29 @@ namespace OpenMS
     ibg.computeConnectedComponents();
     ibg.clusterIndistProteinsAndPeptides();
 
+    // the theoretical peptides, with the detectabilities scaled by the proteins' abundance with an intensity calibration
+    std::unordered_map<std::string, TheoreticalPeptides> scaled_peptides;
+    if (!intensity_curve_.empty() && !theoretical_peptides_.empty())
+    {
+      scaled_peptides = theoretical_peptides_;
+      double smallest = std::numeric_limits<double>::infinity(), largest = 0.0;
+      for (auto& [accession, peptides] : scaled_peptides)
+      {
+        auto it = protein_log_intensity_.find(accession);
+        const double scale = intensityScale_(it == protein_log_intensity_.end() ? intensity_low_ : it->second);
+        smallest = std::min(smallest, scale);
+        largest = std::max(largest, scale);
+        for (auto& peptide : peptides) peptide.second = std::min(1.0, peptide.second * scale);
+      }
+      OPENMS_LOG_INFO << "Detectabilities scaled by intensity: factors " << smallest << " to " << largest
+                      << " (without intensity: " << intensityScale_(intensity_low_) << ").\n";
+    }
+    const std::unordered_map<std::string, TheoreticalPeptides>& theoretical_peptides =
+        scaled_peptides.empty() ? theoretical_peptides_ : scaled_peptides;
+
     // the unobserved theoretical peptides of each protein: not part of the sequence of one of its PSMs in the graph
     DetectabilityModel unobserved;
-    if (!theoretical_peptides_.empty())
+    if (!theoretical_peptides.empty())
     {
       if (use_run_info)
       {
@@ -1433,8 +1660,8 @@ namespace OpenMS
           const ProteinHit* protein = boost::get<ProteinHit*>(fg[*ui]);
           ++nr_proteins;
           graph_accessions.insert(protein->getAccession());
-          auto it = theoretical_peptides_.find(protein->getAccession());
-          if (it == theoretical_peptides_.end())
+          auto it = theoretical_peptides.find(protein->getAccession());
+          if (it == theoretical_peptides.end())
           {
             ++nr_without;
             continue;
@@ -1483,12 +1710,12 @@ namespace OpenMS
       std::unordered_set<std::string> graph_peptides;
       for (const auto& accession : graph_accessions)
       {
-        auto it = theoretical_peptides_.find(accession);
-        if (it == theoretical_peptides_.end()) continue;
+        auto it = theoretical_peptides.find(accession);
+        if (it == theoretical_peptides.end()) continue;
         for (const auto& peptide : it->second) graph_peptides.insert(peptide.first);
       }
       std::unordered_set<std::string> outside_peptides;
-      for (const auto& [accession, peptides] : theoretical_peptides_)
+      for (const auto& [accession, peptides] : theoretical_peptides)
       {
         if (graph_accessions.count(accession) > 0 || isDecoy(accession)) continue;
         std::vector<double>& d = unobserved.outside.emplace_back();
@@ -1505,7 +1732,7 @@ namespace OpenMS
                            " peptides; their unobserved peptides are not modelled (which favours them).\n";
       }
     }
-    for (const auto& entry : theoretical_peptides_)
+    for (const auto& entry : theoretical_peptides)
     {
       for (const auto& peptide : entry.second)
       {
@@ -1514,7 +1741,7 @@ namespace OpenMS
         if (!inserted) it->second = std::max(it->second, peptide.second);
       }
     }
-    const DetectabilityModel* unobserved_ptr = theoretical_peptides_.empty() ? nullptr : &unobserved;
+    const DetectabilityModel* unobserved_ptr = theoretical_peptides.empty() ? nullptr : &unobserved;
 
     vector<double> gamma_search;
     vector<double> beta_search;
@@ -1645,6 +1872,7 @@ namespace OpenMS
     //TODO BIG filtering needs to account for run info if only a subset is to be processed!
     std::for_each(peptideIDs.begin(), peptideIDs.end(), checkConvertAndFilterPepHits_);
     IDFilter::removeEmptyIdentifications(peptideIDs);
+    collectProteinIntensities_([&peptideIDs](const auto& add) { for (const auto& id : peptideIDs) add(id); });
 
     Size nr_top_psms = static_cast<Size>(param_.getValue("top_PSMs"));
     bool keep_all_psms = param_.getValue("keep_best_PSM_only").toString() == "false";

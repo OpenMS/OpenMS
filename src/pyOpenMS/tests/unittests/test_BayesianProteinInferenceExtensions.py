@@ -16,8 +16,9 @@ import pyopenms as oms
 BPIA = oms.BayesianProteinInferenceAlgorithm
 
 
-def _data():
-    """P1 has a unique and a shared peptide, P2 only the shared one, P3 a unique one."""
+def _data(intensities=None):
+    """P1 has a unique and a shared peptide, P2 only the shared one, P3 a unique one. ``intensities``: precursor
+    intensity per peptide sequence."""
     prot = oms.ProteinIdentification()
     prot.setIdentifier("run")
     hits = []
@@ -45,6 +46,8 @@ def _data():
         pid.setScoreType("Posterior Probability")
         pid.setHigherScoreBetter(True)
         pid.setHits([hit])
+        if intensities and seq in intensities:
+            pid.setMetaValue(BPIA.PRECURSOR_INTENSITY, intensities[seq])
         peptides.push_back(pid)
     return [prot], peptides
 
@@ -102,6 +105,41 @@ def test_unobserved_peptides_lower_posteriors():
     # only the unobserved peptide counts: the same as giving just that one
     only_missing, _ = _infer(exact, {"P1": [("MASSAGEK", 0.8)], "P2": [], "P3": []})
     assert with_missing["P1"] == pytest.approx(only_missing["P1"], abs=1e-12)
+
+
+def test_intensity_calibration():
+    # Reference run: R1 shows all 4 peptides at 1e8, R2 FFFK and GGGK (one PSM with a missed cleavage) at 1e6, so the
+    # observed fraction is 0.5 at log10 intensity 6 and 1 at 8 (two bins), pooled 0.75: scale 2/3 up to 6 (also for
+    # proteins without intensity), 4/3 from 8
+    theoretical = {"R1": [("AAAK", 0.5), ("CCCK", 0.5), ("DDDK", 0.5), ("EEEK", 0.5)],
+                   "R2": [("FFFK", 0.5), ("GGGK", 0.5), ("HHHK", 0.5), ("MMMK", 0.5)],
+                   "P1": [("MASSAGEK", 0.5)], "P2": [], "P3": [("OTHERK", 0.5)]}
+    reference = [[("AAAK", 1e8), ("CCCK", 1e8), ("DDDK", 1e8), ("EEEK", 1e8), ("FFFKGGGK", 1e6)]]
+    scale = {"R1": 2 / 3, "R2": 2 / 3, "P1": 4 / 3, "P2": 2 / 3, "P3": 2 / 3}  # P1: PEPTIDEA at 1e8
+
+    def run(theo, calibrate):
+        bpia = BPIA()
+        p = bpia.getParameters()
+        p.setValue("update_PSM_probabilities", "false")
+        p.setValue("model_parameters:pep_emission", 0.7)
+        p.setValue("model_parameters:pep_spurious_emission", 0.05)
+        p.setValue("model_parameters:prot_prior", 0.4)
+        p.setValue("exact_inference:max_proteins", 8)
+        bpia.setParameters(p)
+        bpia.setTheoreticalPeptides(theo)
+        if calibrate:
+            bpia.setIntensityCalibration(reference, "Trypsin", 2)
+        prots, peps = _data({"PEPTIDEA": 1e8})
+        prots = bpia.inferPosteriorProbabilities(prots, peps, False)
+        return {h.getAccession(): h.getScore() for h in prots[0].getHits()}
+
+    calibrated = run(theoretical, True)
+    by_hand = run({acc: [(seq, d * scale[acc]) for seq, d in peps] for acc, peps in theoretical.items()}, False)
+    plain = run(theoretical, False)
+    for acc in by_hand:
+        assert calibrated[acc] == pytest.approx(by_hand[acc], abs=1e-12)
+    assert calibrated["P1"] < plain["P1"]  # abundant: more penalty for its unobserved peptide
+    assert calibrated["P3"] > plain["P3"]  # without intensity: less
 
 
 def test_exact_inference_and_undamped_trees_agree():

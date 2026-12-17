@@ -154,6 +154,38 @@ namespace OpenMS
         const std::vector<std::vector<std::string>>& reference_runs = {},
         double pseudo_count = 3.0);
 
+    /// Meta value of a PeptideIdentification with the MS1 (precursor) intensity of its spectrum, read by the
+    /// intensity calibration (see setIntensityCalibration())
+    inline static const std::string PRECURSOR_INTENSITY = "precursor_intensity";
+
+    /**
+     * @brief Scales the detectabilities of each protein by its abundance, estimated from the MS1 intensities of its PSMs.
+     *
+     * A protein at low abundance shows few of its peptides, so the detectabilities of setTheoreticalPeptides() (one
+     * value per peptide, whatever the abundance) penalize it too much for its unobserved peptides; an abundant one too
+     * little. This learns from @p reference_runs how the fraction of observed theoretical peptides of a present protein
+     * depends on the log10 of the highest precursor intensity A among its other observed peptides:
+     * in each run, a protein of the theoretical peptides (which must be set first) is present if at least two of its
+     * unique theoretical peptides are observed (as cleavage products, by @p enzyme, of a PSM's sequence); each of its
+     * theoretical peptides then gives a pair (A of the other observed ones, observed or not). The pairs are split
+     * into @p nr_bins bins of equal size by A; the observed fraction per bin, made non-decreasing in A by isotonic
+     * regression (weighted by bin size), gives f(A) (linearly interpolated between the bins' mean A, constant beyond
+     * them), with the pooled fraction f.
+     *
+     * In the inference, A of a protein is the highest log10 intensity (meta value PRECURSOR_INTENSITY of the
+     * PeptideIdentification, if positive) of its PSMs with a posterior probability of at least 0.5. A protein without
+     * one gets the 10% quantile of the A of the calibration. Its detectabilities d become min(1, d * f(A) / f).
+     *
+     * @param[in] reference_runs Per reference run, its PSMs: peptide sequence and precursor intensity (0 if unknown)
+     * @param[in] enzyme Enzyme of the theoretical peptides
+     * @param[in] nr_bins Number of bins of the calibration
+     * @throws Exception::MissingInformation if @p reference_runs is not empty but no theoretical peptides are set
+     * An empty @p reference_runs, or one without a present protein, turns the scaling off.
+     */
+    void setIntensityCalibration(const std::vector<std::vector<std::pair<std::string, double>>>& reference_runs,
+                                 const std::string& enzyme,
+                                 Size nr_bins = 10);
+
   private:
 
     /// after a graph was built, use this method to perform inference and write results to the structures
@@ -162,6 +194,23 @@ namespace OpenMS
 
     /// see setTheoreticalPeptides()
     std::unordered_map<std::string, TheoreticalPeptides> theoretical_peptides_;
+
+    /// see setIntensityCalibration(): f(A) at increasing A (empty: no scaling), the pooled fraction f, and the A of
+    /// proteins without intensity
+    std::vector<std::pair<double, double>> intensity_curve_;
+    double intensity_pooled_fraction_ = 0.0;
+    double intensity_low_ = 0.0;
+
+    /// per protein accession, its A in the current inference (see setIntensityCalibration())
+    std::unordered_map<std::string, double> protein_log_intensity_;
+
+    /// Sets protein_log_intensity_ from the PSMs if an intensity calibration is set; @p for_each_peptide_id as for
+    /// estimatePepPrior_ (after the scores were converted to posterior probabilities)
+    template <typename ForEachPeptideID>
+    void collectProteinIntensities_(ForEachPeptideID&& for_each_peptide_id);
+
+    /// The detectability scale f(A) / f of a protein with @p log_intensity (see setIntensityCalibration())
+    double intensityScale_(double log_intensity) const;
 
     /// read Param object and set the grid
     GridSearch<double,double,double> initGridSearchFromParams_(

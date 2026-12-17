@@ -1,0 +1,988 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet type="text/xsl" href="https://www.openms.de/xml-stylesheet/IdXML.xsl" ?>
+<IdXML version="1.5" xsi:noNamespaceSchemaLocation="https://www.openms.de/xml-schema/IdXML_1_5.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<SearchParameters id="SP_0" db="SwissProtHuman554TD_20080526.fasta" db_version="" taxonomy="0" mass_type="monoisotopic" charges="+1-+4" enzyme="trypsin" missed_cleavages="1" precursor_peak_tolerance="3" precursor_peak_tolerance_ppm="false" peak_mass_tolerance="0.5" peak_mass_tolerance_ppm="false" >
+		<VariableModification name="Oxidation (M)" />
+		<VariableModification name="Carbamidomethyl (C)" />
+				<UserParam type="string" name="InferenceEngine" value="Epifany"/>
+				<UserParam type="string" name="InferenceEngineVersion" value="3.7.0-pre-disabled-20261217"/>
+	</SearchParameters>
+	<IdentificationRun date="2009-12-01T10:00:11" search_engine="OMSSA" search_engine_version="2.1.4" search_parameters_ref="SP_0" >
+		<ProteinIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" >
+			<ProteinHit id="PH_0" accession="A1KZ92|PXDNL_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_1" accession="O00155|GPR25_HUMAN" score="0.681322376680895" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_2" accession="O14529|CUX2_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_3" accession="O14529|CUX2_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_4" accession="O15034|RIMB2_HUMAN" score="0.682871089355899" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_5" accession="O43175|SERA_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_6" accession="O43933|PEX1_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_7" accession="O60229|KALRN_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_8" accession="O60721|NCKX1_HUMAN" score="0.697653331681752" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_9" accession="O75051|PLXA2_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_10" accession="O75064|DEN4B_HUMAN" score="0.678003398892683" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_11" accession="O75369|FLNB_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_12" accession="O75592|MYCB2_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_13" accession="O75717|WDHD1_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_14" accession="O75976|CBPD_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_15" accession="O95302|FKBP9_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_16" accession="O95405|ZFYV9_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_17" accession="O95622|ADCY5_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_18" accession="P00738|HPT_HUMAN" score="0.631316828160688" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_19" accession="P00739|HPTR_HUMAN" score="0.663283559007997" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_20" accession="P00751|CFAB_HUMAN" score="0.689837451053815" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_21" accession="P01023|A2MG_HUMAN" score="0.668969708650816" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_22" accession="P01842|LAC_HUMAN" score="0.889049689704441" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_23" accession="P02647|APOA1_HUMAN" score="0.669298003406569" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_24" accession="P02652|APOA2_HUMAN" score="0.674260818371021" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_25" accession="P02749|APOH_HUMAN" score="0.889049689704441" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_26" accession="P02751|FINC_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_27" accession="P02765|FETUA_HUMAN" score="0.697281496051503" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_28" accession="P02768|ALBU_HUMAN" score="0.999853738344398" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_29" accession="P02774|VTDB_HUMAN" score="0.689837451053815" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_30" accession="P02787|TRFE_HUMAN" score="0.999785971572181" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_31" accession="P05026|AT1B1_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_32" accession="P06400|RB_HUMAN" score="0.690526637868931" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_33" accession="P07911|UROM_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_34" accession="P09871|C1S_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_35" accession="P10586|PTPRF_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_36" accession="P16284|PECA1_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_37" accession="P19367|HXK1_HUMAN" score="0.695760478514868" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_38" accession="P21333|FLNA_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_39" accession="P23109|AMPD1_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_40" accession="P23435|CBLN1_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_41" accession="P24821|TENA_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_42" accession="P25116|PAR1_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_43" accession="P28838|AMPL_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_44" accession="P29460|IL12B_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_45" accession="P29728|OAS2_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_46" accession="P31350|RIR2_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_47" accession="P32248|CCR7_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_48" accession="P32926|DSG3_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_49" accession="P35219|CAH8_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_50" accession="P35499|SCN4A_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_51" accession="P35556|FBN2_HUMAN" score="0.68164959428469" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_52" accession="P38606|VATA_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_53" accession="P46087|NOL1_HUMAN" score="0.680157912787976" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_54" accession="P51610|HCFC1_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_55" accession="P52790|HXK3_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_56" accession="P54098|DPOG1_HUMAN" score="0.699668936047799" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_57" accession="P57727|TMPS3_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_58" accession="P80217|IN35_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_59" accession="P98088|MUC5A_HUMAN" score="0.685034521726364" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_60" accession="P98160|PGBM_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_61" accession="Q00597|FANCC_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_62" accession="Q02086|SP2_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_63" accession="Q02153|GCYB1_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_64" accession="Q02224|CENPE_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_65" accession="Q04771|ACVR1_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_66" accession="Q13085|ACACA_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_67" accession="Q13394|MB211_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_68" accession="Q13740|CD166_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_69" accession="Q15029|U5S1_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_70" accession="Q15643|TRIPB_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_71" accession="Q16534|HLF_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_72" accession="Q2T9K0|TMM44_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_73" accession="Q32MH5|K1370_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_74" accession="Q58EX2|SDK2_HUMAN" score="0.68139728995057" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_75" accession="Q5H8C1|FREM1_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_76" accession="Q5JST6|EFHC2_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_77" accession="Q5T0N1|TTC18_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_78" accession="Q5TH69|BIG3_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_79" accession="Q5THK1|CV030_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_80" accession="Q5UIP0|RIF1_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_81" accession="Q5VSY0|GKAP1_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_82" accession="Q5VWG9|TAF3_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_83" accession="Q6BDS2|URFB1_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_84" accession="Q6FI81|CPIN1_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_85" accession="Q6IMN6|CAPR2_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_86" accession="Q6N043|Z280D_HUMAN" score="0.680649866574619" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_87" accession="Q6UWL2|SUSD1_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_88" accession="Q6WKZ4|RFIP1_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_89" accession="Q6YHK3|CD109_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_90" accession="Q6ZN04|MEX3B_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_91" accession="Q6ZN28|7A5_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_92" accession="Q6ZTQ4|CAD28_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_93" accession="Q71F56|MD13L_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_94" accession="Q7L2E3|DHX30_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_95" accession="Q7Z3T8|ZFY16_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_96" accession="Q7Z443|PK1L3_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_97" accession="Q7Z7G8|VP13B_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_98" accession="Q7Z7H3|CB062_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_99" accession="Q7Z7M0|MEGF8_HUMAN" score="0.678089070901474" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_100" accession="Q86W25|NAL13_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_101" accession="Q86XN8|MEX3D_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_102" accession="Q86YH2|Z280B_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_103" accession="Q86YV0|YS018_HUMAN" score="0.679756217615436" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_104" accession="Q8IU57|I28RA_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_105" accession="Q8IUD2|RB6I2_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_106" accession="Q8IUK8|CBLN2_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_107" accession="Q8IZ40|RCOR2_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_108" accession="Q8IZA0|K319L_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_109" accession="Q8IZE3|PACE1_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_110" accession="Q8N158|GPC2_HUMAN" score="0.684300804228899" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_111" accession="Q8N3T6|T132C_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_112" accession="Q8N4P6|CA092_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_113" accession="Q8N565|MREG_HUMAN" score="0.689461595079995" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_114" accession="Q8N9N5|BANP_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_115" accession="Q8NFI3|ENASE_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_116" accession="Q8TAD4|ZNT5_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_117" accession="Q8TBP6|S2540_HUMAN" score="0.676811179127608" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_118" accession="Q8TBY0|RBM46_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_119" accession="Q8TD20|GTR12_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_120" accession="Q8TF20|ZN721_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_121" accession="Q8TF66|LRC15_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_122" accession="Q8TF68|ZN384_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_123" accession="Q8WWQ0|PHIP_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_124" accession="Q8WWW8|GAB3_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_125" accession="Q8WXX0|DYH7_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_126" accession="Q8WZ42|TITIN_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_127" accession="Q8WZ42|TITIN_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_128" accession="Q92636|FAN_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_129" accession="Q92887|MRP2_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_130" accession="Q92993|TIP60_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_131" accession="Q96B33|CLD23_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_132" accession="Q96BN8|F105B_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_133" accession="Q96GD3|SCMH1_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_134" accession="Q96HW9|CU124_HUMAN" score="0.678428878623192" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_135" accession="Q96IG2|FXL20_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_136" accession="Q96IU4|ABHEB_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_137" accession="Q96P65|QRFPR_HUMAN" score="0.689843183113815" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_138" accession="Q96QK1|VPS35_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_139" accession="Q99676|ZN184_HUMAN" score="0.69302020074909" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_140" accession="Q99832|TCPH_HUMAN" score="0.70166430566285" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_141" accession="Q99895|CTRC_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_142" accession="Q99965|ADAM2_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_143" accession="Q9BQS7|HEPH_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_144" accession="Q9BWL3|CA043_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_145" accession="Q9BY12|SCAPE_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_146" accession="Q9BY77|PDIP3_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_147" accession="Q9BZJ0|CRNL1_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_148" accession="Q9BZQ8|NIBA_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_149" accession="Q9GZP0|PDGFD_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_150" accession="Q9H0N5|PHS2_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_151" accession="Q9H1Y3|OPN3_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_152" accession="Q9H269|VPS16_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_153" accession="Q9H2K0|IF3M_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_154" accession="Q9H892|TTC12_HUMAN" score="0.693583752830986" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_155" accession="Q9H8C5|BANPL_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_156" accession="Q9HAV0|GBB4_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_157" accession="Q9HB09|B2L12_HUMAN" score="0.683891000979675" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_158" accession="Q9HBT6|CAD20_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_159" accession="Q9NPG1|FZD3_HUMAN" score="0.684321034088617" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_160" accession="Q9NQC1|JADE2_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_161" accession="Q9NQX4|MYO5C_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_162" accession="Q9NTU7|CBLN4_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_163" accession="Q9UBN7|HDAC6_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_164" accession="Q9UGM3|DMBT1_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_165" accession="Q9UHI8|ATS1_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_166" accession="Q9ULH1|DDEF1_HUMAN" score="0.683303173840138" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_167" accession="Q9UMS6|SYNP2_HUMAN" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_168" accession="Q9UN36|NDRG2_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_169" accession="Q9UPY3|DICER_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_170" accession="Q9Y222|DMTF1_HUMAN_rev" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_171" accession="Q9Y264|ANGP4_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_172" accession="Q9Y2G4|ANKR6_HUMAN" score="0.681928339605099" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_173" accession="Q9Y2K2|QSK_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_174" accession="Q9Y471|CMAH_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_175" accession="Q9Y4D7|PLXD1_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<ProteinHit id="PH_176" accession="Q9Y586|MB212_HUMAN_rev" score="0.693218514531755" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<ProteinHit id="PH_177" accession="Q9Y6X2|PIAS3_HUMAN" score="0.7" sequence="" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+			</ProteinHit>
+			<UserParam type="string" name="indistinguishable_proteins_0" value="1.0,PH_0,PH_2,PH_3,PH_5,PH_6,PH_7,PH_9,PH_11,PH_12,PH_13,PH_14,PH_15,PH_16,PH_17,PH_26,PH_31,PH_33,PH_34,PH_35,PH_36,PH_38,PH_39,PH_40,PH_41,PH_42,PH_43,PH_44,PH_45,PH_46,PH_47,PH_48,PH_49,PH_50,PH_52,PH_54,PH_55,PH_57,PH_58,PH_60,PH_61,PH_62,PH_63,PH_64,PH_65,PH_66,PH_67,PH_68,PH_69,PH_70,PH_71,PH_72,PH_73,PH_75,PH_76,PH_77,PH_78,PH_79,PH_80,PH_81,PH_82,PH_83,PH_84,PH_85,PH_87,PH_88,PH_89,PH_90,PH_91,PH_92,PH_93,PH_94,PH_95,PH_96,PH_97,PH_98,PH_100,PH_101,PH_102,PH_104,PH_105,PH_106,PH_107,PH_108,PH_109,PH_111,PH_112,PH_114,PH_115,PH_116,PH_118,PH_119,PH_120,PH_121,PH_122,PH_123,PH_124,PH_125,PH_126,PH_127,PH_128,PH_129,PH_130,PH_131,PH_132,PH_135,PH_136,PH_138,PH_141,PH_142,PH_143,PH_144,PH_145,PH_146,PH_147,PH_148,PH_149,PH_150,PH_151,PH_152,PH_153,PH_155,PH_156,PH_158,PH_160,PH_161,PH_162,PH_163,PH_164,PH_165,PH_167,PH_168,PH_169,PH_170,PH_171,PH_173,PH_174,PH_175,PH_176,PH_177"/>
+			<UserParam type="string" name="indistinguishable_proteins_1" value="0.681322376680895,PH_1"/>
+			<UserParam type="string" name="indistinguishable_proteins_2" value="0.682871089355899,PH_4"/>
+			<UserParam type="string" name="indistinguishable_proteins_3" value="0.697653331681752,PH_8"/>
+			<UserParam type="string" name="indistinguishable_proteins_4" value="0.678003398892683,PH_10"/>
+			<UserParam type="string" name="indistinguishable_proteins_5" value="0.631316828160688,PH_18"/>
+			<UserParam type="string" name="indistinguishable_proteins_6" value="0.663283559007997,PH_19"/>
+			<UserParam type="string" name="indistinguishable_proteins_7" value="0.689837451053815,PH_20"/>
+			<UserParam type="string" name="indistinguishable_proteins_8" value="0.668969708650816,PH_21"/>
+			<UserParam type="string" name="indistinguishable_proteins_9" value="0.889049689704441,PH_22"/>
+			<UserParam type="string" name="indistinguishable_proteins_10" value="0.669298003406569,PH_23"/>
+			<UserParam type="string" name="indistinguishable_proteins_11" value="0.674260818371021,PH_24"/>
+			<UserParam type="string" name="indistinguishable_proteins_12" value="0.889049689704441,PH_25"/>
+			<UserParam type="string" name="indistinguishable_proteins_13" value="0.697281496051503,PH_27"/>
+			<UserParam type="string" name="indistinguishable_proteins_14" value="0.999853738344398,PH_28"/>
+			<UserParam type="string" name="indistinguishable_proteins_15" value="0.689837451053815,PH_29"/>
+			<UserParam type="string" name="indistinguishable_proteins_16" value="0.999785971572181,PH_30"/>
+			<UserParam type="string" name="indistinguishable_proteins_17" value="0.690526637868931,PH_32"/>
+			<UserParam type="string" name="indistinguishable_proteins_18" value="0.695760478514868,PH_37"/>
+			<UserParam type="string" name="indistinguishable_proteins_19" value="0.68164959428469,PH_51"/>
+			<UserParam type="string" name="indistinguishable_proteins_20" value="0.680157912787976,PH_53"/>
+			<UserParam type="string" name="indistinguishable_proteins_21" value="0.699668936047799,PH_56"/>
+			<UserParam type="string" name="indistinguishable_proteins_22" value="0.685034521726364,PH_59"/>
+			<UserParam type="string" name="indistinguishable_proteins_23" value="0.68139728995057,PH_74"/>
+			<UserParam type="string" name="indistinguishable_proteins_24" value="0.680649866574619,PH_86"/>
+			<UserParam type="string" name="indistinguishable_proteins_25" value="0.678089070901474,PH_99"/>
+			<UserParam type="string" name="indistinguishable_proteins_26" value="0.679756217615436,PH_103"/>
+			<UserParam type="string" name="indistinguishable_proteins_27" value="0.684300804228899,PH_110"/>
+			<UserParam type="string" name="indistinguishable_proteins_28" value="0.689461595079995,PH_113"/>
+			<UserParam type="string" name="indistinguishable_proteins_29" value="0.676811179127608,PH_117"/>
+			<UserParam type="string" name="indistinguishable_proteins_30" value="0.7,PH_133"/>
+			<UserParam type="string" name="indistinguishable_proteins_31" value="0.678428878623192,PH_134"/>
+			<UserParam type="string" name="indistinguishable_proteins_32" value="0.689843183113815,PH_137"/>
+			<UserParam type="string" name="indistinguishable_proteins_33" value="0.69302020074909,PH_139"/>
+			<UserParam type="string" name="indistinguishable_proteins_34" value="0.70166430566285,PH_140"/>
+			<UserParam type="string" name="indistinguishable_proteins_35" value="0.693583752830986,PH_154"/>
+			<UserParam type="string" name="indistinguishable_proteins_36" value="0.683891000979675,PH_157"/>
+			<UserParam type="string" name="indistinguishable_proteins_37" value="0.684321034088617,PH_159"/>
+			<UserParam type="string" name="indistinguishable_proteins_38" value="0.683303173840138,PH_166"/>
+			<UserParam type="string" name="indistinguishable_proteins_39" value="0.681928339605099,PH_172"/>
+		</ProteinIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="482.740000000000009" RT="318.0" spectrum_reference="scan=1" >
+			<PeptideHit score="0.077845967600862" sequence="APNHAVVTR" charge="2" aa_before="R" aa_after="K" protein_refs="PH_30" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="25.915192339343001"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="1.0e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="425.610000000000014" RT="330.0" spectrum_reference="scan=2" >
+			<PeptideHit score="0.012686779823161" sequence="HYEGSTVPEKK" charge="3" aa_before="R" aa_after="T" protein_refs="PH_18" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="4524.624900362289736"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="5.49540875e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="519.120000000000005" RT="336.0" spectrum_reference="scan=3" >
+			<PeptideHit score="0.013162611623792" sequence="CIPTVSSYRC(Carbamidomethyl)EC(Carbamidomethyl)NMGYK" charge="4" aa_before="R" aa_after="Q" protein_refs="PH_51" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="5554.999842035050278"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="3.0199518e07"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="445.100000000000023" RT="336.0" spectrum_reference="scan=4" >
+			<PeptideHit score="0.010406695321716" sequence="WGPGPGASM(Oxidation)AGSEELGLR" charge="4" aa_before="R" aa_after="E" protein_refs="PH_157" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="1.68771204709459e04"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="1.6595869e07"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="605.309999999999945" RT="348.0" spectrum_reference="scan=5" >
+			<PeptideHit score="0.018364509057065" sequence="GPTGPPSTLPLSTQTSSGSSTLSKK" charge="4" aa_before="K" aa_after="R" protein_refs="PH_166" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="976.674206840842999"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="9.120108e07"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="462.089999999999975" RT="354.0" spectrum_reference="scan=6" >
+			<PeptideHit score="0.998836966676205" sequence="TIQV" charge="1" aa_before="K X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X X" protein_refs="PH_120 PH_141 PH_9 PH_145 PH_38 PH_11 PH_93 PH_47 PH_92 PH_135 PH_158 PH_65 PH_88 PH_98 PH_124 PH_43 PH_60 PH_75 PH_118 PH_147 PH_107 PH_164 PH_174 PH_122 PH_116 PH_112 PH_66 PH_168 PH_3 PH_46 PH_131 PH_17 PH_100 PH_119 PH_84 PH_14 PH_72 PH_45 PH_61 PH_0 PH_57 PH_175 PH_7 PH_55 PH_126 PH_163 PH_13 PH_151 PH_49 PH_48 PH_5 PH_44 PH_149 PH_109 PH_91 PH_125 PH_129 PH_150 PH_82 PH_35 PH_148 PH_153 PH_169 PH_6 PH_152 PH_138 PH_68 PH_54 PH_64 PH_70 PH_115 PH_26 PH_77 PH_111 PH_156 PH_165 PH_95 PH_31 PH_16 PH_76 PH_79 PH_123 PH_161 PH_162 PH_96 PH_78 PH_83 PH_94 PH_42 PH_50 PH_130 PH_170 PH_142 PH_104 PH_146 PH_97 PH_12 PH_71 PH_41 PH_155 PH_114 PH_173 PH_127 PH_136 PH_177 PH_62 PH_80 PH_89 PH_39 PH_2 PH_90 PH_101 PH_15 PH_108 PH_63 PH_105 PH_87 PH_102 PH_40 PH_106 PH_171 PH_85 PH_160 PH_58 PH_121 PH_36 PH_73 PH_81 PH_144 PH_34 PH_69 PH_33 PH_143 PH_128 PH_67 PH_176 PH_167 PH_52 PH_132" >
+				<UserParam type="string" name="target_decoy" value="target+decoy"/>
+				<UserParam type="float" name="OMSSA_score" value="2.8799201350054e06"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="5.011871875e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="583.32000000000005" RT="384.0" spectrum_reference="scan=7" >
+			<PeptideHit score="0.018212524273452" sequence="CHPRATCLNTPLSYECHCQR" charge="4" aa_before="R" aa_after="G" protein_refs="PH_99" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="991.013079899602985"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="2.7542290625e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="495.25" RT="384.0" spectrum_reference="scan=8" >
+			<PeptideHit score="5.808464143322367e-03" sequence="M(Oxidation)NNSLENTISFEEYIR" charge="4" aa_after="V" protein_refs="PH_137" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="898.534387902660001"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="1.5135609375e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="573.809999999999945" RT="390.0" spectrum_reference="scan=9" >
+			<PeptideHit score="0.094814453917884" sequence="HYEGSTVPEK" charge="2" aa_before="R" aa_after="K" protein_refs="PH_18" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="4.37697838554683"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="8.317638125e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="445.139999999999986" RT="402.0" spectrum_reference="scan=10" >
+			<PeptideHit score="4.528629153783381e-03" sequence="TVC(Carbamidomethyl)C(Carbamidomethyl)C(Carbamidomethyl)CGC(Carbamidomethyl)ECLEER" charge="4" aa_before="R" aa_after="A" protein_refs="PH_113" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="2339.577324491479885"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="4.570881875e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="691.769999999999982" RT="414.0" spectrum_reference="scan=11" >
+			<PeptideHit score="0.068280691578676" sequence="ETC(Carbamidomethyl)SVPAPVHCFKQSYTPPSNEFK" charge="4" aa_before="K" aa_after="I" protein_refs="PH_133" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="49.932898210091402"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="2.5118864e07"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="470.720000000000027" RT="420.0" spectrum_reference="scan=12" >
+			<PeptideHit score="0.01425653657281" sequence="NIVAKNGFSGLFSGLIPR" charge="4" aa_before="K" aa_after="L" protein_refs="PH_117" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="2456.856757995410135"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="1.3803840625e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="593.110000000000014" RT="420.0" spectrum_reference="scan=13" >
+			<PeptideHit score="0.014039499924687" sequence="NVKVQTALLPM(Oxidation)NEAAR" charge="3" aa_before="R" aa_after="S" protein_refs="PH_172" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="2819.994719584150062"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="7.585776e07"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="749.789999999999964" RT="420.0" spectrum_reference="scan=14" >
+			<PeptideHit score="1.0" sequence="TC(Carbamidomethyl)VADESAENC(Carbamidomethyl)DK" charge="2" aa_before="K" aa_after="S" protein_refs="PH_28" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="6.29770626023476e-03"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="4.1686940625e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="667.120000000000005" RT="426.0" spectrum_reference="scan=15" >
+			<PeptideHit score="0.019264471860244" sequence="GDGTGALLLGLVVPAAGKGQLV" charge="3" aa_before="R" protein_refs="PH_134" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="742.473979797642983"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="2.29086796875e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="503.75" RT="444.0" spectrum_reference="scan=16" >
+			<PeptideHit score="5.653968911750518e-03" sequence="FQVDNNNR" charge="2" aa_before="K" aa_after="L" protein_refs="PH_21" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="888.620378841356001"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="1.258925e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="539.799999999999955" RT="474.0" spectrum_reference="scan=17" >
+			<PeptideHit score="0.024617069238322" sequence="TQASSSFQDSSQPAGKAEGIR" charge="4" aa_before="K" aa_after="E" protein_refs="PH_53" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="410.667155883812995"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="6.91831e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="486.740000000000009" RT="480.0" spectrum_reference="scan=18" >
+			<PeptideHit score="0.027573044432552" sequence="SPELQAEAK" charge="2" aa_before="K" aa_after="S" protein_refs="PH_24" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="34.506957046843503"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="3.8018940625e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="504.279999999999973" RT="492.0" spectrum_reference="scan=19" >
+			<PeptideHit score="0.032003471651013" sequence="LPAVTVTPAPVPDIK" charge="3" aa_before="K" aa_after="G" protein_refs="PH_8" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="26.161970635810999"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="2.0892959375e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="455.870000000000005" RT="492.0" spectrum_reference="scan=20" >
+			<PeptideHit score="8.10075119595599e-03" sequence="AVGQGC(Carbamidomethyl)VEIGSQR" charge="3" aa_before="K" aa_after="Y" protein_refs="PH_32" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="374.166895519259015"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="1.148153984375e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="399.230000000000018" RT="504.0" spectrum_reference="scan=21" >
+			<PeptideHit score="0.049471025174499" sequence="WC(Carbamidomethyl)ALSHHER" charge="3" aa_before="K" aa_after="L" protein_refs="PH_30" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="65.266892546083298"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="6.309573125e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="386.879999999999995" RT="504.0" spectrum_reference="scan=22" >
+			<PeptideHit score="0.03947194291958" sequence="QQANQQTLPK" charge="3" aa_before="R" aa_after="E" protein_refs="PH_139" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="137.091676476250996"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="3.4673684e07"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="475.70999999999998" RT="516.0" spectrum_reference="scan=23" >
+			<PeptideHit score="0.021871453753453" sequence="LC(Carbamidomethyl)DNLSTK" charge="2" aa_before="K" aa_after="N" protein_refs="PH_29" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="53.4589268078496"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="1.9054609375e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="511.759999999999991" RT="516.0" spectrum_reference="scan=24" >
+			<PeptideHit score="0.663584217476051" sequence="ATVVYQGER" charge="2" aa_before="K" aa_after="V" protein_refs="PH_25" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="0.949085471159498"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="1.0471286e07"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="470.70999999999998" RT="522.0" spectrum_reference="scan=25" >
+			<PeptideHit score="0.038763749133812" sequence="VAGATVGPGPVPAPGR" charge="3" aa_before="K" aa_after="W" protein_refs="PH_56" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="19.158015442520998"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="5.75439875e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="536.190000000000055" RT="534.0" spectrum_reference="scan=26" >
+			<PeptideHit score="0.023373534016593" sequence="VLSRLVESLSTQIR" charge="3" aa_before="K" aa_after="A" protein_refs="PH_103" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="487.513958095199996"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="3.162278125e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="429.120000000000005" RT="540.0" spectrum_reference="scan=27" >
+			<PeptideHit score="0.01213323725369" sequence="ISSASSLSRDDSSVFR" charge="4" aa_before="R" aa_after="C" protein_refs="PH_1" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="1.0416231613651e04"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="1.7378008e07"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="705.950000000000045" RT="546.0" spectrum_reference="scan=28" >
+			<PeptideHit score="0.032077830357785" sequence="THTCQVVM(Oxidation)QKVSVCIPTSEHLSELK" charge="4" aa_before="K" aa_after="K" protein_refs="PH_86" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="268.315151093778979"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="9.54992625e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="564.940000000000055" RT="552.0" spectrum_reference="scan=29" >
+			<PeptideHit score="0.017005240213838" sequence="GQRVAEVIFPTADSTAVELVR" charge="4" aa_before="K" aa_after="L" protein_refs="PH_4" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="1387.62471879401005"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="5.2480744e07"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="600.32000000000005" RT="558.0" spectrum_reference="scan=30" >
+			<PeptideHit score="0.022418267913418" sequence="VKSPELQAEAK" charge="2" aa_before="K" aa_after="S" protein_refs="PH_24" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="536.162057424249042"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="2.884031875e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="445.089999999999975" RT="558.0" spectrum_reference="scan=31" >
+			<PeptideHit score="0.023811053250112" sequence="AHGYRVC(Carbamidomethyl)ESPR" charge="3" aa_before="R" aa_after="S" protein_refs="PH_59" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="457.855653228631013"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="1.5848932e07"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="399.930000000000007" RT="558.0" spectrum_reference="scan=32" >
+			<PeptideHit score="0.021776753889924" sequence="TM(Oxidation)ISPPQTALK" charge="3" aa_before="K" aa_after="S" protein_refs="PH_154" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="108.716508916852007"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="8.70963625e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="405.889999999999986" RT="564.0" spectrum_reference="scan=33" >
+			<PeptideHit score="6.687216290364728e-03" sequence="ATEHLSTLSEK" charge="3" aa_before="K" aa_after="A" protein_refs="PH_23" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="579.007582066609984"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="4.7863009375e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="568.769999999999982" RT="564.0" spectrum_reference="scan=34" >
+			<PeptideHit score="0.021566534987146" sequence="TC(Carbamidomethyl)FEWASFFHGRR" charge="3" aa_before="K" aa_after="K" protein_refs="PH_159" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="644.959097512734957"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="2.630268e07"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="456.180000000000007" RT="570.0" spectrum_reference="scan=35" >
+			<PeptideHit score="0.017583522046702" sequence="LEDSVTYHC(Carbamidomethyl)SR" charge="3" aa_before="R" aa_after="G" protein_refs="PH_20" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="94.517388637027096"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="1.44544e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="440.180000000000007" RT="570.0" spectrum_reference="scan=36" >
+			<PeptideHit score="0.016905595155681" sequence="AEFAEVSK" charge="2" aa_before="K" aa_after="L" protein_refs="PH_28" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="955.286655599491041"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="7.943281875e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="659.289999999999964" RT="576.0" spectrum_reference="scan=37" >
+			<PeptideHit score="1.0" sequence="WC(Carbamidomethyl)AVSEHEATK" charge="2" aa_before="R" aa_after="C" protein_refs="PH_30" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="2.38239323951961e-03"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="4.365158125e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="571.269999999999982" RT="582.0" spectrum_reference="scan=38" >
+			<PeptideHit score="0.663584217476051" sequence="SYSC(Carbamidomethyl)QVTHEGSTVEK" charge="3" aa_before="R" aa_after="T" protein_refs="PH_22" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="0.186721293324942"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="2.398833e07"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="504.75" RT="588.0" spectrum_reference="scan=39" >
+			<PeptideHit score="0.045456159859701" sequence="QVKPYVEEGLHPQIIIR" charge="4" aa_before="K" aa_after="A" protein_refs="PH_140" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="8.49464693217395"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="1.31825703125e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="414.20999999999998" RT="594.0" spectrum_reference="scan=40" >
+			<PeptideHit score="0.018802514789773" sequence="ALGLLSAVERGR" charge="3" aa_before="R" aa_after="A" protein_refs="PH_10" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="859.288506156585981"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="7.24436e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="722.330000000000041" RT="594.0" spectrum_reference="scan=41" >
+			<PeptideHit score="1.0" sequence="YIC(Carbamidomethyl)ENQDSISSK" charge="2" aa_before="K" aa_after="L" protein_refs="PH_28" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="2.73776644217993e-06"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="3.981071875e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="462.269999999999982" RT="612.0" spectrum_reference="scan=42" >
+			<PeptideHit score="0.025175493959849" sequence="ILGGHLDAK" charge="2" aa_before="R" aa_after="G" protein_refs="PH_19" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="695.076671639082974"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="2.18776203125e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="606.309999999999945" RT="624.0" spectrum_reference="scan=43" >
+			<PeptideHit score="0.037808279017012" sequence="DSGFQM(Oxidation)NQLR" charge="2" aa_before="K" aa_after="G" protein_refs="PH_30" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="121.286891183975996"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="1.202263984375e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="720.389999999999986" RT="624.0" spectrum_reference="scan=44" >
+			<PeptideHit score="0.116006595529386" sequence="TEGDGVYTLNDKK" charge="2" protein_refs="PH_19" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="53.836947070410297"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="6.60693375e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="717.769999999999982" RT="630.0" spectrum_reference="scan=45" >
+			<PeptideHit score="0.037442275294248" sequence="LSLTVCGDSRMAADASLEAAPC(Carbamidomethyl)WTGAGR" charge="4" aa_before="R" aa_after="G" protein_refs="PH_110" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="208.212594889705002"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="3.6307809375e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="395.269999999999982" RT="636.0" spectrum_reference="scan=46" >
+			<PeptideHit score="0.057553201853545" sequence="RAAQLCGAGM(Oxidation)AAVVDK" charge="4" aa_before="R" aa_after="I" protein_refs="PH_37" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="89.184891858704603"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="1.9952624e07"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="387.600000000000023" RT="648.0" spectrum_reference="scan=47" >
+			<PeptideHit score="0.012368902446789" sequence="VISAGGNDSRSAHLR" charge="4" aa_before="R" aa_after="V" protein_refs="PH_74" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="6903.636604301929765"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="1.0964782e07"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="516.299999999999955" RT="648.0" spectrum_reference="scan=48" >
+			<PeptideHit score="0.541099642432135" sequence="LKEC(Carbamidomethyl)C(Carbamidomethyl)EKPLLEK" charge="3" aa_before="K" aa_after="S" protein_refs="PH_28" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="1.85976025273682"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="6.02559625e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="529.769999999999982" RT="654.0" spectrum_reference="scan=49" >
+			<PeptideHit score="1.0" sequence="KPVEEYANC(Carbamidomethyl)HLAR" charge="3" aa_before="R" aa_after="A" protein_refs="PH_30" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="6.92421170196702e-09"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="3.3113109375e05"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="Posterior Probability" higher_score_better="true" significance_threshold="0.0" MZ="598.82000000000005" RT="654.0" spectrum_reference="scan=50" >
+			<PeptideHit score="0.05303891551089" sequence="HTLNQIDEVK" charge="2" aa_before="K" aa_after="V" protein_refs="PH_27" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="OMSSA_score" value="75.429551455971605"/>
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+			<UserParam type="float" name="precursor_intensity" value="1.8197008e07"/>
+		</PeptideIdentification>
+	</IdentificationRun>
+</IdXML>

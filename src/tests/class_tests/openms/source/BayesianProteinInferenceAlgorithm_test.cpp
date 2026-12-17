@@ -18,6 +18,7 @@
 #include <limits>
 #include <map>
 #include <sstream>
+#include <tuple>
 #include <unordered_map>
 #include <OpenMS/test_config.h>
 
@@ -881,6 +882,151 @@ START_TEST(BayesianProteinInferenceAlgorithm, "$Id$")
           const std::vector<std::vector<std::string>> chymo_reference {{"AAAAIAAAAF", "GGGGL"}};
           peptides = toMap(BayesianProteinInferenceAlgorithm::computeTheoreticalPeptides(chymo, "Chymotrypsin", 1, 40, 0.5, chymo_reference, 1.0).at("P1"));
           TEST_EQUAL(peptides.at("AAAALAAAAF") > peptides.at("GGGGW"), true)
+        }
+    END_SECTION
+
+    START_SECTION((void setIntensityCalibration(const std::vector<std::vector<std::pair<std::string, double>>>& reference_runs, const std::string& enzyme, Size nr_bins = 10)))
+        {
+          using Theoretical = std::unordered_map<std::string, BayesianProteinInferenceAlgorithm::TheoreticalPeptides>;
+          const Theoretical theoretical {
+            {"R1", {{"AAAK", 0.5}, {"CCCK", 0.5}, {"DDDK", 0.5}, {"EEEK", 0.5}}},
+            {"R2", {{"FFFK", 0.5}, {"GGGK", 0.5}, {"HHHK", 0.5}, {"MMMK", 0.5}}},
+            {"P1", {{"NNNK", 0.5}, {"PPPK", 0.5}, {"QQQK", 0.5}}},
+            {"P2", {{"SSSK", 0.5}, {"TTTK", 0.5}, {"VVVK", 0.5}}},
+            {"P3", {{"WWWK", 0.5}, {"YYYK", 0.5}, {"AACK", 0.5}}},
+            {"P4", {{"LLLK", 0.5}, {"CCAK", 0.5}, {"DDAK", 0.5}}}
+          };
+          // Reference run: R1 shows all 4 peptides at 1e8, R2 only FFFK and GGGK (one PSM with a missed cleavage) at 1e6.
+          // Per theoretical peptide of these present proteins: (log10 intensity of the others, observed):
+          // R1 4 x (8, 1); R2 FFFK (6, 1), GGGK (6, 1), HHHK (6, 0), MMMK (6, 0). Two bins: (6, 0.5) and (8, 1); pooled
+          // fraction 0.75; 10% quantile of A: 6. Scale f(A) / 0.75: 2/3 up to A = 6, 1 at A = 7, 4/3 from A = 8.
+          const std::vector<std::vector<std::pair<std::string, double>>> reference {{
+            {"AAAK", 1e8}, {"CCCK", 1e8}, {"DDDK", 1e8}, {"EEEK", 1e8}, {"FFFKGGGK", 1e6}}};
+
+          // P1: PSM at 1e8 (scale 4/3); P2: at 1e7 (scale 1); P3: no intensity (scale 2/3); P4: at 1e8, but with a
+          // posterior below 0.5 (scale 2/3). The proteins without PSMs (R1, R2) get the scale 2/3.
+          std::vector<std::tuple<std::string, std::string, double, double>> psms {
+            {"P1", "NNNK", 0.9, 1e8}, {"P2", "SSSK", 0.9, 1e7}, {"P3", "WWWK", 0.9, 0.0}, {"P4", "LLLK", 0.4, 1e8}};
+          auto infer = [&psms](const std::function<void(BayesianProteinInferenceAlgorithm&)>& setUp)
+          {
+            vector<ProteinIdentification> prots(1);
+            prots[0].setIdentifier("run");
+            PeptideIdentificationList peps;
+            for (const auto& [accession, sequence, probability, intensity] : psms)
+            {
+              ProteinHit ph;
+              ph.setAccession(accession);
+              ph.setTargetDecoyType(ProteinHit::TargetDecoyType::TARGET);
+              prots[0].insertHit(ph);
+              PeptideHit hit;
+              hit.setSequence(AASequence::fromString(sequence));
+              hit.setCharge(2);
+              hit.setScore(probability);
+              hit.setTargetDecoyType(PeptideHit::TargetDecoyType::TARGET);
+              hit.addPeptideEvidence(PeptideEvidence(accession));
+              PeptideIdentification pep_id;
+              pep_id.setIdentifier("run");
+              pep_id.setScoreType("Posterior Probability");
+              pep_id.setHigherScoreBetter(true);
+              pep_id.insertHit(hit);
+              if (intensity > 0.0) pep_id.setMetaValue(BayesianProteinInferenceAlgorithm::PRECURSOR_INTENSITY, intensity);
+              peps.push_back(pep_id);
+            }
+            BayesianProteinInferenceAlgorithm bpia;
+            Param p = bpia.getParameters();
+            p.setValue("model_parameters:pep_emission", 0.6);
+            p.setValue("model_parameters:pep_spurious_emission", 0.01);
+            p.setValue("model_parameters:prot_prior", 0.5);
+            p.setValue("model_parameters:pep_prior", 0.3);
+            p.setValue("psm_probability_cutoff", 0.1);
+            bpia.setParameters(p);
+            setUp(bpia);
+            bpia.inferPosteriorProbabilities(prots, peps, false);
+            std::map<std::string, double> posteriors;
+            for (const auto& hit : prots[0].getHits()) posteriors[hit.getAccession()] = hit.getScore();
+            return posteriors;
+          };
+
+          const auto calibrated = infer([&](BayesianProteinInferenceAlgorithm& bpia)
+          {
+            bpia.setTheoreticalPeptides(theoretical);
+            bpia.setIntensityCalibration(reference, "Trypsin", 2);
+          });
+          // the same as the theoretical peptides with the detectabilities scaled by hand
+          Theoretical scaled = theoretical;
+          const std::map<std::string, double> scale {{"R1", 2.0 / 3.0}, {"R2", 2.0 / 3.0}, {"P1", 4.0 / 3.0}, {"P2", 1.0},
+                                                     {"P3", 2.0 / 3.0}, {"P4", 2.0 / 3.0}};
+          for (auto& [accession, peptides] : scaled)
+          {
+            for (auto& peptide : peptides) peptide.second *= scale.at(accession);
+          }
+          const auto by_hand = infer([&](BayesianProteinInferenceAlgorithm& bpia) { bpia.setTheoreticalPeptides(scaled); });
+          const auto unscaled = infer([&](BayesianProteinInferenceAlgorithm& bpia) { bpia.setTheoreticalPeptides(theoretical); });
+          TEST_EQUAL(calibrated.size(), 4)
+          TOLERANCE_ABSOLUTE(1e-12)
+          for (const auto& [accession, posterior] : by_hand)
+          {
+            STATUS(accession + ": calibrated " + std::to_string(calibrated.at(accession)) + ", by hand " +
+                   std::to_string(posterior) + ", unscaled " + std::to_string(unscaled.at(accession)))
+            TEST_REAL_SIMILAR(calibrated.at(accession), posterior)
+          }
+          // the scale matters: a protein at high intensity is penalized more for its unobserved peptides, one without
+          // intensity less; at the typical intensity (scale 1) nothing changes
+          TEST_EQUAL(calibrated.at("P1") < unscaled.at("P1"), true)
+          TEST_EQUAL(calibrated.at("P3") > unscaled.at("P3"), true)
+          TEST_REAL_SIMILAR(calibrated.at("P2"), unscaled.at("P2"))
+
+          // no reference runs: no scaling
+          const auto without = infer([&](BayesianProteinInferenceAlgorithm& bpia)
+          {
+            bpia.setTheoreticalPeptides(theoretical);
+            bpia.setIntensityCalibration({}, "Trypsin");
+          });
+          for (const auto& [accession, posterior] : unscaled) TEST_REAL_SIMILAR(without.at(accession), posterior)
+          // no present protein in the reference runs (only one peptide per protein): no scaling either
+          const auto no_present = infer([&](BayesianProteinInferenceAlgorithm& bpia)
+          {
+            bpia.setTheoreticalPeptides(theoretical);
+            bpia.setIntensityCalibration({{{"AAAK", 1e8}, {"FFFK", 1e6}}}, "Trypsin");
+          });
+          for (const auto& [accession, posterior] : unscaled) TEST_REAL_SIMILAR(no_present.at(accession), posterior)
+
+          // A non-monotone calibration is made monotone by isotonic regression: R1 shows all its peptides at 1e6, R2
+          // half of them at 1e7, R3 all at 1e8. Three bins: (6, 1), (7, 0.5), (8, 1); the first two are pooled to 0.75
+          // (a running maximum would give 1 everywhere). Pooled fraction 10/12; scale 0.9 up to A = 7 (and without
+          // intensity: the 10% quantile is 6), 1.05 at A = 7.5, 1.2 from A = 8.
+          Theoretical theoretical3 = theoretical;
+          theoretical3["R3"] = {{"NAAR", 0.5}, {"NCCR", 0.5}, {"NDDR", 0.5}, {"NEER", 0.5}};
+          const std::vector<std::vector<std::pair<std::string, double>>> reference3 {{
+            {"AAAK", 1e6}, {"CCCK", 1e6}, {"DDDK", 1e6}, {"EEEK", 1e6}, {"FFFK", 1e7}, {"GGGK", 1e7},
+            {"NAAR", 1e8}, {"NCCR", 1e8}, {"NDDR", 1e8}, {"NEER", 1e8}}};
+          psms = {{"P1", "NNNK", 0.9, 1e8}, {"P2", "SSSK", 0.9, std::pow(10.0, 7.5)}, {"P3", "WWWK", 0.9, 0.0},
+                  {"P4", "LLLK", 0.4, 1e8}};
+          const auto calibrated3 = infer([&](BayesianProteinInferenceAlgorithm& bpia)
+          {
+            bpia.setTheoreticalPeptides(theoretical3);
+            bpia.setIntensityCalibration(reference3, "Trypsin", 3);
+          });
+          const std::map<std::string, double> scale3 {{"R1", 0.9}, {"R2", 0.9}, {"R3", 0.9}, {"P1", 1.2}, {"P2", 1.05},
+                                                      {"P3", 0.9}, {"P4", 0.9}};
+          Theoretical scaled3 = theoretical3;
+          for (auto& [accession, peptides] : scaled3)
+          {
+            for (auto& peptide : peptides) peptide.second *= scale3.at(accession);
+          }
+          const auto by_hand3 = infer([&](BayesianProteinInferenceAlgorithm& bpia) { bpia.setTheoreticalPeptides(scaled3); });
+          for (const auto& [accession, posterior] : by_hand3)
+          {
+            STATUS(accession + ": calibrated " + std::to_string(calibrated3.at(accession)) + ", by hand " +
+                   std::to_string(posterior))
+            TEST_REAL_SIMILAR(calibrated3.at(accession), posterior)
+          }
+          TOLERANCE_ABSOLUTE(0.002)
+
+          BayesianProteinInferenceAlgorithm bpia;
+          TEST_EXCEPTION(Exception::MissingInformation, bpia.setIntensityCalibration(reference, "Trypsin"))
+          bpia.setTheoreticalPeptides(theoretical);
+          TEST_EXCEPTION(Exception::InvalidValue, bpia.setIntensityCalibration(reference, "Trypsin", 0))
         }
     END_SECTION
 
