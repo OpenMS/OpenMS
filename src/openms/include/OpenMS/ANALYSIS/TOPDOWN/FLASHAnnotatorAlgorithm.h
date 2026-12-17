@@ -221,7 +221,10 @@ public:
 
   /**
     @brief The terminal fragments of @p prsm that are annotated; false if the sequence contains an unknown residue.
-    @param span_fragments if given, the terminal fragments that contain only part of a modification range (their mass is unknown): with the
+    @param[in] prsm the PrSM: its sequence, modifications and precursor charge, and which of its termini are known
+    @param[out] fragments the terminal fragments of every ion type that contain each modification range whole or not at all (prefix
+    fragments only with a known N-terminus, suffix fragments only with a known C-terminus)
+    @param[out] span_fragments if given, the terminal fragments that contain only part of a modification range (their mass is unknown): with the
     modifications they contain whole, and without the ones they split. They are not annotated, but count as fragment hypotheses.
   */
   bool getFragments(const PrSM& prsm, std::vector<Fragment>& fragments, std::vector<Fragment>* span_fragments = nullptr) const;
@@ -269,10 +272,14 @@ public:
     Compositions: n copies of one protein (n up to the mass that charge 60 allows, n * M <= 60 * m/z) and, with several proteins, 0-4 copies
     of each (at least two proteins present), each with every combination of the proteins' mass variants. Only (copies, charge) without a
     common divisor count (k copies of a composition at k-fold charge are the same m/z; the smallest is kept). Ion mass = z * (m/z - proton).
-    @param inside_only false: per composition its best charge (smallest |difference|), all compositions, the best first; true: every
+    @param[in] proteins the proteins identified in the spectrum, each with the masses it may have (no composition if one has none)
+    @param[in] isolation_mz isolation target m/z of the ion
+    @param[in] inside_only false: per composition its best charge (smallest |difference|), all compositions, the best first; true: every
            distinct composition (copies) with at least one charge at which its m/z lies in the isolation window [m/z - @p lower,
            m/z + @p upper], once, with the charge and mass variants of the smallest |difference| inside, the best first
-    @param charge > 0: the highest charge tested (a charge given by the user: charges 1 to it); 0: charges 1-60
+    @param[in] lower width of the isolation window below @p isolation_mz in m/z (used with @p inside_only)
+    @param[in] upper width of the isolation window above @p isolation_mz in m/z (used with @p inside_only)
+    @param[in] charge > 0: the highest charge tested (a charge given by the user: charges 1 to it); 0: charges 1-60
   */
   static std::vector<OligomerCandidate> oligomerCandidates(const std::vector<OligomerProtein>& proteins, double isolation_mz, bool inside_only = false,
                                                            double lower = 0, double upper = 0, int charge = 0);
@@ -319,8 +326,11 @@ public:
     Without a precursor mass, a raw charge of 1 at which the isolation target m/z cannot hold @p proteoform_mass (the precursor is
     the proteoform or a complex containing it, so it is at least that heavy) is ignored: 0 (no cap). Thermo raw files of native runs
     record 1 when the charge is not determined, which would cap every fragment at 1+.
-    @param reason 0 raw charge, 1 implied charge, 2 the larger of both, 3 implied charge (no raw charge), 4 no cap,
+    @param[in] raw the raw spectrum; the charge, the isolation target m/z and the isolation window of its first precursor are used
+    @param[in] precursor_mass monoisotopic precursor mass of the PrSM (<= 0: not given)
+    @param[out] reason 0 raw charge, 1 implied charge, 2 the larger of both, 3 implied charge (no raw charge), 4 no cap,
            5 no cap (raw charge too low for the proteoform)
+    @param[in] proteoform_mass mass of the proteoform (<= 0: not given); only used without a precursor mass
   */
   int precursorChargeCap(const MSSpectrum& raw, double precursor_mass, int& reason, double proteoform_mass = 0);
 
@@ -329,8 +339,13 @@ public:
 
     The envelope of @p mass is tested as a fragment envelope is (same peaks, tolerance, cosine and correlation), at every charge at
     which its most abundant peak lies in [@p low, @p high] (m/z; the isolation window). True if one is accepted.
-    @param decoy_matched the decoy shifts (decoy_shifts) for which the mass moved by the shift has an accepted envelope in the same
+    @param[in] spec the peaks of the spectrum
+    @param[in] mass monoisotopic mass of the proteoform
+    @param[in] low lower m/z bound of the precursor region
+    @param[in] high upper m/z bound of the precursor region
+    @param[out] decoy_matched the decoy shifts (decoy_shifts) for which the mass moved by the shift has an accepted envelope in the same
            region: the chance of the check in this spectrum, out of @p decoy_tried
+    @param[out] decoy_tried the number of decoy shifts tried (0 if the mass cannot be checked in this region)
   */
   bool precursorEnvelope(const PeakArrays& spec, double mass, double low, double high, int& decoy_matched, int& decoy_tried);
 
@@ -363,7 +378,9 @@ public:
     (a) if some candidates pass the precursor check, only those stay; (b) if some of the ones left have both termini determined beyond
     chance, only those stay; (c) of the ones left, the lowest rank is kept unless another one has a raw score higher than that one's
     by at least @p raw_margin: then the one of the highest raw score.
-    @param step 'd' if rank 0 is kept; else the step at which rank 0 was left: 'a', 'b' or 'c'
+    @param[in] candidates the candidate proteoforms of one protein in one spectrum
+    @param[out] step 'd' if rank 0 is kept; else the step at which rank 0 was left: 'a', 'b' or 'c'
+    @param[in] raw_margin the difference in raw score from which step (c) takes another candidate than the one of the lowest rank
     @return the index of the kept candidate in @p candidates
   */
   static Size chooseCandidate(const std::vector<Candidate>& candidates, char& step, double raw_margin = 1.0);

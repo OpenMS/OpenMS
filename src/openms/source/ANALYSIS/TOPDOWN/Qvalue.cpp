@@ -169,7 +169,10 @@ namespace OpenMS
     for (const auto& titem : score_map_target)
     {
       uint ms_level = titem.first;
-      auto& [qscore_keys, qvalue_values] = qscore_qvalue_arrays[ms_level];
+      // named references instead of a structured binding: clang cannot capture one in a lambda (qvalue_of below) when OpenMP is enabled
+      auto& qscore_qvalue = qscore_qvalue_arrays[ms_level];
+      auto& qscore_keys = qscore_qvalue.first;
+      auto& qvalue_values = qscore_qvalue.second;
       bool key_nan = false;
       for (double qs : qscore_keys) key_nan = key_nan || std::isnan(qs);
       // the former table, built by the same insertions (needed only with a NaN among the keys or the qscores looked up below)

@@ -430,9 +430,11 @@ private:
   std::vector<double> var_mod_room_;
 
   /** get protein prefix or suffix masses (depending on the mode)
-   * @param hit protein hit
-   * @param pro_masses protein prefix or suffix masses to be filled
-   * @param mode mode
+   * @param[in] hit protein hit
+   * @param[out] pro_masses protein prefix or suffix masses to be filled
+   * @param[in] mode 0: suffix masses (the sequence read from the C-terminus); otherwise prefix masses
+   * @param[in] fixed fixed modifications of the hit as (0-based position in its sequence, mass): each mass is added to the residue at its
+   * position. nullptr or empty: none
    */
   static void getProMasses_(const ProteinHit& hit, std::vector<double>& pro_masses, int mode,
                             const std::vector<std::pair<int, double>>* fixed = nullptr);
@@ -469,15 +471,18 @@ private:
 
   /**
    * The main function to perform extension algorithm for each hit.
-   * @param hit the target protein hit
-   * @param hi the HitInformation of the hit
-   * @param matched_tags matched tags
-   * @param tag_positions per matched tag, whether its protein positions are found yet and the positions (the same in every mode)
-   * @param all_paths_per_mode all found paths per mode
-   * @param max_mod_cntr_for_last_mode the maximum number of modifications for the last mode (mode == 2)
-   * @param alternative per blind modification count, the rank of the distinct proteoform taken (0: the usual path; a count with fewer
+   * @param[in] hit the target protein hit
+   * @param[in,out] hi the HitInformation of the hit
+   * @param[in] matched_tags matched tags
+   * @param[in,out] tag_positions per matched tag, whether its protein positions are found yet and the positions (the same in every mode)
+   * @param[out] all_paths_per_mode all found paths per mode
+   * @param[in] max_mod_cntr_for_last_mode the maximum number of modifications for the last mode (mode == 2)
+   * @param[in] alternative per blind modification count, the rank of the distinct proteoform taken (0: the usual path; a count with fewer
    * distinct ones takes its last); see setPathAlternatives
-   * @param alternatives set to the most distinct proteoforms of any blind modification count among the ranked paths
+   * @param[out] alternatives set to the most distinct proteoforms of any blind modification count among the ranked paths
+   * @param[in,out] alternatives_in_margin if not nullptr: raised to the most distinct proteoforms of any blind modification count whose
+   * path scores are within the margin of setPathAlternatives of the best path score of that count (never lowered)
+   * @param[in] within_margin_only if true, @p alternative ranks only the distinct proteoforms within that margin (at least the best one)
    */
   void run_(const ProteinHit& hit, HitInformation& hi,
             const std::vector<FLASHHelperClasses::Tag>& matched_tags, std::vector<std::pair<bool, std::vector<int>>>& tag_positions,
@@ -584,7 +589,7 @@ private:
   static constexpr double loglr_residue_mass_ = 111.05; ///< mean residue mass (the density of the residue sums of a protein, L / M)
   int truncationPenalty_(Size length) const;
   int blindPenalty_(Size length, double tol, bool unimod) const;
-  /// fill the built-in cleavage tables, or read cleavage_table (series<TAB>before|after<TAB>residue<TAB>log2 ratio)
+  /// fill the built-in cleavage tables, or read cleavage_table (tab-separated: series, before|after, residue, log2 ratio)
   void loadCleavageTables_();
   std::vector<double> suffix_shifts_;
   std::vector<ProteinHit> proteoform_hits_;

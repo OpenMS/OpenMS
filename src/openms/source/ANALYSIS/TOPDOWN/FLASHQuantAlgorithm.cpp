@@ -19,6 +19,7 @@
   #include <omp.h>
 #endif
 #include <chrono>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <numeric>

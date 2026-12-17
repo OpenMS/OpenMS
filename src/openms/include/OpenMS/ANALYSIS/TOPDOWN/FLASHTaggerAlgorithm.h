@@ -123,13 +123,17 @@ public:
   /**
    * @brief The score of one side of a protein in runMatchingExact: -log10 of the chance of the match count at the best of the @p count
    * shifts @p shifts (with the tag flanking masses @p flanks they were computed from), times @p count.
-   * @param masses mass 0 (the terminus), then the deconvolved masses, ascending
-   * @param residue_sums the sorted residue sums of the side, 0 included
-   * @param density_mass the mass over which the residue sums are spread for the chance of a match (residues / mass); 0: the last
+   * @param[in] masses mass 0 (the terminus), then the deconvolved masses, ascending
+   * @param[in] residue_sums the sorted residue sums of the side, 0 included
+   * @param[in] shifts the shifts to try (@p count values): a mass moved by a shift is compared with the residue sums
+   * @param[in] flanks per shift, the flanking mass of the tag the shift was computed from (@p count values)
+   * @param[in] count the number of shifts
+   * @param[in] tol_ppm mass tolerance in ppm
+   * @param[in] density_mass the mass over which the residue sums are spread for the chance of a match (residues / mass); 0: the last
    * residue sum. A database entry with fixed modifications (ProteoformDatabase) passes the mass of its residues without them, so that
    * fixed masses no match touches do not raise its score over the same entry without them.
-   * @param best_count if not nullptr: the match count of the best shift (0 if none)
-   * @param window the tolerance window of a mass m at a shift from a tag of flanking mass f (x = m + shift): 0, tol x (max(m, x) + f),
+   * @param[out] best_count if not nullptr: the match count of the best shift (0 if none)
+   * @param[in] window the tolerance window of a mass m at a shift from a tag of flanking mass f (x = m + shift): 0, tol x (max(m, x) + f),
    * the errors of m and f added; 1, tol x max(m, x); 2, tol x max(|m - f|, 1000 Da), the error of a mass difference under a common
    * calibration error. The chance of a match (lambda) uses the same window.
    */
@@ -141,8 +145,15 @@ public:
    * side taken as the series of the tag, the ladder positions (residue sums) matched by a mass of any ion type of the side are counted,
    * each position once, and compared with Poisson(lambda), lambda = positions in reach of the masses / their residue-sum span x the
    * tolerance widths of the masses of the side's ion types in reach. The best -log10 P minus log10 of the shifts times the ion types.
-   * @param side_offsets per ion type of the side: fragment mass minus residue sum
-   * Other parameters as scoreShifts.
+   * @param[in] masses mass 0 (the terminus), then the deconvolved masses, ascending
+   * @param[in] residue_sums the sorted residue sums of the side, 0 included
+   * @param[in] shifts the shifts to try (@p count values)
+   * @param[in] flanks per shift, the flanking mass of the tag the shift was computed from (@p count values)
+   * @param[in] count the number of shifts
+   * @param[in] tol_ppm mass tolerance in ppm
+   * @param[in] side_offsets per ion type of the side: fragment mass minus residue sum
+   * @param[in] density_mass the mass over which the residue sums are spread, as in scoreShifts; 0: the last residue sum
+   * @param[out] best_count if not nullptr: the number of matched ladder positions of the best score (0 if none)
    */
   static double scoreShiftsUnified(const std::vector<double>& masses, const std::vector<double>& residue_sums, const double* shifts,
                                    const double* flanks, Size count, double tol_ppm, const std::vector<double>& side_offsets,

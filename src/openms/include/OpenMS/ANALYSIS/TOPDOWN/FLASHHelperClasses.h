@@ -878,14 +878,14 @@ namespace OpenMS
       - modification tags: a name looked up in Unimod, then PSI-MOD ([Oxidation], [L-methionine sulfoxide]); a name with its source
         ([U:Oxidation], [M:L-methionine sulfoxide]); an accession ([UNIMOD:35], [MOD:00719]); a formula ([Formula:C2H2O]); a glycan
         composition ([Glycan:Hex1HexNAc2]); a mass ([+15.9949], [Obs:+15.995]). Alternatives are separated by | and the first one that
-        gives a mass is used ([Phospho|+79.966]); INFO: parts are ignored. A localisation group or score suffix (#g1, (0.9)) is dropped:
+        gives a mass is used ([Phospho|+79.966]); INFO: parts are ignored. A localisation group or score suffix (`#g1`, `(0.9)`) is dropped:
         the modification stays where its tag is written.
       - on a residue: PEM[Oxidation]K, several on one residue: S[Phospho][+1.0]; on a range: P(EMK)[+15.995]; on a terminus:
         [Acetyl]-PEPTIDE, PEPTIDE-[Amidated]; at an unknown position: [Phospho]?PEPTIDE, [Phospho]^2?PEPTIDE; labile:
-        {Glycan:Hex}PEPTIDE; global fixed: <[Carbamidomethyl]@C>PEPTCDE; charge: PEPTIDE/2 (read only)
+        {Glycan:Hex}PEPTIDE; global fixed: `<[Carbamidomethyl]@C>PEPTCDE`; charge: PEPTIDE/2 (read only)
       - written in the order of ProForma 2.0: global, unknown position, labile, N-terminal, sequence, C-terminal
 
-      Not supported (Exception::ParseError): chimeras (+), several chains (//), cross-links and branches (#XL, #BRANCH), isotope labels
+      Not supported (Exception::ParseError): chimeras (+), several chains (//), cross-links and branches (`#XL`, `#BRANCH`), isotope labels
       (<13C>), adducts as charge (/[Na:z+1]), names ((>name)), ambiguous residues ((?DQ)) and residues other than the 20, U and O.
     */
     struct OPENMS_DLLAPI ProFormaModification
@@ -905,7 +905,7 @@ namespace OpenMS
       int end = 0;         ///< last residue, 0-based (Site::RESIDUE)
       double mass = 0;     ///< monoisotopic mass shift in Da
       std::string tag;     ///< the tag content as written (name, accession, formula, ...); empty: the mass is written (formatProFormaMass)
-      bool global = false; ///< from a global fixed modification <[tag]@residues> (written there, not on the residue)
+      bool global = false; ///< from a global fixed modification `<[tag]@residues>` (written there, not on the residue)
     };
 
     /**
@@ -913,7 +913,7 @@ namespace OpenMS
 
       All modifications with their masses, in the order global (per residue), unknown position (a count ^n repeats them), labile,
       N-terminal, residues and ranges (as written; a range after the residues inside it), C-terminal. A terminal modification has the site
-      N_TERM or C_TERM; a residue tag without mass ([#g1], [INFO:x]) is left out. The charge, if any, is in @p ion.
+      N_TERM or C_TERM; a residue tag without mass (`[#g1]`, `[INFO:x]`) is left out. The charge, if any, is in @p ion.
       @throw Exception::ParseError for a feature not supported (see ProFormaModification) or a modification without mass
     */
     static std::vector<ProFormaModification> getProFormaModifications(const ProForma::PeptidoformIon& ion, std::string& sequence);
@@ -928,7 +928,7 @@ namespace OpenMS
     /**
       @brief The proteoform @p sequence with @p modifications as a ProForma::Peptidoform, to be written by ProForma::toString (lossless):
       each tag as written (a mass formatted by formatProFormaMass), modifications of one residue or range in their order here, global ones
-      as one <[tag]@residues> per tag.
+      as one `<[tag]@residues>` per tag.
       @throw Exception::ParseError for a residue other than the 20 standard ones, U and O
       @throw Exception::InvalidValue for residues outside the sequence, or a range that overlaps another (ProForma ranges are the same or
       disjoint); several modifications on one residue are allowed
