@@ -362,38 +362,6 @@ namespace OpenMS
       hit.setScore(ub->second);
     }
 
-    static void setScores_(const std::map<double, double> &scores_to_FDR,
-                    PeptideIdentification &id,
-                    const std::string &score_type,
-                    bool higher_better,
-                    bool keep_decoy,
-                    int charge)
-    {
-      std::string old_score_type = setScoreType_(id, score_type, higher_better);
-      if (keep_decoy) //in-place set scores
-      {
-        setScores_(scores_to_FDR, id, old_score_type, higher_better, charge);
-      }
-      else
-      {
-        setScoresAndRemoveDecoys_<PeptideIdentification>(scores_to_FDR, id, old_score_type, charge);
-      }
-    }
-
-    static void setScores_(const std::map<double, double> &scores_to_FDR,
-                    PeptideIdentification &id,
-                    const std::string &score_type,
-                    bool higher_better,
-                    bool keep_decoy,
-                    int charge,
-                    const std::string &identifier)
-    {
-      if (id.getIdentifier() == identifier)
-      {
-        setScores_(scores_to_FDR, id, score_type, higher_better, keep_decoy, charge);
-      }
-    }
-
     template<typename IDType>
     static void setScores_(const std::map<double, double> &scores_to_FDR, IDType &id, const std::string &score_type,
                     bool higher_better, bool keep_decoy, const std::string &identifier)
@@ -401,26 +369,6 @@ namespace OpenMS
       if (id.getIdentifier() == identifier)
       {
         setScores_(scores_to_FDR, id, score_type, higher_better, keep_decoy);
-      }
-    }
-
-    template<typename IDType>
-    static void setScores_(const std::map<double, double> &scores_to_FDR, IDType &id, const std::string &score_type,
-                           bool higher_better, int charge)
-    {
-      for (auto& hit : id.getHits())
-      {
-        if (hit.getCharge() == charge)
-        {
-          if (higher_better)
-          {
-            setScore_(scores_to_FDR, hit, score_type);
-          }
-          else
-          {
-            setScoreHigherWorse_(scores_to_FDR, hit, score_type);
-          }
-        }
       }
     }
 
@@ -476,40 +424,15 @@ namespace OpenMS
 
 
     /**
-    * @brief Used when keep_decoy_peptides is false and charge states are considered
-    * @param[in] scores_to_FDR map from original score to FDR/qVal
-    * @param[out] hit the PeptideHit itself
-    * @param[in] old_score_type to save it in metavalue
-    * @param[out] new_hits where to move if target (i.e. target or target+decoy)
-    * @param[in] charge If only peptides with charge X are currently considered
-    */
-    static void setScoreAndMoveIfTarget_(const std::map<double, double> &scores_to_FDR,
-                                  PeptideHit &hit,
-                                  const std::string &old_score_type,
-                                  std::vector<PeptideHit> &new_hits,
-                                  int charge)
-    {
-      if (charge == hit.getCharge())
-      {
-        // always looked up as higher-score-better, whatever the orientation
-        setScoreAndMoveIfTarget_(scores_to_FDR, hit, old_score_type, new_hits);
-      }
-      else // different charge, move over unchanged to process later at correct charge.
-      {
-        new_hits.push_back(std::move(hit));
-      }
-    }
-
-    /**
      * @brief Helper for applying set Scores on ConsensusMaps
-     * @tparam Args optional additional arguments (charge, run ID)
+     * @tparam Args optional additional argument (run ID)
      * @param[in] scores_to_FDR maps original scores to FDR
      * @param[in] cmap the ConsensusMap
      * @param[in] include_unassigned_peptides Also modify unassigned peptide IDs in @p cmap?
      * @param[in] score_type FDR or q-Value
      * @param[in] higher_better usually false
      * @param[in] keep_decoy read from Param object
-     * @param[in] args optional additional arguments (int charge, string run ID)
+     * @param[in] args optional additional argument (string run ID)
     */
     template<class ...Args>
     static void setPeptideScoresForMap_(const std::map<double, double>& scores_to_FDR,
