@@ -52,8 +52,8 @@ entrapment", Nat. Methods (2025). With N accepted discoveries, N_E of them entra
     N_{E>=s>T} counts accepted entrapment peptides whose paired target is not accepted, N_{E>T>=s} those whose paired
     target is accepted but does not rank above them (q-value, then @p -score_meta_value; a tie counts against the FDP).
 
-Two levels are reported: "psm" (the top hit of each spectrum) and "peptide" (distinct unmodified sequences, I = L).
-If the protein hits of a file carry q-values (for example from Epifany -protein_fdr true, or FalseDiscoveryRate
+The levels "psm" (the top hit of each spectrum) and "peptide" (distinct unmodified sequences, I = L) are always
+reported. If the protein hits of a file carry q-values (for example from Epifany -protein_fdr true, or FalseDiscoveryRate
 -protein true), the level "protein" (protein hits) is reported for that file. The level "protein_group"
 (indistinguishable groups; a group is entrapment when all its non-decoy members are) is reported only if the groups
 carry q-values too, as recorded by the FDR calculation (Epifany or ProteinInference -protein_fdr true, or
@@ -61,6 +61,8 @@ FalseDiscoveryRate -proteingroup true); an FDR on the protein hits alone keeps t
 estimate uses the ratio of target to entrapment proteins, from @p -database or @p -protein_te_ratio. Shuffled
 entrapment proteins share no peptides with the targets, so these rows test protein-level FDR control but not the
 resolution of peptides shared between true and false proteins; use a related proteome as entrapment for that.
+The protein levels are evaluated per protein identification run of each file (labelled "file:run identifier" if a file
+has several), not across files, and only for the class "all"; paired_fdp and the two paired counts are "NA".
 The paper evaluates peptides, not PSMs. A peptide is accepted at its peptide-level q-value when the PSMs carry one
 (FalseDiscoveryRate -peptide true writes it as "peptide q-value"), otherwise at the best q-value of its PSMs, which is
 not a peptide-level FDR (the tool warns).
