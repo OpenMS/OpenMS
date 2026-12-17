@@ -1232,12 +1232,13 @@ namespace OpenMS
     {
       // don't filter the protein hits by "N best" here - filter the peptides
       // and update the protein hits!
-      // filter peptide hits:
-      keepNBestHits(annotated_data.getPeptideIdentifications(), n);
-      // NOTE: dangling protein references of the peptide hits are not removed here (unlike in
-      // filterHitsByScore(AnnotatedMSRun&)); this keeps the existing behaviour.
+      PeptideIdentificationList& peptides = annotated_data.getPeptideIdentifications();
+      // filter peptide hits (empty IDs are kept: they belong to their spectra):
+      keepNBestHits(peptides, n);
+      // remove references to proteins that are not in the protein IDs (one pass over all peptide IDs):
+      removeDanglingProteinReferences(peptides, annotated_data.getProteinIdentifications());
       // update protein hits:
-      removeUnreferencedProteins(annotated_data.getProteinIdentifications(), std::as_const(annotated_data.getPeptideIdentifications()));
+      removeUnreferencedProteins(annotated_data.getProteinIdentifications(), std::as_const(peptides));
     }
 
     /// Filter identifications by "N best" PeptideIdentification objects (better PeptideIdentification means better [best] PeptideHit than other).

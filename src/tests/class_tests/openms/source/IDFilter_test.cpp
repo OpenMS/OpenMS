@@ -1420,7 +1420,7 @@ START_SECTION(([EXTRA] keepBestPeptideHits keeps all tied best hits (lower score
 }
 END_SECTION
 
-START_SECTION(([EXTRA] static void keepNBestHits(AnnotatedMSRun& annotated_data, Size n)))
+START_SECTION((static void keepNBestHits(AnnotatedMSRun& annotated_data, Size n)))
 {
   ProteinIdentification prot;
   prot.setIdentifier("run");
@@ -1431,34 +1431,46 @@ START_SECTION(([EXTRA] static void keepNBestHits(AnnotatedMSRun& annotated_data,
     prot.insertHit(prot_hit);
   }
 
-  auto make_hit = [](double score, const std::string& acc) {
-    PeptideEvidence ev;
-    ev.setProteinAccession(acc);
+  auto make_hit = [](double score, const vector<std::string>& accs) {
+    vector<PeptideEvidence> evs;
+    for (const std::string& acc : accs)
+    {
+      PeptideEvidence ev;
+      ev.setProteinAccession(acc);
+      evs.push_back(ev);
+    }
     PeptideHit hit;
     hit.setScore(score);
-    hit.setPeptideEvidences({ev});
+    hit.setPeptideEvidences(evs);
     return hit;
   };
-  PeptideIdentification pep1, pep2;
-  pep1.setIdentifier("run");
-  pep1.setHigherScoreBetter(true);
-  pep1.setHits({make_hit(1.0, "P3"), make_hit(5.0, "P1"), make_hit(3.0, "P2")});
-  pep2.setIdentifier("run");
-  pep2.setHigherScoreBetter(true);
-  pep2.setHits({make_hit(2.0, "DANGLING")});
+  PeptideIdentification pep1, pep2, pep3;
+  for (PeptideIdentification* pep : {&pep1, &pep2, &pep3})
+  {
+    pep->setIdentifier("run");
+    pep->setHigherScoreBetter(true);
+  }
+  pep1.setHits({make_hit(1.0, {"P3"}), make_hit(5.0, {"P1", "DANGLING"}), make_hit(3.0, {"P2"})});
+  pep2.setHits({make_hit(2.0, {"DANGLING"})});
+  // pep3 has no hits: stays (IDs belong to spectra)
 
   AnnotatedMSRun run;
   run.setProteinIdentifications({prot});
-  run.setPeptideIdentifications(PeptideIdentificationList{pep1, pep2});
+  run.setPeptideIdentifications(PeptideIdentificationList{pep1, pep2, pep3});
   IDFilter::keepNBestHits(run, 1);
 
   const PeptideIdentificationList& peps = run.getPeptideIdentifications();
-  TEST_EQUAL(peps.size(), 2)
+  TEST_EQUAL(peps.size(), 3)
+  // N best hits per spectrum:
   TEST_EQUAL(peps[0].getHits().size(), 1)
   TEST_REAL_SIMILAR(peps[0].getHits()[0].getScore(), 5.0)
+  // reference to a kept protein stays, dangling reference is removed:
+  TEST_EQUAL(peps[0].getHits()[0].getPeptideEvidences().size(), 1)
+  TEST_EQUAL(peps[0].getHits()[0].getPeptideEvidences()[0].getProteinAccession(), "P1")
+  // hit with only dangling references loses them, but the hit itself is kept:
   TEST_EQUAL(peps[1].getHits().size(), 1)
-  // dangling protein references of peptide hits are kept (existing behaviour):
-  TEST_EQUAL(peps[1].getHits()[0].getPeptideEvidences().size(), 1)
+  TEST_EQUAL(peps[1].getHits()[0].getPeptideEvidences().empty(), true)
+  TEST_EQUAL(peps[2].getHits().empty(), true)
   // protein hits that are no longer referenced are removed:
   const vector<ProteinHit>& prot_hits = run.getProteinIdentifications()[0].getHits();
   TEST_EQUAL(prot_hits.size(), 1)
