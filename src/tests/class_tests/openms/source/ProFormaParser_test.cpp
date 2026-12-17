@@ -1108,6 +1108,32 @@ START_SECTION(ProForma::parse - complex glycan composition)
 }
 END_SECTION
 
+START_SECTION(ProForma::toString - glycan composition with custom formula monosaccharides)
+{
+  // ProForma 2.0: monosaccharide = ("{", formula, [CHARGE], "}") | MONOSACCHARIDE, count after the closing brace (#11273)
+  auto with_glycan = [](std::optional<int> charge, int count)
+  {
+    Peptidoform pf = ProForma::parse("PEPTIDE");
+    GlycanComposition gc;
+    gc.components.emplace_back(std::string("Hex"), 2);
+    FormulaTag ft;
+    ft.formula_string = "C2H3O2";
+    ft.charge = charge;
+    gc.components.emplace_back(ft, count);
+    Modification mod;
+    mod.alternatives.emplace_back(ModificationTag(gc), std::nullopt);
+    std::get<SequenceElement>(pf.sequence[0]).modifications.push_back(mod);
+    return ProForma::toString(pf);
+  };
+  TEST_STRING_EQUAL(with_glycan(std::nullopt, 1), "P[Glycan:Hex2{C2H3O2}1]EPTIDE")
+  TEST_STRING_EQUAL(with_glycan(-1, 1), "P[Glycan:Hex2{C2H3O2:z-1}1]EPTIDE")
+  TEST_STRING_EQUAL(with_glycan(2, 3), "P[Glycan:Hex2{C2H3O2:z+2}3]EPTIDE")
+  // charge -1 with count 11 and charge -11 with count 1 used to give the same ":z-111" suffix
+  TEST_STRING_EQUAL(with_glycan(-1, 11), "P[Glycan:Hex2{C2H3O2:z-1}11]EPTIDE")
+  TEST_STRING_EQUAL(with_glycan(-11, 1), "P[Glycan:Hex2{C2H3O2:z-11}1]EPTIDE")
+}
+END_SECTION
+
 START_SECTION(ProForma::parse - multiple labile glycans)
 {
   Peptidoform pf = ProForma::parse("{Glycan:Hex}{Glycan:NeuAc}EMEVNESPEK");

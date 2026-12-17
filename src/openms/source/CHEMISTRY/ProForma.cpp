@@ -414,7 +414,12 @@ namespace detail
       std::visit([&os](auto&& mono) {
         using T = std::decay_t<decltype(mono)>;
         if constexpr (std::is_same_v<T, std::string>) os << mono;
-        else if constexpr (std::is_same_v<T, FormulaTag>) writeFormulaTag_(os, mono);
+        else if constexpr (std::is_same_v<T, FormulaTag>)
+        { // ProForma 2.0: monosaccharide = "{", formula, [":z", SIGNEDINT], "}"; the braces keep charge and count apart
+          os << '{' << mono.formula_string;
+          if (mono.charge.has_value()) { os << ":z"; int c = mono.charge.value(); if (c >= 0) os << '+'; os << c; }
+          os << '}';
+        }
       }, component.first);
       os << component.second;
     }
