@@ -43,13 +43,6 @@ namespace OpenMS
   private:
 
     template<typename T>
-    struct IsIDType
-    {
-      static bool const value =
-          std::is_same<T, PeptideIdentification>::value || std::is_same<T, ProteinIdentification>::value;
-    };
-
-    template<typename T>
     struct IsHitType
     {
       static bool const value = std::is_same<T, PeptideHit>::value || std::is_same<T, ProteinHit>::value;
@@ -135,14 +128,10 @@ namespace OpenMS
         const ProteinIdentification &id)
     {
       scores_labels.reserve(scores_labels.size() + id.getHits().size());
-      std::transform(id.getHits().begin(), id.getHits().end(),
-                     std::back_inserter(scores_labels),
-                     [](const ProteinHit &hit)
-                     {
-                       checkTDAnnotation_(hit);
-                       return std::make_pair<double, bool>(hit.getScore(), getTDLabel_(hit));
-                     }
-      );
+      for (const ProteinHit &hit : id.getHits())
+      {
+        getScores_(scores_labels, hit);
+      }
     }
 
     template<class ...Args>
@@ -163,7 +152,6 @@ namespace OpenMS
       else if (!id.getHits().empty()) // e.g. a PSM whose hits were removed with their proteins by inference
       {
         //TODO for speed and constness I assume that they are sorted and first = best.
-        //id.sort();
         const PeptideHit &hit = id.getHits()[0];
         getScores_(scores_labels, hit, std::forward<Args>(args)...);
       }
@@ -180,20 +168,7 @@ namespace OpenMS
     {
       if (fun(id))
       {
-        if (all_hits)
-        {
-          for (const PeptideHit &hit : id.getHits())
-          {
-            getScores_(scores_labels, hit, std::forward<Args>(args)...);
-          }
-        }
-        else if (!id.getHits().empty())
-        {
-          //TODO for speed I assume that they are sorted and first = best.
-          //id.sort();
-          const PeptideHit &hit = id.getHits()[0];
-          getScores_(scores_labels, hit, std::forward<Args>(args)...);
-        }
+        getScores_(scores_labels, id, all_hits, std::forward<Args>(args)...);
       }
     }
 
@@ -377,15 +352,6 @@ namespace OpenMS
       hit.setScore(ub->second);
     }
 
-    /*template<typename IDType>
-    static void setScores_(const std::map<double, double> &scores_to_FDR, IDType &id, const std::string &score_type,
-                    bool higher_better)
-    {
-      bool old_higher_better = id.isHigherScoreBetter();
-      std::string old_score_type = setScoreType_(id, score_type, higher_better);
-      setScores_(scores_to_FDR, id, old_score_type, old_higher_better);
-    }*/
-
     static void setScores_(const std::map<double, double> &scores_to_FDR,
                     PeptideIdentification &id,
                     const std::string &score_type,
@@ -425,29 +391,6 @@ namespace OpenMS
       if (id.getIdentifier() == identifier)
       {
         setScores_(scores_to_FDR, id, score_type, higher_better, keep_decoy);
-      }
-    }
-
-    static void setScores_(const std::map<double, double> &scores_to_FDR,
-                    PeptideIdentification &id,
-                    const std::string &score_type,
-                    bool higher_better,
-                    int charge,
-                    const std::string &identifier)
-    {
-      if (id.getIdentifier() == identifier)
-      {
-        setScores_(scores_to_FDR, id, score_type, higher_better, charge);
-      }
-    }
-
-    template<typename IDType>
-    static void setScores_(const std::map<double, double> &scores_to_FDR, IDType &id, const std::string &score_type,
-                    bool higher_better, const std::string &identifier)
-    {
-      if (id.getIdentifier() == identifier)
-      {
-        setScores_(scores_to_FDR, id, score_type, higher_better);
       }
     }
 
@@ -498,11 +441,11 @@ namespace OpenMS
                                   const std::string &old_score_type,
                                   std::vector<HitType> &new_hits)
     {
+      // (the strict conversion to std::string throws if the value is missing or not a string)
       const std::string &target_decoy(hit.getMetaValue("target_decoy"));
       if (target_decoy[0] == 't')
       {
-        hit.setMetaValue(old_score_type, hit.getScore());
-        hit.setScore(scores_to_FDR.lower_bound(hit.getScore())->second);
+        setScore_(scores_to_FDR, hit, old_score_type);
         new_hits.push_back(std::move(hit));
       } // else do not move over
     }
@@ -516,10 +459,7 @@ namespace OpenMS
       const std::string &target_decoy(hit.getMetaValue("target_decoy"));
       if (target_decoy[0] == 't')
       {
-        hit.setMetaValue(old_score_type, hit.getScore());
-        auto ub = scores_to_FDR.upper_bound(hit.getScore());
-        if (ub != scores_to_FDR.begin()) ub--;
-        hit.setScore(ub->second);
+        setScoreHigherWorse_(scores_to_FDR, hit, old_score_type);
         new_hits.push_back(std::move(hit));
       } // else do not move over
     }
@@ -541,13 +481,8 @@ namespace OpenMS
     {
       if (charge == hit.getCharge())
       {
-        const std::string &target_decoy(hit.getMetaValue("target_decoy"));
-        if (target_decoy[0] == 't')
-        {
-          hit.setMetaValue(old_score_type, hit.getScore());
-          hit.setScore(scores_to_FDR.lower_bound(hit.getScore())->second);
-          new_hits.push_back(std::move(hit));
-        } // else do not move over
+        // always looked up as higher-score-better (lower_bound), whatever the orientation
+        setScoreAndMoveIfTarget_(scores_to_FDR, hit, old_score_type, new_hits);
       }
       else // different charge, move over unchanged to process later at correct charge.
       {
@@ -575,7 +510,6 @@ namespace OpenMS
                                  bool keep_decoy,
                                  Args&&... args)
     {
-      //Note: Gcc4.8 cannot handle variadic templates in lambdas
       auto f =
           [&](PeptideIdentification &id) -> void
           { setScores_(scores_to_FDR, id, score_type,
