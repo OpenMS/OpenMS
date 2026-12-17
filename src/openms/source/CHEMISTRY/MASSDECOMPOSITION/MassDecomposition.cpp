@@ -124,24 +124,7 @@ namespace OpenMS
   MassDecomposition MassDecomposition::operator+(const MassDecomposition& rhs) const
   {
     MassDecomposition d(*this);
-    for (const auto& [aa, n] : rhs.decomp_)
-    {
-      auto [it, inserted] = d.decomp_.insert({aa, n});
-      if (inserted)
-      {
-        // NOTE: compares against this->number_of_max_aa_ (not d's running maximum), unlike operator+=.
-        // Kept as is to preserve existing behaviour.
-        if (n > number_of_max_aa_)
-        {
-          d.number_of_max_aa_ = n;
-        }
-      }
-      else
-      {
-        it->second += n;
-        d.number_of_max_aa_ = std::max(d.number_of_max_aa_, it->second);
-      }
-    }
+    d += rhs;
     return d;
   }
 
