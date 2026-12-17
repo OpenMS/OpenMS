@@ -56,7 +56,9 @@ def to_chromatogram_df(self, columns=None, export_meta_values=True):
     Names are not guaranteed to identify the same original key across different
     groups; consult the original metadata keys before combining such exports.
     As in MSChromatogram.to_df(), an unset (zero) native precursor or product
-    m/z falls back to numeric metadata of the same name.
+    m/z falls back to numeric metadata for SRM and default MASS chromatograms.
+    Set ``export_meta_values=False`` to retain native m/z values; explicitly
+    requested metadata columns can still be exported under their renamed names.
     """
     try:
         import pandas as pd
@@ -145,7 +147,11 @@ def to_feature_df(self, columns=None, meta_values=None):
 
 @addon("MRMTransitionGroupCP")
 def to_arrow(self, columns=None, export_meta_values=True):
-    """Returns an Apache Arrow Table representation of the Chromatograms."""
+    """Returns an Apache Arrow Table representation of the chromatograms.
+
+    The metadata and transition m/z rules are the same as for
+    ``to_chromatogram_df()``.
+    """
     try:
         import pyarrow as pa
     except ImportError:

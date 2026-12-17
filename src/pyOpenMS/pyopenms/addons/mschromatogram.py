@@ -33,13 +33,27 @@ def df_columns(self, columns='default', export_meta_values=True):
 
 @addon("MSChromatogram")
 def get_data_dict(self, columns=None, export_meta_values=True):
-    """Returns a dictionary of NumPy arrays with RT, intensities, and metadata."""
+    """Returns a dictionary of NumPy arrays with RT, intensities, and metadata.
+
+    See ``to_df()`` for the transition m/z fallback and metadata naming rules.
+    """
     return _chromatogram_data_dict(self, columns, export_meta_values)
 
 
-def _transition_mz(chrom, mz, key):
-    # Older MRM tools may store transition m/z only as chromatogram metadata.
-    if mz == 0.0 and chrom.metaValueExists(key):
+def _transition_mz(chrom, mz, key, export_meta_values):
+    # The metadata-disabled export must return the native value unchanged.
+    if not export_meta_values or mz != 0.0:
+        return mz
+
+    # Older MRM tools create chromatograms with the default MASS type and
+    # write transition m/z only as metadata. Do not infer a transition from
+    # annotations on explicitly non-MRM chromatogram types (e.g. TIC).
+    chrom_type = chrom.getChromatogramType()
+    types = type(chrom_type)
+    if chrom_type not in (types.MASS_CHROMATOGRAM, types.SELECTED_REACTION_MONITORING_CHROMATOGRAM):
+        return mz
+
+    if chrom.metaValueExists(key):
         value = chrom.getMetaValue(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             return value
@@ -68,11 +82,13 @@ def _chromatogram_data_dict(self, columns, export_meta_values, meta_columns=None
     if want('intensity'):
         data_dict['intensity'] = intensities
     if want('precursor_mz'):
-        data_dict['precursor_mz'] = np.full(cnt, _transition_mz(self, self.getPrecursor().getMZ(), 'precursor_mz'), dtype=np.float64)
+        mz = _transition_mz(self, self.getPrecursor().getMZ(), 'precursor_mz', export_meta_values)
+        data_dict['precursor_mz'] = np.full(cnt, mz, dtype=np.float64)
     if want('precursor_charge'):
         data_dict['precursor_charge'] = np.full(cnt, self.getPrecursor().getCharge(), dtype=np.uint16)
     if want('product_mz'):
-        data_dict['product_mz'] = np.full(cnt, _transition_mz(self, self.getProduct().getMZ(), 'product_mz'), dtype=np.float64)
+        mz = _transition_mz(self, self.getProduct().getMZ(), 'product_mz', export_meta_values)
+        data_dict['product_mz'] = np.full(cnt, mz, dtype=np.float64)
     if want('native_id'):
         data_dict['native_id'] = np.full(cnt, self.getNativeID(), dtype=string_dtype(cnt))
 
@@ -116,9 +132,12 @@ def to_df(self, columns=None, export_meta_values=True):
     with ``meta_`` and numbered if needed. Use the renamed column in
     ``columns`` to select that metadata. Renamed columns depend on the keys
     present in this object; consult the original metadata keys before combining
-    exports from different objects. If the native precursor or product
-    m/z is zero, numeric metadata of the same name supplies the transition
-    m/z, even when metadata columns are not exported.
+    exports from different objects. For SRM chromatograms and chromatograms
+    with the default MASS type used by legacy MRM tools, numeric metadata
+    of the same name supplies an unset (zero) precursor or product m/z.
+    Set ``export_meta_values=False`` to retain the native m/z values instead,
+    even when selecting columns explicitly. Explicitly requested metadata
+    columns remain available under their renamed names.
     """
     import pandas as pd
     return pd.DataFrame(self.get_data_dict(columns=columns, export_meta_values=export_meta_values))
@@ -144,7 +163,9 @@ def get_df_columns(self, *args, **kwargs):
 
 @addon("MSChromatogram")
 def to_arrow(self, columns=None, export_meta_values=True):
-    """Returns an Apache Arrow Table representation."""
+    """Returns an Apache Arrow Table representation with the same metadata
+    and transition m/z rules as ``to_df()``.
+    """
     import pyarrow as pa
     return pa.Table.from_pydict(self.get_data_dict(columns=columns, export_meta_values=export_meta_values))
 
