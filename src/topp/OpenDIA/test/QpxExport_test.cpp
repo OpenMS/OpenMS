@@ -363,7 +363,7 @@ int main(int argc, char** argv)
               "row-group boundary preserves first and last candidate identities");
     }
 
-
+    // Batches continue one row group: batch boundaries must not change values or drop rows.
     auto large = sample;
     large.windows.clear();
     large.features.clear();
