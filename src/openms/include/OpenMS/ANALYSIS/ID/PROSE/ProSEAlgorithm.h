@@ -1067,7 +1067,12 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       static bool hasBetterScore(const AnnotatedHit_& a, const AnnotatedHit_& b)
       {
         if (a.score != b.score) return a.score > b.score;
-        return a.sequence < b.sequence;
+        // AASequence can compare modifications by address. Order ties by chemical identity.
+        const auto left = a.sequence.toString();
+        const auto right = b.sequence.toString();
+        if (left != right) return left < right;
+        if (a.applied_charge != b.applied_charge) return a.applied_charge < b.applied_charge;
+        return a.isotope_error < b.isotope_error;
       }
     };
 
@@ -1087,8 +1092,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      * chunked search paths, where each chunk contributes its own candidates for
      * the same spectrum. With peptide:deduplicate enabled for a fragment index,
      * repeated peptidoform/charge/isotope hypotheses in later chunks are skipped
-     * before add(). The per-chunk candidate cap still determines which distinct
-     * hypotheses enter the pool; chunked and unchunked pools can therefore differ.
+     * before add(). Fragment-index searches apply the global cap once, after merging
+     * the per-chunk shortlists. Peptide-mass mode retains per-chunk scoring.
      *
      * The mean, SD and count describe every scored candidate. `best` and
      * `second_best` only count the candidates that can be reported (those with
@@ -1525,6 +1530,13 @@ class OPENMS_DLLAPI ProSEAlgorithm :
         std::vector<ProteinIdentification>& protein_ids,
         PeptideIdentificationList& peptide_ids) const;
 
+    struct ScanRoute_
+    {
+      std::vector<SignedSize> order;
+      std::vector<uint8_t> final_visit;
+      bool scheduled = false;
+    };
+
     /**
      * @brief Score all spectra against one FragmentIndex.
      *
@@ -1552,6 +1564,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      *                     across chunks and scored after the last chunk. Null for a single index.
      * @pre For protein partitions, pass contiguous slices of full_db in ascending order, starting at
      *      offset zero. Reuse the same pool_stats across calls. Only the last slice triggers scoring.
+     * @param[in] route Mass partitions instead use the full database at offset zero and mark
+     *                  the last visit of each scan individually. Each scan occurs at most once per call.
      * @param[in] offset Zero-based index of the first protein of @p db in @p full_db.
      */
     void scoreSpectraAgainstIndex_(
@@ -1567,7 +1581,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
         const std::string& progress_label,
         const PeakMap* query_spectra = nullptr,
         const std::vector<FASTAFile::FASTAEntry>* full_db = nullptr,
-        Size offset = 0) const;
+        Size offset = 0, const ScanRoute_* route = nullptr) const;
 
     /**
      * @brief The order in which scoreSpectraAgainstIndex_() scores the spectra: the scan indices sorted by the neutral

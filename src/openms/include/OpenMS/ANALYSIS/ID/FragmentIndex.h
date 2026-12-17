@@ -103,6 +103,7 @@ namespace OpenMS
     {
       std::vector<SpectrumMatch> hits_;     ///< The preliminary candidates
 
+      UInt32 match_floor = 0; ///< Safe lower bound from a full global shortlist, inclusive of ties.
       SpectrumMatchesTopN() = default;
 
       /**
@@ -118,6 +119,7 @@ namespace OpenMS
 
       void clear()
       {
+        match_floor = 0;
         hits_.clear();
       }
     };
@@ -310,6 +312,28 @@ namespace OpenMS
     void build(const std::vector<FASTAFile::FASTAEntry>& fasta_entries,
                const std::function<const MSExperiment*(Size)>& searched_spectra);
 
+  protected:
+    friend class ProSEAlgorithm;
+    /// Temporary, process-local partitions of the closed-search peptide index.
+    struct MassBins
+    {
+      std::string directory;
+      std::vector<Size> counts;
+      float width = 64;
+      bool compact = false;
+      bool scheduled = false;
+      Size bin(float mass) const { return static_cast<Size>(std::max(0.0f, mass) / width); }
+      std::string path(Size i) const { return directory + "/peptides-" + std::to_string(i); }
+    };
+
+    /// Generate globally owned peptide variants and spool them by precursor mass.
+    void partition(const std::vector<FASTAFile::FASTAEntry>& db, Size batch, MassBins& bins);
+    /// Return all mass bins intersected by the configured precursor hypotheses.
+    std::vector<Size> routes(const MSSpectrum& spectrum, const MassBins& bins) const;
+    /// Build a fragment index over a single partition with full database coordinates.
+    void buildBin(const std::vector<FASTAFile::FASTAEntry>& db, const MassBins& bins, Size bin);
+
+  public:
     /** @brief Delete fragment index. Sets is_build=false*/
     void clear();
 
@@ -647,6 +671,11 @@ protected:
      * @param[in] fasta_entries
      */
     void generatePeptides(const std::vector<FASTAFile::FASTAEntry>& fasta_entries);
+    using DigestBatch = std::vector<std::vector<std::pair<size_t, size_t>>>;
+    void enumerate_(const std::vector<FASTAFile::FASTAEntry>& fasta_entries, Size first, Size last, const DigestBatch* owners);
+    void sortGenerated_();
+    void buildImpl_(const std::vector<FASTAFile::FASTAEntry>& db, const std::function<const MSExperiment*(Size)>& spectra,
+                    const MassBins* bins, Size bin);
 
     /**@brief Peptide-mass mode peptide enumeration: emit the mother peptides.
      *
@@ -734,6 +763,12 @@ protected:
     {
     public:
       ChunkMerger(const FragmentIndex& index, const std::vector<FASTAFile::FASTAEntry>& database, size_t offset);
+      /// A strictly lower match count cannot enter an already full global shortlist.
+      UInt32 floor(const std::vector<RankedPeptide>& retained) const
+      {
+        return index_.unique_keys_ && !retained.empty() && retained.size() == index_.max_processed_hits_
+          ? retained.back().matches : 0;
+      }
       /// Keep at most scoring:max_candidates_per_spectrum distinct hypotheses, in retrieval order.
       void merge(const SpectrumMatchesTopN& local, std::vector<RankedPeptide>& retained) const;
 
@@ -998,6 +1033,8 @@ protected:
       bool add_z,
       bool add_zp1) const;
 
+    std::vector<Size> bucket_directory_; ///< First b/y bucket at each integer m/z, plus a sentinel.
+    bool unique_keys_ = false; ///< The digest and per-site options uniquely encode each modified peptide.
     std::vector<Peptide> fi_peptides_;   ///< vector of all (digested) peptides
     std::vector<RemovedOccurrence> removed_occurrences_; ///< occurrences removed by peptide:deduplicate (getRemovedOccurrences())
     /// peptide:deduplicate: a span that generatePeptides() gave no entries since an earlier span (the kept one, smallest

@@ -36,6 +36,7 @@
 #include <OpenMS/PROCESSING/DEISOTOPING/Deisotoper.h>
 
 #include <algorithm>
+#include <OpenMS/SYSTEM/TempFiles.h>
 #include <cmath>
 #include <fstream>
 #include <functional>
@@ -843,6 +844,18 @@ namespace OpenMS
       "MS2 spectra and retained candidates in memory. Allow about 24 bytes per retained candidate "
       "(up to scoring:max_candidates_per_spectrum per spectrum), plus container overhead, or split "
       "very large cohorts across separate ProSE invocations.");
+    defaults_.setValue("database:partition_strategy", "protein",
+      "Experimental multi-file closed-search partitioning. Mass strategies spool peptide records to temporary disk "
+      "and use chunk_size for digest batches only. Requires simple specific digestion, deduplication, calibration off "
+      "and no active protein-terminal variable modifications. compact adds evidence spill, exact peptide keys and "
+      "a match-count bound. scheduled adds a bucket directory and smaller scheduling blocks.",
+      {"advanced"});
+    defaults_.setValidStrings("database:partition_strategy", {"protein", "mass", "compact", "scheduled"});
+    defaults_.setValue("database:mass_bin_width", 64,
+      "Precursor mass interval per disk-backed partition in Da. Smaller intervals reduce the largest "
+      "fragment index at the expense of additional boundary queries and more temporary files.", {"advanced"});
+    defaults_.setMinInt("database:mass_bin_width", 16);
+    defaults_.setMaxInt("database:mass_bin_width", 512);
     defaults_.setMinInt("database:chunk_size", 0);
 
     defaults_.setValue("chimeric:enabled", "false",
@@ -1184,6 +1197,8 @@ namespace OpenMS
       vector<ProteinIdentification>& protein_ids,
       PeptideIdentificationList& peptide_ids) const
   {
+    if (param_.getValue("database:partition_strategy").toString() != "protein")
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Mass routing requires the multi-file search interface");
     // Reset per-run stats here so the chunked single-file path (searchChunked_,
     // which does not route through search(spectra, ctx, ...)) starts clean too.
     last_run_stats_ = RunStatistics{};
@@ -2121,11 +2136,16 @@ namespace OpenMS
       return in_db == nullptr ? buildDecoyAugmentedDB_(fasta_db, strategy) : buildDecoyAugmentedDB_(std::move(fasta_db_read), strategy);
     };
     std::vector<FASTAFile::FASTAEntry> full_db;
+    const std::string partition = param_.getValue("database:partition_strategy").toString();
+    const bool routed = partition != "protein";
+    if (routed && (!database_chunk_size_ || calibration_enabled_ || isOpenSearchMode_()))
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "Mass routing requires positive database:chunk_size and an uncalibrated closed search");
     bool use_chunked = false;
     if (database_chunk_size_ > 0)
     {
       full_db = augment_db();
-      use_chunked = (full_db.size() > database_chunk_size_);
+      use_chunked = routed || (full_db.size() > database_chunk_size_);
     }
 
     if (use_chunked)
@@ -2161,6 +2181,10 @@ namespace OpenMS
                       << precursor_mass_tolerance_unit_ << ")" << std::endl;
 
       // Phase 1: Load + preprocess all files.
+      std::unique_ptr<TempDir> temporary;
+      const bool compact = partition == "compact" || partition == "scheduled";
+      if (routed) temporary = std::make_unique<TempDir>();
+      const auto evidence_path = [&](Size i) { return temporary->getPath() + "/ions-" + std::to_string(i); };
       std::vector<PeakMap> all_spectra(in_spectra_files.size());
       // annotate:self_trained_ion_priors: the compact peak lists of every file, until its PSMs are annotated
       std::vector<FragmentIonLikelihoodModel::PeakLists> all_ion_evidence(in_spectra_files.size());
@@ -2175,6 +2199,11 @@ namespace OpenMS
         preprocessSearchedSpectra_(all_spectra[i], in_spectra_files[i], all_ion_evidence[i],
                                    retain_evidence ? &all_evidence_spectra[i] : nullptr,
                                    query_raw_spectrum_ ? &all_query_spectra[i] : nullptr, &all_peak_charges[i]);
+        if (compact)
+        {
+          for (auto& scan : all_spectra[i]) scan.shrink_to_fit();
+          if (self_trained_ion_priors_) all_ion_evidence[i].spill(evidence_path(i));
+        }
       }
 
       // ions:by_activation: the chunk indices, shared by all files, hold c and z+1 ions if any file has
@@ -2298,19 +2327,60 @@ namespace OpenMS
                       << " proteins, " << n_chunks << " chunks, "
                       << in_spectra_files.size() << " files." << std::endl;
 
-      Size chunk_idx = 0;
-      for (Size start = 0; start < full_db.size(); start += chunk_size)
+      FragmentIndex::MassBins bins;
+      std::vector<std::vector<ScanRoute_>> routes;
+      if (routed)
       {
-        ++chunk_idx;
-        const Size end = std::min(start + chunk_size, full_db.size());
-        OPENMS_LOG_INFO << "[ProSE] Chunk " << chunk_idx << "/" << n_chunks
-                        << " (" << (end - start) << " proteins)" << std::endl;
+        StopWatch prep;
+        prep.start();
+        bins.width = static_cast<float>(static_cast<int>(param_.getValue("database:mass_bin_width")));
+        bins.compact = compact;
+        bins.scheduled = partition == "scheduled";
+        bins.directory = temporary->getPath();
+        FragmentIndex planner;
+        planner.setParameters(fragmentIndexParameters_(electron_ions));
+        planner.partition(full_db, chunk_size, bins);
+        routes.resize(bins.counts.size(), std::vector<ScanRoute_>(all_spectra.size()));
+        for (Size i = 0; i < all_spectra.size(); ++i)
+        {
+          const auto* raw = query_raw_spectrum_ ? &all_query_spectra[i] : nullptr;
+          for (auto scan : scoringOrder_(all_spectra[i], raw))
+          {
+            const auto visits = planner.routes(raw ? (*raw)[scan] : all_spectra[i][scan], bins);
+            for (Size b : visits)
+            {
+              routes[b][i].scheduled = bins.scheduled;
+              routes[b][i].order.push_back(scan);
+              routes[b][i].final_visit.push_back(b == visits.back());
+            }
+          }
+        }
+        prep.stop();
+        mfres.shared.seconds_index_build += prep.getClockTime();
+        OPENMS_LOG_INFO << "[ProSE] Mass partitioning seconds " << prep.getClockTime() << std::endl;
+      }
 
-        std::vector<FASTAFile::FASTAEntry> chunk_db(full_db.begin() + start, full_db.begin() + end);
+      const Size iterations = routed ? bins.counts.size() : n_chunks;
+      for (Size part = 0; part < iterations; ++part)
+      {
+        const Size chunk_idx = part + 1;
+        const Size start = routed ? 0 : part * chunk_size;
+        std::vector<FASTAFile::FASTAEntry> subset;
+        if (routed)
+        {
+          if (std::none_of(routes[part].begin(), routes[part].end(), [](const auto& r){ return !r.order.empty(); })) continue;
+        }
+        else
+        {
+          subset.assign(full_db.begin() + start, full_db.begin() + std::min(start + chunk_size, full_db.size()));
+        }
+        const auto& chunk_db = routed ? full_db : subset;
+        OPENMS_LOG_INFO << "[ProSE] Chunk " << chunk_idx << "/" << iterations << std::endl;
         FragmentIndex chunk_fi;
         chunk_fi.setParameters(fragmentIndexParameters_(electron_ions));
         StopWatch sw_chunk; sw_chunk.start();
-        chunk_fi.build(chunk_db);
+        if (routed) chunk_fi.buildBin(full_db, bins, part);
+        else chunk_fi.build(chunk_db);
         sw_chunk.stop();
         mfres.shared.seconds_index_build += sw_chunk.getClockTime();
         mfres.shared.indexed_peptides += chunk_fi.getPeptides().size();
@@ -2335,12 +2405,13 @@ namespace OpenMS
             fi_params.setValue("precursor:mass_tolerance_upper", per_file_cal[i].effective_precursor_tol_upper);
             chunk_fi.setParameters(fi_params);
           }
+          if (routed && routes[part][i].order.empty()) continue;
           scoreSpectraAgainstIndex_(all_spectra[i], chunk_fi, chunk_db,
                                     generators, per_file_cal[i].effective_fragment_tol,
                                     fragment_mass_tolerance_unit_ppm, open_search_mode,
                                     per_file_hits[i], per_file_pool_stats[i],
                                     "  file " + StringUtils::toStr(i + 1) + " chunk " + StringUtils::toStr(chunk_idx),
-                                    query_raw_spectrum_ ? &all_query_spectra[i] : nullptr, &full_db, start);
+                                    query_raw_spectrum_ ? &all_query_spectra[i] : nullptr, &full_db, start, routed ? &routes[part][i] : nullptr);
         }
         // Restore base FI params for next chunk (in case calibration modified them).
         if (calibration_enabled_ && !open_search_mode)
@@ -2427,6 +2498,7 @@ namespace OpenMS
         // Optional per-run ion priors, after PeptideIndexing and before FDR (see search()); each file learns its own.
         if (self_trained_ion_priors_)
         {
+          if (compact) all_ion_evidence[i].restore(evidence_path(i));
           annotateIonPriors_(all_spectra[i], all_ion_evidence[i], result.protein_ids, result.peptide_ids);
           all_ion_evidence[i].clear();
         }

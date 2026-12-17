@@ -10237,6 +10237,45 @@ START_SECTION(([EXTRA] self-trained ion priors are cross-fitted: the features of
 }
 END_SECTION
 
+START_SECTION(([EXTRA] closed multi-file mass partitions reproduce unpartitioned peptides with duplicate proteins))
+{
+  std::vector<FASTAFile::FASTAEntry> db;
+  PeakMap spectra;
+  buildSyntheticProteinFDRData(db, spectra);
+  auto copy = db.front();
+  copy.identifier += "_copy";
+  db.push_back(copy);
+  std::string file;
+  NEW_TMP_FILE(file)
+  file += ".mzML";
+  FileHandler().storeExperiment(file, spectra, {FileTypes::MZML});
+  std::vector<std::string> expected;
+  for (const std::string strategy : {"protein", "mass", "compact", "scheduled"})
+  {
+    ProSEAlgorithm engine;
+    configure_ion_prior_params_(engine, 5, 0.5);
+    Param p = engine.getParameters();
+    p.setValue("precursor:mass_tolerance_unit", "ppm");
+    p.setValue("precursor:mass_tolerance_lower", 20.0);
+    p.setValue("precursor:mass_tolerance_upper", 20.0);
+    p.setValue("modifications:variable", std::vector<std::string>{"Oxidation (M)"});
+    p.setValue("calibration:enabled", "false");
+    p.setValue("database:chunk_size", strategy == "protein" ? 0 : 2);
+    p.setValue("database:partition_strategy", strategy);
+    engine.setParameters(p);
+    auto result = engine.searchWithModificationAnalysis(std::vector<std::string>{file, file}, db, std::vector<std::string>{}, "", false);
+    ABORT_IF(result.per_file.size() != 2)
+    for (const auto& per_file : result.per_file)
+    {
+      const auto rows = ion_prior_rows_(per_file.peptide_ids);
+      TEST_TRUE(!rows.empty())
+      if (expected.empty()) expected = rows;
+      TEST_TRUE(expected == rows)
+    }
+  }
+}
+END_SECTION
+
 START_SECTION(([EXTRA] self-trained ion priors are learned per file and agree between the single-file, chunked and multi-file searches))
 {
   std::vector<FASTAFile::FASTAEntry> fasta_db;

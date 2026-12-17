@@ -19,6 +19,7 @@
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/FORMAT/FASTAFile.h>
+#include <OpenMS/SYSTEM/TempFiles.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/KERNEL/Peak1D.h>
@@ -62,6 +63,10 @@ class FragmentIndex_test : public FragmentIndex
 public:
   /// The spans that generatePeptides() gave no entries since an earlier span has the same residues and context
   Size spanRepeatCount() const { return span_repeats_.size(); }
+  using FragmentIndex::MassBins;
+  using FragmentIndex::partition;
+  using FragmentIndex::routes;
+  using FragmentIndex::buildBin;
 
   Size modificationSlotCount(const std::string& sequence, bool protein_nterm, bool protein_cterm) const
   {
@@ -5665,6 +5670,81 @@ START_SECTION(([EXTRA] querySpectrum(): the charge range applies to recorded cha
     TEST_TRUE(query(low_memory, 2, 2, 2, "HIL$").count("ACDEFGRHIL"))
     TEST_TRUE(query(low_memory, 2, 2, 2, "^CDE").count("ACDEFGRHIL") == 0)
   }
+}
+END_SECTION
+
+START_SECTION(([EXTRA] mass routing preserves isotope windows at partition boundaries and modification order))
+{
+  const vector<FASTAFile::FASTAEntry> db{{"P1", "", "MPEPTIDESK"}, {"P2", "", "MPEPTIDESK"}};
+  TempDir temp;
+  FragmentIndex_test index;
+  auto p = index.getParameters();
+  p.setValue("peptide:deduplicate", "true");
+  p.setValue("precursor:isotope_error_min", -3);
+  p.setValue("precursor:isotope_error_max", 0);
+  p.setValue("precursor:mass_tolerance_lower", 20.0);
+  p.setValue("precursor:mass_tolerance_upper", 20.0);
+  p.setValue("precursor:mass_tolerance_unit", "ppm");
+  p.setValue("modifications:variable", vector<string>{"Phospho (S)", "TMT6plex (S)"});
+  index.setParameters(p);
+  FragmentIndex_test::MassBins bins;
+  bins.directory = temp.getPath();
+  const auto peptide = AASequence::fromString("MPEPTIDESK");
+  bins.width = static_cast<float>(peptide.getMZ(1)) / 8;
+  bins.compact = bins.scheduled = true;
+  index.partition(db, 1, bins);
+  // Check that reversing the option order at read time preserves the chemistry
+  // encoded by every stored bitmask, including both alternatives at the same site.
+  const auto phospho = AASequence::fromString("MPEPTIDES(Phospho)K");
+  const auto tmt = AASequence::fromString("MPEPTIDES(TMT6plex)K");
+  Size phospho_hits = 0, tmt_hits = 0;
+  p.setValue("modifications:variable", vector<string>{"TMT6plex (S)", "Phospho (S)"});
+  for (Size b = 0; b < bins.counts.size(); ++b)
+  {
+    if (!bins.counts[b]) continue;
+    FragmentIndex_test sub;
+    sub.setParameters(p);
+    sub.buildBin(db, bins, b);
+    for (const auto& entry : sub.getPeptides())
+    {
+      const auto seq = sub.reconstructModifiedSequence(entry, db);
+      TEST_TRUE(std::abs(seq.getMZ(1) - entry.precursor_mz_) < 0.001)
+      if (seq == phospho) ++phospho_hits;
+      if (seq == tmt) ++tmt_hits;
+    }
+  }
+  TEST_EQUAL(phospho_hits, 1)
+  TEST_EQUAL(tmt_hits, 1)
+  MSSpectrum spectrum;
+  TheoreticalSpectrumGenerator gen;
+  gen.getSpectrum(spectrum, peptide, 1, 1);
+  spectrum.setMSLevel(2);
+  Precursor precursor;
+  precursor.setCharge(2);
+  precursor.setMZ(peptide.getMZ(2) + 1.5 * Constants::C13C12_MASSDIFF_U);
+  spectrum.setPrecursors({precursor});
+  const auto visits = index.routes(spectrum, bins);
+  TEST_TRUE(!visits.empty())
+  bool matched = false;
+  for (Size b : visits)
+  {
+    FragmentIndex_test sub;
+    sub.setParameters(p);
+    sub.buildBin(db, bins, b);
+    TEST_TRUE(!sub.hasProteinOccurrences(db))
+    FragmentIndex::SpectrumMatchesTopN candidates;
+    sub.querySpectrum(spectrum, db, candidates);
+    for (const auto& hit : candidates.hits_)
+    {
+      const auto& pep = sub.getPeptides().at(hit.peptide_idx_);
+      if (hit.isotope_error_ == -3 && sub.reconstructModifiedSequence(pep, db) == peptide) matched = true;
+    }
+    candidates.clear();
+    candidates.match_floor = 100000;
+    sub.querySpectrum(spectrum, db, candidates);
+    TEST_TRUE(candidates.hits_.empty())
+  }
+  TEST_TRUE(matched)
 }
 END_SECTION
 
