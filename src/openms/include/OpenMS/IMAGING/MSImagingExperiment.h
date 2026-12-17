@@ -125,8 +125,8 @@ public:
     @brief Mutable access to the owned MSExperiment: the documented way around the checks.
 
     Reordering spectra through it pairs pixels with other spectra, so pixel access and ion images
-    are wrong until validate() passes. Removing or inserting spectra before others shifts the pairing
-    as a reorder does, and removing spectra can leave a geometry index at or above the number of
+    are wrong until the original order is restored or the geometry is replaced to match. Removing or inserting spectra before others
+    shifts the pairing as a reorder does, and removing spectra can leave a geometry index at or above the number of
     spectra (appending spectra does neither). validate() checks both; it detects a reorder only for spectra
     that carry a coordinate record. Any change invalidates open cursors. Spectra edited through it
     must stay sorted by m/z (see the class description); validate() does not check this.

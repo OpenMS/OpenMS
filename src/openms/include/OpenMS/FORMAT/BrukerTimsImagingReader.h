@@ -45,7 +45,7 @@ namespace OpenMS
     (z is 0 without a @c ZIndexPos column; a frame without a row has no coordinate keys). A frame outside the frame or
     retention-time range is not decoded: it is returned without peaks and data arrays, with native ID, MS level, spectrum
     type CENTROID, RT -1, @c scan_start_time, the coordinate keys and @c filtered_by_load_option; its coordinate record
-    has @p filtered set.
+    has @p filtered set. A spectrum read on disc carries no cached ranges: call @c updateRanges() on it before @c getMinMZ() and the like.
 
     getCoordinates() gives one record per frame that has a @c MaldiFrameInfo row, in frame order. A row whose frame is
     not in the Frames table is left out, with one warning for all such rows. OnDiscMSImagingExperiment builds the

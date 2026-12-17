@@ -1373,14 +1373,17 @@ Use store() to export imzML + UUID-linked companion .ibd (binary precision via P
         }, "filename"_a, "exp"_a, "Store an MSExperiment as imzML (.imzML + .ibd); spectra must carry coordinate_x/y MetaValues. "
            "A spectrum that carries filtered_by_load_option (one that a load option emptied) is not written, so a reload has fewer "
            "spectra, with lower indices for the spectra after the first one left out, and its raster can be smaller and start at "
-           "another file coordinate, which changes the pixel coordinates (the file coordinates stay the same).")
+           "another file coordinate, which changes the pixel coordinates (the file coordinates stay the same). "
+           "Raises if every spectrum is filtered.")
         .def("store", [](OpenMS::ImzMLFile& self, const std::string& filename, const OpenMS::MSImagingExperiment& exp) {
             nb::gil_scoped_release release;
             self.store(filename, exp);
         }, "filename"_a, "exp"_a, "Store an MSImagingExperiment as imzML (.imzML + .ibd); coordinates come from its MSImagingGeometry. "
            "A spectrum that carries filtered_by_load_option (one that a load option emptied) is not written, so a reload has fewer "
            "spectra, with lower indices for the spectra after the first one left out, and its raster can be smaller and start at "
-           "another file coordinate, which changes the pixel coordinates (the file coordinates stay the same). exp[i] = s and "
+           "another file coordinate, which changes the pixel coordinates (the file coordinates stay the same on an axis whose "
+           "smallest coordinate over the written spectra is 1 or more; any other axis is shifted so that it starts at 1). Raises if every "
+           "spectrum is filtered. exp[i] = s and "
            "exp[y, x] = s with a spectrum s that has peaks remove the meta value; peaks added in place keep it.")
         .def("getOptions", [](OpenMS::ImzMLFile& self) -> OpenMS::PeakFileOptions { return self.getOptions(); },
              "Returns the options for loading")

@@ -6021,7 +6021,7 @@ namespace OpenMS
         d.unpacked = BrukerTimsFile::unpack_(path); // checks the data format of an archive
         if (!d.unpacked) BrukerTimsFile::checkDataFormat(path);
         // absolute: a TSF read opens analysis.tsf_bin per state, also after a change of the working directory
-        d.d_path = File::absolutePath(d.unpacked ? d.unpacked->d_path : path);
+        d.d_path = from_path_generic(std::filesystem::absolute(to_path(d.unpacked ? d.unpacked->d_path : path)));
         if (d.unpacked && check_unpacked) check_unpacked(d.d_path);
         d.tsf = BrukerTimsFile::detectFormat(d.d_path) == BrukerTimsFile::DataFormat::TSF;
         const std::string db_path = analysisDatabase(d.d_path);

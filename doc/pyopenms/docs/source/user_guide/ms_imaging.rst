@@ -66,7 +66,7 @@ is a copy, as ``img[i]`` is, so sorting or editing it leaves the experiment unch
 A pixel has two coordinates, and pyOpenMS keeps their order apart from the order of NumPy arrays by two rules:
 
 * **Square brackets follow array order**, ``[y, x]``: ``img[y, x]`` is the spectrum at column ``x`` and row ``y``,
-  as ``image[y, x]`` is the value of an ion image there. ``np.nonzero`` on an image returns the rows first and the
+  as ``ion.data_view()[y, x]`` is the value of an ion image there. ``np.nonzero`` on an image returns the rows first and the
   columns second, in the same order: ``ys, xs = np.nonzero(data)``, then ``img[y, x]`` for each pair in
   ``zip(ys, xs)``. Square brackets take two integers, not arrays.
 * **Calls take** ``x`` **and** ``y`` **as keywords**: ``img.getSpectrum(x=..., y=...)``,
@@ -161,7 +161,7 @@ The axes of ``stack.data_view()`` are (image, y, x): ``cube[k, y, x]`` is the va
 and ``cube[k]`` is image ``k`` in the layout of ``get_data()``. ``stack.image(k)`` is image ``k`` as an
 :py:class:`~.IonImage` that shares the memory of the stack. For work per pixel, such as clustering pixels by their
 ion intensities, move the image axis to the end: ``np.moveaxis(cube, 0, -1)`` is a (y, x, image) view without a
-copy, and ``np.moveaxis(cube, 0, -1).reshape(-1, len(stack))`` one row per pixel, also a view without a copy. With
+copy, and ``np.moveaxis(cube, 0, -1).reshape(cube.shape[1] * cube.shape[2], len(stack))`` one row per pixel, also a view without a copy. With
 more than one image and more than one pixel this view is not C-contiguous; ``np.ascontiguousarray`` of it then makes
 a contiguous copy, which is writable. The stack and its views are read-only and stay valid as long as you hold them.
 A stack above 4 GiB emits a ``ResourceWarning`` before it is allocated, which Python hides by default (see
@@ -328,9 +328,11 @@ A spectrum that a load option emptied (meta value ``filtered_by_load_option``) i
 has fewer spectra than the experiment: in a reload, the spectra after the first one left out have lower spectrum
 indices, and the raster is computed from the written spectra only, so it can be smaller than the raster of the
 experiment and can start at another file coordinate, which changes the pixel coordinates of the reloaded spectra
-(their file coordinates stay the same). ``img[i] = s`` and ``img[y, x] = s`` with a spectrum ``s`` that has peaks
+(their file coordinates stay the same on an axis whose smallest coordinate over the written spectra is 1 or more; any other axis is
+shifted so that it starts at 1). ``img[i] = s`` and ``img[y, x] = s`` with a spectrum ``s`` that has peaks
 remove the meta value, and ``img[i] = s`` keeps the coordinate keys of spectrum ``i``, so the new spectrum is written
 at the position it replaces. Peaks added in place through ``spectrum_view`` or ``experiment_view`` keep the meta
-value, and such a spectrum is not written.
+value, and such a spectrum is not written. Storing an experiment in which every spectrum is filtered raises a
+``RuntimeError``, because no spectrum is left to write.
 
 The :term:`TOPP tools` and :term:`TOPPView` do not read imzML files yet.

@@ -784,11 +784,13 @@ START_SECTION(void store(const std::string& filename, const MSImagingExperiment&
   const MSImagingExperiment unshifted(std::move(unshifted_spectra), MSImagingGeometry::fromCoordinates(unshifted_records, BuildOptions{}));
   std::string tmp_unshifted;
   NEW_TMP_FILE_EXT(tmp_unshifted, ".imzML");
-  File::remove(tmp_unshifted); // a file left by an earlier run must not decide the File::exists() check below
+  File::remove(tmp_unshifted); // a file left by an earlier run must not decide the File::exists() checks below
+  File::remove(ibdPathFor_(tmp_unshifted));
   TEST_EXCEPTION_WITH_MESSAGE(Exception::InvalidValue, ImzMLFile().store(tmp_unshifted, unshifted),
     "the value 'smallest 1, largest 4294967301' was used but is not valid; imzML export: coordinate_x "
     "exceeds the largest imzML coordinate 2147483647")
   TEST_EQUAL(File::exists(tmp_unshifted), false)
+  TEST_EQUAL(File::exists(ibdPathFor_(tmp_unshifted)), false)
 }
 END_SECTION
 
@@ -2718,6 +2720,39 @@ START_SECTION([EXTRA] a userParam filtered_by_load_option in the file does not m
   TEST_EQUAL(first.size(), 1)
   TEST_EQUAL(img.getGeometry().getNumberOfPixels(), 2)
   TEST_TRUE(img.getGeometry().find(PixelCoord{0, 0}) == SpectrumIndex(0))
+
+  remove(ibdPathFor_(tmp_imzml).c_str());
+}
+END_SECTION
+
+START_SECTION([EXTRA] a userParam scan_start_time in the file is not a scan start time)
+{
+  MSExperiment exp;
+  exp.addSpectrum(makePixelSpectrum_(1, 1, 100.0, 10.0f));
+  exp.addSpectrum(makePixelSpectrum_(2, 1, 101.0, 20.0f));
+  std::string tmp_imzml;
+  NEW_TMP_FILE_EXT(tmp_imzml, ".imzML");
+  ImzMLFile().store(tmp_imzml, exp);
+  {
+    std::ifstream in(tmp_imzml.c_str());
+    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    TEST_EQUAL(content.find("MS:1000016"), std::string::npos)
+    const std::string::size_type at = content.find("<scanList"); // in spectrum 1, which has no MS:1000016
+    TEST_NOT_EQUAL(at, std::string::npos)
+    content.insert(at, "<userParam name=\"scan_start_time\" type=\"xsd:double\" value=\"8\"/>\n");
+    std::ofstream(tmp_imzml.c_str(), std::ios::trunc) << content;
+  }
+
+  // the key is not set, and an RT range keeps the spectrum as one without a time
+  ImzMLFile f;
+  f.getOptions().setRTRange(DRange<1>(DPosition<1>(10.0), DPosition<1>(20.0)));
+  MSImagingExperiment img;
+  f.load(tmp_imzml, img);
+  const MSSpectrum& first = img.getMSExperiment()[0];
+  TEST_FALSE(first.metaValueExists("scan_start_time"))
+  TEST_FALSE(first.metaValueExists("filtered_by_load_option"))
+  TEST_EQUAL(first.size(), 1)
 
   remove(ibdPathFor_(tmp_imzml).c_str());
 }

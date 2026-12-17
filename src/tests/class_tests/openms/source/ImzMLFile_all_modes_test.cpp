@@ -223,13 +223,14 @@ START_SECTION(cross-mode consistency: full load vs decoder vs RAM lookup)
   const Size idx = findSpectrumIndexByImzMLCoord_(exp, px, py); // the decoder's index is in file order, as exp
   const MSSpectrum& ref = exp[idx];
   const Size full_size = ref.size();
-  const Size ram_size = imaging.getSpectrum(PixelCoord{static_cast<UInt>(px - 1), static_cast<UInt>(py - 1)}).value().size();
+  const MSSpectrum ram = imaging.getSpectrum(PixelCoord{static_cast<UInt>(px - 1), static_cast<UInt>(py - 1)}).value();
   MSSpectrum disc = decoder.decode(ibd, idx);
   disc.sortByPosition(); // the old on-disc class sorted
   std::fclose(ibd);
 
   TEST_EQUAL(full_size > 0, true)
-  TEST_EQUAL(ram_size, full_size)
+  TEST_EQUAL(ram.size(), full_size)
+  TEST_TRUE(ram == ref)
   TEST_EQUAL(disc.size(), full_size)
   TEST_TRUE(disc == ref)
 }
@@ -249,6 +250,7 @@ START_SECTION(processed imzML encoding)
 
   const Internal::ImzMLSpectrumDecoder decoder = Internal::ImzMLSpectrumDecoder::open(processed_path, PeakFileOptions());
   TEST_EQUAL(decoder.getMeta().imaging_mode, "processed")
+  TEST_EQUAL(decoder.size(), exp.getNrSpectra())
   FILE* ibd = PathUtils::fopen(decoder.getIbdPath(), "rb");
   TEST_TRUE(ibd != nullptr)
   if (ibd != nullptr && decoder.size() > 0)

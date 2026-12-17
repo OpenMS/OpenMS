@@ -502,6 +502,10 @@ START_SECTION((OnDiscMSImagingExperiment openImagingExperiment(const std::string
   const OnDiscMSImagingExperiment filtered = ms2.openImagingExperiment(imzml_path);
   TEST_EQUAL(filtered.getNrSpectra(), mem.getNrSpectra())
   TEST_EQUAL(filtered.getSpectrum(SpectrumIndex(0)).empty(), true)
+  TEST_EQUAL(filtered.getSpectrum(SpectrumIndex(0)).metaValueExists("filtered_by_load_option"), true)
+  TEST_EQUAL(disc.getSpectrum(SpectrumIndex(0)).empty(), false)
+  TEST_EQUAL(filtered.getGeometry().getNumberOfPixels(), 0)
+  TEST_TRUE(filtered.getGeometry().getRasterStamp() == dg.getRasterStamp())
 
   // a file that is not imaging data
   TEST_EXCEPTION(Exception::InvalidFileType, FileHandler().openImagingExperiment(OPENMS_GET_TEST_DATA_PATH("MzMLFile_1.mzML")))

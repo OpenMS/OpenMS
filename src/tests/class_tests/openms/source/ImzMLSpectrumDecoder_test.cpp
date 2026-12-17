@@ -60,7 +60,9 @@ namespace
   /// Insert a compression cvParam into the mzArray and intensityArray groups.
   bool injectCompressionOnMzIntGroups_(const std::string& imzml_path,
                                        const std::string& accession,
-                                       const std::string& name)
+                                       const std::string& name,
+                                       bool inject_mz = true,
+                                       bool inject_intensity = true)
   {
     std::ifstream in(imzml_path.c_str());
     std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -81,7 +83,7 @@ namespace
       content.insert(end, line);
       return true;
     };
-    if (!inject("intensityArray") || !inject("mzArray"))
+    if ((inject_intensity && !inject("intensityArray")) || (inject_mz && !inject("mzArray")))
     {
       return false;
     }
@@ -92,9 +94,9 @@ namespace
 
   /// Insert MS:1000574 into the mzArray and intensityArray referenceableParamGroups
   /// of a stored imzML so loaders see zlib-compressed external m/z / intensity.
-  bool injectZlibCompressionOnMzIntGroups_(const std::string& imzml_path)
+  bool injectZlibCompressionOnMzIntGroups_(const std::string& imzml_path, bool inject_mz = true, bool inject_intensity = true)
   {
-    return injectCompressionOnMzIntGroups_(imzml_path, "MS:1000574", "zlib compression");
+    return injectCompressionOnMzIntGroups_(imzml_path, "MS:1000574", "zlib compression", inject_mz, inject_intensity);
   }
 
   bool mutateNamedBinaryDataArray_(const std::string& imzml_path,
@@ -405,6 +407,19 @@ START_SECTION([EXTRA] decode rejects zlib-compressed external m/z and intensity)
   }
 
   remove(ibdPathFor_(tmp_imzml).c_str());
+
+  for (const bool mz_only : {true, false})
+  {
+    std::string tmp_one;
+    NEW_TMP_FILE_EXT(tmp_one, ".imzML");
+    f.store(tmp_one, exp);
+    TEST_TRUE(injectZlibCompressionOnMzIntGroups_(tmp_one, mz_only, !mz_only))
+    const ImzMLSpectrumDecoder decoder = ImzMLSpectrumDecoder::open(tmp_one, PeakFileOptions());
+    TEST_EQUAL(decoder.getIndex()[0].mz_compressed, mz_only)
+    TEST_EQUAL(decoder.getIndex()[0].int_compressed, !mz_only)
+    TEST_EXCEPTION(Exception::ParseError, decodeOne_(decoder, 0))
+    remove(ibdPathFor_(tmp_one).c_str());
+  }
 }
 END_SECTION
 

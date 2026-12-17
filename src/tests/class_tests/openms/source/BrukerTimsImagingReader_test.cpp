@@ -668,13 +668,25 @@ START_SECTION(([EXTRA] several threads, each with its own cursor on one reader, 
       std::mutex mutex;
       std::condition_variable opened;
       bool go = false;
+      Size n_opened = 0; // opening attempts, failed ones included; the last one opens the gate
       vector<std::thread> threads;
       for (Size t = 0; t < n_threads; ++t)
       {
-        threads.emplace_back([&exp, &results, &failed, &mutex, &opened, &go, content, t]() {
+        threads.emplace_back([&exp, &results, &failed, &mutex, &opened, &go, &n_opened, content, t]() {
+          bool counted = false;
+          auto count_attempt = [&]() {
+            counted = true;
+            std::lock_guard<std::mutex> lock(mutex);
+            if (++n_opened == n_threads)
+            {
+              go = true;
+              opened.notify_all();
+            }
+          };
           try
           {
             SpectrumCursor cursor = exp.openCursor(content);
+            count_attempt();
             {
               std::unique_lock<std::mutex> lock(mutex);
               opened.wait(lock, [&go] { return go; });
@@ -693,14 +705,10 @@ START_SECTION(([EXTRA] several threads, each with its own cursor on one reader, 
           catch (...)
           {
             failed[t] = 1;
+            if (! counted) count_attempt();
           }
         });
       }
-      {
-        std::lock_guard<std::mutex> lock(mutex);
-        go = true;
-      }
-      opened.notify_all();
       for (std::thread& th : threads) th.join();
       for (Size t = 0; t < n_threads; ++t)
       {

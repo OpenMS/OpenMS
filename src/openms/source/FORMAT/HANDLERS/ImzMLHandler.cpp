@@ -188,7 +188,9 @@ public:
       // chromatographic retention time: keep it (in seconds, as MzMLHandler converted it) as
       // the MetaValue scan_start_time and leave RT unset (-1), as for files without it.
       // Only a parsed MS:1000016 counts (an RT from the "elution time" fallback does not). It is
-      // relative to the start of the run, so a negative value is a placeholder for "unknown"
+      // relative to the start of the run, so a negative value is a placeholder for "unknown".
+      // A spectrum userParam of that name in the file is removed: the key holds only a parsed MS:1000016.
+      s.removeMetaValue(MSImagingKeys::SCAN_START_TIME);
       if (ims->has_scan_start_time && s.getRT() >= 0.0)
       {
         s.setMetaValue(MSImagingKeys::SCAN_START_TIME, s.getRT());

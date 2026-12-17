@@ -187,7 +187,7 @@ The arrays of ion images are read-only. `IonImage.data_view()` and
 `IonImageStack.data_view()` alias the image memory without a copy, and an image
 taken from a stack shares that memory with the stack and every other image of
 it, so a write through one would change what every other holder sees.
-`mask_view()` is the read-only `bool` mask, so `image[mask]` selects the
+`mask_view()` is the read-only `bool` mask, so `image.data_view()[image.mask_view()]` selects the
 acquired cells; `get_data()` and `get_mask()` return writable copies (the mask
 as `bool`, also on `MSImagingRegion.get_mask()`).
 

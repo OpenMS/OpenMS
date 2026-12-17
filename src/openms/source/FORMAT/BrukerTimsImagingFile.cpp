@@ -173,8 +173,19 @@ namespace OpenMS
       const std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> stmt_guard(stmt, &sqlite3_finalize);
 
       std::vector<BrukerTimsImagingFile::MaldiPixel> rows;
-      while (sqlite3_step(stmt) == SQLITE_ROW)
+      int rc;
+      while ((rc = sqlite3_step(stmt)) == SQLITE_ROW)
       {
+        // a value not stored as INTEGER (NULL included) is rejected, before any conversion reads it
+        for (int col = 0; col < sqlite3_column_count(stmt); ++col)
+        {
+          if (sqlite3_column_type(stmt, col) != SQLITE_INTEGER)
+          {
+            throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, tdf,
+              std::string("MaldiFrameInfo.") + sqlite3_column_name(stmt, col) + " in row " + StringUtils::toStr(rows.size() + 1)
+                + " is not stored as an integer");
+          }
+        }
         BrukerTimsImagingFile::MaldiPixel p;
         const Int64 frame = sqlite3_column_int64(stmt, 0);
         constexpr Int64 int_min = std::numeric_limits<Int>::min();
@@ -189,6 +200,12 @@ namespace OpenMS
         p.y        = intColumn(stmt, 2, int_min, tdf, "MaldiFrameInfo", frame);
         if (has_z) { p.z = intColumn(stmt, 3, int_min, tdf, "MaldiFrameInfo", frame); }
         rows.push_back(p);
+      }
+      // a damaged database ends the scan with an error, not with SQLITE_DONE
+      if (rc != SQLITE_DONE)
+      {
+        throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, tdf,
+                                    std::string("reading MaldiFrameInfo failed: ") + sqlite3_errmsg(sqlite3_db_handle(stmt)));
       }
 
       if (rows.empty())
@@ -320,13 +337,19 @@ namespace OpenMS
       Internal::SqliteHelper::prepareStatement(conn, &stmt, "SELECT Id, Time, MsMsType FROM Frames ORDER BY Id;");
       // finalized also when intColumn() throws, before the connection closes
       const std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> stmt_guard(stmt, &sqlite3_finalize);
-      while (sqlite3_step(stmt) == SQLITE_ROW)
+      int rc;
+      while ((rc = sqlite3_step(stmt)) == SQLITE_ROW)
       {
         // a frame id is not negative: BrukerTimsFile reads it as unsigned 32-bit, and parseFrameId() returns -1
         // for a native ID without a frame id
         const Int64 id = sqlite3_column_int64(stmt, 0);
         frames.push_back({intColumn(stmt, 0, 0, tdf, "Frames", id), sqlite3_column_double(stmt, 1),
                           intColumn(stmt, 2, std::numeric_limits<Int>::min(), tdf, "Frames", id)});
+      }
+      if (rc != SQLITE_DONE)
+      {
+        throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, tdf,
+                                    std::string("reading Frames failed: ") + sqlite3_errmsg(sqlite3_db_handle(stmt)));
       }
     }
     std::unordered_map<Int, Size> frame_to_index;

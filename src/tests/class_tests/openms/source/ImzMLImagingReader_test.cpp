@@ -14,6 +14,7 @@
 ///////////////////////////
 
 #include <OpenMS/CONCEPT/Exception.h>
+#include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/FORMAT/ImzMLFile.h>
 #include <OpenMS/FORMAT/OPTIONS/PeakFileOptions.h>
@@ -33,6 +34,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <thread>
 #include <vector>
 
@@ -252,7 +254,12 @@ START_SECTION(([EXTRA] a UUID in the XML that does not match the .ibd gives a wa
     std::ofstream dst(other_uuid.c_str(), std::ios::binary);
     dst << xml;
   }
+  std::ostringstream warnings;
+  OPENMS_LOG_WARN.insert(warnings);
   const ImzMLImagingReader mismatch(other_uuid, PeakFileOptions(), ibdPathFor_(processed_path));
+  OPENMS_LOG_WARN.flush();
+  OPENMS_LOG_WARN.remove(warnings);
+  TEST_NOT_EQUAL(warnings.str().find("does not match the universally unique identifier"), std::string::npos)
   const ImzMLImagingReader original(processed_path);
   TEST_EQUAL(mismatch.getNrSpectra(), original.getNrSpectra())
   for (Size i = 0; i < original.getNrSpectra(); ++i)

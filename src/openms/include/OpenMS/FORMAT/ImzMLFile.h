@@ -310,6 +310,8 @@ namespace OpenMS
       @throws Exception::ConversionError if a spectrum that owns no pixel of the geometry carries a
               coordinate_x/y/z MetaValue that is not of integer type, e.g. the double 1.0 or a string
               (the spectra that own a pixel get their coordinates from the geometry).
+      @throws Exception::MissingInformation if no spectrum is left to write: every spectrum carries @p filtered_by_load_option
+              or is excluded by the store options.
       @throws Exception::UnableToCreateFile if output files cannot be written.
     */
     void store(const std::string& filename, const MSImagingExperiment& exp) const;

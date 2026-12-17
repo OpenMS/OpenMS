@@ -1049,7 +1049,7 @@ Ion images of one raster, returned by extractIonImages(): one block of shape (n,
 The axis order is (image, y, x): data_view()[k, y, x] is the value of image k at
 pixel (x, y). For per-pixel work, such as clustering pixels by their spectra,
 np.moveaxis(stack.data_view(), 0, -1) gives the (H, W, n) view without a copy,
-and .reshape(-1, n) of it a (H * W, n) view with one row per pixel, also without a
+and .reshape(H * W, n) of it a (H * W, n) view with one row per pixel, also without a
 copy. With more than one image and more than one pixel this view is not C-contiguous;
 np.ascontiguousarray() of it then makes a contiguous copy, which is writable. The stack and its views are
 read-only; image(k) is an IonImage that shares the block and keeps it alive.
@@ -1497,7 +1497,8 @@ MSSpectrum.sortByPosition() first.
       "exp.spectrum_view(i) reach spectrum i. "
       "setMSExperiment() replaces its contents, which invalidates spectrum views taken through it. For an owned copy use getMSExperiment(). "
       "Reordering spectra through it pairs pixels with other spectra, so pixel access (exp[y, x], getSpectrum(x=, y=), setSpectrum by "
-      "pixel) and ion images are wrong until validate() passes. Removing or inserting spectra before others shifts the pairing as a "
+      "pixel) and ion images are wrong until the original order is restored or the geometry is replaced to match. "
+      "Removing or inserting spectra before others shifts the pairing as a "
       "reorder does, and removing spectra can leave a geometry index at or above the number of spectra (appending spectra does "
       "neither). "
       "validate() checks both; it detects a reorder only for spectra that carry a coordinate record. Spectra edited through it must "

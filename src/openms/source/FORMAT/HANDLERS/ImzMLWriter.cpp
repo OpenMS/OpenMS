@@ -1389,6 +1389,11 @@ namespace
     os << "\t\t</spectrumList>\n";
     os << "\t</run>\n";
     os << "</mzML>\n";
+    os.close(); // a failed write or flush (e.g. a full disc) leaves the stream failed
+    if (!os)
+    {
+      throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, imzml_path);
+    }
   }
 
 } // namespace

@@ -126,6 +126,43 @@ START_SECTION(static std::vector<MaldiPixel> readMaldiFrameInfo(const String& d_
   TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, BrukerTimsImagingFile::readMaldiFrameInfo(d_negative_frame),
                               "MaldiFrameInfo.Frame of frame -1 is -1, outside the supported range 0 to 2147483647 in: "
                               + d_negative_frame + "/analysis.tdf")
+
+  // A value not stored as an integer is rejected, not read as 0 (NULL) or converted (text)
+  for (const auto& [name, update, message] : std::vector<std::tuple<std::string, std::string, std::string>>{
+         {"null_z", "ZIndexPos = NULL", "MaldiFrameInfo.ZIndexPos in row 2 is not stored as an integer"},
+         {"text_x", "XIndexPos = 'x1'", "MaldiFrameInfo.XIndexPos in row 2 is not stored as an integer"}})
+  {
+    const std::string d_type = createFakeD(tmp.getPath(), name, "Imaging", {{1, 0, 0, 1}, {2, 1, 0, 1}}, true);
+    SqliteConnector(d_type + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE)
+      .executeStatement("UPDATE MaldiFrameInfo SET " + update + " WHERE Frame = 2;");
+    TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, BrukerTimsImagingFile::readMaldiFrameInfo(d_type),
+                                message + " in: " + d_type + "/analysis.tdf")
+  }
+}
+END_SECTION
+
+START_SECTION([EXTRA] readMaldiFrameInfo: a damaged MaldiFrameInfo is rejected and not read in part)
+{
+  // As Bruker declares it (Frame INTEGER PRIMARY KEY): the scan reads the table in rowid order and meets the damaged
+  // page after some rows
+  const std::string d = tmp.getPath() + "/damaged.d";
+  std::filesystem::create_directories(d);
+  const std::string db = d + "/analysis.tdf";
+  SqliteConnector(db, SqliteConnector::SqlOpenMode::READWRITE_OR_CREATE)
+    .executeStatement("PRAGMA page_size = 1024; "
+                      "CREATE TABLE MaldiFrameInfo (Frame INTEGER PRIMARY KEY, XIndexPos INTEGER, YIndexPos INTEGER, SpotName TEXT); "
+                      "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000) "
+                      "INSERT INTO MaldiFrameInfo SELECT i, i % 20, i / 20, printf('%040d', i) FROM n;");
+  TEST_EQUAL(BrukerTimsImagingFile::readMaldiFrameInfo(d).size(), 3000)
+  {
+    // overwrite one late page (not the last) with bytes that are not a valid page
+    const std::uintmax_t pages = std::filesystem::file_size(db) / 1024;
+    std::fstream f(db.c_str(), std::ios::in | std::ios::out | std::ios::binary);
+    f.seekp(static_cast<std::streamoff>((pages - 3) * 1024));
+    f.write(std::string(1024, '\xff').data(), 1024);
+  }
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, BrukerTimsImagingFile::readMaldiFrameInfo(d),
+                              "reading MaldiFrameInfo failed: database disk image is malformed in: " + db)
 }
 END_SECTION
 

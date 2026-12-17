@@ -10,6 +10,7 @@
 
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
+#include <OpenMS/IMAGING/SumWindows.h>
 
 #include <utility>
 #include <vector>
@@ -63,6 +64,7 @@ namespace OpenMS
 
   IonImage extractIonImage(const IMSImagingExperiment& experiment, PeakWindow window)
   {
+    Internal::checkSumWindowsArguments(0, {}, {}, {&window, 1}, {}); // checks the window before the image is allocated
     const MSImagingGeometry& geometry = experiment.getGeometry();
     IonImageStack stack(geometry.getWidth(), geometry.getHeight(), {window});
     fill(experiment, nullptr, stack.block_->windows, stack.block_->values, stack.block_->mask.get());
@@ -72,6 +74,7 @@ namespace OpenMS
   IonImage extractIonImage(const IMSImagingExperiment& experiment, const MSImagingRegion& region, PeakWindow window)
   {
     std::vector<SpectrumIndex> spectra = experiment.getSpectrumIndices(region); // checks the stamp before the image is allocated
+    Internal::checkSumWindowsArguments(0, {}, {}, {&window, 1}, {}); // checks the window before the image is allocated
     const MSImagingGeometry& geometry = experiment.getGeometry();
     IonImageStack stack(geometry.getWidth(), geometry.getHeight(), {window});
     fill(experiment, &spectra, stack.block_->windows, stack.block_->values, stack.block_->mask.get());
@@ -80,6 +83,7 @@ namespace OpenMS
 
   IonImageStack extractIonImages(const IMSImagingExperiment& experiment, std::span<const PeakWindow> windows)
   {
+    Internal::checkSumWindowsArguments(0, {}, {}, windows, {}); // checks the windows before the stack is allocated
     const MSImagingGeometry& geometry = experiment.getGeometry();
     IonImageStack stack(geometry.getWidth(), geometry.getHeight(), std::vector<PeakWindow>(windows.begin(), windows.end()));
     fill(experiment, nullptr, stack.block_->windows, stack.block_->values, stack.block_->mask.get());
@@ -89,6 +93,7 @@ namespace OpenMS
   IonImageStack extractIonImages(const IMSImagingExperiment& experiment, const MSImagingRegion& region, std::span<const PeakWindow> windows)
   {
     std::vector<SpectrumIndex> spectra = experiment.getSpectrumIndices(region); // checks the stamp before the stack is allocated
+    Internal::checkSumWindowsArguments(0, {}, {}, windows, {}); // checks the windows before the stack is allocated
     const MSImagingGeometry& geometry = experiment.getGeometry();
     IonImageStack stack(geometry.getWidth(), geometry.getHeight(), std::vector<PeakWindow>(windows.begin(), windows.end()));
     fill(experiment, &spectra, stack.block_->windows, stack.block_->values, stack.block_->mask.get());

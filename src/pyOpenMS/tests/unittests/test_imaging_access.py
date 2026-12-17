@@ -712,6 +712,42 @@ def test_foreign_region_is_rejected_before_the_output_is_allocated():
         assert line.startswith("RuntimeError") and "made for another raster" in line, line
 
 
+_INVALID_WINDOW_UNDER_LIMIT = """
+import resource
+import pyopenms
+ms = pyopenms.MSExperiment()
+s = pyopenms.MSSpectrum()
+s.set_peaks(([100.0], [1.0]))
+ms.addSpectrum(s)
+exp = pyopenms.MSImagingExperiment(ms, pyopenms.MSImagingGeometry.fromPixels([0], [0], [0], width=4096, height=4096))
+region = pyopenms.MSImagingRegion.rectangle(0, "r", min_x=0, min_y=0, max_x=0, max_y=0, stamp=exp.getGeometry().getRasterStamp())
+window = pyopenms.PeakWindow(101.0, 99.0)  # reversed m/z bounds
+with open("/proc/self/statm") as f:
+    used = int(f.read().split()[0]) * resource.getpagesize()
+# 64 MiB more address space; one image of the 4096 x 4096 raster needs 151 MB, the stack of 8 windows 1.1 GB
+resource.setrlimit(resource.RLIMIT_AS, (used + 2**26, resource.getrlimit(resource.RLIMIT_AS)[1]))
+for call in (lambda: pyopenms.extractIonImage(exp, window), lambda: pyopenms.extractIonImages(exp, [window] * 8),
+             lambda: pyopenms.extractIonImage(exp, region, window), lambda: pyopenms.extractIonImages(exp, region, [window] * 8)):
+    try:
+        call()
+        print("no error")
+    except Exception as e:
+        print(type(e).__name__, e)
+"""
+
+
+@pytest.mark.skipif(resource is None or not os.path.exists("/proc/self/statm"), reason="needs resource and /proc/self/statm")
+def test_invalid_window_is_rejected_before_the_output_is_allocated():
+    # In a child process, so that the address-space limit cannot affect the other tests
+    env = dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
+    out = subprocess.run([sys.executable, "-c", _INVALID_WINDOW_UNDER_LIMIT], env=env, capture_output=True, text=True, timeout=300)
+    assert out.returncode == 0, out.stderr
+    lines = out.stdout.splitlines()
+    assert len(lines) == 4, out.stdout
+    for line in lines:
+        assert line.startswith("RuntimeError") and "invalid window" in line, line
+
+
 def test_unaligned_arrays_give_the_same_results_as_aligned_ones():
     # np.frombuffer at an odd offset gives a C-contiguous array that is not aligned
     exp = _non_square()
