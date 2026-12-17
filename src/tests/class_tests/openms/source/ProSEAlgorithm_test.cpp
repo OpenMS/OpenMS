@@ -152,6 +152,7 @@ using namespace std;
 class ProSEAlgorithm_test : public ProSEAlgorithm
 {
 public:
+  using ProSEAlgorithm::AnnotatedHit_;
   using ProSEAlgorithm::precursor_mass_tolerance_lower_;
   using ProSEAlgorithm::precursor_mass_tolerance_upper_;
   using ProSEAlgorithm::precursor_mass_tolerance_unit_;
@@ -3561,9 +3562,7 @@ START_SECTION((MultiFileSearchResult searchWithModificationAnalysis(const std::v
   ProSEAlgorithm::MultiFileSearchResult res = algo.searchWithModificationAnalysis(files, fasta_file, vector<std::string>{}, "", false);
 #ifdef _OPENMP
   omp_set_num_threads(12); // from 12 threads on, the first file is post-processed next to the search of the second one
-  ProSEAlgorithm::force_file_overlap_for_tests = true; // (CI runners have fewer CPUs than both thread teams need)
   const ProSEAlgorithm::MultiFileSearchResult overlapped = algo.searchWithModificationAnalysis(files, fasta_file, vector<std::string>{}, "", false);
-  ProSEAlgorithm::force_file_overlap_for_tests = false;
   omp_set_num_threads(threads);
 #if _OPENMP >= 201307
   const bool unbound = omp_get_proc_bind() == omp_proc_bind_false;
@@ -3587,11 +3586,9 @@ START_SECTION((MultiFileSearchResult searchWithModificationAnalysis(const std::v
     std::vector<Size> consumed;
     algo.setFileResultConsumer([&consumed](Size index, const ProSEAlgorithm::SearchResult&) { consumed.push_back(index); });
     omp_set_num_threads(12);
-    ProSEAlgorithm::force_file_overlap_for_tests = true;
     bool threw = false;
     try { algo.searchWithModificationAnalysis(vector<std::string>{files[0], files[1], corrupt}, fasta_file, vector<std::string>{}, "", false); }
     catch (...) { threw = true; }
-    ProSEAlgorithm::force_file_overlap_for_tests = false;
     omp_set_num_threads(threads);
     algo.setFileResultConsumer({});
     TEST_TRUE(threw)
@@ -11113,6 +11110,36 @@ START_SECTION(([EXTRA] decoy_method keep_termini with Chymotrypsin: F, Y, W, L b
   // segments MSTY | EAKF | GW | L | DR: the first and last residue of each stay; K is reversed like the residues other
   // than F, Y, W, L, J, X and P (K, R, P kept it in place: MTSYEAKFGWLDR)
   TEST_STRING_EQUAL(seq["DECOY_P3"], "MTSYEKAFGWLDR")
+}
+END_SECTION
+
+START_SECTION(([EXTRA] AnnotatedHit_::hasBetterScore orders equal scores as develop, with modifications by id))
+{
+  using Hit = ProSEAlgorithm_test::AnnotatedHit_;
+  const auto hit = [](const std::string& sequence)
+  {
+    Hit h;
+    h.sequence = AASequence::fromString(sequence);
+    h.score = 10.0;
+    h.applied_charge = 2;
+    return h;
+  };
+  // positional isomers: no modification comes first, so the later site wins (AASequence::operator< on develop)
+  const Hit early = hit("PEPS(Phospho)TSIDEK"), late = hit("PEPSTS(Phospho)IDEK");
+  TEST_TRUE(Hit::hasBetterScore(late, early))
+  TEST_FALSE(Hit::hasBetterScore(early, late))
+  TEST_EQUAL(Hit::hasBetterScore(late, early), late.sequence < early.sequence)
+  TEST_TRUE(Hit::hasBetterScore(hit("PEPSTSIDEK"), hit(".(Acetyl)PEPSTSIDEK")))
+  // two modifications of one residue: by full id, not by address
+  TEST_TRUE(Hit::hasBetterScore(hit("PEPM(Dioxidation)IDEK"), hit("PEPM(Oxidation)IDEK")))
+  TEST_FALSE(Hit::hasBetterScore(hit("PEPM(Oxidation)IDEK"), hit("PEPM(Dioxidation)IDEK")))
+  // a higher score still wins, and identical sequences fall back to the charge
+  Hit better = early;
+  better.score = 11.0;
+  TEST_TRUE(Hit::hasBetterScore(better, late))
+  Hit charge3 = late;
+  charge3.applied_charge = 3;
+  TEST_TRUE(Hit::hasBetterScore(late, charge3))
 }
 END_SECTION
 

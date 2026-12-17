@@ -2771,7 +2771,7 @@ namespace OpenMS
 #else
       const bool unbound = true;
 #endif
-      const bool overlap_files = unbound && (search_threads + back_threads <= omp_get_num_procs() || force_file_overlap_for_tests)
+      const bool overlap_files = unbound // (not limited to spare CPUs: pinned to as many CPUs as threads, the overlap measured 1-9 % faster)
                                  && !reuse_across_files && !chimericSearch_() && !peptdeep_enable_ && in_spectra_files.size() > 1
                                  && threads_started >= 12 && !SysInfo::ompThreadCountIsGlobal() && !param_.getValue("low_memory").toBool();
       struct InFlight

@@ -16,6 +16,7 @@
 #include <OpenMS/ANALYSIS/ID/OpenSearchModificationAnalysis.h>
 #include <OpenMS/CHEMISTRY/EnzymaticDigestion.h>
 #include <OpenMS/CHEMISTRY/ModifiedPeptideGenerator.h>
+#include <OpenMS/CHEMISTRY/ResidueModification.h>
 #include <OpenMS/FORMAT/FASTAFile.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
@@ -242,10 +243,6 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     /// the scale of a model; never trained on) at the calibration fraction @p fraction: from the 5 % of the spectra
     /// whose draw is highest, so never a training spectrum (reuseTrainingDraw()) at any fraction
     static bool reuseCalibrationDraw(UInt64 seed, Size file, Size spectrum, double fraction);
-
-    /// Tests only: overlap the post-processing of a file with the search of the next one even when the process has
-    /// fewer logical CPUs than both thread teams need (all other conditions still apply)
-    static inline bool force_file_overlap_for_tests = false;
 
     /**
      * @brief Comprehensive search result including modification analysis
@@ -1069,13 +1066,35 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       uint16_t matched_suffix_ions = 0; ///< number of matched suffix ions (x/y/z)
       UInt32 index_peptide = 0; ///< Index in getPeptides() only for unpartitioned mapping. A merged hit has a transient shortlist position.
 
+      /// The order of AASequence::operator<, with modifications compared by full id instead of by address: by length, then
+      /// the N-terminal modification, then per residue its one-letter code and its modification, then the C-terminal one.
+      /// No modification comes first, so of two positional isomers the one modified later is first, as on develop.
+      /// Returns -1, 0 or 1.
+      static int compareSequences(const AASequence& a, const AASequence& b)
+      {
+        if (a.size() != b.size()) return a.size() < b.size() ? -1 : 1;
+        const auto mod = [](const ResidueModification* x, const ResidueModification* y)
+        {
+          if (x == y) return 0;
+          if (x == nullptr) return -1;
+          if (y == nullptr) return 1;
+          const int c = x->getFullId().compare(y->getFullId());
+          return c < 0 ? -1 : c > 0 ? 1 : 0;
+        };
+        if (const int c = mod(a.getNTerminalModification(), b.getNTerminalModification())) return c;
+        for (Size i = 0; i < a.size(); ++i)
+        {
+          const int letter = a[i].getOneLetterCode().compare(b[i].getOneLetterCode());
+          if (letter != 0) return letter < 0 ? -1 : 1;
+          if (const int c = mod(a[i].getModification(), b[i].getModification())) return c;
+        }
+        return mod(a.getCTerminalModification(), b.getCTerminalModification());
+      }
+
       static bool hasBetterScore(const AnnotatedHit_& a, const AnnotatedHit_& b)
       {
         if (a.score != b.score) return a.score > b.score;
-        // AASequence can compare modifications by address. Order ties by chemical identity.
-        const auto left = a.sequence.toString();
-        const auto right = b.sequence.toString();
-        if (left != right) return left < right;
+        if (const int c = compareSequences(a.sequence, b.sequence)) return c < 0;
         if (a.applied_charge != b.applied_charge) return a.applied_charge < b.applied_charge;
         return a.isotope_error < b.isotope_error;
       }
