@@ -17,6 +17,7 @@
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/MATH/STATISTICS/Histogram.h>
 #include <cassert>
+#include <unordered_map>
 
 namespace OpenMS
 {
@@ -103,16 +104,15 @@ private:
       @param[in] mono
 
      */
-    void fdr_xprophet_(std::map< std::string, Math::Histogram<> >& cum_histograms,
+    void fdr_xprophet_(const std::map< std::string, Math::Histogram<> >& cum_histograms,
                       const std::string& targetclass, const std::string& decoyclass, const std::string& fulldecoyclass,
                       std::vector< double >& fdr, bool mono) const;
 
     /**
-    * @brief Calculates the qFDR values for the provided FDR values, assuming that the FDRs are sorted by score in the input vector
-    * @param[in] fdr Vector with FDR values which should be used for qFDR calculation
-    * @param[out] qfdr Result qFDR values
+    * @brief Replaces the FDR values by qFDR values, assuming that the FDRs are sorted by score in the input vector
+    * @param[in,out] fdr FDR values, replaced by the qFDR values
     */
-    static void calc_qfdr_(const std::vector< double >& fdr, std::vector< double >& qfdr);
+    static void calc_qfdr_(std::vector< double >& fdr);
 
     void findTopUniqueHits_(PeptideIdentificationList& peptide_ids);
 
@@ -156,9 +156,8 @@ private:
     Int min_score_;
     Int max_score_;
 
-    // unique top hits
-    std::vector<std::string> unique_ids_;
-    std::vector<double> unique_id_scores_;
+    // unique top hits: the best score of each candidate ID
+    std::unordered_map<std::string, double> unique_id_scores_;
 
     // maps index of peptide id all_pep_ids_ to vector of cross link class
     std::map<std::string, std::vector<std::string>> cross_link_classes_;
