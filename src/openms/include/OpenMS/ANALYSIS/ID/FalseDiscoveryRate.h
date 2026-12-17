@@ -96,7 +96,7 @@ public:
 
     The estimated FDR of accepting all targets with a score at least as good as s is the mean posterior error
     probability (PEP) of these targets; it is a q-value already, as it never decreases with s. Equal scores are accepted
-    together. Proteins and groups whose target/decoy annotation says decoy are left out of the mean; they get the
+    together; scores within 1e-9 of each other count as equal (posteriors that differ only by rounding). Proteins and groups whose target/decoy annotation says decoy are left out of the mean; they get the
     q-value at their score (and are removed unless @em add_decoy_proteins is set). Proteins without annotation count as
     targets. Proteins and groups without a valid score (NaN) take no part in the estimate and get the q-value 1.
     Unlike the target-decoy FDR, this needs no decoys, and is only as good as the calibration of the posteriors.
@@ -256,7 +256,7 @@ private:
 
     /// calculates estimated q-values (mean PEP of the targets at least as good) for posterior probabilities
     /// (@p higher_score_better) or PEPs, and fills a map from every score in @p scores_labels to its q-value.
-    /// Labels > 0 are targets. NaN scores are skipped.
+    /// Labels > 0 are targets. NaN scores are skipped. Scores within 1e-9 of the best one of a block are ties.
     void calculateEstimatedQVal_(std::map<double, double> &scores_to_FDR,
                                  ScoreToTgtDecLabelPairs &scores_labels,
                                  bool higher_score_better) const;

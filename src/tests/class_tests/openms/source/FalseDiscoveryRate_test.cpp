@@ -1282,6 +1282,32 @@ START_SECTION((void applyEstimated(ProteinIdentification& id, bool groups_too = 
     TEST_REAL_SIMILAR(nan_run.getIndistinguishableProteins()[1].probability, 1.0)
   }
 
+  // posteriors that differ only by rounding (within 1e-9) are ties: same q-value whatever their order; a posterior
+  // 1e-6 away is not
+  {
+    ProteinIdentification tie_run;
+    tie_run.setScoreType("Posterior Probability");
+    tie_run.setHigherScoreBetter(true);
+    for (const auto& [acc, pp] : std::vector<std::pair<std::string, double>>{
+           {"P1", 0.99}, {"P2", 0.7 + 1e-6}, {"P3", 0.7 + 2e-13}, {"P4", 0.7}, {"P5", 0.7 + 1e-13}})
+    {
+      ProteinHit h;
+      h.setAccession(acc);
+      h.setScore(pp);
+      h.setTargetDecoyType(ProteinHit::TargetDecoyType::TARGET);
+      tie_run.insertHit(h);
+    }
+    FalseDiscoveryRate().applyEstimated(tie_run, false);
+    std::map<std::string, double> q;
+    for (const auto& h : tie_run.getHits()) q[h.getAccession()] = h.getScore();
+    TEST_REAL_SIMILAR(q["P1"], 0.01)
+    TEST_REAL_SIMILAR(q["P2"], (0.01 + 0.3 - 1e-6) / 2.0)
+    const double tied_q = (0.01 + 0.3 - 1e-6 + 3 * 0.3) / 5.0;
+    TEST_REAL_SIMILAR(q["P3"], tied_q)
+    TEST_REAL_SIMILAR(q["P4"], tied_q)
+    TEST_REAL_SIMILAR(q["P5"], tied_q)
+  }
+
   // the vector version processes the first run; other score types are rejected
   std::vector<ProteinIdentification> runs {makeRun(false)};
   fdr.applyEstimated(runs);

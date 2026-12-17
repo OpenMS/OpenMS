@@ -1709,23 +1709,30 @@ namespace OpenMS
 
     // Running mean of the targets' PEPs, over blocks of equal scores (accepted together). The PEPs are sorted
     // increasingly, so the mean never decreases: it is a q-value as it is.
+    // Probabilities closer than tie_tolerance to the best one of a block count as equal: an inference gives proteins
+    // with the same evidence posteriors that differ only by rounding, and in which order depends on the platform.
+    constexpr double tie_tolerance = 1e-9;
     double pep_sum = 0.0;
     Size n_targets = 0;
     std::vector<std::pair<double, double>> block_q; // score -> q, NaN until the first target
     for (Size i = 0; i < scores_labels.size();)
     {
-      const double score = scores_labels[i].first;
-      for (; i < scores_labels.size() && scores_labels[i].first == score; ++i)
+      const double block_score = scores_labels[i].first;
+      const Size block_begin = i;
+      for (; i < scores_labels.size() && std::fabs(scores_labels[i].first - block_score) <= tie_tolerance; ++i)
       {
         if (scores_labels[i].second > 0.0)
         {
-          const double pep = std::clamp(higher_score_better ? 1.0 - score : score, 0.0, 1.0);
+          const double pep = std::clamp(higher_score_better ? 1.0 - scores_labels[i].first : scores_labels[i].first, 0.0, 1.0);
           pep_sum += pep;
           ++n_targets;
         }
       }
-      block_q.emplace_back(score, n_targets > 0 ? pep_sum / static_cast<double>(n_targets)
-                                                : std::numeric_limits<double>::quiet_NaN());
+      const double q = n_targets > 0 ? pep_sum / static_cast<double>(n_targets) : std::numeric_limits<double>::quiet_NaN();
+      for (Size j = block_begin; j < i; ++j)
+      {
+        block_q.emplace_back(scores_labels[j].first, q);
+      }
     }
     // scores better than every target accept no target: they get the q-value of the best targets (or 1 without targets)
     double first_q = 1.0;
