@@ -189,7 +189,14 @@ START_TEST(BayesianProteinInferenceAlgorithm, "$Id$")
           struct Pep { std::string seq; double prob; std::vector<std::string> prots; };
           const double alpha = 0.7, beta = 0.05, gamma = 0.4, c = 0.3;
 
-          auto exactPosteriors = [&](const std::vector<std::string>& accs, const std::vector<Pep>& pep_list)
+          // the prior of a protein: gamma, or its entry in priors
+          auto priorOf = [&](const std::map<std::string, double>& priors, const std::string& acc)
+          {
+            auto it = priors.find(acc);
+            return it == priors.end() ? gamma : it->second;
+          };
+          auto exactPosteriors = [&](const std::vector<std::string>& accs, const std::vector<Pep>& pep_list,
+                                     const std::map<std::string, double>& priors = {})
           {
             const Size n = accs.size();
             std::map<std::string, Size> idx;
@@ -199,7 +206,7 @@ START_TEST(BayesianProteinInferenceAlgorithm, "$Id$")
             for (unsigned long state = 0; state < (1ul << n); ++state)
             {
               double w = 1.0;
-              for (Size i = 0; i < n; ++i) w *= ((state >> i) & 1ul) ? gamma : 1.0 - gamma;
+              for (Size i = 0; i < n; ++i) w *= ((state >> i) & 1ul) ? priorOf(priors, accs[i]) : 1.0 - priorOf(priors, accs[i]);
               for (const auto& pep : pep_list)
               {
                 int nr_present = 0;
@@ -218,7 +225,8 @@ START_TEST(BayesianProteinInferenceAlgorithm, "$Id$")
           // Same enumeration for the posteriors of the PSMs (keyed by sequence) and of
           // "any of these proteins is present" (keyed by the accessions joined with ',')
           auto exactOtherPosteriors = [&](const std::vector<std::string>& accs, const std::vector<Pep>& pep_list,
-                                          const std::vector<std::vector<std::string>>& groups)
+                                          const std::vector<std::vector<std::string>>& groups,
+                                          const std::map<std::string, double>& priors = {})
           {
             const Size n = accs.size();
             std::map<std::string, Size> idx;
@@ -228,7 +236,7 @@ START_TEST(BayesianProteinInferenceAlgorithm, "$Id$")
             for (unsigned long state = 0; state < (1ul << n); ++state)
             {
               double w = 1.0;
-              for (Size i = 0; i < n; ++i) w *= ((state >> i) & 1ul) ? gamma : 1.0 - gamma;
+              for (Size i = 0; i < n; ++i) w *= ((state >> i) & 1ul) ? priorOf(priors, accs[i]) : 1.0 - priorOf(priors, accs[i]);
               std::map<std::string, double> present; // P(peptide present | state, its evidence)
               for (const auto& pep : pep_list)
               {
@@ -412,6 +420,37 @@ START_TEST(BayesianProteinInferenceAlgorithm, "$Id$")
           for (const auto& a : accs)
           {
             TEST_REAL_SIMILAR(undamped.at(a), exact.at(a))
+          }
+
+          // model_parameters:prot_prior_per_group: the indistinguishable P4 and P5 share the prior of one protein,
+          // 1 - (1 - gamma)^(1/2) each, so that "P4 or P5 present" has the prior gamma; the others keep gamma
+          {
+            const std::map<std::string, double> group_priors {{"P4", 1.0 - std::sqrt(1.0 - gamma)}, {"P5", 1.0 - std::sqrt(1.0 - gamma)}};
+            const auto grp_exact = exactPosteriors(accs, pep_list, group_priors);
+            const auto grp_others_exact = exactOtherPosteriors(accs, pep_list, {{"P4", "P5"}}, group_priors);
+            auto perGroup = [&](Param& p) { withOthers(p); p.setValue("model_parameters:prot_prior_per_group", "true"); };
+            std::map<std::string, double> grp_others_enumerated, grp_others_undamped;
+            const auto grp_enumerated = inferred(accs, pep_list, 1e-3, [&](Param& p) { perGroup(p); exactMode(p); },
+                                                 &grp_others_enumerated);
+            const auto grp_undamped = inferred(accs, pep_list, 0.0, perGroup, &grp_others_undamped);
+            for (const auto& a : accs)
+            {
+              STATUS(a + " (prior per group): exact " + std::to_string(grp_exact.at(a)) + ", enumerated " + std::to_string(grp_enumerated.at(a)) + ", belief propagation " + std::to_string(grp_undamped.at(a)))
+              TOLERANCE_ABSOLUTE(1e-12)
+              TEST_REAL_SIMILAR(grp_enumerated.at(a), grp_exact.at(a))
+              TOLERANCE_ABSOLUTE(1e-6)
+              TEST_REAL_SIMILAR(grp_undamped.at(a), grp_exact.at(a))
+            }
+            for (const auto& entry : grp_others_exact)
+            {
+              TOLERANCE_ABSOLUTE(1e-12)
+              TEST_REAL_SIMILAR(grp_others_enumerated.at(entry.first), entry.second)
+              TOLERANCE_ABSOLUTE(1e-6)
+              TEST_REAL_SIMILAR(grp_others_undamped.at(entry.first), entry.second)
+            }
+            // the group starts from gamma instead of 1 - (1 - gamma)^2: lower group posterior, same for P6 or lower
+            TEST_EQUAL(grp_others_exact.at("P4,P5") < others_exact.at("P4,P5"), true)
+            TEST_REAL_SIMILAR(grp_exact.at("P1"), exact.at("P1")) // other components are unchanged
           }
 
           // the regularizing factor: enumeration and undamped belief propagation agree on trees

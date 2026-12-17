@@ -169,6 +169,7 @@ namespace OpenMS
         update_PSM_probabilities_(param.getValue("update_PSM_probabilities").toBool()),
         annotate_group_posterior_(param.getValue("annotate_group_probabilities").toBool()),
         user_defined_priors_(param.getValue("user_defined_priors").toBool()),
+        prior_per_group_(param.getValue("model_parameters:prot_prior_per_group").toBool()),
         regularize_(param.getValue("model_parameters:regularize").toBool()),
         prior_(param.getValue("model_parameters:prot_prior")),
         alpha_(param.getValue("model_parameters:pep_emission")),
@@ -289,7 +290,7 @@ namespace OpenMS
             else if (fg[*ui].which() == 0) // prot
             {
               const ProteinHit* protein = boost::get<ProteinHit*>(fg[*ui]);
-              bigb.insert_dependency(mpf_.createProteinFactor(*ui, proteinPrior_(protein), missingWeight_(protein)));
+              bigb.insert_dependency(mpf_.createProteinFactor(*ui, proteinPrior_(fg, *ui), missingWeight_(protein)));
               posteriorVars.push_back({*ui});
             }
           }
@@ -407,10 +408,34 @@ namespace OpenMS
     }
 
   private:
-    /// The prior of a protein (the "Prior" meta value with user_defined_priors, else prot_prior)
-    double proteinPrior_(const ProteinHit* protein) const
+    /// The prior of the protein at vertex @p v (the "Prior" meta value with user_defined_priors, else prot_prior).
+    /// With prot_prior_per_group, that is the prior of its indistinguishable group, shared by the n members as
+    /// 1 - (1 - prior)^(1/n) each: then at least one member is present with the prior probability, whatever n.
+    double proteinPrior_(const IDBoostGraph::Graph& fg, IDBoostGraph::vertex_t v) const
     {
-      return user_defined_priors_ ? static_cast<double>(protein->getMetaValue("Prior")) : prior_;
+      const ProteinHit* protein = boost::get<ProteinHit*>(fg[v]);
+      const double prior = user_defined_priors_ ? static_cast<double>(protein->getMetaValue("Prior")) : prior_;
+      if (!prior_per_group_ || prior <= 0.0 || prior >= 1.0) return prior;
+      const Size n = groupSize_(fg, v);
+      return n <= 1 ? prior : 1.0 - std::pow(1.0 - prior, 1.0 / static_cast<double>(n));
+    }
+
+    /// Number of proteins in the indistinguishable group of the protein at vertex @p v (1 without a group node)
+    static Size groupSize_(const IDBoostGraph::Graph& fg, IDBoostGraph::vertex_t v)
+    {
+      IDBoostGraph::Graph::adjacency_iterator nb, nb_end;
+      for (boost::tie(nb, nb_end) = boost::adjacent_vertices(v, fg); nb != nb_end; ++nb)
+      {
+        if (fg[*nb].which() != 1) continue;
+        Size n = 0;
+        IDBoostGraph::Graph::adjacency_iterator member, member_end;
+        for (boost::tie(member, member_end) = boost::adjacent_vertices(*nb, fg); member != member_end; ++member)
+        {
+          if (fg[*member].which() == 0) ++n;
+        }
+        return n;
+      }
+      return 1;
     }
 
     /// Are all proteins of the component decoys?
@@ -545,7 +570,7 @@ namespace OpenMS
       for (Size i = 0; i < n; ++i)
       {
         const ProteinHit* protein = boost::get<ProteinHit*>(fg[proteins[i]]);
-        const std::array<double, 2> w = mpf_.proteinWeights(proteinPrior_(protein), missingWeight_(protein));
+        const std::array<double, 2> w = mpf_.proteinWeights(proteinPrior_(fg, proteins[i]), missingWeight_(protein));
         log_prior[i] = {std::log(w[0]), std::log(w[1])};
       }
       // each unobserved peptide is absent with probability (1 - beta) * prod over present parents (1 - alpha * d): the
@@ -624,6 +649,7 @@ namespace OpenMS
     bool update_PSM_probabilities_;
     bool annotate_group_posterior_;
     bool user_defined_priors_;
+    bool prior_per_group_;
     bool regularize_;
     double prior_;
     double alpha_;
@@ -921,6 +947,16 @@ namespace OpenMS
                        "Protein prior probability ('gamma' parameter). Negative values enable grid search for this param.");
     defaults_.setMinFloat("model_parameters:prot_prior", -1.0);
     defaults_.setMaxFloat("model_parameters:prot_prior", 1.0);
+
+    defaults_.setValue("model_parameters:prot_prior_per_group",
+                       "false",
+                       "Make prot_prior (or the user defined priors) the prior of an indistinguishable protein group"
+                       " instead of each of its proteins: each of the n proteins of a group gets 1 - (1 - prior)^(1/n),"
+                       " so that the group (at least one of its proteins present) has the prior probability. Without it,"
+                       " a group starts from 1 - (1 - prior)^n, e.g. 0.98 for 6 proteins and a prior of 0.5, and large"
+                       " groups of homologues whose peptides are all explained by other proteins keep high group"
+                       " posteriors from the prior alone.");
+    defaults_.setValidStrings("model_parameters:prot_prior_per_group", {"true","false"});
 
     defaults_.setValue("model_parameters:pep_emission",
                        -1.,
