@@ -1334,6 +1334,61 @@ START_SECTION([EXTRA] applyBasic(run_info, ids) with split_charge_variants: ever
 }
 END_SECTION
 
+START_SECTION([EXTRA] applyBasic(ConsensusMap) per run: each run gets FDRs from its own scores)
+{
+  auto make_id = [](const std::string& run, double score, const std::string& td)
+  {
+    PeptideIdentification id;
+    id.setIdentifier(run);
+    id.setScoreType("score");
+    id.setHigherScoreBetter(true);
+    PeptideHit hit(score, 1, 2, AASequence::fromString("PEPTIDE"));
+    hit.setMetaValue("target_decoy", td);
+    id.setHits({hit});
+    return id;
+  };
+  ConsensusMap cmap;
+  cmap.getProteinIdentifications().resize(2);
+  cmap.getProteinIdentifications()[0].setIdentifier("run1");
+  cmap.getProteinIdentifications()[1].setIdentifier("run2");
+  auto& unassigned = cmap.getUnassignedPeptideIdentifications();
+  unassigned.push_back(make_id("run1", 10.0, "target"));
+  unassigned.push_back(make_id("run1", 5.0, "decoy"));
+  unassigned.push_back(make_id("run2", 4.0, "target"));
+  unassigned.push_back(make_id("run2", 3.0, "target"));
+
+  FalseDiscoveryRate fdr;
+  Param p = fdr.getParameters();
+  p.setValue("treat_runs_separately", "true");
+  fdr.setParameters(p);
+  ConsensusMap per_charge = cmap;
+  fdr.applyBasic(cmap, true);
+  // run 2 alone: 4 T, 3 T -> (0+1)/1 = 1, 1/2 -> q-values 0.5 (scores of run 1 included: 2/3)
+  for (const auto& id : cmap.getUnassignedPeptideIdentifications())
+  {
+    if (id.getIdentifier() != "run2") continue;
+    TEST_EQUAL(id.getHits().size(), 1)
+    TEST_REAL_SIMILAR(id.getHits()[0].getScore(), 0.5)
+  }
+
+  // the same per charge
+  for (auto& run : per_charge.getProteinIdentifications())
+  {
+    ProteinIdentification::SearchParameters sp;
+    sp.charges = "2";
+    run.setSearchParameters(sp);
+  }
+  p.setValue("split_charge_variants", "true");
+  fdr.setParameters(p);
+  fdr.applyBasic(per_charge, true);
+  for (const auto& id : per_charge.getUnassignedPeptideIdentifications())
+  {
+    if (id.getIdentifier() != "run2") continue;
+    TEST_REAL_SIMILAR(id.getHits()[0].getScore(), 0.5)
+  }
+}
+END_SECTION
+
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 END_TEST
