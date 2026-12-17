@@ -414,7 +414,12 @@ namespace detail
       std::visit([&os](auto&& mono) {
         using T = std::decay_t<decltype(mono)>;
         if constexpr (std::is_same_v<T, std::string>) os << mono;
-        else if constexpr (std::is_same_v<T, FormulaTag>) writeFormulaTag_(os, mono);
+        else if constexpr (std::is_same_v<T, FormulaTag>)
+        { // ProForma 2.0: monosaccharide = "{", formula, [":z", SIGNEDINT], "}"; the braces keep charge and count apart
+          os << '{' << mono.formula_string;
+          if (mono.charge.has_value()) { os << ":z"; int c = mono.charge.value(); if (c >= 0) os << '+'; os << c; }
+          os << '}';
+        }
       }, component.first);
       os << component.second;
     }
@@ -1259,9 +1264,19 @@ namespace detail
     while (!isAtEnd_())
     {
       Token tok = current_();
-      if (tok.type != TokenType::IDENTIFIER) break;
-      std::string mono_name(tok.text);
-      advance_();
+      GlycanComposition::Monosaccharide mono;
+      if (tok.type == TokenType::IDENTIFIER)
+      {
+        mono = std::string(tok.text);
+        advance_();
+      }
+      else if (tok.type == TokenType::LBRACE)
+      { // ProForma 2.0 custom monosaccharide: "{", formula, [":z", SIGNEDINT], "}"
+        advance_();
+        mono = parseFormulaTag_();
+        expect_(TokenType::RBRACE, "'}' after custom monosaccharide formula");
+      }
+      else break;
       int count = 1;
       if (check_(TokenType::NUMBER))
       {
@@ -1269,7 +1284,7 @@ namespace detail
         try { count = std::stoi(std::string(num.text)); }
         catch (const std::exception&) { errorAt_(ErrorCode::INVALID_MASS_VALUE, num.position, "Invalid monosaccharide count"); }
       }
-      gc.components.emplace_back(std::move(mono_name), count);
+      gc.components.emplace_back(std::move(mono), count);
     }
     if (gc.components.empty()) error_(ErrorCode::UNKNOWN_MONOSACCHARIDE, "Empty glycan composition");
     return gc;
