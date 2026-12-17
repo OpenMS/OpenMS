@@ -758,7 +758,7 @@ START_TEST(BayesianProteinInferenceAlgorithm, "$Id$")
     START_SECTION([EXTRA] model_parameters:pep_prior_from_data)
         {
           // 8 target PSMs with PEPs 0.4 and 7 x 0.2 (the decoy PSM does not count): pep_prior = 1 - (0.6 + 7 * 0.8) / 8
-          auto run = [](bool from_data, double pep_prior, vector<ProteinIdentification>& prots)
+          auto run = [](bool from_data, double pep_prior, vector<ProteinIdentification>& prots, double cutoff = 0.001)
           {
             PeptideIdentificationList peps;
             IdXMLFile().load(OPENMS_GET_TEST_DATA_PATH("BayesianProteinInference_test.idXML"), prots, peps);
@@ -769,6 +769,7 @@ START_TEST(BayesianProteinInferenceAlgorithm, "$Id$")
             p.setValue("model_parameters:pep_spurious_emission", 0.1);
             p.setValue("model_parameters:pep_prior", pep_prior);
             p.setValue("model_parameters:pep_prior_from_data", from_data ? "true" : "false");
+            p.setValue("psm_probability_cutoff", cutoff);
             bpia.setParameters(p);
             bpia.inferPosteriorProbabilities(prots, peps, false);
             return double(bpia.getParameters().getValue("model_parameters:pep_prior"));
@@ -782,6 +783,10 @@ START_TEST(BayesianProteinInferenceAlgorithm, "$Id$")
           {
             TEST_REAL_SIMILAR(estimated[0].getHits()[i].getScore(), given[0].getHits()[i].getScore())
           }
+          // estimated on the input PSMs, the population of the PEPs: the PSM with PEP 0.4, which the cutoff removes from
+          // the inference, still counts
+          vector<ProteinIdentification> cut;
+          TEST_REAL_SIMILAR(run(true, 0.3, cut, 0.61), 0.225)
           // off by default
           TEST_EQUAL(BayesianProteinInferenceAlgorithm().getParameters().getValue("model_parameters:pep_prior_from_data").toString(), "false")
         }

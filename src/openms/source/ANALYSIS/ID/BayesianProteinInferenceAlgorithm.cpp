@@ -116,6 +116,30 @@ namespace OpenMS
       std::replace(result.begin(), result.end(), 'I', 'L');
       return result;
     }
+
+    /// Mean probability of the best PSM per spectrum over the spectra whose best PSM is a target (for
+    /// model_parameters:pep_prior_from_data). Spectra with other score types than (error) probabilities are skipped:
+    /// the inference rejects them anyway.
+    struct BestTargetProbabilities
+    {
+      double sum = 0.0;
+      Size nr_psms = 0;
+
+      void add(const PeptideIdentification& pep_id)
+      {
+        const auto& hits = pep_id.getHits();
+        if (hits.empty()) return;
+        std::string score_type = pep_id.getScoreType();
+        StringUtils::toLower(score_type);
+        const bool is_pep = score_type == "pep" || score_type == "posterior error probability" || score_type == "ms:1001493";
+        if (!is_pep && score_type != "posterior probability") return;
+        const auto best = std::max_element(hits.begin(), hits.end(), [is_pep](const PeptideHit& a, const PeptideHit& b)
+          { return is_pep ? a.getScore() > b.getScore() : a.getScore() < b.getScore(); });
+        if (best->getMetaValue("target_decoy", "target").toString() == "decoy") return;
+        sum += is_pep ? 1.0 - best->getScore() : best->getScore();
+        ++nr_psms;
+      }
+    };
   }
 
   /// A functor that specifies what to do on a connected component.
@@ -912,8 +936,10 @@ namespace OpenMS
     defaults_.setValue("model_parameters:pep_prior_from_data",
                        "false",
                        "Estimate pep_prior from the PSMs (overrides model_parameters:pep_prior): one minus the mean"
-                       " probability of the target PSMs used in the inference, i.e. one minus the estimated fraction of"
-                       " correct PSMs. The PSM evidence factor weighs a PSM's probability p against pep_prior c as"
+                       " probability of the best PSM per spectrum over the spectra whose best PSM is a target, taken from the"
+                       " input before psm_probability_cutoff, i.e. one minus the estimated fraction of correct PSMs among"
+                       " those the probabilities were computed on. Give all of them (not filtered by score or FDR)."
+                       " The PSM evidence factor weighs a PSM's probability p against pep_prior c as"
                        " p*c : (1-p)*(1-c), so a PSM supports its peptide only if p > 1-c. For calibrated probabilities"
                        " (e.g. Percolator PEPs over all PSMs, where often only a minority is correct), the default 0.1"
                        " counts PSMs with a PEP between 0.1 and 1 minus the fraction of correct PSMs as evidence against"
@@ -1078,6 +1104,25 @@ namespace OpenMS
     IDFilter::removeGroupScoreThreshold(proteinIDs); // a cutoff on the old group scores does not apply to the new groups
   }
 
+  template <typename ForEachPeptideID>
+  void BayesianProteinInferenceAlgorithm::estimatePepPrior_(ForEachPeptideID&& for_each_peptide_id)
+  {
+    if (!param_.getValue("model_parameters:pep_prior_from_data").toBool()) return;
+    BestTargetProbabilities mean;
+    for_each_peptide_id([&mean](const PeptideIdentification& pep_id) { mean.add(pep_id); });
+    if (mean.nr_psms == 0)
+    {
+      OPENMS_LOG_WARN << "Warning: no target PSMs to estimate pep_prior from; keeping "
+                      << param_.getValue("model_parameters:pep_prior").toString() << ".\n";
+      return;
+    }
+    const double probability = mean.sum / static_cast<double>(mean.nr_psms);
+    const double pep_prior = std::clamp(1.0 - probability, 0.01, 0.99);
+    param_.setValue("model_parameters:pep_prior", pep_prior);
+    OPENMS_LOG_INFO << "Estimated pep_prior: " << pep_prior << " (mean probability of the best PSM of "
+                    << mean.nr_psms << " spectra with a target as best PSM: " << probability << ").\n";
+  }
+
   void BayesianProteinInferenceAlgorithm::inferPosteriorProbabilities(
       ConsensusMap& cmap,
       bool greedy_group_resolution, // TODO probably better to add it as a Param
@@ -1119,6 +1164,9 @@ namespace OpenMS
           "Epifany needs Posterior Error Probabilities in the Peptide Hits. Use Percolator with PEP score"
           " or run IDPosteriorErrorProbability first.");
     }
+
+    // before the PSMs are filtered: the PEPs were computed on all of them
+    estimatePepPrior_([&cmap](const auto& add) { cmap.applyFunctionOnPeptideIDs([&add](PeptideIdentification& id) { add(id); }); });
 
     //TODO filtering needs to account for run info if we allow running on a subset.
     cmap.applyFunctionOnPeptideIDs(checkConvertAndFilterPepHits_);
@@ -1318,37 +1366,6 @@ namespace OpenMS
 
     ibg.computeConnectedComponents();
     ibg.clusterIndistProteinsAndPeptides();
-
-    if (param_.getValue("model_parameters:pep_prior_from_data").toBool())
-    {
-      // the fraction of correct PSMs, estimated by the mean probability of the target PSMs in the graph
-      double sum = 0.0;
-      Size nr_psms = 0;
-      ibg.applyFunctorOnCCsST([&sum, &nr_psms](IDBoostGraph::Graph& fg)
-      {
-        IDBoostGraph::Graph::vertex_iterator ui, ui_end;
-        for (boost::tie(ui, ui_end) = boost::vertices(fg); ui != ui_end; ++ui)
-        {
-          if (fg[*ui].which() != 6) continue;
-          const PeptideHit* psm = boost::get<PeptideHit*>(fg[*ui]);
-          if (psm->getMetaValue("target_decoy", "target").toString() == "decoy") continue;
-          sum += psm->getScore();
-          ++nr_psms;
-        }
-      });
-      if (nr_psms == 0)
-      {
-        OPENMS_LOG_WARN << "Warning: no target PSMs to estimate pep_prior from; keeping "
-                        << param_.getValue("model_parameters:pep_prior").toString() << ".\n";
-      }
-      else
-      {
-        const double pep_prior = std::clamp(1.0 - sum / static_cast<double>(nr_psms), 0.01, 0.99);
-        param_.setValue("model_parameters:pep_prior", pep_prior);
-        OPENMS_LOG_INFO << "Estimated pep_prior: " << pep_prior << " (mean probability of " << nr_psms
-                        << " target PSMs: " << sum / static_cast<double>(nr_psms) << ").\n";
-      }
-    }
 
     // the unobserved theoretical peptides of each protein: not part of the sequence of one of its PSMs in the graph
     DetectabilityModel unobserved;
@@ -1575,6 +1592,9 @@ namespace OpenMS
     proteinIDs[0].getIndistinguishableProteins().clear();
 
     bool use_run_info = param_.getValue("model_parameters:extended_model").toBool();
+
+    // before the PSMs are filtered: the PEPs were computed on all of them
+    estimatePepPrior_([&peptideIDs](const auto& add) { for (const auto& id : peptideIDs) add(id); });
 
     //TODO BIG filtering needs to account for run info if only a subset is to be processed!
     std::for_each(peptideIDs.begin(), peptideIDs.end(), checkConvertAndFilterPepHits_);

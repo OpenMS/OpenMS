@@ -170,6 +170,11 @@ namespace OpenMS
         std::vector<double>& gamma_search
         );
 
+    /// Sets model_parameters:pep_prior from the input PSMs if model_parameters:pep_prior_from_data is set.
+    /// @p for_each_peptide_id calls its argument (a functor taking a const PeptideIdentification&) on every input ID.
+    template <typename ForEachPeptideID>
+    void estimatePepPrior_(ForEachPeptideID&& for_each_peptide_id);
+
     /// set score type and settings for every ProteinID run processed
     void setScoreTypeAndSettings_(ProteinIdentification& proteinIDs);
 

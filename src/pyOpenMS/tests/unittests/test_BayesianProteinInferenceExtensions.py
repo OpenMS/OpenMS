@@ -141,7 +141,8 @@ def test_applyEstimated_on_a_run():
 
 
 def test_pep_prior_from_data():
-    # pep_prior = 1 - mean probability of the target PSMs used in the inference; the same as giving that value
+    # pep_prior = 1 - mean probability of the best PSM per spectrum over the target ones (input, before the cutoff);
+    # the same as giving that value
     estimated, bpia = _infer(lambda p: p.setValue("model_parameters:pep_prior_from_data", "true"))
     c = float(bpia.getParameters().getValue("model_parameters:pep_prior"))
     prots, peps = _data()
