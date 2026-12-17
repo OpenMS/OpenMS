@@ -9,6 +9,7 @@
 #include <OpenMS/ANALYSIS/ID/ClassFDR.h>
 
 #include <OpenMS/CHEMISTRY/ResidueModification.h>
+#include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/METADATA/PeptideHit.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 
@@ -16,7 +17,6 @@
 #include <cmath>
 #include <map>
 #include <numeric>
-#include <tuple>
 
 namespace OpenMS
 {
@@ -36,22 +36,27 @@ namespace OpenMS
     /// q = (decoys + 1) / targets within a class, made monotone; at equal rank a decoy counts first
     std::vector<double> classTDC(const std::vector<Ref>& targets, const std::vector<double>& decoy_ranks)
     {
-      // rows: (rank, is_target, index into targets)
-      std::vector<std::tuple<double, bool, Size>> rows;
-      rows.reserve(targets.size() + decoy_ranks.size());
-      for (Size i = 0; i < targets.size(); ++i) rows.emplace_back(targets[i].rank, true, i);
-      for (double d : decoy_ranks) rows.emplace_back(d, false, 0);
-      // descending rank; at equal rank decoys first (false < true)
-      std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b)
+      struct Row
       {
-        if (std::get<0>(a) != std::get<0>(b)) return std::get<0>(a) > std::get<0>(b);
-        return std::get<1>(a) < std::get<1>(b);
+        double rank;
+        bool is_target;
+        Size target_index; ///< index into targets (targets only)
+      };
+      std::vector<Row> rows;
+      rows.reserve(targets.size() + decoy_ranks.size());
+      for (Size i = 0; i < targets.size(); ++i) rows.push_back({targets[i].rank, true, i});
+      for (double d : decoy_ranks) rows.push_back({d, false, 0});
+      // descending rank; at equal rank decoys first (false < true)
+      std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b)
+      {
+        if (a.rank != b.rank) return a.rank > b.rank;
+        return a.is_target < b.is_target;
       });
       std::vector<double> fdr(rows.size());
       Size t = 0, d = 0;
       for (Size r = 0; r < rows.size(); ++r)
       {
-        if (std::get<1>(rows[r])) ++t; else ++d;
+        if (rows[r].is_target) ++t; else ++d;
         fdr[r] = std::min(1.0, static_cast<double>(d + 1) / static_cast<double>(std::max<Size>(t, 1)));
       }
       std::vector<double> q(targets.size(), 1.0);
@@ -59,7 +64,7 @@ namespace OpenMS
       for (Size r = rows.size(); r-- > 0;)
       {
         running = std::min(running, fdr[r]);
-        if (std::get<1>(rows[r])) q[std::get<2>(rows[r])] = running;
+        if (rows[r].is_target) q[rows[r].target_index] = running;
       }
       return q;
     }
@@ -97,14 +102,8 @@ namespace OpenMS
       const double sign = ids[i].isHigherScoreBetter() ? 1.0 : -1.0;
       const auto& hits = ids[i].getHits();
       if (hits.empty()) continue;
-      Size best = 0;
-      for (Size j = 1; j < hits.size(); ++j)
+      auto add = [&](Size j)
       {
-        if (sign * hits[j].getScore() > sign * hits[best].getScore()) best = j;
-      }
-      for (Size j = 0; j < hits.size(); ++j)
-      {
-        if (!use_all_hits && j != best) continue;
         const double rank = sign * hits[j].getScore();
         auto& entry = by_class[class_of(hits[j])];
         if (hits[j].isDecoy())
@@ -116,7 +115,18 @@ namespace OpenMS
         {
           entry.first.push_back({i, j, rank});
         }
+      };
+      if (use_all_hits)
+      {
+        for (Size j = 0; j < hits.size(); ++j) add(j);
+        continue;
       }
+      Size best = 0;
+      for (Size j = 1; j < hits.size(); ++j)
+      {
+        if (sign * hits[j].getScore() > sign * hits[best].getScore()) best = j;
+      }
+      add(best);
     }
     std::sort(pooled.begin(), pooled.end());
     const double n = static_cast<double>(pooled.size());
@@ -213,8 +223,6 @@ namespace OpenMS
     if (mods.empty()) return "unmodified";
     std::sort(mods.begin(), mods.end());
     mods.erase(std::unique(mods.begin(), mods.end()), mods.end());
-    std::string cls;
-    for (const auto& m : mods) cls += (cls.empty() ? "" : "+") + m;
-    return cls;
+    return ListUtils::concatenate(mods, "+");
   }
 } // namespace OpenMS
