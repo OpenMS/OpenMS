@@ -1282,6 +1282,35 @@ START_SECTION((void applyEstimated(ProteinIdentification& id, bool groups_too = 
     TEST_REAL_SIMILAR(nan_run.getIndistinguishableProteins()[1].probability, 1.0)
   }
 
+  // the same for infinite posteriors (+inf and -inf, proteins and groups), in both score directions; it must terminate
+  for (bool as_pep : {false, true})
+  {
+    ProteinIdentification inf_run;
+    inf_run.setScoreType(as_pep ? "Posterior Error Probability" : "Posterior Probability");
+    inf_run.setHigherScoreBetter(!as_pep);
+    const double inf = std::numeric_limits<double>::infinity();
+    for (const auto& [acc, pp] : std::vector<std::pair<std::string, double>>{{"P1", 0.999}, {"P2", inf}, {"P3", -inf}})
+    {
+      ProteinHit h;
+      h.setAccession(acc);
+      h.setScore(as_pep ? 1.0 - pp : pp);
+      h.setTargetDecoyType(ProteinHit::TargetDecoyType::TARGET);
+      inf_run.insertHit(h);
+      ProteinIdentification::ProteinGroup g;
+      g.accessions = {acc};
+      g.probability = as_pep ? 1.0 - pp : pp;
+      inf_run.getIndistinguishableProteins().push_back(g);
+    }
+    FalseDiscoveryRate().applyEstimated(inf_run, true);
+    TEST_EQUAL(inf_run.getHits().size(), 3)
+    TEST_REAL_SIMILAR(inf_run.getHits()[0].getScore(), 0.001)
+    TEST_REAL_SIMILAR(inf_run.getHits()[1].getScore(), 1.0)
+    TEST_REAL_SIMILAR(inf_run.getHits()[2].getScore(), 1.0)
+    TEST_REAL_SIMILAR(inf_run.getIndistinguishableProteins()[0].probability, 0.001)
+    TEST_REAL_SIMILAR(inf_run.getIndistinguishableProteins()[1].probability, 1.0)
+    TEST_REAL_SIMILAR(inf_run.getIndistinguishableProteins()[2].probability, 1.0)
+  }
+
   // posteriors that differ only by rounding (within 1e-9) are ties: same q-value whatever their order; a posterior
   // 1e-6 away is not
   {

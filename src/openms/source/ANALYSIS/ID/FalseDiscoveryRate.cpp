@@ -1409,9 +1409,10 @@ namespace OpenMS
       calculateEstimatedQVal_(scores_to_FDR, group_labels, is_pp);
       if (!scores_to_FDR.empty())
       {
-        // a group without a valid posterior took no part in the estimate and is not accepted at any level: q = 1
+        // a group without a valid posterior (NaN or infinite) took no part in the estimate and is not accepted at any
+        // level: q = 1
         std::vector<bool> undefined;
-        for (const auto& group : id.getIndistinguishableProteins()) undefined.push_back(std::isnan(group.probability));
+        for (const auto& group : id.getIndistinguishableProteins()) undefined.push_back(!std::isfinite(group.probability));
         IDScoreGetterSetter::setScores_(scores_to_FDR, id.getIndistinguishableProteins(), "q-value", false, is_pp, true);
         for (Size g = 0; g < undefined.size(); ++g)
         {
@@ -1429,8 +1430,8 @@ namespace OpenMS
       OPENMS_LOG_WARN << "Warning: No protein scores found. No FDR calculation performed.\n";
       return;
     }
-    // every score of a hit is a key of the map, except undefined (NaN) ones: those hits took no part in the estimate
-    // and are not accepted at any level (q = 1)
+    // every score of a hit is a key of the map, except invalid (NaN or infinite) ones: those hits took no part in the
+    // estimate and are not accepted at any level (q = 1)
     const std::string old_score_meta = old_score_type + "_score";
     std::vector<ProteinHit> kept;
     kept.reserve(id.getHits().size());
@@ -1438,7 +1439,7 @@ namespace OpenMS
     {
       if (!add_decoy_proteins && hit.getTargetDecoyType() == ProteinHit::TargetDecoyType::DECOY) continue;
       hit.setMetaValue(old_score_meta, hit.getScore());
-      hit.setScore(std::isnan(hit.getScore()) ? 1.0 : scores_to_FDR.at(hit.getScore()));
+      hit.setScore(std::isfinite(hit.getScore()) ? scores_to_FDR.at(hit.getScore()) : 1.0);
       kept.push_back(std::move(hit));
     }
     id.getHits().swap(kept);
@@ -1690,7 +1691,7 @@ namespace OpenMS
                                                    bool higher_score_better) const
   {
     scores_labels.erase(std::remove_if(scores_labels.begin(), scores_labels.end(),
-                                       [](const ScoreToTgtDecLabelPair& sl) { return std::isnan(sl.first); }),
+                                       [](const ScoreToTgtDecLabelPair& sl) { return !std::isfinite(sl.first); }),
                         scores_labels.end());
     if (scores_labels.empty())
     {
@@ -1719,7 +1720,9 @@ namespace OpenMS
     {
       const double block_score = scores_labels[i].first;
       const Size block_begin = i;
-      for (; i < scores_labels.size() && std::fabs(scores_labels[i].first - block_score) <= tie_tolerance; ++i)
+      // (== first: the block always takes its first score, whatever the tolerance comparison gives)
+      for (; i < scores_labels.size() &&
+             (scores_labels[i].first == block_score || std::fabs(scores_labels[i].first - block_score) <= tie_tolerance); ++i)
       {
         if (scores_labels[i].second > 0.0)
         {
