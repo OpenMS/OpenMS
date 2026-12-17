@@ -48,6 +48,7 @@
 #include <limits>
 #include <memory>
 #include <thread>
+#include <mutex>
 #include <vector>
 
 #include "synchronization.hpp"
@@ -177,8 +178,26 @@ inline StdThreadPool::Impl::Impl(int num_threads)
 {
     num_threads = std::max(1, num_threads);
     threads_.reserve(num_threads - 1);
-    for (int i = 1; i < num_threads; ++i)
-        threads_.emplace_back(&Impl::main, this, i);
+    // No worker may enter the fixed-size barrier until every launch succeeds.
+    struct Gate { std::mutex mutex; bool cancelled = false; };
+    auto gate = std::make_shared<Gate>();
+    std::unique_lock<std::mutex> starting(gate->mutex);
+    try {
+        for (int i = 1; i < num_threads; ++i) {
+            threads_.emplace_back([this, gate, i] {
+                {
+                    std::lock_guard<std::mutex> lock(gate->mutex);
+                    if (gate->cancelled) return;
+                }
+                main(i);
+            });
+        }
+    } catch (...) {
+        gate->cancelled = true;
+        starting.unlock();
+        for (auto& t : threads_) t.join();
+        throw;
+    }
 }
 
 /**

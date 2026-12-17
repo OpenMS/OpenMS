@@ -326,6 +326,8 @@ namespace OpenMS
       std::string path(Size i) const { return directory + "/peptides-" + std::to_string(i); }
     };
 
+    /// Validate mass-routing constraints before reading the spectra.
+    void validatePartition(const std::vector<FASTAFile::FASTAEntry>& db, Size batch, float width);
     /// Generate globally owned peptide variants and spool them by precursor mass.
     void partition(const std::vector<FASTAFile::FASTAEntry>& db, Size batch, MassBins& bins);
     /// Return all mass bins intersected by the configured precursor hypotheses.

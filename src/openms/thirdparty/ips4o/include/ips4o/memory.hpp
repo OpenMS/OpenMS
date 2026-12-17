@@ -103,7 +103,7 @@ class AlignedPtr {
 
  private:
     char* alloc_ = nullptr;
-    T* value_;
+    T* value_ = nullptr;
 };
 
 /**
@@ -140,7 +140,7 @@ class AlignedPtr<void> {
 
  private:
     char* alloc_ = nullptr;
-    char* value_;
+    char* value_ = nullptr;
 };
 
 /**

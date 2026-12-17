@@ -204,7 +204,7 @@ namespace OpenMS
       "Diagnostic: log the candidate counts of the fragment index per label (target, decoy) and subclass (internal, "
       "protein N-terminal with and without initial M, Met-clipped; and their protein N-terminally acetylated occurrences, "
       "none with a fixed N-terminal modification such as TMT, which leaves no room for a variable one), and a "
-      "checksum of generated decoys. Output unchanged.",
+      "checksum of generated decoys. Chunked searches omit the candidate counts. Output unchanged.",
       {"advanced"});
     defaults_.setValidStrings("decoy_parity_report", {"true", "false"});
 
@@ -2138,9 +2138,12 @@ namespace OpenMS
     std::vector<FASTAFile::FASTAEntry> full_db;
     const std::string partition = param_.getValue("database:partition_strategy").toString();
     const bool routed = partition != "protein";
-    if (routed && (!database_chunk_size_ || calibration_enabled_ || isOpenSearchMode_()))
-      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        "Mass routing requires positive database:chunk_size and an uncalibrated closed search");
+    if (routed)
+    {
+      if (calibration_enabled_) throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Mass routing requires calibration to be disabled");
+      if (isOpenSearchMode_()) throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Mass routing requires a closed search");
+      if (!database_chunk_size_) throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Mass routing requires positive database:chunk_size");
+    }
     bool use_chunked = false;
     if (database_chunk_size_ > 0)
     {
@@ -2150,6 +2153,11 @@ namespace OpenMS
 
     if (use_chunked)
     {
+      if (decoy_parity_report_)
+      {
+        OPENMS_LOG_WARN << "[ProSE] decoy_parity_report omits per-label candidate counts for chunked searches. "
+                        << "Use database:partition_strategy=protein and database:chunk_size=0 for full counts." << std::endl;
+      }
       // ================================================================
       // Chunk-major multi-file path (MSFragger-style): build each chunk's
       // FragmentIndex ONCE and score ALL files against it before moving
@@ -2180,6 +2188,12 @@ namespace OpenMS
                       << ", +" << precursor_mass_tolerance_upper_ << "] "
                       << precursor_mass_tolerance_unit_ << ")" << std::endl;
 
+      if (routed)
+      {
+        FragmentIndex preflight;
+        preflight.setParameters(fragmentIndexParameters_(false));
+        preflight.validatePartition(full_db, database_chunk_size_, static_cast<int>(param_.getValue("database:mass_bin_width")));
+      }
       // Phase 1: Load + preprocess all files.
       std::unique_ptr<TempDir> temporary;
       const bool compact = partition == "compact" || partition == "scheduled";
@@ -2750,7 +2764,15 @@ namespace OpenMS
       // take most of them), not with low_memory (two files in memory), and only where each thread has its own OpenMP
       // thread count.
 #ifdef _OPENMP
-      const bool overlap_files = !reuse_across_files && !chimericSearch_() && !peptdeep_enable_ && in_spectra_files.size() > 1
+      const int search_threads = static_cast<int>(threads_started); // (the first file's read may have borrowed threads of this thread)
+      const int back_threads = std::max(9, search_threads / 4);
+#if _OPENMP >= 201307
+      const bool unbound = omp_get_proc_bind() == omp_proc_bind_false;
+#else
+      const bool unbound = true;
+#endif
+      const bool overlap_files = unbound && search_threads + back_threads <= omp_get_num_procs()
+                                 && !reuse_across_files && !chimericSearch_() && !peptdeep_enable_ && in_spectra_files.size() > 1
                                  && threads_started >= 12 && !SysInfo::ompThreadCountIsGlobal() && !param_.getValue("low_memory").toBool();
       struct InFlight
       {
@@ -2759,15 +2781,13 @@ namespace OpenMS
         PeakMap spectra;
         std::unique_ptr<ProSEAlgorithm> algo;
         std::promise<void> front;
-        std::promise<void> go; // the post-processing of the file before has ended (Percolator keeps global state)
+        std::promise<bool> go; // the post-processing of the file before has ended (Percolator keeps global state)
         bool reached_point = false; // the search reached front_done_ (written before front is set)
         std::exception_ptr error;
         std::thread thread;
-        void letGo() { try { go.set_value(); } catch (const std::future_error&) {} }
-        ~InFlight() { letGo(); if (thread.joinable()) { thread.join(); } }
+        void letGo(bool proceed = true) { try { go.set_value(proceed); } catch (const std::future_error&) {} }
+        ~InFlight() { letGo(false); if (thread.joinable()) { thread.join(); } }
       };
-      const int search_threads = static_cast<int>(threads_started); // (the first file's read may have borrowed threads of this thread)
-      const int back_threads = std::max(9, search_threads / 4);
       if (overlap_files) { OPENMS_LOG_INFO << "[ProSE] The post-processing of a file runs next to the search of the next one, with " << back_threads << " threads." << std::endl; }
       std::unique_ptr<InFlight> pending;
       // (next: the file whose post-processing may start once that of the pending one has ended)
@@ -2775,8 +2795,8 @@ namespace OpenMS
       {
         pending->thread.join();
         if (pending->error) { std::rethrow_exception(pending->error); }
-        if (next) { next->letGo(); }
         finish_file(pending->i, pending->result, pending->spectra, *pending->algo);
+        if (next) { next->letGo(); }
         if (pending->algo->released_hits_) { released_hits_ = std::move(pending->algo->released_hits_); } // (joins the one before)
         pending.reset();
       };
@@ -2837,7 +2857,7 @@ namespace OpenMS
             if (!last) { omp_set_num_threads(back_threads); }
             j->reached_point = true;
             j->front.set_value();
-            go.wait(); // one post-processing at a time
+            if (!go.get()) throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Previous file failed, cancelling post-processing");
           };
           std::future<void> front_done = j->front.get_future();
           j->thread = std::thread([j, &ctx, search_threads]()

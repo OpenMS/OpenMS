@@ -11,6 +11,7 @@
 
 ///////////////////////////////
 #include <OpenMS/ANALYSIS/ID/FragmentIndex.h>
+#include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CHEMISTRY/EmpiricalFormula.h>
 #include <OpenMS/CHEMISTRY/ModificationsDB.h>
@@ -4048,7 +4049,14 @@ START_SECTION(([EXTRA] several threads sort the peptides as one does, also insid
   };
   const auto same = [](const FragmentIndex& a, const FragmentIndex& b)
   {
-    bool equal = a.getPeptides().size() == b.getPeptides().size() && a.getRemovedOccurrences().size() == b.getRemovedOccurrences().size();
+    const auto left = a.getRemovedOccurrences();
+    const auto right = b.getRemovedOccurrences();
+    bool equal = a.getPeptides().size() == b.getPeptides().size() && left.size() == right.size();
+    for (Size i = 0; equal && i < left.size(); ++i)
+    {
+      equal = left[i].peptide_idx == right[i].peptide_idx && left[i].protein_idx == right[i].protein_idx &&
+              left[i].start == right[i].start;
+    }
     for (Size i = 0; equal && i < a.getPeptides().size(); ++i)
     {
       const FragmentIndex::Peptide& x = a.getPeptides()[i];
@@ -5692,6 +5700,19 @@ START_SECTION(([EXTRA] mass routing preserves isotope windows at partition bound
   const auto peptide = AASequence::fromString("MPEPTIDESK");
   bins.width = static_cast<float>(peptide.getMZ(1)) / 8;
   bins.compact = bins.scheduled = true;
+  // Sparse mass ranges must not create one file per possible bin.
+  {
+    auto wide = p;
+    wide.setValue("peptide:max_mass", 9000);
+    index.setParameters(wide);
+    bins.width = 16;
+    index.partition(db, 1, bins);
+    TEST_EQUAL(bins.counts.size(), 563)
+    TEST_EQUAL(bins.counts[0], 0)
+    TEST_EQUAL(File::exists(bins.path(0)), false)
+    index.setParameters(p);
+    bins.width = static_cast<float>(peptide.getMZ(1)) / 8;
+  }
   index.partition(db, 1, bins);
   // Check that reversing the option order at read time preserves the chemistry
   // encoded by every stored bitmask, including both alternatives at the same site.

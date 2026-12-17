@@ -215,8 +215,6 @@ void Sorter<Cfg>::processBigTaskPrimary(
     auto& partial_shared = partial_shared_ptr.get();
 
     // Create local data.
-    typename Sorter::BufferStorage partial_buffer_storage(
-            partial_thread_pool->numThreads());
     std::unique_ptr<detail::AlignedPtr<typename Sorter::LocalData>[]> partial_local_ptrs(
             new detail::AlignedPtr<
                     typename Sorter::LocalData>[partial_thread_pool->numThreads()]);
@@ -365,13 +363,14 @@ class ParallelSorter {
                       typename Sorter::LocalData>[thread_pool_.numThreads()])
     {
         // Allocate local data and reuse memory of the previous recursion level
-        thread_pool_([this](int my_id, int) {
+        // Throw on the constructing thread before entering the pool barriers.
+        for (int my_id = 0; my_id < thread_pool_.numThreads(); ++my_id) {
             auto& shared = this->shared_ptr_.get();
             this->local_ptrs_[my_id] = detail::AlignedPtr<typename Sorter::LocalData>(
                     Cfg::kDataAlignment, shared.classifier.getComparator(),
                     buffer_storage_.forThread(my_id));
             shared.local[my_id] = &this->local_ptrs_[my_id].get();
-        });
+        }
     }
 
     /**

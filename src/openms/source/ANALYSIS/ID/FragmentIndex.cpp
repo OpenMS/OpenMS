@@ -2216,15 +2216,21 @@ namespace OpenMS
       // (precursor_mz_, protein_idx, start, length, mod_bitmask_) is a total order (see below): any sort gives the order
       // of sortPeptides_() + orderRunsByPosition(). ips4o sorts in place on all threads, in one pass. Only with finite
       // non-negative masses, whose bits order like their values (else the two steps below). On threads of its own: its
-      // OpenMP pool waits forever for a team smaller than asked for (a thread limit, a nested or dynamic team). Like the
-      // allocations in the parallel regions above, a failed allocation of ips4o's buffers ends the program.
+      // OpenMP pool waits forever for a team smaller than asked for (a thread limit, a nested or dynamic team).
+      // The vendored pool starts behind a gate and allocates local sort data before dispatch.
       uint32_t max_mz_bits = 0;
       #pragma omp parallel for reduction(max : max_mz_bits)
       for (SignedSize i = 0; i < static_cast<SignedSize>(fi_peptides_.size()); ++i)
       {
         max_mz_bits = std::max(max_mz_bits, std::bit_cast<uint32_t>(fi_peptides_[i].precursor_mz_));
       }
-      if (max_mz_bits <= 0x7F800000 && fi_peptides_.size() > 65536 && num_threads > 1)
+      // std::thread workers inherit the calling thread's affinity mask.
+#if defined(_OPENMP) && _OPENMP >= 201307
+      const bool bound = omp_get_proc_bind() != omp_proc_bind_false;
+#else
+      const bool bound = false;
+#endif
+      if (!bound && max_mz_bits <= 0x7F800000 && fi_peptides_.size() > 65536 && num_threads > 1)
       {
         ips4o::parallel::sort(fi_peptides_.begin(), fi_peptides_.end(), [](const Peptide& a, const Peptide& b)
         {
@@ -2683,12 +2689,22 @@ namespace OpenMS
       buildImpl_(fasta_entries, searched_spectra, nullptr, 0);
   }
 
-  void FragmentIndex::partition(const std::vector<FASTAFile::FASTAEntry>& db, Size batch, MassBins& bins)
+  void FragmentIndex::validatePartition(const std::vector<FASTAFile::FASTAEntry>& db, Size batch, float width)
   {
-    const auto rule = EnzymaticDigestion::SimpleCleavageRule::parse(ProteaseDB::getInstance()->getEnzyme(digestion_enzyme_)->getRegEx());
-    if (!batch || !rule || !deduplicate_ || is_peptide_mass_mode_ || isOpenSearchMode_()
-        || enzyme_specificity_ != EnzymaticDigestion::SPEC_FULL || bins.width < 1 || peptide_max_mass_ > 10000)
-      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Mass bins require a closed, specific fragment-index search");
+    const auto require = [](bool condition, const char* message)
+    {
+      if (!condition) throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, message);
+    };
+    require(batch > 0, "Mass routing requires a positive database:chunk_size");
+    require(width >= 1, "Mass routing requires a positive mass bin width");
+    require(deduplicate_, "Mass routing requires peptide:deduplicate=true");
+    require(!is_peptide_mass_mode_, "Mass routing requires a fragment index");
+    require(!isOpenSearchMode_(), "Mass routing requires a closed search");
+    require(enzyme_specificity_ == EnzymaticDigestion::SPEC_FULL, "Mass routing requires full enzyme specificity");
+    require(peptide_max_mass_ <= 10000, "Mass routing requires peptide:max_mass <= 10000");
+    require(bool(EnzymaticDigestion::SimpleCleavageRule::parse(ProteaseDB::getInstance()->getEnzyme(digestion_enzyme_)->getRegEx())),
+            "Mass routing requires a simple cleavage rule");
+    for (const auto& entry : db) require(entry.sequence.size() <= 65535, "Protein exceeds peptide offset range");
     initModificationTables_();
     // Protein-terminal options require context-dependent ownership. Keep that search on the conventional path.
     auto check = [](const auto& slots)
@@ -2700,14 +2716,27 @@ namespace OpenMS
     check(variable_nterm_mods_);
     check(variable_cterm_mods_);
     for (const auto& slots : variable_mod_table_) check(slots);
+  }
+
+  void FragmentIndex::partition(const std::vector<FASTAFile::FASTAEntry>& db, Size batch, MassBins& bins)
+  {
+    validatePartition(db, batch, bins.width);
+    const auto rule = EnzymaticDigestion::SimpleCleavageRule::parse(ProteaseDB::getInstance()->getEnzyme(digestion_enzyme_)->getRegEx());
     bins.counts.assign(bins.bin(peptide_max_mass_) + 1, 0);
-    std::vector<std::ofstream> output(bins.counts.size());
-    std::vector<std::vector<Peptide>> buffers(output.size());
-    for (Size i = 0; i < output.size(); ++i)
+    std::vector<std::vector<Peptide>> buffers(bins.counts.size());
+    // Hold one descriptor at a time, independent of the precursor mass range.
+    const auto flush = [&](Size i)
     {
-      output[i].exceptions(std::ios::badbit | std::ios::failbit);
-      output[i].open(bins.path(i), std::ios::binary);
-    }
+      auto& buffer = buffers[i];
+      if (buffer.empty()) return;
+      std::ofstream out;
+      out.exceptions(std::ios::badbit | std::ios::failbit);
+      out.open(bins.path(i), std::ios::binary | (bins.counts[i] ? std::ios::app : std::ios::trunc));
+      out.write(reinterpret_cast<const char*>(buffer.data()), buffer.size() * sizeof(Peptide));
+      out.close();
+      bins.counts[i] += buffer.size();
+      buffer.clear();
+    };
     // FASTA storage remains immutable. Full string equality resolves hash collisions.
     std::unordered_set<std::string_view> seen;
     std::vector<Size> sites;
@@ -2719,7 +2748,6 @@ namespace OpenMS
       {
         const auto& seq = db[p].sequence;
         if (seq.empty()) continue;
-        if (seq.size() > 65535) throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Protein exceeds peptide offset range");
         auto& spans = owners[p - first];
         sites.clear();
         digestSimpleCleavage(*rule, seq, missed_cleavages_, peptide_min_length_, peptide_max_length_,
@@ -2737,21 +2765,10 @@ namespace OpenMS
         const auto i = bins.bin(peptide.precursor_mz_);
         auto& buffer = buffers.at(i);
         buffer.push_back(peptide);
-        if (buffer.size() == 8192)
-        {
-          output[i].write(reinterpret_cast<const char*>(buffer.data()), buffer.size() * sizeof(Peptide));
-          bins.counts[i] += buffer.size();
-          buffer.clear();
-        }
+        if (buffer.size() == 8192) flush(i);
       }
     }
-    for (Size i = 0; i < output.size(); ++i)
-    {
-      const auto& buffer = buffers[i];
-      if (!buffer.empty()) output[i].write(reinterpret_cast<const char*>(buffer.data()), buffer.size() * sizeof(Peptide));
-      bins.counts[i] += buffer.size();
-      output[i].close();
-    }
+    for (Size i = 0; i < buffers.size(); ++i) flush(i);
     std::vector<Peptide>().swap(fi_peptides_);
   }
 
@@ -2845,12 +2862,24 @@ namespace OpenMS
         unique_keys_ = bins->compact && injective(variable_nterm_mods_, fixed_nterm_mod_ptr_)
           && injective(variable_cterm_mods_, fixed_cterm_mod_ptr_);
         for (Size i = 0; unique_keys_ && i < variable_mod_table_.size(); ++i)
-          unique_keys_ = injective(variable_mod_table_[i], fixed_mod_ptrs_[i]);
+        {
+          // A residue-specific terminal slot can render like a generic terminal
+          // slot. Keep exact deduplication whenever those tables can overlap.
+          const auto& slots = variable_mod_table_[i];
+          unique_keys_ = injective(slots, fixed_mod_ptrs_[i]) &&
+            std::none_of(slots.begin(), slots.end(), [](const auto& slot)
+            {
+              return slot.term_spec != ResidueModification::ANYWHERE;
+            });
+        }
         fi_peptides_.resize(bins->counts.at(bin));
-        std::ifstream input;
-        input.exceptions(std::ios::badbit | std::ios::failbit);
-        input.open(bins->path(bin), std::ios::binary);
-        input.read(reinterpret_cast<char*>(fi_peptides_.data()), fi_peptides_.size() * sizeof(Peptide));
+        if (!fi_peptides_.empty())
+        {
+          std::ifstream input;
+          input.exceptions(std::ios::badbit | std::ios::failbit);
+          input.open(bins->path(bin), std::ios::binary);
+          input.read(reinterpret_cast<char*>(fi_peptides_.data()), fi_peptides_.size() * sizeof(Peptide));
+        }
         sortGenerated_();
       }
       else generatePeptides(fasta_entries);

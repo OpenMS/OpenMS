@@ -1,6 +1,11 @@
 // Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
 //
+// --------------------------------------------------------------------------
+// $Maintainer: Oliver Kohlbacher $
+// $Authors: Oliver Kohlbacher $
+// --------------------------------------------------------------------------
+//
 // Minimal stand-in for tbb::concurrent_queue (only what ips4o uses: push, try_pop, empty); see ../../README.OpenMS.md
 #pragma once
 #include <atomic>
