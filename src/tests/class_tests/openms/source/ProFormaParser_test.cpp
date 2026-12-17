@@ -1134,6 +1134,54 @@ START_SECTION(ProForma::toString - glycan composition with custom formula monosa
 }
 END_SECTION
 
+START_SECTION(ProForma::parse - glycan composition with custom formula monosaccharides)
+{
+  // ProForma 2.0 custom monosaccharide "{formula[:z+-N]}count" (#11274)
+  auto glycan_of = [](const Peptidoform& pf) -> const GlycanComposition&
+  {
+    const auto& mod = std::get<SequenceElement>(pf.sequence[0]).modifications[0];
+    return std::get<GlycanComposition>(mod.alternatives[0].first);
+  };
+
+  Peptidoform uncharged = ProForma::parse("P[Glycan:Hex2{C2H3O2}1]EPTIDE");
+  const GlycanComposition& gc1 = glycan_of(uncharged);
+  TEST_EQUAL(gc1.components.size(), 2)
+  TEST_STRING_EQUAL(std::get<std::string>(gc1.components[0].first), "Hex")
+  TEST_EQUAL(gc1.components[0].second, 2)
+  const auto* ft1 = std::get_if<FormulaTag>(&gc1.components[1].first);
+  TEST_NOT_EQUAL(ft1, nullptr)
+  TEST_STRING_EQUAL(ft1->formula_string, "C2H3O2")
+  TEST_EQUAL(ft1->charge.has_value(), false)
+  TEST_EQUAL(gc1.components[1].second, 1)
+
+  Peptidoform charged = ProForma::parse("P[Glycan:{C2H3O2:z-11}1Hex2]EPTIDE");
+  const GlycanComposition& gc2 = glycan_of(charged);
+  TEST_EQUAL(gc2.components.size(), 2)
+  const auto* ft2 = std::get_if<FormulaTag>(&gc2.components[0].first);
+  TEST_NOT_EQUAL(ft2, nullptr)
+  TEST_STRING_EQUAL(ft2->formula_string, "C2H3O2")
+  TEST_EQUAL(ft2->charge.value_or(0), -11)
+  TEST_EQUAL(gc2.components[0].second, 1)
+  TEST_STRING_EQUAL(std::get<std::string>(gc2.components[1].first), "Hex")
+
+  // count defaults to 1; also inside a labile glycan
+  Peptidoform labile = ProForma::parse("{Glycan:{C8H13N1O5Na1:z+1}Hex}PEPTIDE");
+  TEST_EQUAL(labile.labile_mods.size(), 1)
+  TEST_STRING_EQUAL(ProForma::toString(labile), "{Glycan:{C8H13N1O5Na1:z+1}1Hex1}PEPTIDE")
+
+  // write -> parse round trips, including the formerly ambiguous charge/count pairs
+  for (const std::string s : {"P[Glycan:Hex2{C2H3O2}1]EPTIDE", "P[Glycan:Hex2{C2H3O2:z-1}1]EPTIDE",
+                              "P[Glycan:Hex2{C2H3O2:z-1}11]EPTIDE", "P[Glycan:Hex2{C2H3O2:z-11}1]EPTIDE",
+                              "P[Glycan:Hex2{C2H3O2:z+2}3]EPTIDE"})
+  {
+    TEST_STRING_EQUAL(ProForma::toString(ProForma::parse(s)), s)
+  }
+
+  TEST_EXCEPTION(ProForma::ParseError, ProForma::parse("P[Glycan:Hex2{C2H3O2]EPTIDE"))
+  TEST_EXCEPTION(ProForma::ParseError, ProForma::parse("P[Glycan:Hex2{}1]EPTIDE"))
+}
+END_SECTION
+
 START_SECTION(ProForma::parse - multiple labile glycans)
 {
   Peptidoform pf = ProForma::parse("{Glycan:Hex}{Glycan:NeuAc}EMEVNESPEK");

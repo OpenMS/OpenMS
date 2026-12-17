@@ -1264,9 +1264,19 @@ namespace detail
     while (!isAtEnd_())
     {
       Token tok = current_();
-      if (tok.type != TokenType::IDENTIFIER) break;
-      std::string mono_name(tok.text);
-      advance_();
+      GlycanComposition::Monosaccharide mono;
+      if (tok.type == TokenType::IDENTIFIER)
+      {
+        mono = std::string(tok.text);
+        advance_();
+      }
+      else if (tok.type == TokenType::LBRACE)
+      { // ProForma 2.0 custom monosaccharide: "{", formula, [":z", SIGNEDINT], "}"
+        advance_();
+        mono = parseFormulaTag_();
+        expect_(TokenType::RBRACE, "'}' after custom monosaccharide formula");
+      }
+      else break;
       int count = 1;
       if (check_(TokenType::NUMBER))
       {
@@ -1274,7 +1284,7 @@ namespace detail
         try { count = std::stoi(std::string(num.text)); }
         catch (const std::exception&) { errorAt_(ErrorCode::INVALID_MASS_VALUE, num.position, "Invalid monosaccharide count"); }
       }
-      gc.components.emplace_back(std::move(mono_name), count);
+      gc.components.emplace_back(std::move(mono), count);
     }
     if (gc.components.empty()) error_(ErrorCode::UNKNOWN_MONOSACCHARIDE, "Empty glycan composition");
     return gc;
