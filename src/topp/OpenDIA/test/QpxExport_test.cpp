@@ -337,7 +337,7 @@ int main(int argc, char** argv)
               "masked sentinel is not a canonical margin or q-value");
     require(intensities(excluded_features)->null_count() == 3, "unscored candidates have no canonical intensity");
 
-    // A row group boundary must not change values or drop rows.
+    // Batches continue one row group: batch boundaries must not change values or drop rows.
     auto large = sample;
     large.windows.clear();
     large.features.clear();
@@ -352,7 +352,7 @@ int main(int argc, char** argv)
     {
       // Scoped: Windows cannot remove the workspace at the end while this reader holds the file open.
       auto parquet_reader = parquet::ParquetFileReader::OpenFile((output / "large/opendia/acquisition.candidates.parquet").string());
-      require(parquet_reader->metadata()->num_rows() == 8201 && parquet_reader->metadata()->num_row_groups() == 3, "bounded row groups");
+      require(parquet_reader->metadata()->num_rows() == 8201 && parquet_reader->metadata()->num_row_groups() == 1, "batches in one row group");
     }
 #ifdef _OPENMP
     // The wave hand-off must preserve rows and row groups at every thread count.
@@ -365,7 +365,7 @@ int main(int argc, char** argv)
       writeCandidateEvidence(directory.string(), lib, large);
       const auto path = directory / "opendia/acquisition.candidates.parquet";
       auto wave_reader = parquet::ParquetFileReader::OpenFile(path.string());
-      require(wave_reader->metadata()->num_row_groups() == 3, "row groups independent of thread count");
+      require(wave_reader->metadata()->num_row_groups() == 1, "row groups independent of thread count");
       const auto table = read(path);
       if (! wave_reference) wave_reference = table;
       require(table->Equals(*wave_reference), "candidate rows independent of thread count");
