@@ -9,7 +9,6 @@
 #include <OpenMS/ANALYSIS/ID/ClassFDR.h>
 
 #include <OpenMS/CHEMISTRY/ResidueModification.h>
-#include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/METADATA/PeptideHit.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 
@@ -223,6 +222,10 @@ namespace OpenMS
     if (mods.empty()) return "unmodified";
     std::sort(mods.begin(), mods.end());
     mods.erase(std::unique(mods.begin(), mods.end()), mods.end());
-    return ListUtils::concatenate(mods, "+");
+    // Not ListUtils::concatenate(): a user-defined modification has an empty ID, which sorts first and must not add a
+    // separator ("Oxidation", not "+Oxidation", for an unknown mass shift plus Oxidation).
+    std::string cls;
+    for (const auto& m : mods) cls += (cls.empty() ? "" : "+") + m;
+    return cls;
   }
 } // namespace OpenMS
