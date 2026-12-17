@@ -36,6 +36,15 @@ def get_data_dict(self, columns=None, export_meta_values=True):
     return _chromatogram_data_dict(self, columns, export_meta_values)
 
 
+def _transition_mz(chrom, mz, key):
+    # Older MRM tools may store transition m/z only as chromatogram metadata.
+    if mz == 0.0 and chrom.metaValueExists(key):
+        value = chrom.getMetaValue(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return value
+    return mz
+
+
 def _chromatogram_data_dict(self, columns, export_meta_values, meta_columns=None):
     rts, intensities = self.get_peaks()
     cnt = len(rts)
@@ -58,11 +67,11 @@ def _chromatogram_data_dict(self, columns, export_meta_values, meta_columns=None
     if want('intensity'):
         data_dict['intensity'] = intensities
     if want('precursor_mz'):
-        data_dict['precursor_mz'] = np.full(cnt, self.getPrecursor().getMZ(), dtype=np.float64)
+        data_dict['precursor_mz'] = np.full(cnt, _transition_mz(self, self.getPrecursor().getMZ(), 'precursor_mz'), dtype=np.float64)
     if want('precursor_charge'):
         data_dict['precursor_charge'] = np.full(cnt, self.getPrecursor().getCharge(), dtype=np.uint16)
     if want('product_mz'):
-        data_dict['product_mz'] = np.full(cnt, self.getProduct().getMZ(), dtype=np.float64)
+        data_dict['product_mz'] = np.full(cnt, _transition_mz(self, self.getProduct().getMZ(), 'product_mz'), dtype=np.float64)
     if want('native_id'):
         data_dict['native_id'] = np.full(cnt, self.getNativeID(), dtype=string_dtype(cnt))
 
@@ -103,7 +112,9 @@ def to_df(self, columns=None, export_meta_values=True):
 
     Metadata names that collide with built-in column names are prefixed
     with ``meta_`` and numbered if needed. Use the renamed column in
-    ``columns`` to select that metadata.
+    ``columns`` to select that metadata. If the native precursor or product
+    m/z is zero, numeric metadata of the same name supplies the transition
+    m/z, even when metadata columns are not exported.
     """
     import pandas as pd
     return pd.DataFrame(self.get_data_dict(columns=columns, export_meta_values=export_meta_values))

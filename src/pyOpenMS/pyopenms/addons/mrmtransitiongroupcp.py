@@ -50,6 +50,8 @@ def to_chromatogram_df(self, columns=None, export_meta_values=True):
 
     Metadata column names are shared across the group. Use
     ``chromatogram_df_columns()`` to discover names for explicit selection.
+    As in MSChromatogram.to_df(), an unset (zero) native precursor or product
+    m/z falls back to numeric metadata of the same name.
     """
     try:
         import pandas as pd

@@ -725,21 +725,62 @@ def test_metadata_named_like_unfilled_column(select_columns):
         assert list(frame.columns) == spec.df_columns()
 
 
-def test_chromatogram_metadata_named_like_precursor_and_product():
-    """MRMTransitionGroupPicker and MRMFeatureFinderScoring store the transition m/z as meta values
-    'precursor_mz' and 'product_mz'; they stay in the export next to the Precursor/Product columns."""
+@pytest.mark.parametrize("native_mz", [False, True])
+def test_chromatogram_metadata_named_like_precursor_and_product(native_mz):
+    """MRM metadata fills unset m/z fields but never overwrites native m/z."""
     chrom = pyopenms.MSChromatogram()
     chrom.set_peaks([np.array([1.0, 2.0]), np.array([5.0, 6.0], dtype=np.float32)])
     chrom.setMetaValue("precursor_mz", 500.0)
     chrom.setMetaValue("product_mz", 600.0)
+    if native_mz:
+        precursor = pyopenms.Precursor()
+        precursor.setMZ(501.0)
+        chrom.setPrecursor(precursor)
+        product = pyopenms.Product()
+        product.setMZ(601.0)
+        chrom.setProduct(product)
 
+    expected = [501.0, 601.0] if native_mz else [500.0, 600.0]
     frame = chrom.to_df()
-
-    np.testing.assert_array_equal(frame["precursor_mz"], [0.0, 0.0])
-    np.testing.assert_array_equal(frame["product_mz"], [0.0, 0.0])
+    np.testing.assert_array_equal(frame["precursor_mz"], [expected[0]] * 2)
+    np.testing.assert_array_equal(frame["product_mz"], [expected[1]] * 2)
     np.testing.assert_array_equal(frame["meta_precursor_mz"], [500.0, 500.0])
     np.testing.assert_array_equal(frame["meta_product_mz"], [600.0, 600.0])
     assert list(frame.columns) == chrom.df_columns()
+
+    selected = chrom.to_df(columns=["precursor_mz", "product_mz"], export_meta_values=False)
+    np.testing.assert_array_equal(selected.to_numpy(), [expected] * 2)
+    without_meta = chrom.to_df(export_meta_values=False)
+    np.testing.assert_array_equal(without_meta[["precursor_mz", "product_mz"]].to_numpy(), [expected] * 2)
+
+    group = pyopenms.MRMTransitionGroupCP()
+    group.addChromatogram(chrom, "transition")
+    np.testing.assert_array_equal(group.to_chromatogram_df()[["precursor_mz", "product_mz"]].to_numpy(),
+                                  [expected] * 2)
+    np.testing.assert_array_equal(group.to_chromatogram_df(columns=["precursor_mz", "product_mz"],
+                                                          export_meta_values=False).to_numpy(),
+                                  [expected] * 2)
+
+
+def test_chromatogram_non_numeric_transition_metadata():
+    chrom = pyopenms.MSChromatogram()
+    chrom.set_peaks([np.array([1.0]), np.array([5.0], dtype=np.float32)])
+    chrom.setMetaValue("precursor_mz", "not an m/z")
+    frame = chrom.to_df()
+    assert frame["precursor_mz"].iloc[0] == 0.0
+    assert frame["meta_precursor_mz"].iloc[0] == "not an m/z"
+
+
+def test_chromatogram_transition_metadata_arrow():
+    pytest.importorskip("pyarrow")
+    chrom = pyopenms.MSChromatogram()
+    chrom.set_peaks([np.array([1.0]), np.array([5.0], dtype=np.float32)])
+    chrom.setMetaValue("precursor_mz", 500.0)
+    chrom.setMetaValue("product_mz", 600.0)
+    table = chrom.to_arrow(columns=["precursor_mz", "product_mz", "meta_precursor_mz"])
+    assert table.to_pydict() == {
+        "precursor_mz": [500.0], "product_mz": [600.0], "meta_precursor_mz": [500.0]
+    }
 
 
 class TestBackwardCompatibility:
