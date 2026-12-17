@@ -10,6 +10,8 @@
 #include <OpenMS/ANALYSIS/TOPDOWN/Qvalue.h>
 #include <OpenMS/DATASTRUCTURES/MatrixEigen.h>
 #include <Eigen/QR>
+#include <algorithm>
+#include <cmath>
 
 namespace OpenMS
 {
@@ -28,16 +30,18 @@ namespace OpenMS
     return ret;
   }
 
-  double Qvalue::updatePeakGroupQvalues(std::vector<DeconvolvedSpectrum>& deconvolved_spectra) // per ms level + precursor update as well.
+  std::map<uint, double> Qvalue::updatePeakGroupQvalues(std::vector<DeconvolvedSpectrum>& deconvolved_spectra) // per ms level + precursor update as well.
   {
-    double noise_weight = 1;
+    std::map<uint, double> noise_weights; // per MS level (the weight of the last level was returned for all levels)
     std::map<uint, std::vector<double>> score_map_target; // target PeakGroupScoring vector per ms level
     std::map<uint, std::vector<double>> score_signal_decoy_map; // signal decoy PeakGroupScoring vector per ms level
     std::map<uint, std::vector<double>> score_noise_decoy_map; // noise decoy PeakGroupScoring vector per ms level
-    std::map<uint, std::map<double, double>> qscore_qvalue_map; // mapping from qscore to qvalue
+    // qscore -> qvalue per ms level as two arrays, filled with the unique qscores in descending order (a std::map built from them in this
+    // insertion order is the former table)
+    std::map<uint, std::pair<std::vector<double>, std::vector<double>>> qscore_qvalue_arrays;
 
     // to calculate qvalues per ms level, store Qscores per ms level
-    std::set<uint> used_feature_indices;
+    std::vector<bool> used_feature_indices; // the feature indices seen so far, by index
 
     for (auto& deconvolved_spectrum : deconvolved_spectra)
     {
@@ -47,9 +51,11 @@ namespace OpenMS
       uint ms_level = deconvolved_spectrum.getOriginalSpectrum().getMSLevel();
       for (auto& pg : deconvolved_spectrum)
       {
-        if (pg.getFeatureIndex() > 0 && used_feature_indices.contains(pg.getFeatureIndex()))
+        const uint feature_index = pg.getFeatureIndex();
+        if (feature_index > 0 && feature_index < used_feature_indices.size() && used_feature_indices[feature_index])
           continue;
-        used_feature_indices.insert(pg.getFeatureIndex());
+        if (feature_index >= used_feature_indices.size()) used_feature_indices.resize((Size)feature_index + 1, false);
+        used_feature_indices[feature_index] = true;
 
         if (pg.getTargetDecoyType() == PeakGroup::TargetDecoyType::target)
         {
@@ -108,7 +114,7 @@ namespace OpenMS
       }
 
       auto calculated_vec = eigenView(left).completeOrthogonalDecomposition().pseudoInverse() * eigenView(score_dist_target);
-      noise_weight = calculated_vec.row(0)[0];
+      double noise_weight = calculated_vec.row(0)[0];
 
       if (calculated_vec.row(1)[0] < 0)
       {
@@ -116,14 +122,18 @@ namespace OpenMS
         noise_weight = calculated_vec_non_negative.row(0)[0];
       }
 
-      if (std::isnan(noise_weight)) noise_weight = 1.0;
+      // an empty fit window (no noise decoy between the bounds, e.g. the top signal decoy below 0.3) leaves no evidence: weight 1
+      if (std::isnan(noise_weight) || eigenView(score_dist_noise_decoy).sum() == 0) noise_weight = 1.0;
       noise_weight = std::max(noise_weight, 0.01);
+      noise_weights[ms_level] = noise_weight;
       std::sort(scores_target.rbegin(), scores_target.rend());
       std::sort(scores_signal_decoy.rbegin(), scores_signal_decoy.rend());
       std::sort(scores_noise_decoy.rbegin(), scores_noise_decoy.rend());
 
       // now get the qvalues
-      auto& map_qvalue = qscore_qvalue_map[ms_level];
+      auto& [qscore_keys, qvalue_values] = qscore_qvalue_arrays[ms_level];
+      qscore_keys.reserve(scores_target.size());
+      qvalue_values.reserve(scores_target.size());
       double nom_i = 0, nom_c = 0, nom_n = 0;
       Size j_i = 0, j_n = 0;
 
@@ -150,7 +160,8 @@ namespace OpenMS
         nom_i += di;
         nom_c += dc;
         double tmp_q = (nom_i + nom_c + nom_n) / double(1 + i);
-        map_qvalue[ts] = std::min(1.0, tmp_q);
+        qscore_keys.push_back(ts);
+        qvalue_values.push_back(std::min(1.0, tmp_q));
       }
     }
 
@@ -158,17 +169,110 @@ namespace OpenMS
     for (const auto& titem : score_map_target)
     {
       uint ms_level = titem.first;
-      auto& map_qvalue = qscore_qvalue_map[ms_level];
+      auto& [qscore_keys, qvalue_values] = qscore_qvalue_arrays[ms_level];
+      bool key_nan = false;
+      for (double qs : qscore_keys) key_nan = key_nan || std::isnan(qs);
+      // the former table, built by the same insertions (needed only with a NaN among the keys or the qscores looked up below)
+      std::map<double, double> map_qvalue;
 
       double cummin = 1.0;
+      if (key_nan)
       {
+        for (Size k = 0; k < qscore_keys.size(); k++) map_qvalue[qscore_keys[k]] = qvalue_values[k];
         for (auto&& rit = map_qvalue.begin(); rit != map_qvalue.end(); ++rit)
         {
           cummin = std::min(rit->second, cummin);
           rit->second = cummin;
         }
       }
+      else
+      {
+        // unique keys in descending order: reversed, they are in the ascending order of the map's iteration
+        std::reverse(qscore_keys.begin(), qscore_keys.end());
+        std::reverse(qvalue_values.begin(), qvalue_values.end());
+        for (auto& qvalue : qvalue_values)
+        {
+          cummin = std::min(qvalue, cummin);
+          qvalue = cummin;
+        }
+      }
 
+      // The q-values below are looked up without inserting, the spectra in parallel: std::map::operator[] gave a Qscore2D without a q-value
+      // (of a decoy mass, or of a mass of a feature counted once) 0 and inserted it, which a later lookup of that Qscore2D found as 0 again.
+      // That holds for ordered keys; with a NaN among the keys or the Qscore2D looked up, the serial loop with operator[] stays.
+      bool has_nan = key_nan;
+#pragma omp parallel for schedule(dynamic, 64) reduction(|| : has_nan)
+      for (SignedSize s = 0; s < (SignedSize)deconvolved_spectra.size(); s++)
+      {
+        const auto& deconvolved_spectrum = deconvolved_spectra[s];
+        if (deconvolved_spectrum.empty() || deconvolved_spectrum.isDecoy())
+          continue;
+        if (deconvolved_spectrum.getOriginalSpectrum().getMSLevel() == ms_level + 1 && !deconvolved_spectrum.getPrecursorPeakGroup().empty())
+        {
+          has_nan = has_nan || std::isnan(deconvolved_spectrum.getPrecursorPeakGroup().getQscore2D());
+        }
+        if (deconvolved_spectrum.getOriginalSpectrum().getMSLevel() != ms_level)
+        {
+          continue;
+        }
+        for (const auto& pg : deconvolved_spectrum)
+        {
+          has_nan = has_nan || std::isnan(pg.getQscore2D());
+        }
+      }
+
+      if (! has_nan)
+      {
+        // binary search in the ascending keys, as std::map::find
+        // the q-value of the lowest target score at or above qs (the same targets are counted at both thresholds), the highest target
+        // score's above all of them; it was 0 for a score that no target has (a decoy mass, a precursor that is no target mass, a mass of
+        // a feature counted once), which let such masses pass every q-value cut
+        const auto qvalue_of = [&qscore_keys, &qvalue_values](double qs) {
+          if (qscore_keys.empty()) return 1.0;
+          const auto it = std::lower_bound(qscore_keys.begin(), qscore_keys.end(), qs);
+          return it == qscore_keys.end() ? qvalue_values.back() : qvalue_values[it - qscore_keys.begin()];
+        };
+#pragma omp parallel for schedule(dynamic, 64)
+        for (SignedSize s = 0; s < (SignedSize)deconvolved_spectra.size(); s++)
+        {
+          auto& deconvolved_spectrum = deconvolved_spectra[s];
+          if (deconvolved_spectrum.empty() || deconvolved_spectrum.isDecoy())
+            continue;
+
+          // set precursor Qvalue here
+          if (deconvolved_spectrum.getOriginalSpectrum().getMSLevel() == ms_level + 1 && !deconvolved_spectrum.getPrecursorPeakGroup().empty())
+          {
+            auto precursor_pg = deconvolved_spectrum.getPrecursorPeakGroup();
+            double qs = precursor_pg.getQscore2D();
+
+            precursor_pg.setQvalue(qvalue_of(qs));
+            deconvolved_spectrum.setPrecursorPeakGroup(precursor_pg);
+          }
+
+          if (deconvolved_spectrum.getOriginalSpectrum().getMSLevel() != ms_level)
+          {
+            continue;
+          }
+
+          for (auto& pg : deconvolved_spectrum)
+          {
+            pg.setQvalue(qvalue_of(pg.getQscore2D()));
+          }
+        }
+        continue;
+      }
+
+      if (! key_nan)
+      {
+        // the refined table as a map, for the serial lookups below
+        for (Size k = 0; k < qscore_keys.size(); k++) map_qvalue.emplace_hint(map_qvalue.end(), qscore_keys[k], qvalue_values[k]);
+      }
+      // as qvalue_of above (a NaN Qscore2D: q-value 1)
+      const auto map_qvalue_of = [&map_qvalue](double qs) {
+        if (map_qvalue.empty() || std::isnan(qs)) return 1.0;
+        const auto it = map_qvalue.lower_bound(qs);
+        return it == map_qvalue.end() ? map_qvalue.rbegin()->second : it->second;
+      };
       for (auto& deconvolved_spectrum : deconvolved_spectra)
       {
         if (deconvolved_spectrum.empty() || deconvolved_spectrum.isDecoy())
@@ -180,7 +284,7 @@ namespace OpenMS
           auto precursor_pg = deconvolved_spectrum.getPrecursorPeakGroup();
           double qs = precursor_pg.getQscore2D();
 
-          precursor_pg.setQvalue(map_qvalue[qs]);
+          precursor_pg.setQvalue(map_qvalue_of(qs));
           deconvolved_spectrum.setPrecursorPeakGroup(precursor_pg);
         }
 
@@ -191,10 +295,10 @@ namespace OpenMS
 
         for (auto& pg : deconvolved_spectrum)
         {
-          pg.setQvalue(map_qvalue[pg.getQscore2D()]);
+          pg.setQvalue(map_qvalue_of(pg.getQscore2D()));
         }
       }
     }
-    return noise_weight;
+    return noise_weights;
   }
 } // namespace OpenMS

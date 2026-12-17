@@ -511,7 +511,7 @@ function(openms_install_vendored_licenses)
   endif()
 
   ## <directory in src/openms/extern>/<its license file>
-  set(_extern_licenses evergreen/LICENSE GTE/LICENSE Quadtree/LICENSE)
+  set(_extern_licenses CRoaring/LICENSE evergreen/LICENSE GTE/LICENSE Quadtree/LICENSE)
   if(NOT USE_EXTERNAL_JSON)
     list(APPEND _extern_licenses nlohmann_json/LICENSE.MIT)
   endif()
