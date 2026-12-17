@@ -3561,8 +3561,17 @@ START_SECTION((MultiFileSearchResult searchWithModificationAnalysis(const std::v
   ProSEAlgorithm::MultiFileSearchResult res = algo.searchWithModificationAnalysis(files, fasta_file, vector<std::string>{}, "", false);
 #ifdef _OPENMP
   omp_set_num_threads(12); // from 12 threads on, the first file is post-processed next to the search of the second one
+  ProSEAlgorithm::force_file_overlap_for_tests = true; // (CI runners have fewer CPUs than both thread teams need)
   const ProSEAlgorithm::MultiFileSearchResult overlapped = algo.searchWithModificationAnalysis(files, fasta_file, vector<std::string>{}, "", false);
+  ProSEAlgorithm::force_file_overlap_for_tests = false;
   omp_set_num_threads(threads);
+#if _OPENMP >= 201307
+  const bool unbound = omp_get_proc_bind() == omp_proc_bind_false;
+#else
+  const bool unbound = true;
+#endif
+  // the overlap ran wherever each thread has its own OpenMP thread count and threads are not bound
+  TEST_EQUAL(overlapped.shared.files_overlapped, unbound && !SysInfo::ompThreadCountIsGlobal())
   for (Size f = 0; f < files.size(); ++f) { TEST_TRUE(f < overlapped.per_file.size() && same_psms(overlapped.per_file[f].peptide_ids, expected_analysed[f])) }
 #endif
   ABORT_IF(res.per_file.size() != files.size())

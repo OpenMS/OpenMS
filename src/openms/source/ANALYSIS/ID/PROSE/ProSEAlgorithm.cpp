@@ -2771,7 +2771,7 @@ namespace OpenMS
 #else
       const bool unbound = true;
 #endif
-      const bool overlap_files = unbound && search_threads + back_threads <= omp_get_num_procs()
+      const bool overlap_files = unbound && (search_threads + back_threads <= omp_get_num_procs() || force_file_overlap_for_tests)
                                  && !reuse_across_files && !chimericSearch_() && !peptdeep_enable_ && in_spectra_files.size() > 1
                                  && threads_started >= 12 && !SysInfo::ompThreadCountIsGlobal() && !param_.getValue("low_memory").toBool();
       struct InFlight
@@ -2788,6 +2788,7 @@ namespace OpenMS
         void letGo(bool proceed = true) { try { go.set_value(proceed); } catch (const std::future_error&) {} }
         ~InFlight() { letGo(false); if (thread.joinable()) { thread.join(); } }
       };
+      mfres.shared.files_overlapped = overlap_files;
       if (overlap_files) { OPENMS_LOG_INFO << "[ProSE] The post-processing of a file runs next to the search of the next one, with " << back_threads << " threads." << std::endl; }
       std::unique_ptr<InFlight> pending;
       // (next: the file whose post-processing may start once that of the pending one has ended)

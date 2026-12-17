@@ -161,6 +161,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       std::string recalibrate;                 ///< calibration:recalibrate ("none", or empty, when the spectra are not corrected)
       bool peptide_mass_mode = false;
       bool chunked = false;
+      bool files_overlapped = false;           ///< a file was post-processed next to the search of the next one
       std::string decoy_mode;                  ///< "generated" | "external" | "none (target-only)"
       double psm_fdr_threshold = 0.0, protein_fdr_threshold = 0.0;
       Size db_target_proteins = 0;             ///< target entries in the searched (augmented) db
@@ -241,6 +242,10 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     /// the scale of a model; never trained on) at the calibration fraction @p fraction: from the 5 % of the spectra
     /// whose draw is highest, so never a training spectrum (reuseTrainingDraw()) at any fraction
     static bool reuseCalibrationDraw(UInt64 seed, Size file, Size spectrum, double fraction);
+
+    /// Tests only: overlap the post-processing of a file with the search of the next one even when the process has
+    /// fewer logical CPUs than both thread teams need (all other conditions still apply)
+    static inline bool force_file_overlap_for_tests = false;
 
     /**
      * @brief Comprehensive search result including modification analysis
