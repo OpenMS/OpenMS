@@ -1272,7 +1272,8 @@ START_SECTION([EXTRA] a hit scoring better than every scored hit gets the FDR of
   fdr.applyBasic(cmap, true);
   const auto& b_hits = cmap.getUnassignedPeptideIdentifications()[4].getHits();
   TEST_EQUAL(b_hits.size(), 2)
-  TEST_REAL_SIMILAR(b_hits[0].getScore(), 50.0) // charge 3 is not in the charge range: not converted
+  TEST_REAL_SIMILAR(b_hits[0].getScore(), 1.0) // charge 3 is not in the charge range: no FDRs, so FDR 1
+  TEST_REAL_SIMILAR(b_hits[0].getMetaValue("score_score"), 50.0)
   TEST_REAL_SIMILAR(b_hits[1].getScore(), 1.0 / 3.0) // the q-value of the best charge-2 score (10)
 }
 END_SECTION
@@ -1419,6 +1420,109 @@ START_SECTION([EXTRA] rocN(ConsensusMap, fp_cutoff, identifier) with a first fea
   TEST_REAL_SIMILAR(fdr.rocN(cmap, 0, "run1", false), fdr.rocN(cmap, 0, false))
   ConsensusMap empty;
   TEST_EXCEPTION(Exception::MissingInformation, fdr.rocN(empty, 0, "run1", false))
+}
+END_SECTION
+
+START_SECTION([EXTRA] per-charge FDR with identifications spanning charges and best hits only and lower scores better)
+{
+  // Only the best hit of an identification is a PSM (use_all_hits = false). The FDRs of all charges are calculated from
+  // the unconverted PSMs; then every hit gets the FDR of its charge, or 1 if its charge has no PSM.
+  auto make_id = [](const std::string& run, std::vector<std::tuple<double, std::string, int>> hits)
+  {
+    PeptideIdentification id;
+    id.setIdentifier(run);
+    id.setScoreType("score");
+    id.setHigherScoreBetter(false);
+    std::vector<PeptideHit> phs;
+    for (const auto& [score, td, charge] : hits)
+    {
+      PeptideHit hit(score, 1, charge, AASequence::fromString("PEPTIDE"));
+      hit.setMetaValue("target_decoy", td);
+      phs.push_back(hit);
+    }
+    id.setHits(phs);
+    return id;
+  };
+  auto make_ids = [&make_id](const std::string& run)
+  {
+    PeptideIdentificationList ids;
+    ids.push_back(make_id(run, {{0.0005, "target", 2}}));                            // A
+    ids.push_back(make_id(run, {{0.001, "decoy", 2}, {0.002, "target", 3}}));        // M: a decoy PSM; charge 3 only secondary
+    ids.push_back(make_id(run, {{0.01, "target", 3}}));                              // X1
+    ids.push_back(make_id(run, {{0.02, "target", 3}}));                              // X2
+    ids.push_back(make_id(run, {{0.03, "target", 3}}));                              // X3
+    ids.push_back(make_id(run, {{0.5, "decoy", 3}}));                                // Y
+    ids.push_back(make_id(run, {{0.0007, "target", 2}, {0.003, "target", 4}}));      // R: charge 4 has no PSM
+    ids.push_back(make_id(run, {{0.0006, "target", 2}, {0.0001, "decoy", 4}}));      // S: a secondary decoy of charge 4
+    return ids;
+  };
+  // charge 2 PSMs: 0.0005 T, 0.0006 T, 0.0007 T, 0.001 D -> (D+1)/T = 1, 1/2, 1/3, 2/3 -> q-values 1/3
+  // charge 3 PSMs: 0.01 T, 0.02 T, 0.03 T, 0.5 D -> q-values 1/3; M's 0.002 (not a PSM) is better than all: 1/3
+  // charge 4: no PSM -> FDR 1
+  auto check = [](const PeptideIdentificationList& ids)
+  {
+    TEST_EQUAL(ids[0].getScoreType(), "q-value")
+    TEST_EQUAL(ids[0].isHigherScoreBetter(), false)
+    TEST_REAL_SIMILAR(ids[0].getHits()[0].getScore(), 1.0 / 3.0)
+    TEST_EQUAL(ids[1].getHits().size(), 1) // the decoy is removed
+    TEST_REAL_SIMILAR(ids[1].getHits()[0].getScore(), 1.0 / 3.0)
+    TEST_REAL_SIMILAR(ids[1].getHits()[0].getMetaValue("score_score"), 0.002)
+    for (Size i = 2; i < 5; ++i) TEST_REAL_SIMILAR(ids[i].getHits()[0].getScore(), 1.0 / 3.0)
+    TEST_EQUAL(ids[5].getHits().size(), 0)
+    TEST_EQUAL(ids[6].getHits().size(), 2)
+    TEST_REAL_SIMILAR(ids[6].getHits()[0].getScore(), 1.0 / 3.0)
+    TEST_REAL_SIMILAR(ids[6].getHits()[1].getScore(), 1.0)
+    TEST_REAL_SIMILAR(ids[6].getHits()[1].getMetaValue("score_score"), 0.003)
+    TEST_EQUAL(ids[7].getHits().size(), 1) // the secondary decoy is removed too
+    TEST_EQUAL(ids[7].getHits()[0].getCharge(), 2)
+  };
+  std::vector<ProteinIdentification> runs(2);
+  for (Size r = 0; r < 2; ++r)
+  {
+    runs[r].setIdentifier(r == 0 ? "run1" : "run2");
+    ProteinIdentification::SearchParameters sp;
+    sp.charges = "2-4";
+    runs[r].setSearchParameters(sp);
+  }
+  FalseDiscoveryRate fdr;
+  Param p = fdr.getParameters();
+  p.setValue("split_charge_variants", "true");
+  fdr.setParameters(p);
+  {
+    PeptideIdentificationList ids = make_ids("run1");
+    fdr.applyBasic(std::vector<ProteinIdentification>{runs[0]}, ids);
+    check(ids);
+  }
+  p.setValue("treat_runs_separately", "true");
+  fdr.setParameters(p);
+  {
+    PeptideIdentificationList ids = make_ids("run1");
+    fdr.applyBasic(runs, ids);
+    check(ids);
+  }
+  {
+    ConsensusMap cmap;
+    cmap.getProteinIdentifications() = runs;
+    PeptideIdentificationList ids = make_ids("run1");
+    cmap.getUnassignedPeptideIdentifications() = ids;
+    fdr.applyBasic(cmap, true);
+    check(cmap.getUnassignedPeptideIdentifications());
+  }
+
+  // one identification, charges 2 and 3 in the range, charge 3 without a PSM: both hits get FDRs (q = 1)
+  PeptideIdentificationList single;
+  single.push_back(make_id("run1", {{0.001, "target", 2}, {0.002, "target", 3}}));
+  std::vector<ProteinIdentification> run23(1);
+  run23[0].setIdentifier("run1");
+  ProteinIdentification::SearchParameters sp23;
+  sp23.charges = "2-3";
+  run23[0].setSearchParameters(sp23);
+  p.setValue("treat_runs_separately", "false");
+  fdr.setParameters(p);
+  fdr.applyBasic(run23, single);
+  TEST_EQUAL(single[0].getScoreType(), "q-value")
+  TEST_REAL_SIMILAR(single[0].getHits()[0].getScore(), 1.0)
+  TEST_REAL_SIMILAR(single[0].getHits()[1].getScore(), 1.0) // not its raw score 0.002
 }
 END_SECTION
 
