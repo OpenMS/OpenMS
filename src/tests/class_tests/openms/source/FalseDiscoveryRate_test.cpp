@@ -1398,6 +1398,30 @@ START_SECTION([EXTRA] apply(std::vector<ProteinIdentification>&) without identif
 }
 END_SECTION
 
+START_SECTION([EXTRA] rocN(ConsensusMap, fp_cutoff, identifier) with a first feature without identifications)
+{
+  ConsensusMap cmap;
+  cmap.resize(2); // the first feature has no identifications
+  PeptideIdentificationList& pep_ids = cmap[1].getPeptideIdentifications();
+  for (const auto& [score, td] : std::vector<std::pair<double, std::string>>{{10.0, "target"}, {9.0, "decoy"}, {8.0, "target"}})
+  {
+    PeptideIdentification id;
+    id.setIdentifier("run1");
+    id.setScoreType("score");
+    id.setHigherScoreBetter(true);
+    PeptideHit hit(score, 1, 2, AASequence::fromString("PEPTIDE"));
+    hit.setMetaValue("target_decoy", td);
+    id.setHits({hit});
+    pep_ids.push_back(id);
+  }
+  FalseDiscoveryRate fdr;
+  // the same as without identifier, which finds the orientation in the second feature
+  TEST_REAL_SIMILAR(fdr.rocN(cmap, 0, "run1", false), fdr.rocN(cmap, 0, false))
+  ConsensusMap empty;
+  TEST_EXCEPTION(Exception::MissingInformation, fdr.rocN(empty, 0, "run1", false))
+}
+END_SECTION
+
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 END_TEST
