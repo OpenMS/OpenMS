@@ -3572,6 +3572,31 @@ START_SECTION((MultiFileSearchResult searchWithModificationAnalysis(const std::v
 #endif
   // the overlap ran wherever each thread has its own OpenMP thread count and threads are not bound
   TEST_EQUAL(overlapped.shared.files_overlapped, unbound && !SysInfo::ompThreadCountIsGlobal())
+
+  // An unreadable third file fails on the main thread while the second one is post-processed next to it: the second
+  // file still reaches the consumer, as without the overlap.
+  {
+    std::string corrupt;
+    NEW_TMP_FILE(corrupt)
+    corrupt += "_corrupt.mzML";
+    {
+      std::ifstream in(files[1], std::ios::binary);
+      const std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      std::ofstream(corrupt, std::ios::binary) << content.substr(0, content.size() / 2) << "<garbage";
+    }
+    std::vector<Size> consumed;
+    algo.setFileResultConsumer([&consumed](Size index, const ProSEAlgorithm::SearchResult&) { consumed.push_back(index); });
+    omp_set_num_threads(12);
+    ProSEAlgorithm::force_file_overlap_for_tests = true;
+    bool threw = false;
+    try { algo.searchWithModificationAnalysis(vector<std::string>{files[0], files[1], corrupt}, fasta_file, vector<std::string>{}, "", false); }
+    catch (...) { threw = true; }
+    ProSEAlgorithm::force_file_overlap_for_tests = false;
+    omp_set_num_threads(threads);
+    algo.setFileResultConsumer({});
+    TEST_TRUE(threw)
+    TEST_EQUAL(consumed.size(), 2)
+  }
   for (Size f = 0; f < files.size(); ++f) { TEST_TRUE(f < overlapped.per_file.size() && same_psms(overlapped.per_file[f].peptide_ids, expected_analysed[f])) }
 #endif
   ABORT_IF(res.per_file.size() != files.size())

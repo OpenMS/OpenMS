@@ -2801,6 +2801,15 @@ namespace OpenMS
         if (pending->algo->released_hits_) { released_hits_ = std::move(pending->algo->released_hits_); } // (joins the one before)
         pending.reset();
       };
+      // An exception on this thread (e.g. an unreadable next file) after the pending file was let go: finish that file
+      // first, as the sequential search would have, instead of dropping its finished result with it.
+      const OnScopeExit finish_pending_on_error([&finish_pending, &pending, exceptions = std::uncaught_exceptions()]()
+      {
+        if (std::uncaught_exceptions() > exceptions && pending && pending->thread.joinable())
+        {
+          try { finish_pending(nullptr); } catch (...) {} // (the exception in flight is the one reported)
+        }
+      });
 #endif
       for (Size i = 0; i < in_spectra_files.size(); ++i)
       {
