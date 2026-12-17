@@ -1167,6 +1167,23 @@ namespace OpenMS
     //  Then pass the bool to the applyBasic calls.
     //bool best_per_pep = param_.getValue("pepFDR").toBool();
 
+    const bool use_all_hits = param_.getValue("use_all_hits").toBool();
+    // whether any hit that would be scored (of the run, if given) has charge c: charges without hits are skipped
+    auto has_charge = [&ids, use_all_hits](int c, const std::string& run)
+    {
+      for (const auto& id : ids)
+      {
+        if ((!run.empty() && id.getIdentifier() != run) || id.getHits().empty()) continue;
+        const auto& hits = id.getHits();
+        if (use_all_hits ? std::any_of(hits.begin(), hits.end(), [c](const PeptideHit& hit) { return hit.getCharge() == c; })
+                         : hits[0].getCharge() == c)
+        {
+          return true;
+        }
+      }
+      return false;
+    };
+
     std::string identifier;
     bool higher_score_better = true;
     if (treat_runs_separately)
@@ -1187,7 +1204,7 @@ namespace OpenMS
           pair<int, int> chargeRange = run.getSearchParameters().getChargeRange();
           for (int c = chargeRange.first; c <= chargeRange.second; ++c)
           {
-            if (c == 0) continue;
+            if (c == 0 || !has_charge(c, identifier)) continue;
             applyBasic(ids, higher_score_better, c, identifier);
           }
         }
@@ -1204,12 +1221,12 @@ namespace OpenMS
       for (const auto& run : run_info)
       {
         chargeRange.first = std::min(run.getSearchParameters().getChargeRange().first, chargeRange.first);
-        chargeRange.second = std::max(run.getSearchParameters().getChargeRange().first, chargeRange.second);
+        chargeRange.second = std::max(run.getSearchParameters().getChargeRange().second, chargeRange.second);
       }
       higher_score_better = ids[0].isHigherScoreBetter();
       for (int c = chargeRange.first; c <= chargeRange.second; ++c)
       {
-        if (c == 0) continue;
+        if (c == 0 || !has_charge(c, "")) continue;
         applyBasic(ids, higher_score_better, c);
       }
     }

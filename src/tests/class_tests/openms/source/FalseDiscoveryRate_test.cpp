@@ -1277,6 +1277,63 @@ START_SECTION([EXTRA] a hit scoring better than every scored hit gets the FDR of
 }
 END_SECTION
 
+START_SECTION([EXTRA] applyBasic(run_info, ids) with split_charge_variants: every charge in the charge range of the search gets its own FDR)
+{
+  auto make_id = [](double score, const std::string& td, int charge)
+  {
+    PeptideIdentification id;
+    id.setIdentifier("run1");
+    id.setScoreType("score");
+    id.setHigherScoreBetter(true);
+    PeptideHit hit(score, 1, charge, AASequence::fromString("PEPTIDE"));
+    hit.setMetaValue("target_decoy", td);
+    id.setHits({hit});
+    return id;
+  };
+  PeptideIdentificationList ids;
+  // charge 1: 10 T, 9 T, 8 T, 5 D -> q-values 1/3
+  ids.push_back(make_id(10.0, "target", 1));
+  ids.push_back(make_id(9.0, "target", 1));
+  ids.push_back(make_id(8.0, "target", 1));
+  ids.push_back(make_id(5.0, "decoy", 1));
+  // charge 2: 20 T, 19 T -> (0+1)/1 = 1, 1/2 -> q-values 1/2
+  ids.push_back(make_id(20.0, "target", 2));
+  ids.push_back(make_id(19.0, "target", 2));
+  // no hits of charge 3 (part of the range)
+  std::vector<ProteinIdentification> runs(1);
+  runs[0].setIdentifier("run1");
+  ProteinIdentification::SearchParameters sp;
+  sp.charges = "1-3";
+  runs[0].setSearchParameters(sp);
+
+  FalseDiscoveryRate fdr;
+  Param p = fdr.getParameters();
+  p.setValue("split_charge_variants", "true");
+  fdr.setParameters(p);
+  fdr.applyBasic(runs, ids);
+  for (Size i = 0; i < 3; ++i)
+  {
+    TEST_REAL_SIMILAR(ids[i].getHits()[0].getScore(), 1.0 / 3.0)
+  }
+  TEST_EQUAL(ids[3].getHits().size(), 0) // decoy removed
+  for (Size i = 4; i < 6; ++i)
+  {
+    TEST_EQUAL(ids[i].getScoreType(), "q-value")
+    TEST_REAL_SIMILAR(ids[i].getHits()[0].getScore(), 0.5)
+    TEST_REAL_SIMILAR(ids[i].getHits()[0].getMetaValue("score_score"), i == 4 ? 20.0 : 19.0)
+  }
+
+  // the same per run: charge 3 without hits is skipped too
+  PeptideIdentificationList ids2;
+  ids2.push_back(make_id(20.0, "target", 2));
+  ids2.push_back(make_id(19.0, "target", 2));
+  p.setValue("treat_runs_separately", "true");
+  fdr.setParameters(p);
+  fdr.applyBasic(runs, ids2);
+  TEST_REAL_SIMILAR(ids2[0].getHits()[0].getScore(), 0.5)
+}
+END_SECTION
+
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 END_TEST
