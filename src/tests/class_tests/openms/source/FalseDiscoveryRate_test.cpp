@@ -1389,6 +1389,15 @@ START_SECTION([EXTRA] applyBasic(ConsensusMap) per run: each run gets FDRs from 
 }
 END_SECTION
 
+START_SECTION([EXTRA] apply(std::vector<ProteinIdentification>&) without identifications)
+{
+  std::vector<ProteinIdentification> no_ids;
+  FalseDiscoveryRate fdr;
+  fdr.apply(no_ids); // only warns
+  TEST_EQUAL(no_ids.empty(), true)
+}
+END_SECTION
+
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 END_TEST

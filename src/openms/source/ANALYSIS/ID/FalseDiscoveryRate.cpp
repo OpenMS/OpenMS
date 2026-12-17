@@ -506,15 +506,15 @@ namespace OpenMS
 
   void FalseDiscoveryRate::apply(vector<ProteinIdentification>& ids) const
   {
-    bool q_value = !param_.getValue("no_qvalues").toBool();
-    bool higher_score_better = ids.begin()->isHigherScoreBetter();
-    bool add_decoy_proteins = param_.getValue("add_decoy_proteins").toBool();
-
     if (ids.empty())
     {
       OPENMS_LOG_WARN << "No protein identifications given to FalseDiscoveryRate! No calculation performed.\n";
       return;
     }
+
+    bool q_value = !param_.getValue("no_qvalues").toBool();
+    bool higher_score_better = ids.begin()->isHigherScoreBetter();
+    bool add_decoy_proteins = param_.getValue("add_decoy_proteins").toBool();
 
     vector<double> target_scores, decoy_scores;
     for (auto it = ids.begin(); it != ids.end(); ++it)
