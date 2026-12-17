@@ -1,0 +1,166 @@
+<?xml version="1.0" encoding="utf-8"?>
+<mzML xmlns="http://psi.hupo.org/ms/mzml" version="1.1.0">
+	<cvList count="3">
+		<cv id="MS" fullName="Proteomics Standards Initiative Mass Spectrometry Ontology" version="4.1.30" URI="https://raw.githubusercontent.com/HUPO-PSI/psi-ms-CV/master/psi-ms.obo"/>
+		<cv id="IMS" fullName="Imaging MS Ontology" version="1.1.0" URI="https://raw.githubusercontent.com/imzML/imzML/master/imagingMS.obo"/>
+		<cv id="UO" fullName="Unit Ontology" version="09:04:2014" URI="https://raw.githubusercontent.com/bio-ontology-research-group/unit-ontology/master/unit.obo"/>
+	</cvList>
+	<fileDescription>
+		<fileContent>
+			<cvParam cvRef="IMS" accession="IMS:1000080" name="universally unique identifier" value="38652451-30bf-4436-bf84-6654defe578b"/>
+			<cvParam cvRef="IMS" accession="IMS:1000091" name="ibd SHA-1" value="1158c9dd1f52126f47a65664464293e580fe530e"/>
+			<cvParam cvRef="IMS" accession="IMS:1000090" name="ibd MD5" value="dd14ef99180f0d2e2e843c5549e94b2c"/>
+			<cvParam cvRef="IMS" accession="IMS:1000031" name="processed"/>
+			<cvParam cvRef="MS" accession="MS:1000294" name="mass spectrum"/>
+		</fileContent>
+	</fileDescription>
+	<referenceableParamGroupList count="2">
+		<referenceableParamGroup id="mzArray">
+			<cvParam cvRef="MS" accession="MS:1000514" name="m/z array"/>
+			<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float"/>
+			<cvParam cvRef="MS" accession="MS:1000576" name="no compression"/>
+			<cvParam cvRef="IMS" accession="IMS:1000101" name="external data" value="true"/>
+		</referenceableParamGroup>
+		<referenceableParamGroup id="intensityArray">
+			<cvParam cvRef="MS" accession="MS:1000515" name="intensity array"/>
+			<cvParam cvRef="MS" accession="MS:1000521" name="32-bit float"/>
+			<cvParam cvRef="MS" accession="MS:1000576" name="no compression"/>
+			<cvParam cvRef="IMS" accession="IMS:1000101" name="external data" value="true"/>
+		</referenceableParamGroup>
+	</referenceableParamGroupList>
+	<softwareList count="1">
+		<software id="sw1" version="3.7.0-pre-exported-20261211">
+			<cvParam cvRef="MS" accession="MS:1000799" name="custom unreleased software tool" value="OpenMS"/>
+		</software>
+	</softwareList>
+	<scanSettingsList count="1">
+		<scanSettings id="scanSettings1">
+			<cvParam cvRef="IMS" accession="IMS:1000042" name="max count of pixels x" value="3"/>
+			<cvParam cvRef="IMS" accession="IMS:1000043" name="max count of pixels y" value="1"/>
+		</scanSettings>
+	</scanSettingsList>
+	<instrumentConfigurationList count="1">
+		<instrumentConfiguration id="IC1">
+			<cvParam cvRef="MS" accession="MS:1000031" name="instrument model" value="OpenMS export"/>
+		</instrumentConfiguration>
+	</instrumentConfigurationList>
+	<dataProcessingList count="1">
+		<dataProcessing id="dp1">
+			<processingMethod order="1" softwareRef="sw1">
+				<cvParam cvRef="MS" accession="MS:1000544" name="Conversion to imzML"/>
+			</processingMethod>
+		</dataProcessing>
+	</dataProcessingList>
+	<run id="ru_0" defaultInstrumentConfigurationRef="IC1">
+		<spectrumList count="3" defaultDataProcessingRef="dp1">
+			<spectrum index="0" id="spectrum=1" defaultArrayLength="1">
+				<cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="1"/>
+				<scanList count="1">
+					<cvParam cvRef="MS" accession="MS:1000795" name="no combination"/>
+					<scan instrumentConfigurationRef="IC1">
+						<cvParam cvRef="IMS" accession="IMS:1000050" name="position x" value="1"/>
+						<cvParam cvRef="IMS" accession="IMS:1000051" name="position y" value="1"/>
+						<cvParam cvRef="IMS" accession="IMS:1000052" name="position z" value="1"/>
+					</scan>
+				</scanList>
+				<binaryDataArrayList count="2">
+				<binaryDataArray encodedLength="0">
+					<referenceableParamGroupRef ref="mzArray"/>
+					<cvParam cvRef="IMS" accession="IMS:1000102" name="external offset" value="16"/>
+					<cvParam cvRef="IMS" accession="IMS:1000103" name="external array length" value="1"/>
+					<cvParam cvRef="IMS" accession="IMS:1000104" name="external encoded length" value="8"/>
+					<binary/>
+				</binaryDataArray>
+				<binaryDataArray encodedLength="0">
+					<referenceableParamGroupRef ref="intensityArray"/>
+					<cvParam cvRef="IMS" accession="IMS:1000102" name="external offset" value="24"/>
+					<cvParam cvRef="IMS" accession="IMS:1000103" name="external array length" value="1"/>
+					<cvParam cvRef="IMS" accession="IMS:1000104" name="external encoded length" value="4"/>
+					<binary/>
+				</binaryDataArray>
+				</binaryDataArrayList>
+			</spectrum>
+			<spectrum index="1" id="spectrum=2" defaultArrayLength="1">
+				<cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="2"/>
+				<scanList count="1">
+					<cvParam cvRef="MS" accession="MS:1000795" name="no combination"/>
+					<scan instrumentConfigurationRef="IC1">
+						<cvParam cvRef="IMS" accession="IMS:1000050" name="position x" value="2"/>
+						<cvParam cvRef="IMS" accession="IMS:1000051" name="position y" value="1"/>
+						<cvParam cvRef="IMS" accession="IMS:1000052" name="position z" value="1"/>
+					</scan>
+				</scanList>
+				<precursorList count="1">
+				<precursor>
+				<isolationWindow>
+				<cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="400.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+				</isolationWindow>
+				<selectedIonList count="1">
+				<selectedIon>
+				<cvParam cvRef="MS" accession="MS:1000744" name="selected ion m/z" value="401.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+				</selectedIon>
+				</selectedIonList>
+				<activation>
+				<cvParam cvRef="MS" accession="MS:1000133" name="collision-induced dissociation"/>
+				</activation>
+				</precursor>
+				</precursorList>
+				<binaryDataArrayList count="2">
+				<binaryDataArray encodedLength="0">
+					<referenceableParamGroupRef ref="mzArray"/>
+					<cvParam cvRef="IMS" accession="IMS:1000102" name="external offset" value="28"/>
+					<cvParam cvRef="IMS" accession="IMS:1000103" name="external array length" value="1"/>
+					<cvParam cvRef="IMS" accession="IMS:1000104" name="external encoded length" value="8"/>
+					<binary/>
+				</binaryDataArray>
+				<binaryDataArray encodedLength="0">
+					<referenceableParamGroupRef ref="intensityArray"/>
+					<cvParam cvRef="IMS" accession="IMS:1000102" name="external offset" value="36"/>
+					<cvParam cvRef="IMS" accession="IMS:1000103" name="external array length" value="1"/>
+					<cvParam cvRef="IMS" accession="IMS:1000104" name="external encoded length" value="4"/>
+					<binary/>
+				</binaryDataArray>
+				</binaryDataArrayList>
+			</spectrum>
+			<spectrum index="2" id="spectrum=3" defaultArrayLength="1">
+				<cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="2"/>
+				<scanList count="1">
+					<cvParam cvRef="MS" accession="MS:1000795" name="no combination"/>
+					<scan instrumentConfigurationRef="IC1">
+						<cvParam cvRef="IMS" accession="IMS:1000050" name="position x" value="3"/>
+						<cvParam cvRef="IMS" accession="IMS:1000051" name="position y" value="1"/>
+						<cvParam cvRef="IMS" accession="IMS:1000052" name="position z" value="1"/>
+					</scan>
+				</scanList>
+				<precursorList count="1">
+				<precursor>
+				<selectedIonList count="1">
+				<selectedIon>
+				<cvParam cvRef="MS" accession="MS:1000744" name="selected ion m/z" value="500.0" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+				</selectedIon>
+				</selectedIonList>
+				<activation>
+				<cvParam cvRef="MS" accession="MS:1000133" name="collision-induced dissociation"/>
+				</activation>
+				</precursor>
+				</precursorList>
+				<binaryDataArrayList count="2">
+				<binaryDataArray encodedLength="0">
+					<referenceableParamGroupRef ref="mzArray"/>
+					<cvParam cvRef="IMS" accession="IMS:1000102" name="external offset" value="40"/>
+					<cvParam cvRef="IMS" accession="IMS:1000103" name="external array length" value="1"/>
+					<cvParam cvRef="IMS" accession="IMS:1000104" name="external encoded length" value="8"/>
+					<binary/>
+				</binaryDataArray>
+				<binaryDataArray encodedLength="0">
+					<referenceableParamGroupRef ref="intensityArray"/>
+					<cvParam cvRef="IMS" accession="IMS:1000102" name="external offset" value="48"/>
+					<cvParam cvRef="IMS" accession="IMS:1000103" name="external array length" value="1"/>
+					<cvParam cvRef="IMS" accession="IMS:1000104" name="external encoded length" value="4"/>
+					<binary/>
+				</binaryDataArray>
+				</binaryDataArrayList>
+			</spectrum>
+		</spectrumList>
+	</run>
+</mzML>
