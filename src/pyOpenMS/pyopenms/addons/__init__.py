@@ -36,22 +36,30 @@ def meta_value_columns(fixed_columns, meta_columns):
     A meta value can be named like a fixed column (MS-GF+ writes 'start' and 'end', for example;
     an mzML userParam can be named 'intensity') or, once decoded, like another meta value. Such a
     column is prefixed with 'meta_' (and numbered if that is taken, too), so that it neither
-    replaces the fixed column nor is lost.
+    replaces the fixed column nor is lost. Names are unique within this export,
+    but can differ between exports with different sets of metadata keys.
     """
     # names that collide with nothing are kept, and are reserved before any renamed column is named;
     # numpy names a field without a name (the score of an empty score type) 'f<position>'
     fixed = {name or f"f{i}" for i, name in enumerate(fixed_columns)}
-    kept = [name not in fixed and name not in meta_columns[:i] for i, name in enumerate(meta_columns)]
-    taken = fixed | {name for name, keep in zip(meta_columns, kept) if keep}
+    taken = fixed.copy()
+    kept = []
+    for name in meta_columns:
+        keep = name not in taken
+        kept.append(keep)
+        if keep:
+            taken.add(name)
     names = []
+    next_number = {}
     for name, keep in zip(meta_columns, kept):
         unique = name
         if not keep:
             unique = "meta_" + name
-            number = 2
+            number = next_number.get(name, 2)
             while unique in taken:
                 unique = f"meta_{name}_{number}"
                 number += 1
+            next_number[name] = number
             taken.add(unique)
         names.append(unique)
     return names

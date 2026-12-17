@@ -17,7 +17,10 @@ def _group_chromatogram_meta_columns(chromatograms):
 
 @addon("MRMTransitionGroupCP")
 def chromatogram_df_columns(self, columns='default', export_meta_values=True):
-    """Returns a list of column names that to_chromatogram_df() would produce."""
+    """Returns a list of column names that to_chromatogram_df() would produce.
+
+    Metadata names depend on the union of keys in this group, not other groups.
+    """
     chroms = self.chromatogram_views()
     if not chroms:
         return ['rt', 'intensity', 'precursor_mz', 'precursor_charge', 'product_mz', 'native_id']
@@ -50,6 +53,8 @@ def to_chromatogram_df(self, columns=None, export_meta_values=True):
 
     Metadata column names are shared across the group. Use
     ``chromatogram_df_columns()`` to discover names for explicit selection.
+    Names are not guaranteed to identify the same original key across different
+    groups; consult the original metadata keys before combining such exports.
     As in MSChromatogram.to_df(), an unset (zero) native precursor or product
     m/z falls back to numeric metadata of the same name.
     """
@@ -60,8 +65,8 @@ def to_chromatogram_df(self, columns=None, export_meta_values=True):
     chroms = self.chromatogram_views()
     if columns is not None:
         columns = set(columns)
-    meta_columns = (_group_chromatogram_meta_columns(chroms)
-                    if columns is not None or export_meta_values else None)
+    include_meta = export_meta_values if columns is None else not columns.issubset(_CHROMATOGRAM_COLUMNS)
+    meta_columns = _group_chromatogram_meta_columns(chroms) if include_meta else None
     frames = []
     for chrom in chroms:
         data = _chromatogram_data_dict(chrom, columns, export_meta_values, meta_columns=meta_columns)

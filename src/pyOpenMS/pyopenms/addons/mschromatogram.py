@@ -17,7 +17,8 @@ def df_columns(self, columns='default', export_meta_values=True):
     """Returns a list of column names that to_df() would produce.
 
     Metadata names that collide with built-in column names are prefixed
-    with ``meta_`` and numbered if needed.
+    with ``meta_`` and numbered if needed. Names depend on the metadata keys
+    present in this object; discover them separately for other exports.
     """
     cols = ['rt', 'intensity', 'precursor_mz', 'precursor_charge',
             'product_mz', 'native_id']
@@ -92,7 +93,8 @@ def _chromatogram_data_dict(self, columns, export_meta_values, meta_columns=None
         data_dict['comment'] = np.full(cnt, self.getComment(), dtype=string_dtype(cnt))
 
     # Meta values, all of them by default, the requested ones otherwise
-    if requested is not None or export_meta_values:
+    include_meta = export_meta_values if requested is None else not requested.issubset(_CHROMATOGRAM_COLUMNS)
+    if include_meta:
         mvs = []
         self.getKeys(mvs)
         if meta_columns is None:
@@ -112,7 +114,9 @@ def to_df(self, columns=None, export_meta_values=True):
 
     Metadata names that collide with built-in column names are prefixed
     with ``meta_`` and numbered if needed. Use the renamed column in
-    ``columns`` to select that metadata. If the native precursor or product
+    ``columns`` to select that metadata. Renamed columns depend on the keys
+    present in this object; consult the original metadata keys before combining
+    exports from different objects. If the native precursor or product
     m/z is zero, numeric metadata of the same name supplies the transition
     m/z, even when metadata columns are not exported.
     """

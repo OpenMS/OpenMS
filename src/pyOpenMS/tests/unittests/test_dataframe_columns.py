@@ -19,6 +19,44 @@ import numpy as np
 import pyopenms
 
 
+def test_meta_value_columns_reserves_original_names_and_handles_duplicates():
+    from pyopenms.addons import meta_value_columns
+
+    keys = ["intensity", "meta_intensity", "intensity", "meta_intensity_2", "intensity"]
+    assert meta_value_columns(["intensity"], keys) == [
+        "meta_intensity_3", "meta_intensity", "meta_intensity_4", "meta_intensity_2", "meta_intensity_5"
+    ]
+    # A metadata key is renamed only within the set of keys for this export.
+    assert meta_value_columns(["intensity"], ["intensity"]) == ["meta_intensity"]
+    assert meta_value_columns(["intensity"], ["meta_intensity"]) == ["meta_intensity"]
+
+
+def test_builtin_column_selection_does_not_resolve_metadata_names(monkeypatch):
+    from pyopenms.addons import msspectrum, mschromatogram, mrmtransitiongroupcp
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("built-in column selection should not resolve metadata names")
+
+    monkeypatch.setattr(msspectrum, "meta_value_columns", unexpected)
+    monkeypatch.setattr(mschromatogram, "meta_value_columns", unexpected)
+    monkeypatch.setattr(mrmtransitiongroupcp, "_group_chromatogram_meta_columns", unexpected)
+
+    spec = pyopenms.MSSpectrum()
+    spec.set_peaks([np.array([100.0]), np.array([10.0], dtype=np.float32)])
+    spec.setMetaValue("intensity", 7)
+    np.testing.assert_array_equal(spec.to_df(columns=["intensity"])["intensity"], [10.0])
+
+    chrom = pyopenms.MSChromatogram()
+    chrom.set_peaks([np.array([1.0]), np.array([5.0], dtype=np.float32)])
+    chrom.setMetaValue("precursor_mz", 500.0)
+    np.testing.assert_array_equal(chrom.to_df(columns=["precursor_mz"])["precursor_mz"], [500.0])
+
+    group = pyopenms.MRMTransitionGroupCP()
+    group.addChromatogram(chrom, "transition")
+    frame = group.to_chromatogram_df(columns=["precursor_mz"])
+    np.testing.assert_array_equal(frame["precursor_mz"], [500.0])
+
+
 class TestMSSpectrumColumnSelection:
     """Tests for MSSpectrum.to_df() column selection."""
 

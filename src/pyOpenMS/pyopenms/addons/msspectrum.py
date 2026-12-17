@@ -29,7 +29,8 @@ def df_columns(self, columns='default', export_meta_values=True):
     """Returns a list of column names that to_df() would produce.
 
     Metadata names that collide with built-in column names are prefixed
-    with ``meta_`` and numbered if needed.
+    with ``meta_`` and numbered if needed. Names depend on the metadata keys
+    present in this object; discover them separately for other exports.
     """
     cols = ['mz', 'intensity', 'rt', 'ms_level', 'native_id']
 
@@ -147,7 +148,8 @@ def get_data_dict(self, columns=None, export_meta_values=True):
             data_dict['ion_annotation'] = ion_annotations
 
     # Meta values, all of them by default, the requested ones otherwise
-    if requested is not None or export_meta_values:
+    include_meta = export_meta_values if requested is None else not requested.issubset(_SPECTRUM_COLUMNS)
+    if include_meta:
         mvs = []
         self.getKeys(mvs)
         for key, col in zip(mvs, meta_value_columns(_SPECTRUM_COLUMNS, mvs)):
@@ -189,7 +191,9 @@ def to_df(self, columns=None, export_meta_values=True):
 
     Metadata names that collide with built-in column names are prefixed
     with ``meta_`` and numbered if needed. Use the renamed column in
-    ``columns`` to select that metadata.
+    ``columns`` to select that metadata. Renamed columns depend on the keys
+    present in this object; consult the original metadata keys before combining
+    exports from different objects.
     """
     import pandas as pd
     data_dict = self.get_data_dict(columns=columns, export_meta_values=export_meta_values)
