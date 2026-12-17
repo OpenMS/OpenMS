@@ -1257,6 +1257,31 @@ START_SECTION((void applyEstimated(ProteinIdentification& id, bool groups_too = 
   TEST_REAL_SIMILAR(run.getIndistinguishableProteins()[1].probability, 0.95)
   TEST_EQUAL(run.metaValueExists(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE), false)
 
+  // an undefined posterior (NaN) takes no part in the estimate and is not accepted at any level: q = 1 (for proteins
+  // and groups), even next to a confident one
+  {
+    ProteinIdentification nan_run;
+    nan_run.setScoreType("Posterior Probability");
+    nan_run.setHigherScoreBetter(true);
+    for (const auto& [acc, pp] : std::vector<std::pair<std::string, double>>{{"P1", 0.999}, {"P2", std::numeric_limits<double>::quiet_NaN()}})
+    {
+      ProteinHit h;
+      h.setAccession(acc);
+      h.setScore(pp);
+      h.setTargetDecoyType(ProteinHit::TargetDecoyType::TARGET);
+      nan_run.insertHit(h);
+      ProteinIdentification::ProteinGroup g;
+      g.accessions = {acc};
+      g.probability = pp;
+      nan_run.getIndistinguishableProteins().push_back(g);
+    }
+    FalseDiscoveryRate().applyEstimated(nan_run, true);
+    TEST_REAL_SIMILAR(nan_run.getHits()[0].getScore(), 0.001)
+    TEST_REAL_SIMILAR(nan_run.getHits()[1].getScore(), 1.0)
+    TEST_REAL_SIMILAR(nan_run.getIndistinguishableProteins()[0].probability, 0.001)
+    TEST_REAL_SIMILAR(nan_run.getIndistinguishableProteins()[1].probability, 1.0)
+  }
+
   // the vector version processes the first run; other score types are rejected
   std::vector<ProteinIdentification> runs {makeRun(false)};
   fdr.applyEstimated(runs);

@@ -134,7 +134,7 @@ namespace OpenMS
     /**
      * @brief Computes the theoretical peptides of @p proteins for setTheoreticalPeptides().
      *
-     * Digests each protein with @p enzyme without missed cleavages, keeping peptides with a length
+     * Digests each protein with @p enzyme without missed cleavages (then replaces I by L), keeping peptides with a length
      * in [@p min_length, @p max_length]. Their detectability is @p detectability, or it is learned from
      * @p reference_runs (the observed peptide sequences of other runs or samples): with the number m of reference runs
      * in which another theoretical peptide of the protein was observed (a peptide unique to it among

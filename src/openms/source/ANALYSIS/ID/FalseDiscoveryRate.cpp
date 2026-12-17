@@ -1409,7 +1409,14 @@ namespace OpenMS
       calculateEstimatedQVal_(scores_to_FDR, group_labels, is_pp);
       if (!scores_to_FDR.empty())
       {
+        // a group without a valid posterior took no part in the estimate and is not accepted at any level: q = 1
+        std::vector<bool> undefined;
+        for (const auto& group : id.getIndistinguishableProteins()) undefined.push_back(std::isnan(group.probability));
         IDScoreGetterSetter::setScores_(scores_to_FDR, id.getIndistinguishableProteins(), "q-value", false, is_pp, true);
+        for (Size g = 0; g < undefined.size(); ++g)
+        {
+          if (undefined[g]) id.getIndistinguishableProteins()[g].probability = 1.0;
+        }
         IDFilter::removeGroupScoreThreshold(id); // it applied to the old group scores
         id.setMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE, "q-value");
       }
@@ -1422,9 +1429,8 @@ namespace OpenMS
       OPENMS_LOG_WARN << "Warning: No protein scores found. No FDR calculation performed.\n";
       return;
     }
-    // every score of a hit is a key of the map (NaN scores are not: those hits get the worst q-value)
-    double worst_q = 0.0;
-    for (const auto& [score, q] : scores_to_FDR) worst_q = std::max(worst_q, q);
+    // every score of a hit is a key of the map, except undefined (NaN) ones: those hits took no part in the estimate
+    // and are not accepted at any level (q = 1)
     const std::string old_score_meta = old_score_type + "_score";
     std::vector<ProteinHit> kept;
     kept.reserve(id.getHits().size());
@@ -1432,7 +1438,7 @@ namespace OpenMS
     {
       if (!add_decoy_proteins && hit.getTargetDecoyType() == ProteinHit::TargetDecoyType::DECOY) continue;
       hit.setMetaValue(old_score_meta, hit.getScore());
-      hit.setScore(std::isnan(hit.getScore()) ? worst_q : scores_to_FDR.at(hit.getScore()));
+      hit.setScore(std::isnan(hit.getScore()) ? 1.0 : scores_to_FDR.at(hit.getScore()));
       kept.push_back(std::move(hit));
     }
     id.getHits().swap(kept);

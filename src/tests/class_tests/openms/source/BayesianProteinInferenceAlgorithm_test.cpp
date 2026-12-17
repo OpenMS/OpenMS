@@ -8,6 +8,7 @@
 
 #include <OpenMS/CONCEPT/ClassTest.h>
 #include <OpenMS/CONCEPT/Constants.h>
+#include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/ANALYSIS/ID/BayesianProteinInferenceAlgorithm.h>
 #include <OpenMS/FORMAT/IdXMLFile.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
@@ -16,6 +17,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <sstream>
 #include <unordered_map>
 #include <OpenMS/test_config.h>
 
@@ -682,6 +684,102 @@ START_TEST(BayesianProteinInferenceAlgorithm, "$Id$")
         }
     END_SECTION
 
+    START_SECTION([EXTRA] marginal likelihood: an unobserved peptide shared by proteins of different components counts once)
+        {
+          // P1 and P2 are in different components (no shared PSM), but share the unobserved peptide SHAREDR: in the
+          // noisy-OR model it is absent with (1 - beta) * prod over present parents (1 - alpha d), once
+          const double alpha = 0.5, gamma = 0.3, c = 0.3;
+          const std::vector<std::pair<std::string, double>> psms {{"PEPTIDEA", 0.9}, {"PEPTIDEB", 0.7}}; // of P1, P2
+          std::unordered_map<std::string, BayesianProteinInferenceAlgorithm::TheoreticalPeptides> theoretical {
+            {"P1", {{"SHAREDR", 0.4}, {"ONLYAK", 0.6}}},
+            {"P2", {{"SHAREDR", 0.4}}}
+          };
+          auto logEvidence = [&](double beta)
+          {
+            double z = 0.0;
+            for (unsigned state = 0; state < 4; ++state)
+            {
+              const bool p1 = state & 1u, p2 = state & 2u;
+              double w = (p1 ? gamma : 1.0 - gamma) * (p2 ? gamma : 1.0 - gamma);
+              for (Size i = 0; i < 2; ++i)
+              {
+                const double q = 1.0 - (1.0 - beta) * ((i == 0 ? p1 : p2) ? 1.0 - alpha : 1.0);
+                w *= (1.0 - q) * (1.0 - psms[i].second) * (1.0 - c) + q * psms[i].second * c;
+              }
+              w *= (1.0 - beta) * std::pow(1.0 - alpha * 0.4, int(p1) + int(p2)); // SHAREDR
+              w *= (1.0 - beta) * (p1 ? 1.0 - alpha * 0.6 : 1.0);                   // ONLYAK
+              z += w;
+            }
+            return std::log(z);
+          };
+
+          vector<ProteinIdentification> prots(1);
+          prots[0].setIdentifier("run");
+          for (const std::string a : {"P1", "P2"})
+          {
+            ProteinHit ph;
+            ph.setAccession(a);
+            ph.setTargetDecoyType(ProteinHit::TargetDecoyType::TARGET);
+            prots[0].insertHit(ph);
+          }
+          PeptideIdentificationList peps;
+          for (Size i = 0; i < 2; ++i)
+          {
+            PeptideHit hit;
+            hit.setSequence(AASequence::fromString(psms[i].first));
+            hit.setCharge(2);
+            hit.setScore(psms[i].second);
+            hit.setTargetDecoyType(PeptideHit::TargetDecoyType::TARGET);
+            hit.addPeptideEvidence(PeptideEvidence(i == 0 ? "P1" : "P2"));
+            PeptideIdentification pep_id;
+            pep_id.setIdentifier("run");
+            pep_id.setScoreType("Posterior Probability");
+            pep_id.setHigherScoreBetter(true);
+            pep_id.insertHit(hit);
+            peps.push_back(pep_id);
+          }
+          BayesianProteinInferenceAlgorithm bpia;
+          Param p = bpia.getParameters();
+          p.setValue("model_parameters:pep_emission", alpha);
+          p.setValue("model_parameters:pep_spurious_emission", -1.0); // grid search over beta
+          p.setValue("model_parameters:prot_prior", gamma);
+          p.setValue("model_parameters:pep_prior", c);
+          p.setValue("param_optimize:objective", "marginal_likelihood");
+          bpia.setParameters(p);
+          bpia.setTheoreticalPeptides(theoretical);
+          // the objective is logged per grid point ("Evaluating: alpha beta gamma", then "Log marginal likelihood: x")
+          std::ostringstream log;
+          getThreadLocalLogInfo().insert(log);
+          bpia.inferPosteriorProbabilities(prots, peps, false);
+          getThreadLocalLogInfo().remove(log);
+          std::istringstream lines(log.str());
+          std::string line;
+          double beta = -1.0;
+          Size nr_checked = 0;
+          // the log has 6 significant digits; counting SHAREDR twice would add log(1 - beta) (relative 2e-3 to 0.1)
+          TOLERANCE_ABSOLUTE(1e-12)
+          TOLERANCE_RELATIVE(1.0 + 1e-5)
+          while (std::getline(lines, line))
+          {
+            if (line.rfind("Evaluating: ", 0) == 0)
+            {
+              double a, g;
+              std::istringstream(line.substr(12)) >> a >> beta >> g;
+            }
+            else if (line.rfind("Log marginal likelihood: ", 0) == 0)
+            {
+              const double logged = std::stod(line.substr(25));
+              STATUS("beta " + std::to_string(beta) + ": logged " + std::to_string(logged) + ", joint " + std::to_string(logEvidence(beta)))
+              TEST_REAL_SIMILAR(logged, logEvidence(beta))
+              ++nr_checked;
+            }
+          }
+          TEST_EQUAL(nr_checked, 3) // beta in {0.01, 0.2, 0.4}
+          TOLERANCE_ABSOLUTE(0.002)
+          TOLERANCE_RELATIVE(1.002)
+        }
+    END_SECTION
+
     START_SECTION((static std::unordered_map<std::string, TheoreticalPeptides> computeTheoreticalPeptides(const std::vector<std::pair<std::string, std::string>>& accessions_and_sequences, const std::string& enzyme, Size min_length, Size max_length, double detectability, const std::vector<std::vector<std::string>>& reference_runs = {}, double pseudo_count = 3.0)))
         {
           // trypsin: MK | APEPTIDER | AAAK | LLLLLLK (MK is too short)
@@ -731,6 +829,19 @@ START_TEST(BayesianProteinInferenceAlgorithm, "$Id$")
           peptides = toMap(learned_shared.at("P2"));
           TEST_REAL_SIMILAR(peptides.at("GGGGGK"), (0 + g) / (2 + 1.0) * 0.5 / g)
           TEST_REAL_SIMILAR(peptides.at("AAAK"), 0.5)
+
+          // digestion before the I/L normalization: chymotrypsin cleaves after L but not after I
+          // (AAAAIAAAAF | GGGGL | GGGGW, not AAAAI | AAAAF | ...)
+          const std::vector<std::pair<std::string, std::string>> chymo {{"P1", "AAAAIAAAAFGGGGLGGGGW"}};
+          peptides = toMap(BayesianProteinInferenceAlgorithm::computeTheoreticalPeptides(chymo, "Chymotrypsin", 1, 40, 0.5).at("P1"));
+          TEST_EQUAL(peptides.size(), 3)
+          TEST_EQUAL(peptides.count("AAAALAAAAF"), 1)
+          TEST_EQUAL(peptides.count("GGGGL"), 1)
+          TEST_EQUAL(peptides.count("GGGGW"), 1)
+          // ... the same for the observed sequences of reference runs: AAAAIAAAAF is observed, GGGGW is not
+          const std::vector<std::vector<std::string>> chymo_reference {{"AAAAIAAAAF", "GGGGL"}};
+          peptides = toMap(BayesianProteinInferenceAlgorithm::computeTheoreticalPeptides(chymo, "Chymotrypsin", 1, 40, 0.5, chymo_reference, 1.0).at("P1"));
+          TEST_EQUAL(peptides.at("AAAALAAAAF") > peptides.at("GGGGW"), true)
         }
     END_SECTION
 

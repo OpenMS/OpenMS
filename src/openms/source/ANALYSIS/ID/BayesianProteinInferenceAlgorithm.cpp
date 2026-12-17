@@ -92,6 +92,9 @@ namespace OpenMS
       Size components = 0; ///< components that contributed to sum
       Size skipped = 0; ///< components that could not be enumerated
       Size decoys = 0; ///< components of only decoy proteins (left out)
+      /// the distinct unobserved theoretical peptides of the proteins of the components in sum: each is absent with
+      /// the factor (1 - beta) once, however many components have proteins it belongs to
+      std::unordered_set<std::string> unobserved;
     };
 
     /// The detectabilities of the theoretical peptides of the proteins in the graph (see setTheoreticalPeptides())
@@ -169,7 +172,6 @@ namespace OpenMS
         regularize_(param.getValue("model_parameters:regularize").toBool()),
         prior_(param.getValue("model_parameters:prot_prior")),
         alpha_(param.getValue("model_parameters:pep_emission")),
-        beta_(param.getValue("model_parameters:pep_spurious_emission")),
         exact_max_proteins_(static_cast<int>(param.getValue("exact_inference:max_proteins"))),
         undamped_trees_(param.getValue("exact_inference:undamped_trees").toBool())
     {
@@ -202,6 +204,7 @@ namespace OpenMS
             {
               log_evidence_->sum += log_z;
               ++log_evidence_->components;
+              addUnobserved_(fg, log_evidence_->unobserved);
             }
             else
             {
@@ -449,7 +452,9 @@ namespace OpenMS
     /// Only done for sum-product inference (p-norm 1) on components of the standard model (proteins, protein groups,
     /// peptide clusters and PSMs) with at most exact_inference:max_proteins proteins. Returns false (and changes
     /// nothing) if the component is not eligible. @p log_z is set to the log of the marginal likelihood of the
-    /// evidence of the component (the normalization constant of the joint distribution).
+    /// evidence of the component (the normalization constant of the joint distribution), without the factor
+    /// (1 - beta) of each unobserved peptide: a peptide may belong to proteins of several components, so the caller
+    /// adds it once per distinct peptide (see addUnobserved_()).
     bool inferExactly_(IDBoostGraph::Graph& fg, double& log_z) const
     {
       if (exact_max_proteins_ <= 0 || mpf_.pNorm() != 1.0)
@@ -543,20 +548,8 @@ namespace OpenMS
         const std::array<double, 2> w = mpf_.proteinWeights(proteinPrior_(protein), missingWeight_(protein));
         log_prior[i] = {std::log(w[0]), std::log(w[1])};
       }
-      // each distinct unobserved peptide is absent with probability (1 - beta) * prod over present parents
-      // (1 - alpha * d): the second part is in the protein weights, the first a constant (for the evidence only)
-      Size nr_unobserved = 0;
-      if (unobserved_ != nullptr)
-      {
-        std::unordered_set<std::string> distinct;
-        for (vertex_t v : proteins)
-        {
-          auto it = unobserved_->unobserved.find(boost::get<ProteinHit*>(fg[v]));
-          if (it == unobserved_->unobserved.end()) continue;
-          for (const auto& peptide : it->second) distinct.insert(peptide.first);
-        }
-        nr_unobserved = distinct.size();
-      }
+      // each unobserved peptide is absent with probability (1 - beta) * prod over present parents (1 - alpha * d): the
+      // second part is in the protein weights, the first a constant (for the evidence only, added by the caller)
       auto logWeight = [&](std::uint64_t state)
       {
         double lw = 0.0;
@@ -584,7 +577,7 @@ namespace OpenMS
         for (Size g = 0; g < groups.size(); ++g) if ((state & mask[groups[g]]) == 0) group_absent_mass[g] += w;
         for (Size m = 0; m < masks.size(); ++m) count_mass[m][std::popcount(state & masks[m])] += w;
       }
-      log_z = max_lw + std::log(z) + static_cast<double>(nr_unobserved) * std::log(1.0 - beta_);
+      log_z = max_lw + std::log(z);
 
       IDBoostGraph::SetPosteriorVisitor pv;
       auto setPosterior = [&](vertex_t v, double posterior)
@@ -610,6 +603,20 @@ namespace OpenMS
       return true;
     }
 
+    /// Adds the unobserved theoretical peptides of the proteins of @p fg to @p sequences
+    void addUnobserved_(const IDBoostGraph::Graph& fg, std::unordered_set<std::string>& sequences) const
+    {
+      if (unobserved_ == nullptr) return;
+      IDBoostGraph::Graph::vertex_iterator ui, ui_end;
+      for (boost::tie(ui, ui_end) = boost::vertices(fg); ui != ui_end; ++ui)
+      {
+        if (fg[*ui].which() != 0) continue;
+        auto it = unobserved_->unobserved.find(boost::get<ProteinHit*>(fg[*ui]));
+        if (it == unobserved_->unobserved.end()) continue;
+        for (const auto& peptide : it->second) sequences.insert(peptide.first);
+      }
+    }
+
     LogEvidence* log_evidence_;
     const DetectabilityModel* unobserved_;
     MessagePasserFactory<IDBoostGraph::vertex_t> mpf_;
@@ -620,7 +627,6 @@ namespace OpenMS
     bool regularize_;
     double prior_;
     double alpha_;
-    double beta_;
     int exact_max_proteins_;
     bool undamped_trees_;
     unsigned long max_messages_;
@@ -804,7 +810,10 @@ namespace OpenMS
             for (double d : detectabilities) not_observed *= 1.0 - alpha * d;
             log_evidence.sum += std::log(1.0 - gamma + gamma * not_observed);
           }
-          log_evidence.sum += static_cast<double>(unobserved_->nr_outside_peptides) * std::log(1.0 - beta);
+          // each distinct unobserved peptide once: of the proteins in the enumerated components (collected there) and
+          // of the proteins outside the graph (disjoint: those exclude the theoretical peptides of graph proteins)
+          log_evidence.sum += static_cast<double>(log_evidence.unobserved.size() + unobserved_->nr_outside_peptides)
+                              * std::log(1.0 - beta);
         }
         OPENMS_LOG_INFO << "Log marginal likelihood: " << log_evidence.sum << " (from " << log_evidence.components
                         << " connected components; " << log_evidence.skipped << " too large to enumerate, "
@@ -1268,16 +1277,17 @@ namespace OpenMS
     digestion.setEnzyme(enzyme);
     digestion.setMissedCleavages(0);
 
-    // the cleavage products observed in each reference run
+    // the cleavage products observed in each reference run. Sequences are digested as they are and normalized (I/L)
+    // afterwards, as an enzyme may cleave after only one of I and L.
     std::vector<std::unordered_set<std::string>> observed(reference_runs.size());
     std::vector<std::string_view> pieces;
     for (Size r = 0; r < reference_runs.size(); ++r)
     {
       for (const auto& sequence : reference_runs[r])
       {
-        const std::string normalized = normalizedSequence(AASequence::fromString(sequence).toUnmodifiedString());
-        digestion.digestUnmodified(normalized, pieces);
-        for (const auto& piece : pieces) observed[r].emplace(piece);
+        const std::string unmodified = AASequence::fromString(sequence).toUnmodifiedString();
+        digestion.digestUnmodified(unmodified, pieces);
+        for (const auto& piece : pieces) observed[r].insert(normalizedSequence(std::string(piece)));
       }
     }
 
@@ -1288,9 +1298,9 @@ namespace OpenMS
     std::unordered_map<std::string, Size> nr_proteins;
     for (const auto& entry : accessions_and_sequences)
     {
-      const std::string normalized = normalizedSequence(entry.second);
-      digestion.digestUnmodified(normalized, pieces, min_length, max_length);
-      const std::set<std::string> distinct(pieces.begin(), pieces.end());
+      digestion.digestUnmodified(entry.second, pieces, min_length, max_length);
+      std::set<std::string> distinct;
+      for (const auto& piece : pieces) distinct.insert(normalizedSequence(std::string(piece)));
       Counts& c = counts.emplace_back();
       c.peptides.assign(distinct.begin(), distinct.end());
       for (const auto& peptide : c.peptides) ++nr_proteins[peptide];

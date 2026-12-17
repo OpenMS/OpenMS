@@ -98,7 +98,8 @@ public:
     probability (PEP) of these targets; it is a q-value already, as it never decreases with s. Equal scores are accepted
     together. Proteins and groups whose target/decoy annotation says decoy are left out of the mean; they get the
     q-value at their score (and are removed unless @em add_decoy_proteins is set). Proteins without annotation count as
-    targets. Unlike the target-decoy FDR, this needs no decoys, and is only as good as the calibration of the posteriors.
+    targets. Proteins and groups without a valid score (NaN) take no part in the estimate and get the q-value 1.
+    Unlike the target-decoy FDR, this needs no decoys, and is only as good as the calibration of the posteriors.
 
     Writes the score type "q-value"; the old score is kept as meta value (old score type + "_score").
 
