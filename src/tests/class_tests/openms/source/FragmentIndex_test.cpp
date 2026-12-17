@@ -4054,7 +4054,11 @@ START_SECTION(([EXTRA] several threads sort the peptides as one does, also insid
   };
 #ifdef _OPENMP
   const int max_threads = omp_get_max_threads();
+#if _OPENMP >= 200805
   const int max_levels = omp_get_max_active_levels();
+#else
+  const int was_nested = omp_get_nested();
+#endif
   omp_set_num_threads(1);
 #endif
   FragmentIndex_test one;
@@ -4073,13 +4077,21 @@ START_SECTION(([EXTRA] several threads sort the peptides as one does, also insid
   omp_set_num_threads(4);
   FragmentIndex several, nested;
   build(several);
+#if _OPENMP >= 200805
   omp_set_max_active_levels(1);
+#else
+  omp_set_nested(0);
+#endif
   #pragma omp parallel num_threads(2)
   {
     #pragma omp single
     build(nested);
   }
+#if _OPENMP >= 200805
   omp_set_max_active_levels(max_levels);
+#else
+  omp_set_nested(was_nested);
+#endif
   omp_set_num_threads(max_threads);
   TEST_TRUE(same(one, several))
   TEST_TRUE(same(one, nested))
