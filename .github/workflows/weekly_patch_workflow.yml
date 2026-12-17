@@ -161,10 +161,23 @@ jobs:
 
           # The changes of this patch: the commits since the last tag, without merge commits and
           # without the "[Backport <branch>]" prefix of backport PRs.
+          fixes_until() {
+            git log --no-merges --reverse --format='%s' "$LATEST_TAG..$1" \
+              | sed -E 's/^\[[Bb]ackport [^]]*\] *//' \
+              | { grep -v -E '^Bump version to ' || true; }
+          }
           FIXES_FILE="$RUNNER_TEMP/fixes.txt"
-          git log --no-merges --reverse --format='%s' "$LATEST_TAG"..HEAD \
-            | sed -E 's/^\[[Bb]ackport [^]]*\] *//' \
-            | { grep -v -E '^Bump version to ' || true; } > "$FIXES_FILE"
+          fixes_until HEAD > "$FIXES_FILE"
+
+          # A retry after a failed tag push finds this workflow's own bump commit as the last change
+          # to the CHANGELOG. The section counts as generated (and is rewritten with the current
+          # fixes) only if it is exactly the list that commit wrote: the fixes up to its parent.
+          # A section written by hand and only dated by that commit keeps its text.
+          OLD_FIXES_FILE=""
+          if [[ "$(git log -1 --format='%an|%s' -- CHANGELOG)" == "github-actions[bot]|Bump version to $VERSION" ]]; then
+            OLD_FIXES_FILE="$RUNNER_TEMP/old_fixes.txt"
+            fixes_until "$(git log -1 --format='%H' -- CHANGELOG)^" > "$OLD_FIXES_FILE"
+          fi
 
           # 1. Update version numbers using the project's update script
           bash tools/update_version_numbers.sh "$MAJOR" "$MINOR" "$NEW_PATCH"
@@ -172,7 +185,7 @@ jobs:
           # 2. Date the CHANGELOG section of this version and fill it with the fixes, so that the
           #    Release workflow (step "Create Change Log") has release notes to publish. A section
           #    that was already written by hand on the branch keeps its text and is only dated.
-          VERSION="$VERSION" RELEASE_DATE="$(date -u '+%B %Y')" FIXES_FILE="$FIXES_FILE" python3 - <<'EOF'
+          VERSION="$VERSION" RELEASE_DATE="$(date -u '+%B %Y')" FIXES_FILE="$FIXES_FILE" OLD_FIXES_FILE="$OLD_FIXES_FILE" python3 - <<'EOF'
           import os, re
 
           version = os.environ["VERSION"]
@@ -181,7 +194,10 @@ jobs:
           heading = "----" + " " * 32 + f"{title:<50}" + "----"
           rule = "-" * 90
           # "Fixed" is the block of a patch release in the summary format of the CHANGELOG (from 3.7.0 on).
-          body = ["", "Fixed:"] + [f"  - {f}" for f in fixes or ["(no changes listed)"]] + [""]
+          def fixed_block(items):
+              return ["Fixed:"] + [f"  - {f}" for f in items or ["(no changes listed)"]]
+
+          body = [""] + fixed_block(fixes) + [""]
 
           lines = open("CHANGELOG").read().split("\n")
 
@@ -196,11 +212,13 @@ jobs:
               return not any(l.strip() for l in lines[i + 2:next_heading(i) - 1])
 
           def is_generated(i):
-              # A section this workflow wrote: only "Fixed:" and commit subjects since the last tag.
+              # The section is exactly what this workflow's earlier bump commit wrote (see OLD_FIXES_FILE).
               # A retry after a failed tag push rewrites it, so that fixes merged since then are listed.
+              if not os.environ["OLD_FIXES_FILE"]:
+                  return False
+              old_fixes = [l.strip() for l in open(os.environ["OLD_FIXES_FILE"]) if l.strip()]
               text = [l.strip() for l in lines[i + 2:next_heading(i) - 1] if l.strip()]
-              return (len(text) > 1 and text[0] == "Fixed:" and
-                      all(l.startswith("- ") and l[2:] in fixes + ["(no changes listed)"] for l in text[1:]))
+              return text == [l.strip() for l in fixed_block(old_fixes)]
 
           # An update script that always adds a heading puts an empty one above a section written by hand.
           for i in reversed(sections()):
