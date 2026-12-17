@@ -1358,9 +1358,41 @@ namespace OpenMS
       throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "No scores could be extracted for FDR!");
     }
     calculateFDRBasic_(scores_to_FDR, scores_labels, q_value, higher_score_better);
-    if (!scores_labels.empty())
-      IDScoreGetterSetter::setScores_<PeptideIdentification>(scores_to_FDR, ids.getData(), score_type, false, add_decoy_peptides);
-    scores_to_FDR.clear();
+    // Convert only the identifications of the run and, for a charge, only its hits: the FDRs were calculated from them.
+    // Other runs and charges get their FDRs from their own calls (see applyBasic(run_info, ids)).
+    for (PeptideIdentification& id : ids)
+    {
+      if (!identifier.empty() && id.getIdentifier() != identifier) continue;
+      if (charge == 0)
+      {
+        IDScoreGetterSetter::setScores_(scores_to_FDR, id, score_type, false, add_decoy_peptides);
+        continue;
+      }
+      std::vector<PeptideHit>& hits = id.getHits();
+      if (std::none_of(hits.begin(), hits.end(), [charge](const PeptideHit& hit) { return hit.getCharge() == charge; }))
+      {
+        continue;
+      }
+      // The score orientation is that of the search (higher_score_better): a call for another charge may already have
+      // set the identification's orientation to that of FDRs.
+      const std::string old_score_type = id.getScoreType() + "_score";
+      std::vector<PeptideHit> new_hits;
+      new_hits.reserve(hits.size());
+      for (PeptideHit& hit : hits)
+      {
+        if (hit.getCharge() == charge)
+        {
+          // (the strict conversion throws on a missing annotation, as in IDScoreGetterSetter)
+          if (!add_decoy_peptides && static_cast<std::string>(hit.getMetaValue("target_decoy"))[0] != 't') continue;
+          hit.setMetaValue(old_score_type, hit.getScore());
+          hit.setScore(fdrOfScore(scores_to_FDR, hit.getScore(), higher_score_better));
+        }
+        new_hits.push_back(std::move(hit));
+      }
+      hits.swap(new_hits);
+      id.setScoreType(score_type);
+      id.setHigherScoreBetter(false);
+    }
   }
 
   //TODO could be implemented for PeptideIDs, too

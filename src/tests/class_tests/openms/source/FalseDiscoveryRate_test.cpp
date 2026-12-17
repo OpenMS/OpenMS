@@ -21,6 +21,7 @@
 #include <OpenMS/ANALYSIS/ID/FalseDiscoveryRate.h>
 
 #include <limits>
+#include <tuple>
 ///////////////////////////
 
 using namespace OpenMS;
@@ -1180,6 +1181,101 @@ START_SECTION([EXTRA] peptide-level FDR scores the best hit of an identification
 END_SECTION
 
 delete ptr;
+
+START_SECTION([EXTRA] applyBasic(ids, hsb, charge, identifier) converts only the hits of that run and charge)
+{
+  auto make_id = [](const std::string& run, std::vector<std::tuple<double, std::string, int>> hits)
+  {
+    PeptideIdentification id;
+    id.setIdentifier(run);
+    id.setScoreType("score");
+    id.setHigherScoreBetter(true);
+    std::vector<PeptideHit> phs;
+    for (const auto& [score, td, charge] : hits)
+    {
+      PeptideHit hit(score, 1, charge, AASequence::fromString("PEPTIDE"));
+      hit.setMetaValue("target_decoy", td);
+      phs.push_back(hit);
+    }
+    id.setHits(phs);
+    return id;
+  };
+  PeptideIdentificationList ids;
+  ids.push_back(make_id("run1", {{10.0, "target", 2}}));
+  ids.push_back(make_id("run1", {{9.0, "target", 2}}));
+  ids.push_back(make_id("run1", {{8.0, "target", 2}}));
+  ids.push_back(make_id("run1", {{5.0, "decoy", 2}}));
+  // charge 3, scoring above every charge-2 hit: not part of the charge-2 FDR, so not converted
+  ids.push_back(make_id("run1", {{50.0, "target", 3}}));
+  // another run: not converted either
+  ids.push_back(make_id("run2", {{7.0, "target", 2}}));
+
+  FalseDiscoveryRate fdr;
+  fdr.applyBasic(ids, true, 2, "run1");
+  // charge 2 of run 1, best first: 10 T, 9 T, 8 T, 5 D -> (D+1)/T = 1, 1/2, 1/3, 2/3 -> q-values 1/3
+  for (Size i = 0; i < 3; ++i)
+  {
+    TEST_EQUAL(ids[i].getScoreType(), "q-value")
+    TEST_REAL_SIMILAR(ids[i].getHits()[0].getScore(), 1.0 / 3.0)
+  }
+  TEST_EQUAL(ids[3].getHits().size(), 0) // decoy removed
+  TEST_EQUAL(ids[4].getScoreType(), "score")
+  TEST_EQUAL(ids[4].isHigherScoreBetter(), true)
+  TEST_REAL_SIMILAR(ids[4].getHits()[0].getScore(), 50.0)
+  TEST_EQUAL(ids[4].getHits()[0].metaValueExists("score_score"), false)
+  TEST_EQUAL(ids[5].getScoreType(), "score")
+  TEST_REAL_SIMILAR(ids[5].getHits()[0].getScore(), 7.0)
+}
+END_SECTION
+
+START_SECTION([EXTRA] a hit scoring better than every scored hit gets the FDR of the best one (ConsensusMap, per charge))
+{
+  // Only the best hit of an identification is scored. Identification B's best hit has charge 3, so its charge-2 hit,
+  // which scores above every scored charge-2 hit, is converted with the charge-2 FDRs without having been scored.
+  auto make_id = [](std::vector<std::tuple<double, std::string, int>> hits)
+  {
+    PeptideIdentification id;
+    id.setIdentifier("run1");
+    id.setScoreType("score");
+    id.setHigherScoreBetter(true);
+    std::vector<PeptideHit> phs;
+    for (const auto& [score, td, charge] : hits)
+    {
+      PeptideHit hit(score, 1, charge, AASequence::fromString("PEPTIDE"));
+      hit.setMetaValue("target_decoy", td);
+      phs.push_back(hit);
+    }
+    id.setHits(phs);
+    return id;
+  };
+  ConsensusMap cmap;
+  cmap.getProteinIdentifications().resize(2);
+  for (Size r = 0; r < 2; ++r)
+  {
+    cmap.getProteinIdentifications()[r].setIdentifier(r == 0 ? "run1" : "run2");
+    ProteinIdentification::SearchParameters sp;
+    sp.charges = "2";
+    cmap.getProteinIdentifications()[r].setSearchParameters(sp);
+  }
+  auto& unassigned = cmap.getUnassignedPeptideIdentifications();
+  unassigned.push_back(make_id({{10.0, "target", 2}}));
+  unassigned.push_back(make_id({{9.0, "target", 2}}));
+  unassigned.push_back(make_id({{8.0, "target", 2}}));
+  unassigned.push_back(make_id({{5.0, "decoy", 2}}));
+  unassigned.push_back(make_id({{50.0, "target", 3}, {40.0, "target", 2}}));
+
+  FalseDiscoveryRate fdr;
+  Param p = fdr.getParameters();
+  p.setValue("treat_runs_separately", "true");
+  p.setValue("split_charge_variants", "true");
+  fdr.setParameters(p);
+  fdr.applyBasic(cmap, true);
+  const auto& b_hits = cmap.getUnassignedPeptideIdentifications()[4].getHits();
+  TEST_EQUAL(b_hits.size(), 2)
+  TEST_REAL_SIMILAR(b_hits[0].getScore(), 50.0) // charge 3 is not in the charge range: not converted
+  TEST_REAL_SIMILAR(b_hits[1].getScore(), 1.0 / 3.0) // the q-value of the best charge-2 score (10)
+}
+END_SECTION
 
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
