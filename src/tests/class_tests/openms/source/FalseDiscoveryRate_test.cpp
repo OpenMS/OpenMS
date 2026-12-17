@@ -1311,6 +1311,84 @@ START_SECTION((void applyEstimated(ProteinIdentification& id, bool groups_too = 
     TEST_REAL_SIMILAR(inf_run.getIndistinguishableProteins()[2].probability, 1.0)
   }
 
+  // no valid score at all, for the groups or for the proteins: the run is still converted completely (score types,
+  // decoy removal), every invalid score gets q = 1
+  {
+    const double inf = std::numeric_limits<double>::infinity();
+    const auto makeInvalidRun = [inf](double p1, double p2, double g1, double g2)
+    {
+      ProteinIdentification run;
+      run.setScoreType("Posterior Probability");
+      run.setHigherScoreBetter(true);
+      run.setMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD, 0.5);
+      for (const auto& [acc, pp, gp, decoy] : std::vector<std::tuple<std::string, double, double, bool>>{
+             {"P1", p1, g1, false}, {"P2", p2, g2, false}, {"DECOY_P3", -inf, -inf, true}})
+      {
+        ProteinHit h;
+        h.setAccession(acc);
+        h.setScore(pp);
+        h.setTargetDecoyType(decoy ? ProteinHit::TargetDecoyType::DECOY : ProteinHit::TargetDecoyType::TARGET);
+        run.insertHit(h);
+        ProteinIdentification::ProteinGroup g;
+        g.accessions = {acc};
+        g.probability = gp;
+        run.getIndistinguishableProteins().push_back(g);
+      }
+      return run;
+    };
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+
+    // all groups invalid, proteins valid
+    ProteinIdentification bad_groups = makeInvalidRun(0.999, 0.9, -inf, nan);
+    FalseDiscoveryRate().applyEstimated(bad_groups, true);
+    TEST_EQUAL(bad_groups.getScoreType(), "q-value")
+    TEST_EQUAL(bad_groups.getHits().size(), 2)
+    TEST_REAL_SIMILAR(bad_groups.getHits()[0].getScore(), 0.001)
+    TEST_REAL_SIMILAR(bad_groups.getHits()[1].getScore(), (0.001 + 0.1) / 2.0)
+    TEST_EQUAL(bad_groups.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE), "q-value")
+    TEST_EQUAL(bad_groups.metaValueExists(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD), false)
+    for (const auto& g : bad_groups.getIndistinguishableProteins())
+    {
+      TEST_REAL_SIMILAR(g.probability, 1.0)
+    }
+
+    // all proteins invalid, groups valid
+    ProteinIdentification bad_proteins = makeInvalidRun(inf, nan, 0.999, 0.9);
+    FalseDiscoveryRate().applyEstimated(bad_proteins, true);
+    TEST_EQUAL(bad_proteins.getScoreType(), "q-value")
+    TEST_EQUAL(bad_proteins.isHigherScoreBetter(), false)
+    TEST_EQUAL(bad_proteins.getHits().size(), 2) // the decoy is removed
+    TEST_REAL_SIMILAR(bad_proteins.getHits()[0].getScore(), 1.0)
+    TEST_REAL_SIMILAR(bad_proteins.getHits()[1].getScore(), 1.0)
+    TEST_EQUAL(std::isinf(double(bad_proteins.getHits()[0].getMetaValue("Posterior Probability_score"))), true)
+    TEST_REAL_SIMILAR(bad_proteins.getIndistinguishableProteins()[0].probability, 0.001)
+    TEST_REAL_SIMILAR(bad_proteins.getIndistinguishableProteins()[1].probability, (0.001 + 0.1) / 2.0)
+    TEST_REAL_SIMILAR(bad_proteins.getIndistinguishableProteins()[2].probability, 1.0)
+
+    // nothing valid at all
+    ProteinIdentification bad_all = makeInvalidRun(nan, -inf, inf, nan);
+    FalseDiscoveryRate().applyEstimated(bad_all, true);
+    TEST_EQUAL(bad_all.getScoreType(), "q-value")
+    TEST_EQUAL(bad_all.getHits().size(), 2)
+    TEST_EQUAL(bad_all.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE), "q-value")
+    for (const auto& h : bad_all.getHits())
+    {
+      TEST_REAL_SIMILAR(h.getScore(), 1.0)
+    }
+    for (const auto& g : bad_all.getIndistinguishableProteins())
+    {
+      TEST_REAL_SIMILAR(g.probability, 1.0)
+    }
+
+    // a run without proteins is left unchanged
+    ProteinIdentification empty_run;
+    empty_run.setScoreType("Posterior Probability");
+    empty_run.setHigherScoreBetter(true);
+    FalseDiscoveryRate().applyEstimated(empty_run, true);
+    TEST_EQUAL(empty_run.getScoreType(), "Posterior Probability")
+    TEST_EQUAL(empty_run.isHigherScoreBetter(), true)
+  }
+
   // posteriors that differ only by rounding (within 1e-9) are ties: same q-value whatever their order; a posterior
   // 1e-6 away is not
   {

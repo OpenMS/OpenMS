@@ -99,7 +99,8 @@ public:
     together; scores within 1e-9 of each other count as equal (posteriors that differ only by rounding). Proteins and
     groups whose target/decoy annotation says decoy are left out of the mean; they get the q-value at their score (and
     are removed unless @em add_decoy_proteins is set). Proteins without annotation count as targets. Proteins and groups
-    without a valid score (NaN or infinite) take no part in the estimate and get the q-value 1.
+    without a valid score (NaN or infinite) take no part in the estimate and get the q-value 1, also when no score is
+    valid at all. A run without proteins is left unchanged.
     Unlike the target-decoy FDR, this needs no decoys, and is only as good as the calibration of the posteriors.
 
     Writes the score type "q-value"; the old score is kept as meta value (old score type + "_score").
