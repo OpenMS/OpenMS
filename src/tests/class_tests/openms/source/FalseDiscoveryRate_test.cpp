@@ -1181,6 +1181,93 @@ END_SECTION
 
 delete ptr;
 
+START_SECTION([EXTRA] applyBasic(ConsensusMap) per run: scores of earlier runs stay in the calculation (current behaviour))
+{
+  // Pins current behaviour: the per-run loop does not clear the collected scores, so the FDR of run 2 is calculated from
+  // the scores of runs 1 and 2. Run 2 alone would give q = 0.5 for both of its targets.
+  auto make_id = [](const std::string& run, double score, const std::string& td)
+  {
+    PeptideIdentification id;
+    id.setIdentifier(run);
+    id.setScoreType("score");
+    id.setHigherScoreBetter(true);
+    PeptideHit hit(score, 1, 2, AASequence::fromString("PEPTIDE"));
+    hit.setMetaValue("target_decoy", td);
+    id.setHits({hit});
+    return id;
+  };
+  ConsensusMap cmap;
+  cmap.getProteinIdentifications().resize(2);
+  cmap.getProteinIdentifications()[0].setIdentifier("run1");
+  cmap.getProteinIdentifications()[1].setIdentifier("run2");
+  auto& unassigned = cmap.getUnassignedPeptideIdentifications();
+  unassigned.push_back(make_id("run1", 10.0, "target"));
+  unassigned.push_back(make_id("run1", 5.0, "decoy"));
+  unassigned.push_back(make_id("run2", 4.0, "target"));
+  unassigned.push_back(make_id("run2", 3.0, "target"));
+
+  FalseDiscoveryRate fdr;
+  Param p = fdr.getParameters();
+  p.setValue("treat_runs_separately", "true");
+  fdr.setParameters(p);
+  fdr.applyBasic(cmap, true);
+
+  for (const auto& id : cmap.getUnassignedPeptideIdentifications())
+  {
+    if (id.getIdentifier() != "run2") continue;
+    TEST_EQUAL(id.getHits().size(), 1)
+    TEST_REAL_SIMILAR(id.getHits()[0].getScore(), 2.0 / 3.0) // (1 decoy + 1) / 3 targets among 10, 5, 4, 3
+  }
+}
+END_SECTION
+
+START_SECTION([EXTRA] applyBasic(run_info, ids) with split_charge_variants: the charge range ends at the largest lower bound (current behaviour))
+{
+  // Pins current behaviour: across runs the upper end of the charge range is taken from getChargeRange().first, so
+  // with a range of 1 to 3 only charge 1 is processed (charge 3, without hits, would throw MissingInformation).
+  auto make_id = [](double score, const std::string& td, int charge)
+  {
+    PeptideIdentification id;
+    id.setIdentifier("run1");
+    id.setScoreType("score");
+    id.setHigherScoreBetter(true);
+    PeptideHit hit(score, 1, charge, AASequence::fromString("PEPTIDE"));
+    hit.setMetaValue("target_decoy", td);
+    id.setHits({hit});
+    return id;
+  };
+  PeptideIdentificationList ids;
+  ids.push_back(make_id(10.0, "target", 1));
+  ids.push_back(make_id(8.0, "target", 1));
+  ids.push_back(make_id(6.0, "decoy", 1));
+  ids.push_back(make_id(9.0, "target", 2));
+  std::vector<ProteinIdentification> runs(1);
+  runs[0].setIdentifier("run1");
+  ProteinIdentification::SearchParameters sp;
+  sp.charges = "1-3";
+  runs[0].setSearchParameters(sp);
+  TEST_EQUAL(runs[0].getSearchParameters().getChargeRange().first, 1)
+  TEST_EQUAL(runs[0].getSearchParameters().getChargeRange().second, 3)
+
+  PeptideIdentificationList expected = ids;
+  FalseDiscoveryRate fdr;
+  Param p = fdr.getParameters();
+  p.setValue("split_charge_variants", "true");
+  fdr.setParameters(p);
+  fdr.applyBasic(runs, ids); // does not throw
+  fdr.applyBasic(expected, true, 1); // charge 1 only
+  TEST_EQUAL(ids.size(), expected.size())
+  for (Size i = 0; i < ids.size(); ++i)
+  {
+    TEST_EQUAL(ids[i].getHits().size(), expected[i].getHits().size())
+    for (Size j = 0; j < ids[i].getHits().size(); ++j)
+    {
+      TEST_REAL_SIMILAR(ids[i].getHits()[j].getScore(), expected[i].getHits()[j].getScore())
+    }
+  }
+}
+END_SECTION
+
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 END_TEST
