@@ -1553,7 +1553,9 @@ namespace OpenMS
       return;
     }
 
-    // bins of equal size by A, with their mean A and observed fraction
+    // bins of (about) equal size by A, with their mean A and observed fraction. Points with the same A always share a
+    // bin: all go to the bin of the first of them (in the order of A alone), so that equal A get one observed fraction
+    // and the bins' A strictly increase. Some bins can stay empty and are left out.
     std::sort(points.begin(), points.end());
     const Size n = points.size();
     nr_bins = std::min(nr_bins, n);
@@ -1561,19 +1563,27 @@ namespace OpenMS
     for (const auto& point : points) nr_observed += point.second;
     intensity_pooled_fraction_ = nr_observed / static_cast<double>(n);
     std::vector<double> bin_size;
-    for (Size b = 0; b < nr_bins; ++b)
+    Size first_of_tie = 0;
+    Size current_bin = nr_bins; // none yet
+    double sum_a = 0.0, sum_observed = 0.0, size = 0.0;
+    for (Size i = 0; i < n; ++i)
     {
-      const Size begin = b * n / nr_bins, end = (b + 1) * n / nr_bins;
-      double sum_a = 0.0, sum_observed = 0.0;
-      for (Size i = begin; i < end; ++i)
+      if (i > 0 && points[i].first != points[i - 1].first) first_of_tie = i;
+      const Size bin = first_of_tie * nr_bins / n;
+      if (bin != current_bin && size > 0.0)
       {
-        sum_a += points[i].first;
-        sum_observed += points[i].second;
+        intensity_curve_.emplace_back(sum_a / size, sum_observed / size);
+        bin_size.push_back(size);
+        sum_a = sum_observed = size = 0.0;
       }
-      const double size = static_cast<double>(end - begin);
-      intensity_curve_.emplace_back(sum_a / size, sum_observed / size);
-      bin_size.push_back(size);
+      current_bin = bin;
+      sum_a += points[i].first;
+      sum_observed += points[i].second;
+      size += 1.0;
     }
+    intensity_curve_.emplace_back(sum_a / size, sum_observed / size);
+    bin_size.push_back(size);
+    nr_bins = intensity_curve_.size();
     // the fractions made non-decreasing in A by isotonic regression (pool adjacent violators, weighted by bin size):
     // the closest non-decreasing fit, with the same mean (unlike a running maximum, which a noisy first bin can lift)
     struct Pool { double sum, weight; Size nr_bins; };

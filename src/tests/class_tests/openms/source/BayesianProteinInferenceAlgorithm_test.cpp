@@ -1021,6 +1021,38 @@ START_TEST(BayesianProteinInferenceAlgorithm, "$Id$")
                    std::to_string(posterior))
             TEST_REAL_SIMILAR(calibrated3.at(accession), posterior)
           }
+
+          // Equal A share a bin (sorted by observation status and split, they would get different fractions). Only R2, with two
+          // peptides observed at the same intensity: all four pairs have A = 3, two observed. With 2 or 10 bins that is
+          // one bin (3, 0.5), so the scale is 1 at, below and above A = 3 (and nothing changes); splitting the tie gave
+          // the bins (3, 0) and (3, 1), the scale 0 at A = 3 and 2 above.
+          psms = {{"P1", "NNNK", 0.9, 1e3}, {"P2", "SSSK", 0.9, std::pow(10.0, 2.5)}, {"P3", "WWWK", 0.9, 0.0},
+                  {"P4", "LLLK", 0.9, std::pow(10.0, 3.5)}};
+          const auto unscaled_tie = infer([&](BayesianProteinInferenceAlgorithm& bpia) { bpia.setTheoreticalPeptides(theoretical); });
+          for (Size nr_bins : {Size(2), Size(10)})
+          {
+            const auto tie = infer([&](BayesianProteinInferenceAlgorithm& bpia)
+            {
+              bpia.setTheoreticalPeptides(theoretical);
+              bpia.setIntensityCalibration({{{"FFFK", 1e3}, {"GGGK", 1e3}}}, "Trypsin", nr_bins);
+            });
+            TEST_EQUAL(tie.size(), 4)
+            for (const auto& [accession, posterior] : unscaled_tie)
+            {
+              STATUS(accession + " (" + std::to_string(nr_bins) + " bins): calibrated " + std::to_string(tie.at(accession)) +
+                     ", unscaled " + std::to_string(posterior))
+              TEST_REAL_SIMILAR(tie.at(accession), posterior)
+            }
+          }
+          // A tie at a bin boundary is not split either: 3 bins of the first reference (boundaries after 2 and 5 of the
+          // 8 pairs) split A = 6 (pairs 0-3); kept together, the bins are the same as with 2 bins.
+          psms = {{"P1", "NNNK", 0.9, 1e8}, {"P2", "SSSK", 0.9, 1e7}, {"P3", "WWWK", 0.9, 0.0}, {"P4", "LLLK", 0.4, 1e8}};
+          const auto three_bins = infer([&](BayesianProteinInferenceAlgorithm& bpia)
+          {
+            bpia.setTheoreticalPeptides(theoretical);
+            bpia.setIntensityCalibration(reference, "Trypsin", 3);
+          });
+          for (const auto& [accession, posterior] : calibrated) TEST_REAL_SIMILAR(three_bins.at(accession), posterior)
           TOLERANCE_ABSOLUTE(0.002)
 
           BayesianProteinInferenceAlgorithm bpia;

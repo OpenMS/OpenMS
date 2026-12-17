@@ -168,7 +168,8 @@ namespace OpenMS
      * in each run, a protein of the theoretical peptides (which must be set first) is present if at least two of its
      * unique theoretical peptides are observed (as cleavage products, by @p enzyme, of a PSM's sequence); each of its
      * theoretical peptides then gives a pair (A of the other observed ones, observed or not). The pairs are split
-     * into @p nr_bins bins of equal size by A; the observed fraction per bin, made non-decreasing in A by isotonic
+     * into (at most) @p nr_bins bins of about equal size by A, never splitting pairs with the same A (they all go
+     * to the bin of the first of them, so bins can stay empty); the observed fraction per bin, made non-decreasing in A by isotonic
      * regression (weighted by bin size), gives f(A) (linearly interpolated between the bins' mean A, constant beyond
      * them), with the pooled fraction f.
      *
@@ -178,7 +179,7 @@ namespace OpenMS
      *
      * @param[in] reference_runs Per reference run, its PSMs: peptide sequence and precursor intensity (0 if unknown)
      * @param[in] enzyme Enzyme of the theoretical peptides
-     * @param[in] nr_bins Number of bins of the calibration
+     * @param[in] nr_bins Maximal number of bins of the calibration
      * @throws Exception::MissingInformation if @p reference_runs is not empty but no theoretical peptides are set
      * An empty @p reference_runs, or one without a present protein, turns the scaling off.
      */

@@ -185,7 +185,7 @@ protected:
                            " >= 0.5) relative to the pooled fraction. Its PSMs need intensities: see 'spectra'.", false);
     setValidFormats_("missing_peptides:reference_spectra", {"mzML"});
     registerIntOption_("missing_peptides:intensity_bins", "<number>", 10,
-                       "Number of intensity bins (of equal size) of the calibration from 'reference_spectra'.", false, true);
+                       "Maximal number of intensity bins (of about equal size; equal intensities share a bin) of the calibration from 'reference_spectra'.", false, true);
     setMinInt_("missing_peptides:intensity_bins", 1);
     registerInputFileList_("missing_peptides:spectra", "<files>", StringList(),
                            "Spectra of the input (mzML, in the order of 'in'; idXML input only), for the precursor intensities"
