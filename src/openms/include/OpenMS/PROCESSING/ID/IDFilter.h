@@ -473,7 +473,10 @@ namespace OpenMS
 
       void filterPeptideEvidences(PeptideIdentificationList& peptides)
       {
-        IDFilter::FilterPeptideEvidences<IDFilter::DigestionFilter>(*this, peptides);
+        // operator() is const (stateless), so the filter can be passed by reference: FilterPeptideEvidences
+        // otherwise copies it for each peptide hit, incl. the accession index over all FASTA entries
+        auto filter_ref = std::cref(*this);
+        IDFilter::FilterPeptideEvidences(filter_ref, peptides);
       }
     };
 
@@ -742,7 +745,8 @@ namespace OpenMS
         for (PeptideHit& hit : pep.getHits())
         {
           std::vector<PeptideEvidence> evidences;
-          std::copy_if(hit.getPeptideEvidences().begin(), hit.getPeptideEvidences().end(), std::back_inserter(evidences), std::ref(filter));
+          // the filter is copied for each hit (as before), so a stateful filter starts afresh for every hit
+          std::copy_if(hit.getPeptideEvidences().begin(), hit.getPeptideEvidences().end(), std::back_inserter(evidences), filter);
           hit.setPeptideEvidences(evidences); // copy-assign on purpose (reuses the hit's buffer, see filterEvidencesByAccessions)
         }
       }

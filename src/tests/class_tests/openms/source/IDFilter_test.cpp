@@ -1339,6 +1339,33 @@ START_SECTION((static void removeGroupScoreThreshold(ProteinIdentification& prot
 }
 END_SECTION
 
+START_SECTION(([EXTRA] FilterPeptideEvidences copies the filter for each peptide hit))
+{
+  // stateful filter: keeps only the first evidence it sees
+  struct KeepFirst
+  {
+    int calls = 0;
+    bool operator()(const PeptideEvidence&) { return ++calls == 1; }
+  };
+  PeptideEvidence ev_a, ev_b;
+  ev_a.setProteinAccession("A");
+  ev_b.setProteinAccession("B");
+  PeptideHit hit;
+  hit.setPeptideEvidences({ev_a, ev_b});
+  PeptideIdentification pep;
+  pep.setHits({hit, hit});
+  PeptideIdentificationList peptides = {pep};
+
+  KeepFirst filter;
+  IDFilter::FilterPeptideEvidences(filter, peptides);
+  // each hit gets a fresh copy of the filter, the caller's filter is not modified:
+  TEST_EQUAL(peptides[0].getHits()[0].getPeptideEvidences().size(), 1)
+  TEST_EQUAL(peptides[0].getHits()[1].getPeptideEvidences().size(), 1)
+  TEST_EQUAL(peptides[0].getHits()[1].getPeptideEvidences()[0].getProteinAccession(), "A")
+  TEST_EQUAL(filter.calls, 0)
+}
+END_SECTION
+
 START_SECTION(([EXTRA] HasMatchingAccession on peptide hits ignores empty accessions))
 {
   PeptideEvidence ev_empty, ev_a, ev_b;
