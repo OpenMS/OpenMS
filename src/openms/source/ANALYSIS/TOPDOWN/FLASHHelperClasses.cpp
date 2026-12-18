@@ -817,57 +817,6 @@ bool FLASHHelperClasses::isBrukerTims(const std::string& file)
     return ret;
   }
 
-  FLASHHelperClasses::MassTag::MassTag(const std::string& full_seq, const std::vector<int>& positions, int scan)
-  {
-    if (positions.size() < 2) return;
-    seq_ = std::move(full_seq);
-    positions_ = positions;
-    scan = scan_;
-    //is_n_term_ = positions[0] < positions[1];
-
-
-// String seq_, upper_seq_;
-    //       float rt_ = -1;
-    //       int scan_;
-    //       std::vector<int> positions_;
-    //       int index_;
-    //       Size length_;
-
-  }
-
-  bool FLASHHelperClasses::MassTag::operator<(const MassTag& a) const
-  {
-    (void)a;
-    return false;
-  }
-
-  bool FLASHHelperClasses::MassTag::operator>(const MassTag& a) const
-  {
-    (void)a;
-    return false;
-  }
-
-  bool FLASHHelperClasses::MassTag::operator==(const MassTag& a) const
-  {
-    (void)a;
-    return false;
-  }
-
-    const std::string& FLASHHelperClasses::MassTag::getSequence() const
-    {
-      return seq_;
-    }
-
-    Size FLASHHelperClasses::MassTag::getLength() const
-    {
-      return length_;
-    }
-
-    int FLASHHelperClasses::MassTag::getScan() const
-    {
-      return scan_;
-    }
-
     // ProForma: read and written by OpenMS::ProForma; the masses of the tags as computed for the top-down tools
   namespace
   {
