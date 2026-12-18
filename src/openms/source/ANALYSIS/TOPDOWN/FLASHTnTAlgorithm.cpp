@@ -1450,6 +1450,10 @@ void FLASHTnTAlgorithm::run(const MSExperiment& map, const std::vector<FASTAFile
     }
   }
 
+  // the results of an earlier run of this object are not part of this one (the tags and hits are appended below)
+  releaseResults();
+  std::vector<ProteinHit>().swap(alternative_hits_);
+
   // The database (ProteoformDatabase): without one, the FASTA entries are the proteins (the identity database), and every step below
   // that reads it is the search as before. With a PEFF database, an entry is a processed form of a protein with fixed modifications: the
   // tag hits, the residue sums and the extension add the fixed masses; the candidates are one entry per protein; the protein-level gate
