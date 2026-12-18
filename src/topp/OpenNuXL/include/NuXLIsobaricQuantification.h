@@ -48,6 +48,10 @@ namespace OpenMS
       /// the isotope correction matrix, one row per channel in the method's format (e.g. TMT: "<-2>/<-1>/<+1>/<+2>" in
       /// percent, as on the reagent lot's data sheet); empty: the method's default
       StringList correction_matrix;
+      /// TMT 6-plex only: the reporter ions are resolved from their 13C partners (e.g. 127N from 127C), so the -1 and
+      /// +1 impurities of correction_matrix reduce a label's own channel but add to no other channel (false: they add
+      /// to the next channels, as with reporter ions of nominal mass)
+      bool resolved_reporters = false;
       double reporter_mass_shift = 0.002;  ///< maximal m/z deviation of a reporter ion from its theoretical m/z, in Th
       double min_reporter_intensity = 0.0; ///< reporter ions below this intensity are ignored
       bool sn_subtract_baseline = true;    ///< S/N of a reporter ion: (I - B) / N with the sampled baseline B (false: I / N)
@@ -92,8 +96,9 @@ namespace OpenMS
     /**
       @brief Checks the type and the correction matrix of @p settings (nothing for type "none"), as quantify() would.
 
-      @throws Exception::InvalidParameter if the type is unknown or the correction matrix does not have one row per
-              channel; Exception::InvalidValue if a row of it is malformed (columns, numbers)
+      @throws Exception::InvalidParameter if the type is unknown, the correction matrix does not have one row per
+              channel, or resolved_reporters is set for another type than TMT 6-plex; Exception::InvalidValue if a row of
+              the matrix is malformed (columns, numbers)
     */
     static void checkSettings(const Settings& settings);
 
@@ -111,8 +116,9 @@ namespace OpenMS
       @return the quantified spectra (status QUANTIFIED), by native ID of the MS2 spectrum. Logs how many have an S/N,
               and why the others have none.
 
-      @throws Exception::InvalidParameter if the type is unknown or "none", or the correction matrix does not have one row
-              per channel (Exception::InvalidValue if a row is malformed)
+      @throws Exception::InvalidParameter if the type is unknown or "none", the correction matrix does not have one row
+              per channel (Exception::InvalidValue if a row is malformed), or resolved_reporters is set for another type
+              than TMT 6-plex
     */
     static Quantifications quantify(const MSExperiment& exp, const Settings& settings);
 

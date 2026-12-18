@@ -10,6 +10,7 @@
 
 #include <OpenMS/ANALYSIS/QUANTITATION/IsobaricQuantitationMethod.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/IsobaricSpectrumQuantifier.h>
+#include <OpenMS/ANALYSIS/QUANTITATION/TMTSixPlexQuantitationMethod.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
@@ -37,11 +38,52 @@ namespace OpenMS
       return IsobaricQuantitationMethod::create(mt);
     }
 
+    /*
+      TMT 6-plex with its reporter ions resolved from their 13C partners. The kit's reporter ions are 126, 127N, 128C,
+      129N, 130C and 131: one 13C more or less (the -1 and +1 columns of a row '<-2>/<-1>/<+1>/<+2>') moves the ions of
+      a label to the partner mass of the next channel, which is not measured (126 + 13C is 127C at 127.1311, 6.3 mTh
+      from 127N). Those impurities still take their share from the label's own channel (the diagonal, as parsed: the
+      self-contribution is reduced by every impurity), but add to no other channel. The method's matrix sends them to
+      the next channels, as with reporter ions of nominal mass (not resolved); two 13C (-2, +2) land on a measured
+      channel either way (126 + 2 13C is 128C).
+    */
+    class ResolvedTMTSixPlexQuantitationMethod : public TMTSixPlexQuantitationMethod
+    {
+    public:
+      Matrix<double> getIsotopeCorrectionMatrix() const override
+      {
+        Matrix<double> m = TMTSixPlexQuantitationMethod::getIsotopeCorrectionMatrix();
+        const IsobaricChannelList& channels = getChannelInformation();
+        for (Size label = 0; label < channels.size(); ++label)
+        {
+          for (const Size column : {Size(1), Size(2)}) // -1 and +1
+          {
+            const Int target = channels[label].affected_channels[column];
+            if (target >= 0) m(target, label) = 0.0;
+          }
+        }
+        return m;
+      }
+    };
+
     // the method of @p settings, with its correction matrix if one is given (parsed here: a malformed one fails before
     // any spectrum is read, also without isotope correction)
     std::unique_ptr<IsobaricQuantitationMethod> createMethod(const NuXLIsobaricQuantification::Settings& settings)
     {
-      auto method = createMethod(settings.type);
+      std::unique_ptr<IsobaricQuantitationMethod> method;
+      if (settings.resolved_reporters)
+      {
+        if (settings.type != "tmt6plex")
+        {
+          throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+            "Resolved reporter ions apply to TMT 6-plex only, not to '" + settings.type + "'.");
+        }
+        method = std::make_unique<ResolvedTMTSixPlexQuantitationMethod>();
+      }
+      else
+      {
+        method = createMethod(settings.type);
+      }
       if (!settings.correction_matrix.empty())
       {
         Param p = method->getParameters();
@@ -142,6 +184,8 @@ namespace OpenMS
                     << (!settings.isotope_correction ? ", no isotope correction"
                         : settings.correction_matrix.empty() ? ", isotope correction with the method's default matrix"
                                                              : ", isotope correction with the given matrix")
+                    << (settings.isotope_correction && settings.resolved_reporters
+                          ? ", reporter ions resolved (the -1/+1 impurities on no measured channel)" : "")
                     << "): " << summary.quantified << " of " << results.size() << " MS2 spectra quantified";
     if (summary.no_ms3 > 0) OPENMS_LOG_INFO << ", " << summary.no_ms3 << " without MS3 spectrum";
     if (summary.scan_window_incomplete > 0) OPENMS_LOG_INFO << ", " << summary.scan_window_incomplete << " with a scan window that misses reporter ions";

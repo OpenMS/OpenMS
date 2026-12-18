@@ -1230,10 +1230,16 @@ protected:
       "Isotope correction matrix of the reagent lot, one row per channel in the order of the method's channels, in the "
       "format of the method's 'correction_matrix' (IsobaricAnalyzer), e.g. for TMT 6-plex six rows '<-2>/<-1>/<+1>/<+2>' "
       "of the impurities in percent as on the lot's data sheet ('0.0/0.0/8.3/0.3 0.0/0.1/7.8/0.1 ...'; 'NA' for none). "
-      "For TMT 32-plex and 35-plex, the matrix of the non-deuterated channels. With reporter ions resolved from their "
-      "13C/15N neighbours (e.g. TMT 6-plex at high resolution: the +1 13C isotope of 126 is at 127C, not at the 127N "
-      "measured), only the impurities that fall on a measured channel belong in it. Empty: the method's default matrix.",
-      false, true);
+      "For TMT 32-plex and 35-plex, the matrix of the non-deuterated channels. Give all impurities of the data sheet, "
+      "also for reporter ions resolved from their 13C partners (see 'isobaric:resolved_reporters'). Empty: the method's "
+      "default matrix.", false, true);
+    registerStringOption_("isobaric:resolved_reporters", "<bool>", "false",
+      "TMT 6-plex only: the reporter ions are resolved from their 13C partners (e.g. at the resolution of an Orbitrap: "
+      "126 + 13C is 127C at 127.1311, 6.3 mTh from the 127N measured). The isotope correction then takes the -1 and +1 "
+      "(one 13C) impurities from each label's own channel but adds them to no other channel; with 'false' they add to "
+      "the next channels, as with reporter ions of nominal mass. The -2 and +2 impurities land on measured channels "
+      "either way.", false, true);
+    setValidStrings_("isobaric:resolved_reporters", {"true", "false"});
     registerDoubleOption_("isobaric:reporter_mass_shift", "<Th>", 0.002,
       "Maximal m/z deviation of a reporter ion from its theoretical m/z (at most 0.003 for TMT 10-plex and 11-plex).", false, true);
     setMinFloat_("isobaric:reporter_mass_shift", 0.0001);
@@ -5185,10 +5191,16 @@ protected:
     isobaric_settings.type = getStringOption_("isobaric:type");
     isobaric_settings.isotope_correction = getStringOption_("isobaric:isotope_correction") == "true";
     isobaric_settings.correction_matrix = getStringList_("isobaric:correction_matrix");
+    isobaric_settings.resolved_reporters = getStringOption_("isobaric:resolved_reporters") == "true";
     isobaric_settings.reporter_mass_shift = getDoubleOption_("isobaric:reporter_mass_shift");
     isobaric_settings.min_reporter_intensity = getDoubleOption_("isobaric:min_reporter_intensity");
     isobaric_settings.sn_subtract_baseline = getStringOption_("isobaric:sn_subtract_baseline") == "true";
     const std::vector<std::string> isobaric_channels = NuXLIsobaricQuantification::channelNames(isobaric_settings.type);
+    if (isobaric_settings.resolved_reporters && isobaric_settings.type != "none" && isobaric_settings.type != "tmt6plex")
+    {
+      OPENMS_LOG_ERROR << "'isobaric:resolved_reporters' applies to TMT 6-plex only, not to " << isobaric_settings.type << "." << endl;
+      return ILLEGAL_PARAMETERS;
+    }
     try
     {
       NuXLIsobaricQuantification::checkSettings(isobaric_settings); // before the search: a malformed matrix fails now
