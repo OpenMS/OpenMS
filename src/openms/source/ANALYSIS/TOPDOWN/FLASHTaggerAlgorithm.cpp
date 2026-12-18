@@ -288,6 +288,7 @@ FLASHTaggerAlgorithm::FLASHTaggerAlgorithm(): DefaultParamHandler("FLASHTaggerAl
 
 FLASHTaggerAlgorithm::FLASHTaggerAlgorithm(const FLASHTaggerAlgorithm& other): DefaultParamHandler(other), ProgressLogger(other)
 {
+  updateMembers_(); // the members set from the parameters
 }
 
 FLASHTaggerAlgorithm& FLASHTaggerAlgorithm::operator=(const FLASHTaggerAlgorithm& rhs)
@@ -295,6 +296,7 @@ FLASHTaggerAlgorithm& FLASHTaggerAlgorithm::operator=(const FLASHTaggerAlgorithm
   if (this == &rhs) return *this;
 
   DefaultParamHandler::operator=(rhs);
+  updateMembers_(); // the members set from the parameters
   return *this;
 }
 
