@@ -230,8 +230,9 @@ namespace OpenMS
         @param gridsize Number of equally-spaced grid points (M). Should be power of 2 for FFT efficiency
         @param cut Extension factor: grid extends cut*bw beyond data range on each side
         @return Pair of vectors: (density_values, grid_points), each of length @p gridsize
-
-        @note Returns uniform density if data range is zero (all identical values)
+        @throws std::invalid_argument if @p x contains non-finite values, @p bw is not
+                positive and finite, or the grid has non-finite bounds or a width
+                that is not positive and finite
 
         @ingroup MathFunctionsStatistics
       */
@@ -255,7 +256,8 @@ namespace OpenMS
         @param bw Bandwidth of the Gaussian kernel
         @param gridsize Number of grid points for FFT computation (default 512)
         @param cut Extension factor for grid range (default 3.0)
-        @return Vector of KDE values, one for each point in @p x
+        @return Vector of KDE values, one for each point in @p x, or an empty vector if @p x is empty
+        @throws std::invalid_argument for non-empty @p x under the same conditions as gridKdeFFT()
 
         @see gridKdeFFT() for the underlying grid-based KDE computation
 

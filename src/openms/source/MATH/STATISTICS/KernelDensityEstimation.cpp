@@ -205,6 +205,15 @@ namespace OpenMS
     {
       const std::size_t n = x.size();
 
+      if (std::any_of(x.begin(), x.end(), [](double v) { return !std::isfinite(v); }))
+      {
+        throw std::invalid_argument("gridKdeFFT: input values must be finite");
+      }
+
+      // A zero (or negative) bandwidth collapses the grid around a single point to zero
+      // width, and the spline built on that grid in kdeFFTEval() then reads out of bounds.
+      if (!(bw > 0.0) || !std::isfinite(bw)) throw std::invalid_argument("gridKdeFFT: bandwidth must be positive and finite");
+
       // M = 2^ceil(log2(max(gridsize, n, 512)))
       std::size_t target = std::max<std::size_t>(gridsize, std::max<std::size_t>(n, 512));
       std::size_t M = std::bit_ceil(target);
@@ -221,6 +230,14 @@ namespace OpenMS
       {
         a = -cut * bw;
         b = cut * bw;
+      }
+      if (!std::isfinite(b - a))
+      {
+        throw std::invalid_argument("gridKdeFFT: grid bounds and width must be finite");
+      }
+      if (!(b > a))
+      {
+        throw std::invalid_argument("gridKdeFFT: grid has zero width, check bw and cut");
       }
       // build grid (M points linspace a..b)
       std::vector<double> grid(M);
@@ -263,6 +280,11 @@ namespace OpenMS
                                                             std::size_t gridsize,
                                                             double cut)
     {
+      if (x.empty())
+      {
+        return {};
+      }
+
       // build grid density
       const auto [dens, grid] = KernelDensityEstimation::gridKdeFFT(x, bw, gridsize, cut);
 
