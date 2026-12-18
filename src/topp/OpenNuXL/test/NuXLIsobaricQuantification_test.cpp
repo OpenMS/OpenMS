@@ -109,6 +109,39 @@ START_SECTION((static std::vector<std::string> channelNames(const std::string& t
 }
 END_SECTION
 
+START_SECTION((static StringList defaultCorrectionMatrix(const std::string& type)))
+{
+  TEST_EQUAL(NuXLIsobaricQuantification::defaultCorrectionMatrix("none").size(), 0)
+  const StringList tmt6 = NuXLIsobaricQuantification::defaultCorrectionMatrix("tmt6plex");
+  TEST_EQUAL(tmt6.size(), 6)
+  TEST_EQUAL(tmt6.front(), "0.0/0.0/8.6/0.3")
+  TEST_EQUAL(NuXLIsobaricQuantification::defaultCorrectionMatrix("tmt10plex").size(), 10)
+  TEST_EQUAL(NuXLIsobaricQuantification::defaultCorrectionMatrix("tmt32plex").size(), 16) // the non-deuterated channels
+  TEST_EXCEPTION(Exception::InvalidParameter, NuXLIsobaricQuantification::defaultCorrectionMatrix("tmt7plex"))
+}
+END_SECTION
+
+START_SECTION((static void checkSettings(const Settings& settings)))
+{
+  NuXLIsobaricQuantification::Settings s;
+  NuXLIsobaricQuantification::checkSettings(s); // "none"
+  s.type = "tmt6plex";
+  NuXLIsobaricQuantification::checkSettings(s); // the default matrix
+  // the data sheet of a lot (TMT6plex 90066, lot XH351170)
+  s.correction_matrix = {"0.0/0.0/8.3/0.3", "0.0/0.1/7.8/0.1", "0.0/1.3/5.7/0.1", "0.0/1.5/5.7/0.1", "0.0/3.1/3.6/0.0", "0.1/2.9/3.8/0.0"};
+  NuXLIsobaricQuantification::checkSettings(s);
+  s.isotope_correction = false;
+  s.correction_matrix.pop_back(); // checked also when not used: five rows for six channels
+  TEST_EXCEPTION(Exception::InvalidParameter, NuXLIsobaricQuantification::checkSettings(s))
+  s.correction_matrix.push_back("0.1/2.9/3.8"); // three columns
+  TEST_EXCEPTION(Exception::InvalidValue, NuXLIsobaricQuantification::checkSettings(s))
+  s.correction_matrix.back() = "0.1/2.9/x/0.0";
+  TEST_EXCEPTION(Exception::InvalidValue, NuXLIsobaricQuantification::checkSettings(s))
+  s.type = "tmt7plex";
+  TEST_EXCEPTION(Exception::InvalidParameter, NuXLIsobaricQuantification::checkSettings(s))
+}
+END_SECTION
+
 START_SECTION((static StringList metaValueNames(const std::string& type)))
 {
   TEST_EQUAL(NuXLIsobaricQuantification::metaValueNames("none").size(), 0)
@@ -204,6 +237,25 @@ START_SECTION((static Quantifications quantify(const MSExperiment& exp, const Se
   TEST_EQUAL(corrected.size(), 6)
   TEST_EQUAL(corrected != q2.intensities, true)
   for (double i : corrected) { TEST_EQUAL(i > 0.0, true) }
+
+  // a matrix of the lot: without impurities, nothing changes
+  NuXLIsobaricQuantification::Settings pure = correction;
+  pure.correction_matrix = StringList(6, "0.0/0.0/0.0/0.0");
+  const auto unchanged = NuXLIsobaricQuantification::quantify(exp, pure).at("scan=2").intensities;
+  for (Size c = 0; c < 6; ++c) { TEST_REAL_SIMILAR(unchanged[c], 100.0 * (c + 1)) }
+  // 10 % of 126 at +1 Th (127), nothing else: 126 measured 100 is 90 % of 111.1, 127 measured 200 holds 11.1 of it
+  pure.correction_matrix[0] = "0.0/0.0/10.0/0.0";
+  const auto one = NuXLIsobaricQuantification::quantify(exp, pure).at("scan=2").intensities;
+  TEST_REAL_SIMILAR(one[0], 1000.0 / 9.0)
+  TEST_REAL_SIMILAR(one[1], 200.0 - 100.0 / 9.0)
+  for (Size c = 2; c < 6; ++c) { TEST_REAL_SIMILAR(one[c], 100.0 * (c + 1)) }
+  // the matrix is used only with isotope correction
+  NuXLIsobaricQuantification::Settings unused = no_correction;
+  unused.correction_matrix = pure.correction_matrix;
+  TEST_REAL_SIMILAR(NuXLIsobaricQuantification::quantify(exp, unused).at("scan=2").intensities[1], 200.0)
+  // a malformed matrix
+  pure.correction_matrix.pop_back();
+  TEST_EXCEPTION(Exception::InvalidParameter, NuXLIsobaricQuantification::quantify(exp, pure))
 
   // SPS-MS3: MS1, MS2, MS3 (reporters), MS2 without MS3
   MSExperiment sps;

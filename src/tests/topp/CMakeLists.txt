@@ -3691,6 +3691,20 @@ if (NOT MSVC) # currently some minor numeric differences on windows. needs fixin
     -DTSV_FILE=${TESTS_TEMP_DIR}/OpenNuXL_isobaric_output.tmp.tsv
     -P ${DATA_DIR_TOPP}/OpenNuXL_isobaric_test.cmake)
   set_tests_properties("TOPP_OpenNuXL_isobaric_quantification" PROPERTIES DEPENDS "TOPP_OpenNuXL_isobaric")
+  # isobaric:correction_matrix: a matrix without impurities, with isotope correction, leaves the intensities as they are
+  # (the checks above); a matrix with a row missing fails before the search
+  add_test("TOPP_OpenNuXL_isobaric_matrix" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
+  ${DATA_DIR_TOPP}/OpenNuXL_isobaric_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_matrix_output.tmp.idXML -out_tsv ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_matrix_output.tmp.tsv -NuXL:decoys "false" -isobaric:type tmt6plex -isobaric:isotope_correction true
+  -isobaric:correction_matrix 0/0/0/0 0/0/0/0 0/0/0/0 0/0/0/0 0/0/0/0 0/0/0/0)
+  add_test("TOPP_OpenNuXL_isobaric_matrix_quantification" ${CMAKE_COMMAND}
+    -DIDXML_FILE=${TESTS_TEMP_DIR}/OpenNuXL_isobaric_matrix_output.tmp.idXML
+    -DTSV_FILE=${TESTS_TEMP_DIR}/OpenNuXL_isobaric_matrix_output.tmp.tsv
+    -P ${DATA_DIR_TOPP}/OpenNuXL_isobaric_test.cmake)
+  set_tests_properties("TOPP_OpenNuXL_isobaric_matrix_quantification" PROPERTIES DEPENDS "TOPP_OpenNuXL_isobaric_matrix")
+  add_test("TOPP_OpenNuXL_isobaric_matrix_invalid" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
+  ${DATA_DIR_TOPP}/OpenNuXL_isobaric_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_matrix_invalid_output.tmp.idXML -NuXL:decoys "false" -isobaric:type tmt6plex
+  -isobaric:correction_matrix 0.0/0.0/8.3/0.3 0.0/0.1/7.8/0.1 0.0/1.3/5.7/0.1 0.0/1.5/5.7/0.1 0.0/3.1/3.6/0.0)
+  set_tests_properties("TOPP_OpenNuXL_isobaric_matrix_invalid" PROPERTIES PASS_REGULAR_EXPRESSION "Invalid .isobaric:correction_matrix. for tmt6plex")
   # the reporter ion S/N: OpenNuXL_isobaric_noise_input.mzML is OpenNuXL_isobaric_input.mzML (not indexed) with the noise
   # sampled by the instrument (MS:1002743-MS:1002745) in every spectrum: noise 100 and baseline 50 from 100 to 200 Th, so
   # S/N = (I - 50) / 100, i.e. 9.5 (126) to 59.5 (131), and I / 100 without baseline subtraction

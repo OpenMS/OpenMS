@@ -1223,8 +1223,17 @@ protected:
       "'none': no quantification.", false, false);
     setValidStrings_("isobaric:type", {"none", "tmt6plex", "tmt10plex", "tmt11plex", "tmt16plex", "tmt18plex", "tmt32plex", "tmt35plex", "itraq4plex", "itraq8plex"});
     registerStringOption_("isobaric:isotope_correction", "<bool>", "true",
-      "Correct the reporter ion intensities for the isotopic impurities of the labels, with the default correction matrix of the method.", false, false);
+      "Correct the reporter ion intensities for the isotopic impurities of the labels, with the correction matrix of "
+      "'isobaric:correction_matrix' (by default the method's).", false, false);
     setValidStrings_("isobaric:isotope_correction", {"true", "false"});
+    registerStringList_("isobaric:correction_matrix", "<rows>", {},
+      "Isotope correction matrix of the reagent lot, one row per channel in the order of the method's channels, in the "
+      "format of the method's 'correction_matrix' (IsobaricAnalyzer), e.g. for TMT 6-plex six rows '<-2>/<-1>/<+1>/<+2>' "
+      "of the impurities in percent as on the lot's data sheet ('0.0/0.0/8.3/0.3 0.0/0.1/7.8/0.1 ...'; 'NA' for none). "
+      "For TMT 32-plex and 35-plex, the matrix of the non-deuterated channels. With reporter ions resolved from their "
+      "13C/15N neighbours (e.g. TMT 6-plex at high resolution: the +1 13C isotope of 126 is at 127C, not at the 127N "
+      "measured), only the impurities that fall on a measured channel belong in it. Empty: the method's default matrix.",
+      false, true);
     registerDoubleOption_("isobaric:reporter_mass_shift", "<Th>", 0.002,
       "Maximal m/z deviation of a reporter ion from its theoretical m/z (at most 0.003 for TMT 10-plex and 11-plex).", false, true);
     setMinFloat_("isobaric:reporter_mass_shift", 0.0001);
@@ -5175,10 +5184,20 @@ protected:
     NuXLIsobaricQuantification::Settings isobaric_settings;
     isobaric_settings.type = getStringOption_("isobaric:type");
     isobaric_settings.isotope_correction = getStringOption_("isobaric:isotope_correction") == "true";
+    isobaric_settings.correction_matrix = getStringList_("isobaric:correction_matrix");
     isobaric_settings.reporter_mass_shift = getDoubleOption_("isobaric:reporter_mass_shift");
     isobaric_settings.min_reporter_intensity = getDoubleOption_("isobaric:min_reporter_intensity");
     isobaric_settings.sn_subtract_baseline = getStringOption_("isobaric:sn_subtract_baseline") == "true";
     const std::vector<std::string> isobaric_channels = NuXLIsobaricQuantification::channelNames(isobaric_settings.type);
+    try
+    {
+      NuXLIsobaricQuantification::checkSettings(isobaric_settings); // before the search: a malformed matrix fails now
+    }
+    catch (const Exception::BaseException& e)
+    {
+      OPENMS_LOG_ERROR << "Invalid 'isobaric:correction_matrix' for " << isobaric_settings.type << ": " << e.what() << endl;
+      return ILLEGAL_PARAMETERS;
+    }
 
     const bool lfq = getStringOption_("lfq:enabled") == "true";
     NuXLLabelFreeQuantification::Settings lfq_settings;

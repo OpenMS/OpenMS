@@ -36,6 +36,21 @@ namespace OpenMS
       }
       return IsobaricQuantitationMethod::create(mt);
     }
+
+    // the method of @p settings, with its correction matrix if one is given (parsed here: a malformed one fails before
+    // any spectrum is read, also without isotope correction)
+    std::unique_ptr<IsobaricQuantitationMethod> createMethod(const NuXLIsobaricQuantification::Settings& settings)
+    {
+      auto method = createMethod(settings.type);
+      if (!settings.correction_matrix.empty())
+      {
+        Param p = method->getParameters();
+        p.setValue("correction_matrix", settings.correction_matrix);
+        method->setParameters(p);
+        method->getIsotopeCorrectionMatrix(); // throws for a malformed matrix
+      }
+      return method;
+    }
   }
 
   StringList NuXLIsobaricQuantification::types()
@@ -61,6 +76,19 @@ namespace OpenMS
     return names;
   }
 
+  StringList NuXLIsobaricQuantification::defaultCorrectionMatrix(const std::string& type)
+  {
+    if (type == "none") return {};
+    const auto method = createMethod(type);
+    return ListUtils::toStringList<std::string>(method->getParameters().getValue("correction_matrix"));
+  }
+
+  void NuXLIsobaricQuantification::checkSettings(const Settings& settings)
+  {
+    if (settings.type == "none") return;
+    createMethod(settings);
+  }
+
   StringList NuXLIsobaricQuantification::metaValueNames(const std::string& type)
   {
     StringList names;
@@ -83,7 +111,7 @@ namespace OpenMS
 
   NuXLIsobaricQuantification::Quantifications NuXLIsobaricQuantification::quantify(const MSExperiment& exp, const Settings& settings)
   {
-    const auto method = createMethod(settings.type);
+    const auto method = createMethod(settings);
     IsobaricSpectrumQuantifier quantifier(*method);
     Param p = quantifier.getParameters();
     p.setValue("isotope_correction", settings.isotope_correction ? "true" : "false");
@@ -111,6 +139,9 @@ namespace OpenMS
 
     OPENMS_LOG_INFO << "Isobaric quantification (" << IsobaricQuantitationMethod::methodDisplayName(method->getMethodType())
                     << (summary.has_ms3 ? ", reporter ions from the MS3 spectra" : ", reporter ions from the MS2 spectra")
+                    << (!settings.isotope_correction ? ", no isotope correction"
+                        : settings.correction_matrix.empty() ? ", isotope correction with the method's default matrix"
+                                                             : ", isotope correction with the given matrix")
                     << "): " << summary.quantified << " of " << results.size() << " MS2 spectra quantified";
     if (summary.no_ms3 > 0) OPENMS_LOG_INFO << ", " << summary.no_ms3 << " without MS3 spectrum";
     if (summary.scan_window_incomplete > 0) OPENMS_LOG_INFO << ", " << summary.scan_window_incomplete << " with a scan window that misses reporter ions";
