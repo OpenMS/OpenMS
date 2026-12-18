@@ -45,6 +45,7 @@ public:
   using NucleicAcidSearchEngine::nativeReportCutoff_;
   using NucleicAcidSearchEngine::rescoringThreads_;
   using NucleicAcidSearchEngine::generateLFQInput_;
+  using NucleicAcidSearchEngine::calculateOligoFDR_;
   void enableAmbiguities() { resolve_ambiguous_mods_ = true; }
   bool ambiguitiesEnabled() const { return resolve_ambiguous_mods_; }
   using NucleicAcidSearchEngine::DecoyRepairStats;
@@ -194,6 +195,71 @@ const MSSpectrum::IntegerDataArray* legacyCharges(const MSSpectrum& spectrum)
 }
 
 START_TEST(NASEDigestion, "$Id$")
+
+START_SECTION(([EXTRA] oligo-level q-values: best spectrum per sequence, exact spectrum ties count for the decoy, +1, monotone))
+{
+  TestNASE tool;
+  tool.registerOptionsAndFlags_();
+  for (bool higher_better : {true, false})
+  {
+    for (bool decoy_first : {false, true}) // registration order in the spectrum where T6 and D3 tie
+    {
+      for (bool target_lexically_first : {false, true})
+      {
+        IdentificationData data;
+        const auto file = data.registerInputFile(IdentificationData::InputFile("synthetic.mzML"));
+        const auto score = data.registerScoreType(IdentificationData::ScoreType("native score", higher_better));
+        std::map<std::string, double> expected_q; // by sequence
+        Size scan = 0;
+        IdentificationData::ObservationRef observation;
+        const auto next_spectrum = [&]() {
+          ++scan;
+          observation = data.registerObservation(IdentificationData::Observation("scan=" + std::to_string(scan), file, scan, 500));
+        };
+        const auto add_match = [&](const std::string& sequence, bool decoy, double value, double q) {
+          IdentificationData::ParentSequence parent((decoy ? "DECOY_" : "TARGET_") + sequence, IdentificationData::MoleculeType::RNA, sequence);
+          parent.is_decoy = decoy;
+          const auto parent_ref = data.registerParentSequence(parent);
+          IdentificationData::IdentifiedOligo oligo(NASequence::fromString(sequence));
+          oligo.parent_matches[parent_ref].insert(IdentificationData::ParentMatch(0, oligo.sequence.size() - 1));
+          IdentificationData::ObservationMatch match(data.registerIdentifiedOligo(oligo), observation, -2);
+          match.addScore(score, higher_better ? value : -value);
+          data.registerObservationMatch(match);
+          expected_q[sequence] = q;
+        };
+        // Sequences ranked by their best score: T1 T2 T3 T4 D1 (T5 D2) D3 T7. Counting the sequences at or above each
+        // score, (decoys + 1) / targets is 1, 1/2, 1/3, 1/4, 2/4, 3/5, 4/5, 4/6, made monotone from the worst score up.
+        // T6 ties with D3 in one spectrum, where the decoy wins, so T6 represents no spectrum (q = 1). "A[m5C]CG" is T1.
+        const std::vector<std::tuple<std::string, bool, double, double>> table = {
+          {"ACCG", false, 20, 0.25}, {"AACG", false, 19, 0.25}, {"AAGC", false, 18, 0.25}, {"AGCA", false, 17, 0.25},
+          {"CAGA", true, 16, 0.5}, {"CCGA", false, 15, 0.6}, {"GACC", true, 15, 0.6}, {"GCAA", false, 13, 2.0 / 3.0},
+          {"A[m5C]CG", false, 5, 0.25}};
+        for (const auto& [sequence, decoy, value, q] : table)
+        {
+          next_spectrum();
+          add_match(sequence, decoy, value, q);
+        }
+        next_spectrum();
+        const std::string t6 = target_lexically_first ? "AUUU" : "UAUU", d3 = target_lexically_first ? "UAUU" : "AUUU";
+        add_match(decoy_first ? d3 : t6, decoy_first, 14, decoy_first ? 2.0 / 3.0 : 1.0);
+        add_match(decoy_first ? t6 : d3, !decoy_first, 14, decoy_first ? 1.0 : 2.0 / 3.0);
+
+        const auto native_best = data.getBestMatchPerObservation(score, true);
+        const auto q_score = tool.calculateOligoFDR_(data, score);
+        TEST_EQUAL(data.getObservationMatches().size(), 11)
+        for (const auto& match : data.getObservationMatches())
+        {
+          const auto q = match.getScore(q_score);
+          TEST_TRUE(q.second)
+          TEST_REAL_SIMILAR(q.first, expected_q.at(match.identified_molecule_var.getIdentifiedOligoRef()->sequence.toString()))
+        }
+        // the oligo-level tie rule does not change the general best-match policy
+        TEST_TRUE(data.getBestMatchPerObservation(score, true) == native_best)
+      }
+    }
+  }
+}
+END_SECTION
 
 START_SECTION(([EXTRA] Percolator uses the resolved thread count within its supported bounds))
 {
