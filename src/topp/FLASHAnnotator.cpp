@@ -810,7 +810,9 @@ protected:
           std::string unplaced;
           if (prsm_unknown_mass[r] != 0) unplaced += " + unknown position " + format_(std::round(prsm_unknown_mass[r] * 1000.0) / 1000.0) + " Da";
           if (prsm_labile_mass[r] != 0) unplaced += " + labile " + format_(std::round(prsm_labile_mass[r] * 1000.0) / 1000.0) + " Da";
-          if (m > 0) masses.emplace_back("ProForma sequence" + mods + unplaced, m + mod_sum + prsm_unknown_mass[r] + prsm_labile_mass[r]);
+          // a mass of zero or less (a negative modification mass beyond the sequence mass) is no monomer mass
+          const double mass = m + mod_sum + prsm_unknown_mass[r] + prsm_labile_mass[r];
+          if (m > 0 && mass > 0) masses.emplace_back("ProForma sequence" + mods + unplaced, mass);
           return masses;
         }
         if (proteoform_mass > 0 && start > 0 && end > 0)
@@ -824,7 +826,7 @@ protected:
         const int length = (int)db_sequence.size();
         auto add = [&](int from) { // 1-based first residue, to the end of the database sequence
           const double m = FLASHAnnotatorAlgorithm::getAverageMass(db_sequence.substr(from - 1));
-          if (m > 0) masses.emplace_back("sequence " + std::to_string(from) + "-" + std::to_string(length) + mods, m + mod_sum);
+          if (m > 0 && m + mod_sum > 0) masses.emplace_back("sequence " + std::to_string(from) + "-" + std::to_string(length) + mods, m + mod_sum);
         };
         if (start >= 1 && start <= 60 && start <= length) add(start);
         else if (length > 0)
