@@ -593,7 +593,7 @@ private:
   void loadCleavageTables_();
   std::vector<double> suffix_shifts_;
   std::vector<ProteinHit> proteoform_hits_;
-  double tol_;
+  double tol_ = 0; ///< set by run()
 
   bool skip_precursor_inference_ = true;
   /// set MatchedMassIndices on every proteoform hit (setReportMatchedMasses)
