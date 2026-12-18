@@ -210,10 +210,10 @@ areas are unchanged by the export layer.
 
 | Output in `-out_dir` | Contents |
 | --- | --- |
-| `qpx/opendia.feature.parquet` | Every candidate peak, including decoys, with QPX identities, peptide metadata, boundaries, scores and q-values |
+| `qpx/opendia.feature.parquet` | Every final-scored candidate peak, including decoys, with QPX identities, peptide metadata, boundaries, scores and q-values. Windows with `NOT_KEPT` are omitted. |
 | `qpx/opendia.pg.parquet` | Run-level target and decoy protein-group evidence, quantities and independent protein-group q-values |
 | `qpx/opendia.run.parquet`, `qpx/opendia.sample.parquet`, `qpx/opendia.provenance.parquet` | Run/channel bindings, unannotated injection sample identifiers, calibration and processing/threshold metadata |
-| `qpx/opendia/<run>.candidates.parquet` | All candidate scorer features and full-precision diagnostic values, linked by `feature_id` |
+| `qpx/opendia/<run>.candidates.parquet` | All candidate scorer features and full-precision diagnostic values, including `NOT_KEPT` windows, linked by `feature_id` |
 | `qpx/opendia/inference.parquet` | Full-precision peptide/protein best scores, p-values, q-values and PEPs in all three contexts |
 | `precursors.tsv` | Every retained precursor winner across all runs, including decoys and rows failing reporting cuts |
 | `precursor_matrix.tsv` | Target precursor raw MS2 areas passing both run and global peak-group cuts |
@@ -268,8 +268,9 @@ OpenDIA supplies opaque QPX feature IDs generated from run name, original precur
 rounded-RT collisions. The producer composite is recorded in the footer and checked independently of QPX's default
 identity recipe. Full-precision numeric `opendia_*` columns remain in the linked producer candidate diagnostics.
 Canonical QPX uses standards-compliant nullable string `x_opendia_*` extensions for producer-specific values, with
-round-trip numeric representations where needed, alongside its standard float32 fields. Nonwinning candidates retain
-their features and diagnostics, but no measured intensity or unmasked final
+round-trip numeric representations where needed, alongside its standard float32 fields. The canonical feature view
+omits windows that the final scorer did not keep. The linked producer candidate diagnostics retain those windows and
+their features. Nonwinning scored candidates retain their features and diagnostics, but no measured intensity or unmasked final
 score is fabricated. Unavailable observed m/z, PEP, scan IDs and fragment measurements remain absent/null. The
 library's predicted fragment intensities are never presented as measured fragment evidence.
 

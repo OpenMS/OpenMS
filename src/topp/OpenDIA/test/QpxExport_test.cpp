@@ -326,16 +326,13 @@ int main(int argc, char** argv)
     auto excluded = sample;
     for (auto& window : excluded.windows)
       window.score = CrossFitScorer::NOT_KEPT;
+    writeCandidateEvidence((output / "excluded").string(), lib, excluded);
     writeQpxDataset((output / "excluded").string(), lib, {excluded}, quant, {}, {});
     auto excluded_features = read(output / "excluded/opendia.feature.parquet");
-    require(column<arrow::StringArray>(excluded_features, "x_opendia_score_kept")->GetString(0) == "false", "diagnostic score mask explicit");
-    auto score_lists = column<arrow::ListArray>(excluded_features, "additional_scores");
-    auto score_structs = std::static_pointer_cast<arrow::StructArray>(score_lists->values());
-    auto score_names = std::static_pointer_cast<arrow::StringArray>(score_structs->field(0));
-    for (std::int64_t i = 0; i < score_names->length(); ++i)
-      require(score_names->GetString(i) != "opendia_score" && score_names->GetString(i) != "opendia_qvalue",
-              "masked sentinel is not a canonical margin or q-value");
-    require(intensities(excluded_features)->null_count() == 3, "unscored candidates have no canonical intensity");
+    require(excluded_features->num_rows() == 0, "unscored candidates are omitted from the canonical feature view");
+    auto excluded_candidates = read(output / "excluded/opendia/acquisition.candidates.parquet");
+    require(excluded_candidates->num_rows() == static_cast<std::int64_t>(excluded.windows.size()),
+            "unscored candidates remain in the diagnostic view");
 
     // Cross the configured Parquet row-group boundary, not merely a conversion batch boundary.
     auto row_group_boundary = sample;
