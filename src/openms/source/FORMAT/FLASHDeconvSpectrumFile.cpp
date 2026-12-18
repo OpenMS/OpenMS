@@ -406,11 +406,9 @@ namespace OpenMS
     if (dspec.empty()) return;
     auto& indices = writerIndices_();
     auto& carries = writerCarries_();
-    while (indices.size() <= dspec.getOriginalSpectrum().getMSLevel())
-    {
-      indices.push_back(1);
-      carries.push_back(.5);
-    }
+    // each by its own size: the writer of several spectra (below) grows the indices only
+    while (indices.size() <= dspec.getOriginalSpectrum().getMSLevel()) indices.push_back(1);
+    while (carries.size() <= dspec.getOriginalSpectrum().getMSLevel()) carries.push_back(.5);
     writeDeconvolvedMasses_(dspec, os, file_name, avg, decoy_avg, tol, write_detail, report_decoy, noise_decoy_weight, indices[dspec.getOriginalSpectrum().getMSLevel() - 1],
                             carries[dspec.getOriginalSpectrum().getMSLevel() - 1], abundances);
   }
