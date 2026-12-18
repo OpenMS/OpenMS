@@ -76,7 +76,7 @@ namespace OpenMS
     /// get precursor peak
     const Precursor& getPrecursor() const;
 
-    /// get CV for FAIMS
+    /// get CV for FAIMS: the number after "cv=" in the filter string of the original spectrum; 1e5 if it has none
     double getCV() const;
 
     /// get possible max mass of the deconvolved masses - for MS1 (or without a precursor peak group), max mass specified by user
