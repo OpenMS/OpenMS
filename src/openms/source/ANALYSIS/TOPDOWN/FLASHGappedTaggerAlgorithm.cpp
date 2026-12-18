@@ -835,7 +835,11 @@ void FLASHGappedTaggerAlgorithm::search(const DeconvolvedSpectrum& dspec, double
           for (int k : kept) qsum += nodes[path[k]].qscore;
           const std::uint64_t id = ((std::uint64_t)p << 1) | (prefix ? 1 : 0);
           auto it = best_landing.find(id);
-          if (it != best_landing.end() && ((int)it->second.masses.size() > kn || it->second.qscore_sum >= qsum)) continue;
+          if (it != best_landing.end()
+              && ((int)it->second.masses.size() > kn || ((int)it->second.masses.size() == kn && it->second.qscore_sum >= qsum)))
+          {
+            continue;
+          }
           Landing l;
           l.protein = protein;
           l.start = (int)(p - offsets_[protein]);
