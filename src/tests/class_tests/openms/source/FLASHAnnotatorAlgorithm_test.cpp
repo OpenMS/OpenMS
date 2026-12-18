@@ -241,7 +241,7 @@ START_SECTION((void annotate(const std::vector<PeakArrays>& spectra, const std::
     FLASHAnnotatorAlgorithm::toPeakArrays(ispec, ispectra[0]);
     ialgo.annotate(ispectra, {prsm}, results);
     TEST_EQUAL(results[0].authentic_cleavages, 1)
-    TEST_EQUAL(results[0].internal_matched, 4) // default extension 'tag1': the lone piece [1, 11] has no neighbor
+    TEST_EQUAL(results[0].internal_matched, 4) // default extension 'none': the lone piece [1, 11] does not count (nor would it with 'tag1': it has no neighbor)
     Param ip = ialgo.getParameters();
     ip.setValue("internal_extension", "all");
     ialgo.setParameters(ip);
