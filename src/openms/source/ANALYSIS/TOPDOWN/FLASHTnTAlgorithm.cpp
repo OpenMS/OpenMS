@@ -1434,9 +1434,20 @@ void FLASHTnTAlgorithm::run(const MSExperiment& map, const std::vector<FASTAFile
 {
   setLogType(CMD);
 
-  // ion types from the fragmentation method (ion_type auto): one set for the run
+  // ion types from the fragmentation method (ion_type auto): one set for the run. The parameter holds them while the run lasts and gets
+  // its given value back when the run ends (also by an exception), so that the next run resolves auto for its own spectra.
+  struct IonTypeRestorer
   {
-    const auto given = param_.getValue("ion_type").toStringVector();
+    Param& param;
+    std::vector<std::string> given;
+    bool resolved = false;
+    ~IonTypeRestorer()
+    {
+      if (resolved) param.setValue("ion_type", given);
+    }
+  } ion_type_restorer {param_, param_.getValue("ion_type").toStringVector()};
+  {
+    const auto& given = ion_type_restorer.given;
     std::string summary;
     const auto ion_types = FLASHHelperClasses::resolveIonTypes(given, param_.getValue("fragmentation").toString(),
                                                               FLASHHelperClasses::countFragmentation(map), false, summary);
@@ -1446,6 +1457,7 @@ void FLASHTnTAlgorithm::run(const MSExperiment& map, const std::vector<FASTAFile
     {
       for (const auto& t : ion_types) ion_types_from_fragmentation_ += (ion_types_from_fragmentation_.empty() ? "" : ",") + t;
       param_.setValue("ion_type", ion_types);
+      ion_type_restorer.resolved = true;
       updateMembers_();
     }
   }
