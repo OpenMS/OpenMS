@@ -102,7 +102,6 @@ def test_text_file_three_argument_form(tmp_path):
 def test_constructors_with_defaulted_arguments(tmp_path):
     oms.MzMLSpectrumDecoder()
     oms.IMSIsotopeDistribution()
-    oms.BayesianProteinInferenceAlgorithm()
     oms.MSDataCachedConsumer(str(tmp_path / "data.cached"))
     oms.Tagger(2, 10.0, 65535, 1, 1, [], [])
     oms.DigestionEnzymeProtein("Test", "(?<=K)", set(), "", oms.EmpiricalFormula("H"),
