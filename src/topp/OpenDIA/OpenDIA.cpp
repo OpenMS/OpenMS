@@ -332,7 +332,7 @@ protected:
                        "each replaying only the spectra that can isolate its precursors (outputs are identical; fewer windows are held at "
                        "once). 0 = auto (16)", false, true);
     setMinInt_("extraction:groups", 0);
-    registerIntOption_("extraction:parallel", "<n>", 0, "Advanced: extraction groups run concurrently, sharing -threads (0 = auto, threads / 4)", false, true);
+    registerIntOption_("extraction:parallel", "<n>", 0, "Advanced: extraction groups run concurrently, sharing -threads (0 = auto, threads / 2)", false, true);
     setMinInt_("extraction:parallel", 0);
     registerStringOption_("library:decoys", "<mode>", "library",
                           "library: use the library's decoys. predict: replace them by pseudo-reversed decoys predicted like the "
