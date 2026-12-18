@@ -10,7 +10,7 @@
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHTaggerAlgorithm.h>
 #include <OpenMS/CHEMISTRY/Residue.h>
 #include <OpenMS/CHEMISTRY/ResidueDB.h>
-#include <roaring.hh>
+#include <roaring/roaring.hh>
 #include <algorithm>
 #include <array>
 #include <bit>
