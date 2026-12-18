@@ -944,9 +944,13 @@ namespace OpenMS
       const std::string& progress_label,
       const PeakMap* query_spectra,
       const std::vector<FASTAFile::FASTAEntry>* full_db,
-      Size offset) const
+      Size offset, const ScanRoute_* route) const
   {
-    if (full_db)
+    if (route && (!full_db || &db != full_db || offset != 0 || route->order.size() != route->final_visit.size()))
+    {
+      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Invalid mass partition coordinates or scan route");
+    }
+    if (full_db && !route)
     {
       if (offset > full_db->size() || db.size() > full_db->size() - offset ||
           (!db.empty() && (db.front().identifier != (*full_db)[offset].identifier ||
@@ -986,12 +990,13 @@ namespace OpenMS
     // it are still scored (to find an earlier failure); every other spectrum is skipped. (Spectra after the failing one
     // that came earlier in the scoring order may have been scored: the results are discarded with the exception.)
     std::exception_ptr scoring_error;
-    const SignedSize n_spectra = static_cast<SignedSize>(spectra.size());
-    std::atomic<SignedSize> first_failed{n_spectra};
+    const SignedSize n_spectra = static_cast<SignedSize>(route ? route->order.size() : spectra.size());
+    std::atomic<SignedSize> first_failed{static_cast<SignedSize>(spectra.size())};
     // The spectra are scored in the order of their precursor mass (scoringOrder_()): neighbouring iterations then probe
     // the same precursor-window slices of the fragment index, which stay in the caches. Every spectrum is scored on its
     // own and its results go to its scan index: the same results in any order.
-    const std::vector<SignedSize> order = scoringOrder_(spectra, query_spectra);
+    const auto local_order = route ? std::vector<SignedSize>{} : scoringOrder_(spectra, query_spectra);
+    const auto& order = route ? route->order : local_order;
     // While a background read lends threads of this thread, in slices, between which this thread takes them back once
     // the read has ended (see BackgroundSpectra). The slices run over positions in the scoring order.
     const SignedSize slice = readLendsThreads() ? std::max<SignedSize>(1, (n_spectra + 15) / 16) : std::max<SignedSize>(1, n_spectra);
@@ -1005,12 +1010,15 @@ namespace OpenMS
     // grows with the mass, so the last chunks of the ascending-mass order left the other threads idle (at 64 threads the
     // last 2 of 10 s ran on 37 -> 12 cores): one spectrum per chunk then, the dispatch costs nothing against such spectra.
 #ifdef _OPENMP
+    // A small mass slice can hold very different numbers of candidate peptides per scan.
+    // Finer scheduling reduces idle threads at the heavy end while preserving contiguous work.
+    const bool fine = route && route->scheduled;
     const int chunk = fi.isPeptideMassMode() ? 1 : static_cast<int>(std::clamp<SignedSize>(
-      (slice_end - slice_begin) / (SignedSize(8) * std::max(1, omp_get_max_threads())), 1, 64));
+      (slice_end - slice_begin) / (SignedSize(fine ? 16 : 8) * std::max(1, omp_get_max_threads())), 1, fine ? 16 : 64));
 #else
     [[maybe_unused]] const int chunk = 1; // (only the OpenMP directive uses it)
 #endif
-#pragma omp parallel for schedule(dynamic, chunk) default(none) shared(annotated_hits, pool_stats, query_spectra, count_spectra, scoring_threads, fi, generators, db, fragment_mass_tolerance_unit_ppm, spectra, open_search_mode, proton_mass_u, effective_fragment_tol, keep, deduplicate_chunks, merger, last_chunk, full_db, scoring_error, first_failed, order, slice_begin, slice_end, chunk)
+#pragma omp parallel for schedule(dynamic, chunk) default(none) shared(annotated_hits, pool_stats, query_spectra, count_spectra, scoring_threads, fi, generators, db, fragment_mass_tolerance_unit_ppm, spectra, open_search_mode, proton_mass_u, effective_fragment_tol, keep, deduplicate_chunks, merger, last_chunk, route, full_db, scoring_error, first_failed, order, slice_begin, slice_end, chunk)
     for (SignedSize position = slice_begin; position < slice_end; ++position)
     {
       const SignedSize scan_index = order[position];
@@ -1036,13 +1044,14 @@ namespace OpenMS
       // ions:by_activation: only electron-activated spectra are matched against the c and z+1 ions,
       // so that these ions do not change which candidates the other spectra keep
       const MSSpectrum& query = query_spectra != nullptr ? (*query_spectra)[scan_index] : exp_spectrum;
+      if (merger) top_sms.match_floor = merger->floor(pool_stats[scan_index].shortlist);
       fi.querySpectrum(query, db, top_sms, generators.electronIons(exp_spectrum));
 
       auto& shortlist = pool_stats[scan_index].shortlist;
       if (merger)
       {
         merger->merge(top_sms, shortlist);
-        if (!last_chunk) continue;
+        if (route ? !route->final_visit[position] : !last_chunk) continue;
         // Score only after the final query, with the same ion series, tolerances and pool features
         // as a one-index search. Chunked protein mapping is performed against the full FASTA.
         top_sms.clear();

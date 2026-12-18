@@ -11,6 +11,7 @@
 
 ///////////////////////////////
 #include <OpenMS/ANALYSIS/ID/FragmentIndex.h>
+#include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CHEMISTRY/EmpiricalFormula.h>
 #include <OpenMS/CHEMISTRY/ModificationsDB.h>
@@ -19,6 +20,7 @@
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/FORMAT/FASTAFile.h>
+#include <OpenMS/SYSTEM/TempFiles.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/KERNEL/Peak1D.h>
@@ -60,6 +62,13 @@ using namespace std;
 class FragmentIndex_test : public FragmentIndex
 {
 public:
+  /// The spans that generatePeptides() gave no entries since an earlier span has the same residues and context
+  Size spanRepeatCount() const { return span_repeats_.size(); }
+  using FragmentIndex::MassBins;
+  using FragmentIndex::partition;
+  using FragmentIndex::routes;
+  using FragmentIndex::buildBin;
+
   Size modificationSlotCount(const std::string& sequence, bool protein_nterm, bool protein_cterm) const
   {
     ModSlot slots[MAX_MOD_SLOTS];
@@ -3945,7 +3954,7 @@ START_SECTION(([EXTRA] peptidoform deduplication keeps the first entry of every 
     {{"Carbamidomethyl (C)", "TMT6plex (N-term)", "TMT6plex (K)"}, {"Oxidation (M)", "Gln->pyro-Glu (N-term Q)"}}, // terminal residue modification
     {{}, {"Oxidation (M)", "Amidated (Protein C-term)", "Deamidated (Q)"}},
     {{"Carbamidomethyl (C)"}, {"Carbamidomethyl (C)", "Oxidation (M)"}}}; // fixed and variable: compared as strings
-  Size checked = 0, mismatches = 0, removed = 0;
+  Size checked = 0, mismatches = 0, removed = 0, span_repeats = 0;
   for (const Config& config : configs)
   {
     for (const string clip : {"false", "true"})
@@ -3954,7 +3963,7 @@ START_SECTION(([EXTRA] peptidoform deduplication keeps the first entry of every 
       {
         for (const string specificity : {"full", "semi"})
         {
-          FragmentIndex fi;
+          FragmentIndex_test fi;
           Param p = fi.getParameters();
           p.setValue("decoys", "false");
           p.setValue("peptide:min_size", 5);
@@ -3984,6 +3993,7 @@ START_SECTION(([EXTRA] peptidoform deduplication keeps the first entry of every 
           p.setValue("peptide:deduplicate", "true");
           fi.setParameters(p);
           fi.build(db);
+          span_repeats += fi.spanRepeatCount(); // (the repeated blocks give repeated spans)
           const auto& observed = fi.getPeptides();
           bool same = observed.size() == expected.size();
           for (Size i = 0; same && i < observed.size(); ++i)
@@ -4007,6 +4017,98 @@ START_SECTION(([EXTRA] peptidoform deduplication keeps the first entry of every 
   TEST_EQUAL(checked, configs.size() * 8)
   TEST_EQUAL(mismatches, 0)
   TEST_TRUE(removed > 0)
+  TEST_TRUE(span_repeats > 0) // the spans were deduplicated before their peptidoforms were generated
+}
+END_SECTION
+
+START_SECTION(([EXTRA] several threads sort the peptides as one does, also inside a parallel region))
+{
+  // More than 65536 entries: several threads sort them in one pass (ips4o, where built with it), one thread as
+  // sortPeptides_() and orderRunsByPosition() do. With peptide:deduplicate, repeated proteins (span repeats) and the site
+  // isomers of phosphopeptides (runs of more than 64 entries of equal precursor m/z). Inside a parallel region, whose
+  // nested regions get one thread, the build still asks for the threads of the thread that calls it.
+  std::mt19937 rng(29);
+  const string residues = "ACDEFGHIKLMNPQRSTVWYSSTT";
+  vector<FASTAFile::FASTAEntry> db;
+  for (int i = 0; i < 100; ++i)
+  {
+    string sequence;
+    for (int k = 0; k < 200; ++k) sequence += residues[rng() % residues.size()];
+    db.push_back({"P" + std::to_string(i), "", sequence});
+    if (i % 10 == 0) db.push_back({"R" + std::to_string(i), "", sequence});
+  }
+  const auto build = [&db](FragmentIndex& fi)
+  {
+    Param p = fi.getParameters();
+    p.setValue("decoys", "false");
+    p.setValue("modifications:variable", vector<string>{"Oxidation (M)", "Phospho (S)", "Phospho (T)", "Phospho (Y)"});
+    p.setValue("modifications:variable_max_per_peptide", 3);
+    p.setValue("peptide:deduplicate", "true");
+    fi.setParameters(p);
+    fi.build(db);
+  };
+  const auto same = [](const FragmentIndex& a, const FragmentIndex& b)
+  {
+    const auto left = a.getRemovedOccurrences();
+    const auto right = b.getRemovedOccurrences();
+    bool equal = a.getPeptides().size() == b.getPeptides().size() && left.size() == right.size();
+    for (Size i = 0; equal && i < left.size(); ++i)
+    {
+      equal = left[i].peptide_idx == right[i].peptide_idx && left[i].protein_idx == right[i].protein_idx &&
+              left[i].start == right[i].start;
+    }
+    for (Size i = 0; equal && i < a.getPeptides().size(); ++i)
+    {
+      const FragmentIndex::Peptide& x = a.getPeptides()[i];
+      const FragmentIndex::Peptide& y = b.getPeptides()[i];
+      equal = x.protein_idx == y.protein_idx && x.mod_bitmask_ == y.mod_bitmask_ && x.sequence_ == y.sequence_ && x.precursor_mz_ == y.precursor_mz_;
+    }
+    return equal;
+  };
+#ifdef _OPENMP
+  const int max_threads = omp_get_max_threads();
+#if _OPENMP >= 200805
+  const int max_levels = omp_get_max_active_levels();
+#else
+  const int was_nested = omp_get_nested();
+#endif
+  omp_set_num_threads(1);
+#endif
+  FragmentIndex_test one;
+  build(one);
+  const auto& peptides = one.getPeptides();
+  Size longest_run = 0;
+  for (Size i = 0, first = 0; i < peptides.size(); ++i)
+  {
+    if (peptides[i].precursor_mz_ != peptides[first].precursor_mz_) first = i;
+    longest_run = std::max(longest_run, i - first + 1);
+  }
+  TEST_TRUE(peptides.size() > 65536)
+  TEST_TRUE(longest_run > 64)
+  TEST_TRUE(one.spanRepeatCount() > 0)
+#ifdef _OPENMP
+  omp_set_num_threads(4);
+  FragmentIndex several, nested;
+  build(several);
+#if _OPENMP >= 200805
+  omp_set_max_active_levels(1);
+#else
+  omp_set_nested(0);
+#endif
+  #pragma omp parallel num_threads(2)
+  {
+    #pragma omp single
+    build(nested);
+  }
+#if _OPENMP >= 200805
+  omp_set_max_active_levels(max_levels);
+#else
+  omp_set_nested(was_nested);
+#endif
+  omp_set_num_threads(max_threads);
+  TEST_TRUE(same(one, several))
+  TEST_TRUE(same(one, nested))
+#endif
 }
 END_SECTION
 
@@ -5576,6 +5678,94 @@ START_SECTION(([EXTRA] querySpectrum(): the charge range applies to recorded cha
     TEST_TRUE(query(low_memory, 2, 2, 2, "HIL$").count("ACDEFGRHIL"))
     TEST_TRUE(query(low_memory, 2, 2, 2, "^CDE").count("ACDEFGRHIL") == 0)
   }
+}
+END_SECTION
+
+START_SECTION(([EXTRA] mass routing preserves isotope windows at partition boundaries and modification order))
+{
+  const vector<FASTAFile::FASTAEntry> db{{"P1", "", "MPEPTIDESK"}, {"P2", "", "MPEPTIDESK"}};
+  TempDir temp;
+  FragmentIndex_test index;
+  auto p = index.getParameters();
+  p.setValue("peptide:deduplicate", "true");
+  p.setValue("precursor:isotope_error_min", -3);
+  p.setValue("precursor:isotope_error_max", 0);
+  p.setValue("precursor:mass_tolerance_lower", 20.0);
+  p.setValue("precursor:mass_tolerance_upper", 20.0);
+  p.setValue("precursor:mass_tolerance_unit", "ppm");
+  p.setValue("modifications:variable", vector<string>{"Phospho (S)", "TMT6plex (S)"});
+  index.setParameters(p);
+  FragmentIndex_test::MassBins bins;
+  bins.directory = temp.getPath();
+  const auto peptide = AASequence::fromString("MPEPTIDESK");
+  bins.width = static_cast<float>(peptide.getMZ(1)) / 8;
+  bins.compact = bins.scheduled = true;
+  // Sparse mass ranges must not create one file per possible bin.
+  {
+    auto wide = p;
+    wide.setValue("peptide:max_mass", 9000);
+    index.setParameters(wide);
+    bins.width = 16;
+    index.partition(db, 1, bins);
+    TEST_EQUAL(bins.counts.size(), 563)
+    TEST_EQUAL(bins.counts[0], 0)
+    TEST_EQUAL(File::exists(bins.path(0)), false)
+    index.setParameters(p);
+    bins.width = static_cast<float>(peptide.getMZ(1)) / 8;
+  }
+  index.partition(db, 1, bins);
+  // Check that reversing the option order at read time preserves the chemistry
+  // encoded by every stored bitmask, including both alternatives at the same site.
+  const auto phospho = AASequence::fromString("MPEPTIDES(Phospho)K");
+  const auto tmt = AASequence::fromString("MPEPTIDES(TMT6plex)K");
+  Size phospho_hits = 0, tmt_hits = 0;
+  p.setValue("modifications:variable", vector<string>{"TMT6plex (S)", "Phospho (S)"});
+  for (Size b = 0; b < bins.counts.size(); ++b)
+  {
+    if (!bins.counts[b]) continue;
+    FragmentIndex_test sub;
+    sub.setParameters(p);
+    sub.buildBin(db, bins, b);
+    for (const auto& entry : sub.getPeptides())
+    {
+      const auto seq = sub.reconstructModifiedSequence(entry, db);
+      TEST_TRUE(std::abs(seq.getMZ(1) - entry.precursor_mz_) < 0.001)
+      if (seq == phospho) ++phospho_hits;
+      if (seq == tmt) ++tmt_hits;
+    }
+  }
+  TEST_EQUAL(phospho_hits, 1)
+  TEST_EQUAL(tmt_hits, 1)
+  MSSpectrum spectrum;
+  TheoreticalSpectrumGenerator gen;
+  gen.getSpectrum(spectrum, peptide, 1, 1);
+  spectrum.setMSLevel(2);
+  Precursor precursor;
+  precursor.setCharge(2);
+  precursor.setMZ(peptide.getMZ(2) + 1.5 * Constants::C13C12_MASSDIFF_U);
+  spectrum.setPrecursors({precursor});
+  const auto visits = index.routes(spectrum, bins);
+  TEST_TRUE(!visits.empty())
+  bool matched = false;
+  for (Size b : visits)
+  {
+    FragmentIndex_test sub;
+    sub.setParameters(p);
+    sub.buildBin(db, bins, b);
+    TEST_TRUE(!sub.hasProteinOccurrences(db))
+    FragmentIndex::SpectrumMatchesTopN candidates;
+    sub.querySpectrum(spectrum, db, candidates);
+    for (const auto& hit : candidates.hits_)
+    {
+      const auto& pep = sub.getPeptides().at(hit.peptide_idx_);
+      if (hit.isotope_error_ == -3 && sub.reconstructModifiedSequence(pep, db) == peptide) matched = true;
+    }
+    candidates.clear();
+    candidates.match_floor = 100000;
+    sub.querySpectrum(spectrum, db, candidates);
+    TEST_TRUE(candidates.hits_.empty())
+  }
+  TEST_TRUE(matched)
 }
 END_SECTION
 
