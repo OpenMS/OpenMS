@@ -303,18 +303,6 @@ FLASHTnTAlgorithm::FLASHTnTAlgorithm(): DefaultParamHandler("FLASHTnTAlgorithm")
   setDefaultParams_();
 }
 
-FLASHTnTAlgorithm::FLASHTnTAlgorithm(const FLASHTnTAlgorithm& other): DefaultParamHandler(other), ProgressLogger(other)
-{
-}
-
-FLASHTnTAlgorithm& FLASHTnTAlgorithm::operator=(const FLASHTnTAlgorithm& rhs)
-{
-  if (this == &rhs) return *this;
-
-  DefaultParamHandler::operator=(rhs);
-  return *this;
-}
-
 void FLASHTnTAlgorithm::setDefaultParams_()
 {
   defaults_.setValue("pro_fdr", 0.01,
