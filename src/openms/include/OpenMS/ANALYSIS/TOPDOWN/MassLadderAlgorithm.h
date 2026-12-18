@@ -168,9 +168,9 @@ public:
     @brief the terminal-ladder candidates of a spectrum. Thread safe once the index is built.
     @param masses the deconvolved masses of the spectrum, ascending
     @param tol_ppm mass tolerance of a deconvolved mass in ppm
-    @param top_n at most this many candidates (the best proteins by score; ties by protein index)
+    @param top_n at most this many proteins (the best by score; ties by protein index). With a PEFF database, each entry of these proteins with evidence is a candidate, so there can be more candidates than this
     @param excluded proteins (indices) that are not proposed
-    @param candidates output, best first
+    @param candidates output, best protein first; the other entries of a protein follow its best one
   */
   void searchTerminalLadders(const std::vector<double>& masses, double tol_ppm, Size top_n, const std::set<Size>& excluded,
                              std::vector<Candidate>& candidates) const;
@@ -207,9 +207,9 @@ public:
     Needs the segments (buildIndex with @p precursor_ladders). Thread safe once the index is built.
     @param masses the deconvolved masses of the spectrum, ascending
     @param tol_ppm mass tolerance of a deconvolved mass in ppm
-    @param top_n at most this many candidates (the best proteins by score; ties by protein index)
+    @param top_n at most this many proteins (the best by score; ties by protein index). With a PEFF database, each entry of these proteins with evidence is a candidate, so there can be more candidates than this
     @param excluded proteins (indices) that are not proposed
-    @param candidates output, best first
+    @param candidates output, best protein first; the other entries of a protein follow its best one
   */
   void searchSlidingLadders(const std::vector<double>& masses, double tol_ppm, Size top_n, const std::set<Size>& excluded,
                             std::vector<Candidate>& candidates) const;
