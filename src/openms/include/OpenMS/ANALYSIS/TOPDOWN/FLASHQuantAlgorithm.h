@@ -58,7 +58,7 @@ namespace OpenMS
     /// main method of FeatureFindingMetabo
     void run(std::vector<MassTrace> &input_mtraces, std::vector<FeatureGroup> &out_fgroups);
 
-    /// abundance of a FLASHDeconv mass and the number of raw mass traces it is summed over (0: no trace of at least 4 peaks, see below)
+    /// abundance of a FLASHDeconv mass and the number of raw mass traces it is summed over (0: no trace of at least 3 peaks, see below)
     typedef std::pair<double, Size> MassAbundance;
 
     /**
@@ -68,14 +68,14 @@ namespace OpenMS
       them, with its charge and the isotope index relative to the group's monoisotopic mass). The traces two groups share are then resolved
       as in FLASHQuant (elution model of each group from its own traces, isotope pattern, non-negative least squares), and the abundance of
       a group is FLASHQuant's quantity: the area of each of its traces down to 10% of its apex, summed. A group without any trace of at least
-      4 peaks gets NaN (and a trace count of 0). The ion mode is that of the masses (in negative mode, m/z = mass / charge - proton mass).
+      3 peaks gets NaN (and a trace count of 0). The ion mode is that of the masses (in negative mode, m/z = mass / charge - proton mass).
       @param ms1_map the MS1 spectra as loaded (before FLASHDeconv's peak filtering), each sorted by m/z; with fewer than 3, no traces
       (every abundance NaN, with a warning)
       @param deconvolved_spectra FLASHDeconv's deconvolved spectra; the MS1 ones are quantified
       @param avg FLASHDeconv's averagine
       @param mass_abundances out: per deconvolved spectrum (by position), per mass (by position): the abundance of its group
       @param feature_abundances out: per FLASHDeconv feature index: the abundance of its group
-      @param mass_features FLASHDeconv's features: a feature without a raw abundance (no trace of at least 4 peaks, or none left by the
+      @param mass_features FLASHDeconv's features: a feature without a raw abundance (no trace of at least 3 peaks, or none left by the
       resolution of shared traces) gets its FeatureQuantity times the median Abundance / FeatureQuantity of the run's features with both
       (trace count 0), and its masses with it
     */

@@ -2729,7 +2729,7 @@ namespace OpenMS
     for (Size g = 0; g < groups.size(); ++g)
     {
       auto& abundance = group_abundance[g];
-      if (groups[g].charges_of_trace.empty()) // no raw trace of at least 4 peaks (a peak seen in one scan): no abundance
+      if (groups[g].charges_of_trace.empty()) // no raw trace of at least 3 peaks (a peak seen in one scan): no abundance
       {
         abundance = MassAbundance(std::numeric_limits<double>::quiet_NaN(), 0);
         without_trace++;
