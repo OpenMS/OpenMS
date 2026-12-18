@@ -965,7 +965,7 @@ void FLASHDeconvAlgorithm::run(MSExperiment& map,
   spectra_with_window_decoys_ = decoy_precursors_by_fragments_ = decoy_precursors_ = 0;
   min_level_features_.reset();
   min_level_trace_error_ = nullptr;
-  MassFeatureTrace::resetFeatureIndex(); // the feature indices of this run start at 1
+  next_feature_index_ = 1; // the feature indices of this run start at 1
 
   updateMSLevels_(map);
   filterLowPeaks_(map);
@@ -1546,11 +1546,13 @@ std::vector<FLASHHelperClasses::MassFeature> FLASHDeconvAlgorithm::traceMinLevel
   auto mass_tracer = MassFeatureTrace();
   mass_tracer.setParameters(featureTraceParam_()); // maybe go to set param
   // Find features for MS1 or the minimum MS level in the dataset.
-  auto deconvolved_features = mass_tracer.findFeaturesAndUpdateQscore2D(sd_.getAveragine(), deconvolved_spectra, (int)current_min_ms_level_, false);
+  auto deconvolved_features =
+    mass_tracer.findFeaturesAndUpdateQscore2D(sd_.getAveragine(), deconvolved_spectra, (int)current_min_ms_level_, false, next_feature_index_);
 
   if (report_decoy_)
   {
-    const auto& decoy_deconvolved_features = mass_tracer.findFeaturesAndUpdateQscore2D(sd_.getAveragine(), deconvolved_spectra, (int)current_min_ms_level_, true);
+    const auto& decoy_deconvolved_features =
+      mass_tracer.findFeaturesAndUpdateQscore2D(sd_.getAveragine(), deconvolved_spectra, (int)current_min_ms_level_, true, next_feature_index_);
     deconvolved_features.insert(deconvolved_features.end(), decoy_deconvolved_features.begin(), decoy_deconvolved_features.end());
   }
   return deconvolved_features;
@@ -1656,11 +1658,11 @@ void FLASHDeconvAlgorithm::runFeatureFinding_(std::vector<DeconvolvedSpectrum>& 
     for (Size g = 0; g < groups.size(); g++)
     {
       if (errors[g]) std::rethrow_exception(errors[g]);
-      auto df = MassFeatureTrace::numberFeatures(traced[g], deconvolved_spectra, groups[g].second);
+      auto df = MassFeatureTrace::numberFeatures(traced[g], deconvolved_spectra, next_feature_index_, groups[g].second);
       deconvolved_features.insert(deconvolved_features.end(), std::make_move_iterator(df.begin()), std::make_move_iterator(df.end()));
       if (report_decoy_)
       {
-        auto df_decoy = MassFeatureTrace::numberFeatures(traced_decoy[g], deconvolved_spectra, groups[g].second);
+        auto df_decoy = MassFeatureTrace::numberFeatures(traced_decoy[g], deconvolved_spectra, next_feature_index_, groups[g].second);
         deconvolved_features.insert(deconvolved_features.end(), std::make_move_iterator(df_decoy.begin()), std::make_move_iterator(df_decoy.end()));
       }
     }

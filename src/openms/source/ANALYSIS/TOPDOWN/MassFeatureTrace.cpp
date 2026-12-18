@@ -14,17 +14,6 @@
 
 namespace OpenMS
 {
-  namespace
-  {
-    /// the process-wide feature index (numberFeatures)
-    uint next_feature_index = 1;
-  }
-
-  void MassFeatureTrace::resetFeatureIndex()
-  {
-    next_feature_index = 1;
-  }
-
   MassFeatureTrace::MassFeatureTrace() : DefaultParamHandler("MassFeatureTrace")
   {
     Param mtd_defaults = MassTraceDetection().getDefaults();
@@ -57,14 +46,14 @@ namespace OpenMS
   }
 
   std::vector<FLASHHelperClasses::MassFeature> MassFeatureTrace::findFeaturesAndUpdateQscore2D(const PrecalculatedAveragine& averagine, std::vector<DeconvolvedSpectrum>& deconvolved_spectra,
-                                                                                                     int ms_level, bool is_decoy)
+                                                                                                     int ms_level, bool is_decoy, uint& next_feature_index)
   {
     auto traced = traceFeatures(averagine, deconvolved_spectra, ms_level, is_decoy);
-    return numberFeatures(traced, deconvolved_spectra);
+    return numberFeatures(traced, deconvolved_spectra, next_feature_index);
   }
 
   std::vector<FLASHHelperClasses::MassFeature> MassFeatureTrace::numberFeatures(TracedFeatures& traced, std::vector<DeconvolvedSpectrum>& deconvolved_spectra,
-                                                                                const std::vector<Size>& spectrum_indices)
+                                                                                uint& next_feature_index, const std::vector<Size>& spectrum_indices)
   {
     // the tracing reads no feature index or 2D Qscore, so labelling the peak groups of all features after it (in the feature order, so a
     // peak group labelled twice keeps the later one) leaves them as labelling each feature when it was found did
