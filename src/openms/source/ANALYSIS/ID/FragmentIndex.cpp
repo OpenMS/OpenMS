@@ -4960,39 +4960,26 @@ init_hits.hits_.erase(it_zero, init_hits.hits_.end());
       constexpr size_t NONE = std::numeric_limits<size_t>::max();
       thread_local std::vector<DedupKey_> keys;            // per hit offset i - first_hit
       thread_local std::vector<ActiveSlot_> active_slots;  // the active slots of all hits, consecutively
-      thread_local std::vector<size_t> by_key;             // the hit offsets sorted by key
+      thread_local std::vector<size_t> by_key;             // the hit offsets by count (the highest first), those of a grouped count sorted by key
       thread_local std::vector<size_t> representative;     // per hit offset: the representative of its group if the hit is the group's first, else NONE
       const size_t n = sms.hits_.size() - first_hit;
-      keys.clear();
+      // The occurrences of a peptidoform match the same fragments (within this query): the hits of a key have one
+      // num_matched_, by which the cut below ranks first. So the hits are grouped count by count, from the highest, and
+      // only until the groups fill the cut: the hits of the lower counts are dropped here, as the cut would drop them.
+      // (A non-specific search emits tens of thousands of hits per spectrum with min_matched_peaks 1; sorting them all
+      // by their residues took as long as generating them.)
+      thread_local std::vector<size_t> count_begin; // per count, from the highest: where its hits start in by_key
+      uint32_t max_count = 0;
+      for (size_t i = first_hit; i < sms.hits_.size(); ++i) max_count = std::max(max_count, sms.hits_[i].num_matched_);
+      count_begin.assign(size_t(max_count) + 2, 0);
+      for (size_t i = first_hit; i < sms.hits_.size(); ++i) ++count_begin[max_count - sms.hits_[i].num_matched_ + 1];
+      for (size_t c = 1; c < count_begin.size(); ++c) count_begin[c] += count_begin[c - 1];
+      by_key.resize(n);
+      for (size_t o = 0; o < n; ++o) by_key[count_begin[max_count - sms.hits_[first_hit + o].num_matched_]++] = o;
+      keys.resize(n);
       active_slots.clear();
+      representative.assign(n, NONE);
       ModSlot slots[MAX_MOD_SLOTS];
-      for (size_t i = first_hit; i < sms.hits_.size(); ++i)
-      {
-        const SpectrumMatch& hit = sms.hits_[i];
-        const Peptide& mother = fi_peptides_[hit.peptide_idx_];
-        const std::string& protein = fasta_entries[mother.protein_idx].sequence;
-        const size_t start = mother.sequence_.first;
-        DedupKey_& key = keys.emplace_back();
-        key.protein_idx = mother.protein_idx;
-        key.start = static_cast<uint32_t>(start);
-        key.slots_begin = active_slots.size();
-        key.length = hit.realized_length_;
-        key.n_slots = 0;
-        key.charge = hit.precursor_charge_;
-        key.isotope_error = hit.isotope_error_;
-        if (hit.subset_bitmask_ != 0)
-        {
-          const size_t n_slots = buildModSlots_(protein.data() + start, hit.realized_length_, slots,
-                                                isProteinNTerminal_(protein, start),
-                                                start + hit.realized_length_ == protein.size());
-          for (size_t s = 0; s < n_slots; ++s)
-          {
-            if (!(hit.subset_bitmask_ & (1u << s))) continue;
-            active_slots.push_back({slots[s].position, slots[s].mod_ptr});
-            ++key.n_slots;
-          }
-        }
-      }
       // Any strict weak order whose equivalence is the key equality does; the cheap fields first
       const auto key_less = [&](size_t a, size_t b)
       {
@@ -5014,29 +5001,61 @@ init_hits.hits_.erase(it_zero, init_hits.hits_.end());
         }
         return false;
       };
-      by_key.resize(n);
-      std::iota(by_key.begin(), by_key.end(), size_t{0});
-      std::sort(by_key.begin(), by_key.end(), key_less);
-      representative.assign(n, NONE);
-      for (size_t g = 0; g < n;)
+      // hits of earlier queries are cut together with these (trimHits() below): all counts then
+      size_t num_groups = 0;
+      for (size_t begin = 0, end = 0; begin < n && (first_hit > 0 || num_groups < max_processed_hits_); begin = end)
       {
-        size_t h = g + 1;
-        while (h < n && !key_less(by_key[g], by_key[h])) ++h; // sorted: not less means equal
-        // the group by_key[g, h): its first hit and the hit that represents it
-        size_t first = by_key[g];
-        size_t rep = by_key[g];
-        for (size_t k = g + 1; k < h; ++k)
+        // by_key[begin, end): the hits of the next count
+        const uint32_t count = sms.hits_[first_hit + by_key[begin]].num_matched_;
+        for (end = begin; end < n && sms.hits_[first_hit + by_key[end]].num_matched_ == count; ++end)
         {
-          const size_t o = by_key[k];
-          first = std::min(first, o);
-          const DedupKey_& c = keys[o];
-          const DedupKey_& r = keys[rep];
-          // the occurrence that comes first in the fragment index represents the peptidoform; among equal ones the
-          // first emitted
-          if (std::tie(c.protein_idx, c.start, o) < std::tie(r.protein_idx, r.start, rep)) rep = o;
+          const size_t o = by_key[end];
+          const SpectrumMatch& hit = sms.hits_[first_hit + o];
+          const Peptide& mother = fi_peptides_[hit.peptide_idx_];
+          const std::string& protein = fasta_entries[mother.protein_idx].sequence;
+          const size_t start = mother.sequence_.first;
+          DedupKey_& key = keys[o];
+          key.protein_idx = mother.protein_idx;
+          key.start = static_cast<uint32_t>(start);
+          key.slots_begin = active_slots.size();
+          key.length = hit.realized_length_;
+          key.n_slots = 0;
+          key.charge = hit.precursor_charge_;
+          key.isotope_error = hit.isotope_error_;
+          if (hit.subset_bitmask_ != 0)
+          {
+            const size_t n_slots = buildModSlots_(protein.data() + start, hit.realized_length_, slots,
+                                                  isProteinNTerminal_(protein, start),
+                                                  start + hit.realized_length_ == protein.size());
+            for (size_t s = 0; s < n_slots; ++s)
+            {
+              if (!(hit.subset_bitmask_ & (1u << s))) continue;
+              active_slots.push_back({slots[s].position, slots[s].mod_ptr});
+              ++key.n_slots;
+            }
+          }
         }
-        representative[first] = rep;
-        g = h;
+        std::sort(by_key.begin() + begin, by_key.begin() + end, key_less);
+        for (size_t g = begin; g < end; ++num_groups)
+        {
+          size_t h = g + 1;
+          while (h < end && !key_less(by_key[g], by_key[h])) ++h; // sorted: not less means equal
+          // the group by_key[g, h): its first hit and the hit that represents it
+          size_t first = by_key[g];
+          size_t rep = by_key[g];
+          for (size_t k = g + 1; k < h; ++k)
+          {
+            const size_t o = by_key[k];
+            first = std::min(first, o);
+            const DedupKey_& c = keys[o];
+            const DedupKey_& r = keys[rep];
+            // the occurrence that comes first in the fragment index represents the peptidoform; among equal ones the
+            // first emitted
+            if (std::tie(c.protein_idx, c.start, o) < std::tie(r.protein_idx, r.start, rep)) rep = o;
+          }
+          representative[first] = rep;
+          g = h;
+        }
       }
       size_t kept = first_hit;
       for (size_t i = first_hit; i < sms.hits_.size(); ++i)

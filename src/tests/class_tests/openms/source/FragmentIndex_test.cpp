@@ -3383,6 +3383,102 @@ START_SECTION(([EXTRA] Peptide-mass mode: keeps the candidates of the fragment i
 }
 END_SECTION
 
+START_SECTION(([EXTRA] Peptide-mass mode: grouping the hits count by count up to the cut keeps the candidates of grouping them all))
+{
+  // The peptide-mass query groups the occurrences of a peptidoform count by count (matched fragments), from the
+  // highest, until the groups fill the cut. Isobaric peptides with different and with equal numbers of matches, most
+  // of them in several proteins, at a protein terminus and inside of a protein (where the slot of the oxidation has
+  // another number, as the protein N-terminus has a slot of its own): at every cut the candidates must be the first of
+  // the uncut query, which groups all hits, and those of the fragment index.
+  const std::vector<std::pair<std::string, size_t>> peptides{ // peptide, occurrences
+    {"AMDEFGHIKL", 9}, {"AMDEFGHILK", 1}, {"MADEFGHIKL", 3}, {"MADEFGHILK", 2},
+    {"AMDEFHGIKL", 4}, {"AMDFEGHIKL", 1}, {"AMEDFGHIKL", 2}, {"MAEDFGHILK", 5}};
+  std::vector<FASTAFile::FASTAEntry> db;
+  for (size_t round = 0; round < 9; ++round)
+  {
+    for (const auto& [peptide, occurrences] : peptides)
+    {
+      if (round >= occurrences) continue;
+      db.push_back({"P" + std::to_string(db.size()), "", round % 2 == 0 ? peptide : "GGGG" + peptide + "GGGG"});
+    }
+  }
+  std::vector<MSSpectrum> spectra;
+  for (const std::string best : {"AMDEFGHIKL", "AM(Oxidation)DEFGHIKL"})
+  {
+    PeakSpectrum theo;
+    TheoreticalSpectrumGenerator().getSpectrum(theo, AASequence::fromString(best), 1, 1);
+    MSSpectrum spectrum;
+    for (const auto& peak : theo) spectrum.push_back(Peak1D(peak.getMZ(), 100.0f));
+    Precursor precursor;
+    precursor.setMZ(AASequence::fromString(best).getMZ(2));
+    precursor.setCharge(2);
+    spectrum.setPrecursors({precursor});
+    spectrum.setMSLevel(2);
+    spectrum.sortByPosition();
+    spectra.push_back(spectrum);
+  }
+  // (protein, start, peptidoform, matched fragments, subset, charge, isotope error) of every candidate, in rank order
+  using Candidate = std::tuple<UInt32, uint16_t, std::string, uint32_t, uint32_t, uint16_t, int16_t>;
+  const auto candidates = [&db](bool low_memory, size_t cap, const MSSpectrum& spectrum)
+  {
+    FragmentIndex fi;
+    Param p = fi.getParameters();
+    p.setValue("peptide:enzyme_specificity", "none");
+    p.setValue("peptide:min_size", 10);
+    p.setValue("peptide:max_size", 10);
+    p.setValue("peptide:min_mass", 500);
+    p.setValue("peptide:max_mass", 5000);
+    p.setValue("precursor:isotope_error_min", 0);
+    p.setValue("precursor:isotope_error_max", 0);
+    p.setValue("precursor:min_charge", 2);
+    p.setValue("precursor:max_charge", 3);
+    p.setValue("fragment:max_charge", 1);
+    p.setValue("fragment:min_matched_ions", 1);
+    p.setValue("scoring:max_candidates_per_spectrum", static_cast<int>(cap));
+    p.setValue("modifications:fixed", std::vector<std::string>{});
+    p.setValue("modifications:variable", std::vector<std::string>{"Oxidation (M)", "Acetyl (Protein N-term)"});
+    p.setValue("peptide:deduplicate", "true");
+    p.setValue("low_memory", low_memory ? "true" : "false");
+    fi.setParameters(p);
+    fi.build(db);
+    FragmentIndex::SpectrumMatchesTopN sms;
+    fi.querySpectrum(spectrum, db, sms);
+    std::vector<Candidate> result;
+    for (const auto& hit : sms.hits_)
+    {
+      const FragmentIndex::Peptide& peptide = fi.getPeptides()[hit.peptide_idx_];
+      const AASequence seq = low_memory ? fi.reconstructRealizedSubSequence(peptide, db, hit.realized_length_, hit.subset_bitmask_)
+                                        : fi.reconstructModifiedSequence(peptide, db);
+      result.emplace_back(peptide.protein_idx, peptide.sequence_.first, seq.toString(), hit.num_matched_,
+                          low_memory ? hit.subset_bitmask_ : 0, hit.precursor_charge_, hit.isotope_error_);
+    }
+    return result;
+  };
+  for (const MSSpectrum& spectrum : spectra)
+  {
+    const std::vector<Candidate> uncut = candidates(true, 100000, spectrum);
+    TEST_EQUAL(uncut.size(), peptides.size()) // one candidate per peptide
+    std::set<uint32_t> counts;
+    for (const Candidate& candidate : uncut) counts.insert(std::get<3>(candidate));
+    TEST_EQUAL(counts.size() > 2 && counts.size() < uncut.size(), true) // several counts, and ties within a count
+    for (size_t cap = 1; cap <= uncut.size() + 1; ++cap)
+    {
+      const std::vector<Candidate> from_masses = candidates(true, cap, spectrum);
+      std::vector<Candidate> from_conventional = candidates(false, cap, spectrum);
+      TEST_EQUAL(from_masses.size(), std::min(cap, uncut.size()))
+      TEST_EQUAL(from_masses == std::vector<Candidate>(uncut.begin(), uncut.begin() + std::min(cap, uncut.size())), true)
+      // the fragment index numbers the modification subsets in its own way: all but the subset
+      TEST_EQUAL(from_conventional.size(), from_masses.size())
+      for (size_t i = 0; i < std::min(from_conventional.size(), from_masses.size()); ++i)
+      {
+        std::get<4>(from_conventional[i]) = std::get<4>(from_masses[i]);
+      }
+      TEST_EQUAL(from_conventional == from_masses, true)
+    }
+  }
+}
+END_SECTION
+
 START_SECTION((peptide-mass query honors multi-charge precursor when charge is unset))
 {
   // A spectrum whose precursor has charge == 0 should trigger iteration
