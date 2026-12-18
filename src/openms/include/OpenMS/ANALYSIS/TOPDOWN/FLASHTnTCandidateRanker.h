@@ -45,7 +45,7 @@ namespace OpenMS
     };
 
     /// a candidate: the residue sums of its protein from each terminus (ascending from 0, fixed modifications included), the shifts of its
-    /// tags on each side and what the candidate search scored
+    /// tags on each side and what the candidate search scored. The residue sums of a side are required if the side has tags (count > 0)
     struct Candidate
     {
       const std::vector<double>* prefix = nullptr;

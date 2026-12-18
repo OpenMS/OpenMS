@@ -89,17 +89,18 @@ double ladderChance(const std::vector<double>& masses, const std::vector<double>
 
 std::array<double, FLASHTnTCandidateRanker::feature_count> FLASHTnTCandidateRanker::features(const Spectrum& spectrum, const Candidate& candidate)
 {
-  const auto& pre = *candidate.prefix;
-  const auto& suf = *candidate.suffix;
+  // the residue sums of a side are read only if the side has tags (a default Candidate has neither)
   double best_chance = 0, n_bound = error_cap, c_bound = error_cap, c_intact = 0;
   if (candidate.n_count > 0)
   {
+    const auto& pre = *candidate.prefix;
     const double cut = sideOffset(candidate.n_shifts, candidate.n_count) + spectrum.prefix_offset; // residue mass before the start
     n_bound = boundaryError(pre, cut, n_mods, 1.0);
     best_chance = std::max(best_chance, ladderChance(spectrum.masses, pre, cut, spectrum.prefix_offset, false));
   }
   if (candidate.c_count > 0)
   {
+    const auto& suf = *candidate.suffix;
     const double cut = sideOffset(candidate.c_shifts, candidate.c_count) + h2o + spectrum.suffix_offset; // residue mass after the end
     c_bound = boundaryError(suf, cut, c_mods, -1.0);
     c_intact = std::abs(cut) < 1.1;
