@@ -87,7 +87,7 @@ public:
     Size unpaired_half_cystines = 0;      ///< half cystines without a bond partner (skipped)
     Size length_mismatches = 0;           ///< entries whose \\Length differs from their sequence
     Size empty_sequences = 0;             ///< entries without residues (left out)
-    Size unpaired_decoys = 0;             ///< decoys in the file without a target (or a second decoy of one)
+    Size unpaired_decoys = 0;             ///< decoys in the file without a target
     Size unmirrored_decoys = 0;           ///< decoys in the file whose entries differ from their target's (count or masses)
     std::map<std::string, Size> unresolved;    ///< accession -> sites skipped (no mass, or skipped by mod_masses)
     std::map<std::string, Size> wrong_residue; ///< accession -> sites skipped (the residue is not the modification's origin)
