@@ -612,6 +612,14 @@ if(NOT MSVC AND NOT APPLE AND NOT OPENMS_PYTHON_WHEEL)
   target_link_options(OpenMS PRIVATE "LINKER:--exclude-libs,libxml2.a")
 endif()
 
+# The same for a statically linked CRoaring from vcpkg or the system (libroaring.a): only
+# FLASHGappedTaggerAlgorithm uses it, so its C functions stay out of the exports of libOpenMS
+# and cannot interpose with another copy of CRoaring in the process. No effect with a shared
+# libroaring; the fetched sources are compiled with hidden visibility (extern/CMakeLists.txt).
+if(NOT MSVC AND NOT APPLE AND NOT OPENMS_PYTHON_WHEEL)
+  target_link_options(OpenMS PRIVATE "LINKER:--exclude-libs,libroaring.a")
+endif()
+
 if (MSVC)
   ## treat warning of unused function parameter as error, similar to -Werror=unused-variable on GCC
   target_compile_options(OpenMS PRIVATE "/we4100")
