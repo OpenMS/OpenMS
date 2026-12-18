@@ -948,6 +948,21 @@ void FLASHDeconvAlgorithm::run(MSExperiment& map,
                                std::vector<DeconvolvedSpectrum>& deconvolved_spectra,
                                std::vector<FLASHHelperClasses::MassFeature>& deconvolved_features)
 {
+  // the precursors, decoy precursors and counters of an earlier run of this instance are not part of this one (native IDs can repeat)
+  native_id_precursor_peak_map_.clear();
+  native_id_precursor_peak_group_map_.clear();
+  native_id_window_candidates_.clear();
+  native_id_window_decoys_.clear();
+  native_id_window_decoy_qscores_.clear();
+  native_id_window_decoy_qscores1d_.clear();
+  native_id_decoy_precursor_qscore_map_.clear();
+  native_id_decoy_precursor_qscore1d_map_.clear();
+  native_id_decoy_precursor_mass_map_.clear();
+  native_id_decoy_precursor_noise_map_.clear();
+  native_id_precursor_mass_intensity_map_.clear();
+  rescued_precursors_ = switched_precursors_ = 0;
+  spectra_with_several_window_masses_ = precursors_by_fragments_ = 0;
+  spectra_with_window_decoys_ = decoy_precursors_by_fragments_ = decoy_precursors_ = 0;
   min_level_features_.reset();
   min_level_trace_error_ = nullptr;
   MassFeatureTrace::resetFeatureIndex(); // the feature indices of this run start at 1
