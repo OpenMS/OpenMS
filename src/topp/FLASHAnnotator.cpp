@@ -714,6 +714,7 @@ protected:
     std::vector<FLASHAnnotatorAlgorithm::Result> results;
     std::vector<std::string> row_ion_types(rows.size());           // ion_type auto: the IonTypes column
     std::vector<const std::vector<std::string>*> row_names(rows.size(), &annotator.getIonTypes()); // the names of Envelope::ion_type
+    std::vector<const std::vector<std::string>*> row_internal_names(rows.size(), &annotator.getInternalIonTypes()); // and of an internal one
     std::vector<std::unique_ptr<FLASHAnnotatorAlgorithm>> group_annotators;
     if (! ion_types_auto)
     {
@@ -741,6 +742,7 @@ protected:
           results[members[i]] = std::move(group_results[i]);
           if (prsms[members[i]].spectrum_index >= 0) row_ion_types[members[i]] = names; // empty: the scan is not in the file
           row_names[members[i]] = &group_annotator.getIonTypes();
+          row_internal_names[members[i]] = &group_annotator.getInternalIonTypes();
         }
       }
     }
@@ -1047,10 +1049,10 @@ protected:
       std::ofstream out(to_path(out_annotation_file));
       if (! out) { throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, out_annotation_file); }
       out << envelope_header_ << "\n";
-      const auto& internal_ion_types = annotator.getInternalIonTypes();
       for (Size r = 0; r < rows.size(); r++)
       {
         const auto& ion_types = *row_names[r];
+        const auto& internal_ion_types = *row_internal_names[r];
         const std::string prsm_index = field(rows[r], col_index);
         const std::string scan = field(rows[r], col_scan);
         std::ostringstream ss;
