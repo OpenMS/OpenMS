@@ -124,6 +124,12 @@ START_SECTION((virtual Matrix<double> getIsotopeCorrectionMatrix() const =0 with
     quant_method->correction_list = ListUtils::create<std::string>("0.0/1.0/5.9/0.2,0.0/2.0/" + entry + "/0.1,0.0/3.0/4.5/0.1,0.1/4.0/3.5/0.1");
     TEST_EXCEPTION(Exception::InvalidValue, quant_method->getIsotopeCorrectionMatrix())
   }
+  // a row whose impurities sum to more than 100 % (no share left for the channel itself)
+  quant_method->correction_list = ListUtils::create<std::string>("0.0/1.0/5.9/0.2,60.0/60.0/0.0/0.0,0.0/3.0/4.5/0.1,0.1/4.0/3.5/0.1");
+  TEST_EXCEPTION(Exception::InvalidValue, quant_method->getIsotopeCorrectionMatrix())
+  // exactly 100 % is still a matrix, also when the sum is not exact in floating point (33.3 + 33.3 + 33.4)
+  quant_method->correction_list = ListUtils::create<std::string>("0.0/1.0/5.9/0.2,33.3/33.3/33.4/0.0,0.0/3.0/4.5/0.1,0.1/4.0/3.5/0.1");
+  TEST_EQUAL(quant_method->getIsotopeCorrectionMatrix().rows(), 4)
   delete quant_method;
 }
 END_SECTION
