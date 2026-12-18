@@ -134,6 +134,12 @@ void FLASHGappedTaggerAlgorithm::buildIndex(const std::vector<std::string>& prot
   // residues concatenated
   Size total = 0;
   for (const auto& s : protein_seqs) total += s.size();
+  // positions, classes and postings are 32-bit numbers (also in the bitmaps), and the largest one marks a position without a class
+  if (total >= (Size)std::numeric_limits<std::uint32_t>::max())
+  {
+    throw Exception::InvalidSize(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, total,
+                                 "the gapped tag index holds fewer than 4294967295 residues; search a smaller database or without gapped tags");
+  }
   cum_mass_.assign(total + 1, 0);
   valid_.assign(total, 0);
   offsets_.assign(1, 0);

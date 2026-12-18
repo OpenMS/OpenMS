@@ -86,6 +86,7 @@ public:
   /// index the protein sequences; residues other than the 20 standard ones end every window containing them. With @p fixed (per
   /// sequence, (position, mass) of its fixed modifications; ProteoformDatabase::fixedMasses), the window masses and the flanking masses
   /// of the landings include them; the residue sums of the gaps (plausibility) do not.
+  /// @throws Exception::InvalidSize if the sequences have 4294967295 (2^32 - 1) residues or more: positions are 32-bit numbers
   void buildIndex(const std::vector<std::string>& protein_seqs, const std::vector<std::vector<std::pair<int, double>>>* fixed = nullptr);
 
   /**
