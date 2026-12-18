@@ -189,8 +189,6 @@ namespace OpenMS
                                    const MassTrace& obs_masstrace, const Size& org_index_of_obs_mt,
                                    const std::vector<std::vector<double>>& components);
 
-    bool isThisMassOneOfTargets_(const double &candi_mass, const double &candi_rt) const;
-
     void makeMSSpectrum_(std::vector<FeatureSeed *> &local_traces, MSSpectrum &spec, const double &rt) const;
 
     void setFeatureGroupMembersForResultWriting_(std::vector<FeatureGroup> &f_groups) const;
@@ -227,10 +225,6 @@ namespace OpenMS
 
     /// SpectralDeconvolution class for deconvolution
     SpectralDeconvolution deconv_;
-
-    // loop up table
-    std::vector<std::pair<double, double>> target_masses_; // mass and rt
-    bool with_target_masses_ = false;
 
     /// for detailed outputs (mostly test purpose)
     bool shared_output_requested_;
