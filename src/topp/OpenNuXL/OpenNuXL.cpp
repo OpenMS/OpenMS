@@ -2495,7 +2495,7 @@ protected:
   {
     public:
 
-    // initalize tagger with minimum/maximum tag length and +- tolerance ppm
+    // initialize tagger with minimum/maximum tag length and +- tolerance ppm
   explicit OpenNuXLTagger(float tol = 0.05, size_t min_tag_length = 0, size_t max_tag_length = 65535)
   {
     tol_ = tol;
@@ -5593,7 +5593,7 @@ protected:
         StringUtils::toStr(XL_FDR.size()) + "!=" + StringUtils::toStr(XL_peptidelevel_FDR.size())); 
     }
 
-    // determine maximum FDR treshold used to create result files
+    // determine maximum FDR threshold used to create result files
     double xl_fdr_max{1.0};
     if (!XL_FDR.empty())
     {
