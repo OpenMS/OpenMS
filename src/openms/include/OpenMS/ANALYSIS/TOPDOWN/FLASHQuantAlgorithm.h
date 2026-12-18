@@ -52,8 +52,8 @@ namespace OpenMS
     /// move constructor
     FLASHQuantAlgorithm(FLASHQuantAlgorithm&& other) = default;
 
-    /// assignment operator
-    FLASHQuantAlgorithm& operator=(const FLASHQuantAlgorithm& fd);
+    /// assignment operator (not available, as the copy constructor)
+    FLASHQuantAlgorithm& operator=(const FLASHQuantAlgorithm& fd) = delete;
 
     /// main method of FeatureFindingMetabo
     void run(std::vector<MassTrace> &input_mtraces, std::vector<FeatureGroup> &out_fgroups);
