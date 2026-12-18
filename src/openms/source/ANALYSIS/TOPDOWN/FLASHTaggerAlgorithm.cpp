@@ -442,6 +442,7 @@ void FLASHTaggerAlgorithm::updateMembers_()
 void FLASHTaggerAlgorithm::run(const DeconvolvedSpectrum& deconvolved_spectrum, double ppm)
 {
   // setLogType(CMD);
+  tags_.clear(); // the tags of an earlier run are those of another spectrum
   if (deconvolved_spectrum.empty() || deconvolved_spectrum.isDecoy()) return;
 
   for (int mode = 0; mode < (common_shifts_.empty() ? 3 : 1); mode++)
