@@ -37,6 +37,7 @@
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
+#include <OpenMS/METADATA/ID/IdentificationData.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CONCEPT/Constants.h>
 #ifdef WITH_SCIEX_WIFF
@@ -774,6 +775,54 @@ START_SECTION(([EXTRA] storeIdentifications_loadIdentifications_idparquet_round_
   TEST_REAL_SIMILAR(h.getScore(), 0.5);
 
   File::removeDirRecursively(dir);
+
+  // every peptide identification needs its protein identification run: refused before anything is written
+  PeptideIdentificationList orphan = pep_ids;
+  orphan[0].setIdentifier("run_unknown");
+  std::string orphan_dir;
+  NEW_TMP_FILE(orphan_dir)
+  orphan_dir += ".idparquet";
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::InvalidParameter, FileHandler().storeIdentifications(orphan_dir, prot_ids, orphan, {FileTypes::IDPARQUET}),
+    "Peptide identification has no matching protein run: 'run_unknown'. Every peptide identification needs the protein identification run (search run) with its identifier, which may have no protein hits.")
+  TEST_FALSE(File::exists(orphan_dir))
+}
+END_SECTION
+
+START_SECTION(([EXTRA] RNA idXML is read into identification data as oligonucleotides))
+{
+  // NucleicAcidSearchEngine output: an empty peptide sequence, the oligonucleotide in 'label', 'molecule_type' "RNA"
+  const std::string idxml = OPENMS_GET_TEST_DATA_PATH("../../../topp/NucleicAcidSearchEngine_11_out.idXML");
+  const auto check = [](const IdentificationData& data) {
+    TEST_EQUAL(data.getRuns().size(), 1)
+    if (data.getRuns().size() != 1) return;
+    const auto& run = data.getRuns()[0];
+    TEST_TRUE(run.getMoleculeKind() == IdentificationData::MoleculeKind::OLIGONUCLEOTIDE)
+    TEST_EQUAL(run.getNumberOfMatches(), 1)
+    if (run.getNumberOfMatches() != 1 || run.getSources().empty() || run.getSources()[0].identifications.empty()) return;
+    const auto& match = run.getSources()[0].identifications[0].getMatches()[0];
+    TEST_EQUAL(match.representation, "UGAGGUAGUAGGUUGUAUAGU")
+    TEST_TRUE(match.encoding == IdentificationData::Encoding::NA_SEQUENCE)
+    TEST_TRUE(run.getPrimaryScore().has_value())
+    if (run.getPrimaryScore())
+    {
+      TEST_EQUAL(run.getScoreDefinition(*run.getPrimaryScore()).name, "hyperscore")
+    }
+  };
+  IdentificationData data;
+  FileHandler().loadIdentifications(idxml, data, {FileTypes::IDXML});
+  check(data);
+  // Legacy values stored as a native bundle (as IDFileConverter converts idXML to .idparquet)
+  std::vector<ProteinIdentification> proteins;
+  PeptideIdentificationList peptides;
+  FileHandler().loadIdentifications(idxml, proteins, peptides, {FileTypes::IDXML});
+  std::string bundle;
+  NEW_TMP_FILE(bundle)
+  bundle += ".idparquet";
+  FileHandler().storeIdentifications(bundle, proteins, peptides, {FileTypes::IDPARQUET});
+  IdentificationData stored;
+  FileHandler().loadIdentifications(bundle, stored, {FileTypes::IDPARQUET});
+  check(stored);
+  File::removeDirRecursively(bundle);
 }
 END_SECTION
 

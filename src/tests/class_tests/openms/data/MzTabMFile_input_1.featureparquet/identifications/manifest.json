@@ -1,0 +1,217 @@
+{
+  "format": "OpenMS.IdentificationData",
+  "schema_version": 1,
+  "scores": [
+    {
+      "column": "score_masserrorppmscore",
+      "definition": {
+        "name": "MassErrorPPMScore",
+        "accession": "",
+        "higher_better": false,
+        "scope": 0,
+        "software": "",
+        "software_version": "",
+        "parameters": [],
+        "calibration": "",
+        "aggregation": ""
+      }
+    },
+    {
+      "column": "score_masserrordascore",
+      "definition": {
+        "name": "MassErrorDaScore",
+        "accession": "",
+        "higher_better": false,
+        "scope": 0,
+        "software": "",
+        "software_version": "",
+        "parameters": [],
+        "calibration": "",
+        "aggregation": ""
+      }
+    }
+  ],
+  "primary_score": 0,
+  "metadata_columns": {
+    "queries": [],
+    "matches": [
+      {
+        "column": "meta_chemical_formula",
+        "name": "chemical_formula",
+        "type": 0,
+        "unit_type": 2,
+        "unit": -1
+      },
+      {
+        "column": "meta_inchi_key",
+        "name": "inchi_key",
+        "type": 0,
+        "unit_type": 2,
+        "unit": -1
+      },
+      {
+        "column": "meta_modifications",
+        "name": "modifications",
+        "type": 0,
+        "unit_type": 2,
+        "unit": -1
+      },
+      {
+        "column": "meta_mz_error_da",
+        "name": "mz_error_Da",
+        "type": 2,
+        "unit_type": 2,
+        "unit": -1
+      },
+      {
+        "column": "meta_mz_error_ppm",
+        "name": "mz_error_ppm",
+        "type": 2,
+        "unit_type": 2,
+        "unit": -1
+      }
+    ]
+  },
+  "runs": [
+    {
+      "identifier": "OMS:2",
+      "uuid": "77e33376-6d94-4774-adc4-a4bf2a87dce0",
+      "molecule_kind": 2,
+      "settings": {
+        "software": "AccurateMassSearch",
+        "software_version": "2.7.0-pre-idf-ams-2021-12-20",
+        "date": "2021-12-20T19:51:48.000",
+        "metadata": [],
+        "search_parameters": {
+          "db": "",
+          "db_version": "",
+          "taxonomy": "",
+          "charges": "",
+          "mass_type": 0,
+          "fixed_modifications": [],
+          "variable_modifications": [],
+          "missed_cleavages": 0,
+          "fragment_tolerance_bits": 0,
+          "fragment_tolerance_ppm": false,
+          "precursor_tolerance_bits": 4607182418800017408,
+          "precursor_tolerance_ppm": true,
+          "specificity": 3,
+          "metadata": [
+            {
+              "name": "legacy:min_length",
+              "type": 1,
+              "unit_type": 2,
+              "unit": -1,
+              "value": 0
+            },
+            {
+              "name": "legacy:max_length",
+              "type": 1,
+              "unit_type": 2,
+              "unit": -1,
+              "value": 0
+            }
+          ],
+          "enzyme": {
+            "name": "unknown_enzyme",
+            "regex": "",
+            "synonyms": [],
+            "description": "",
+            "n_term_gain": {
+              "composition": "H1",
+              "charge": 0
+            },
+            "c_term_gain": {
+              "composition": "H1O1",
+              "charge": 0
+            },
+            "psi_id": "",
+            "xtandem_id": "",
+            "comet_id": -1,
+            "msgf_id": -1,
+            "omssa_id": -1
+          }
+        }
+      },
+      "scored": true,
+      "sources": [
+        {
+          "identifier": "",
+          "path": "file://I:\\OpenSWATH_Metabolomics_data\\20181121_full_data\\04_PestMixes_individually_Solvent_DDA_20-50/2012_02_03_PStd_10_1-50.wiff",
+          "metadata": []
+        }
+      ],
+      "databases": [
+        {
+          "path": "HMDB",
+          "version": "3.5",
+          "taxonomy": "",
+          "metadata": []
+        }
+      ],
+      "next_query_id": 84,
+      "next_match_id": 313,
+      "query_count": 83,
+      "match_count": 312,
+      "metadata_descriptors": [
+        {
+          "name": "inchi_key",
+          "type": 0,
+          "unit_type": 2,
+          "unit": -1
+        },
+        {
+          "name": "chemical_formula",
+          "type": 0,
+          "unit_type": 2,
+          "unit": -1
+        },
+        {
+          "name": "description",
+          "type": 3,
+          "unit_type": 2,
+          "unit": -1
+        },
+        {
+          "name": "identifier",
+          "type": 3,
+          "unit_type": 2,
+          "unit": -1
+        },
+        {
+          "name": "modifications",
+          "type": 0,
+          "unit_type": 2,
+          "unit": -1
+        },
+        {
+          "name": "mz_error_Da",
+          "type": 2,
+          "unit_type": 2,
+          "unit": -1
+        },
+        {
+          "name": "mz_error_ppm",
+          "type": 2,
+          "unit_type": 2,
+          "unit": -1
+        }
+      ],
+      "tables": {
+        "queries": {
+          "path": "queries.parquet",
+          "start": 0,
+          "count": 83,
+          "partition": "77e33376-6d94-4774-adc4-a4bf2a87dce0"
+        },
+        "matches": {
+          "path": "matches.parquet",
+          "start": 0,
+          "count": 312,
+          "partition": "77e33376-6d94-4774-adc4-a4bf2a87dce0"
+        }
+      }
+    }
+  ],
+  "inference": []
+}

@@ -22,20 +22,6 @@
 
 namespace OpenMS
 {
-  namespace
-  {
-    /// Merge @p source into @p target and point the ID references of the features in [@p first, @p last) into @p target
-    void mergeIDDataAndUpdateReferences(IdentificationData& target, const IdentificationData& source,
-                                        FeatureMap::Iterator first, FeatureMap::Iterator last)
-    {
-      IdentificationData::RefTranslator trans = target.merge(source);
-      for (; first != last; ++first)
-      {
-        first->updateAllIDReferences(trans);
-      }
-    }
-  }
-
   std::ostream& operator<<(std::ostream& os, const AnnotationStatistics& ann)
   {
     os << "Feature annotation with identifications:" << "\n";
@@ -85,28 +71,25 @@ namespace OpenMS
 
   FeatureMap::FeatureMap() = default;
 
-  FeatureMap::FeatureMap(const FeatureMap& source) :
-    MetaInfoInterface(source),
-    RangeManagerContainerType(source),
-    DocumentIdentifier(source),
-    ExposedVector<Feature>(source),
-    UniqueIdInterface(source),
-    UniqueIdIndexer<FeatureMap>(source),
-    protein_identifications_(source.protein_identifications_),
-    unassigned_peptide_identifications_(source.unassigned_peptide_identifications_),
-    data_processing_(source.data_processing_),
-    id_data_() // updated below
+  FeatureMap::FeatureMap(const FeatureMap& source):
+      MetaInfoInterface(source),
+      RangeManagerContainerType(source),
+      DocumentIdentifier(source),
+      ExposedVector<Feature>(source),
+      UniqueIdInterface(source),
+      UniqueIdIndexer<FeatureMap>(source),
+      protein_identifications_(source.protein_identifications_),
+      unassigned_peptide_identifications_(source.unassigned_peptide_identifications_),
+      data_processing_(source.data_processing_),
+      id_data_(source.id_data_)
   {
-    // copy ID data and update references in features:
-    mergeIDDataAndUpdateReferences(id_data_, source.id_data_, begin(), end());
   }
 
   FeatureMap::FeatureMap(FeatureMap&& source) = default;
 
   FeatureMap::~FeatureMap() = default;
 
-  // cannot be defaulted: the ID references of the copied features must be translated into the copied IdentificationData
-  FeatureMap& FeatureMap::operator=(const FeatureMap& rhs)
+  FeatureMap& FeatureMap::operator=(const FeatureMap& rhs) // TODO: cannot be defaulted since OpenMS::IdentificationData is missing operator=
   {
     if (&rhs == this)
     {
@@ -121,31 +104,20 @@ namespace OpenMS
     unassigned_peptide_identifications_ = rhs.unassigned_peptide_identifications_;
     data_processing_ = rhs.data_processing_;
 
-    // copy ID data and update references in features:
-    id_data_.clear();
-    mergeIDDataAndUpdateReferences(id_data_, rhs.id_data_, begin(), end());
+    id_data_ = rhs.id_data_;
 
     return *this;
   }
 
-  // Can be defaulted: moving preserves the addresses of the IdentificationData
-  // objects referenced by the contained features, so (unlike the copy assignment
-  // above) no ID-reference translation is required. This mirrors the defaulted
-  // move constructor.
   FeatureMap& FeatureMap::operator=(FeatureMap&&) = default;
 
 
   bool FeatureMap::operator==(const FeatureMap& rhs) const
   {
-    return data_ == rhs.data_ &&
-           MetaInfoInterface::operator==(rhs) &&
-           RangeManagerType::operator==(rhs) &&
-           DocumentIdentifier::operator==(rhs) &&
-           UniqueIdInterface::operator==(rhs) &&
-           protein_identifications_ == rhs.protein_identifications_ &&
-           unassigned_peptide_identifications_ == rhs.unassigned_peptide_identifications_ &&
-           data_processing_ == rhs.data_processing_;
-    // @TODO: implement "operator==" for IdentificationData?
+    return data_ == rhs.data_ && MetaInfoInterface::operator==(rhs) && RangeManagerType::operator==(rhs) && DocumentIdentifier::operator==(rhs)
+           && UniqueIdInterface::operator==(rhs) && protein_identifications_ == rhs.protein_identifications_
+           && unassigned_peptide_identifications_ == rhs.unassigned_peptide_identifications_ && data_processing_ == rhs.data_processing_
+           && id_data_ == rhs.id_data_;
   }
 
   bool FeatureMap::operator!=(const FeatureMap& rhs) const
@@ -162,6 +134,9 @@ namespace OpenMS
 
   FeatureMap& FeatureMap::operator+=(const FeatureMap& rhs)
   {
+    // Check identification compatibility before changing measurements or annotations.
+    id_data_.merge(rhs.id_data_);
+
     // reset these:
     clearRanges();
 
@@ -179,13 +154,10 @@ namespace OpenMS
     data_processing_.insert(data_processing_.end(), rhs.data_processing_.begin(), rhs.data_processing_.end());
 
     // append features:
-    auto first_new = this->insert(this->end(), rhs.begin(), rhs.end());
+    this->insert(this->end(), rhs.begin(), rhs.end());
 
     // todo: check for double entries
     // features, unassignedpeptides, proteins...
-
-    // merge IDs (new format) and update ID references of new features:
-    mergeIDDataAndUpdateReferences(id_data_, rhs.id_data_, first_new, end());
 
     // consistency
     try
@@ -461,32 +433,45 @@ namespace OpenMS
     AnnotationStatistics result;
     for (const Feature& feature : *this)
     {
-      result += feature.getAnnotationState();
+      result += feature.getAnnotationState(id_data_);
     }
     return result;
   }
 
 
-  std::set<IdentificationDataInternal::ObservationMatchRef> FeatureMap::getUnassignedIDMatches() const
+  std::set<IdentificationData::MatchReference> FeatureMap::getUnassignedIDMatches() const
   {
-    std::set<IdentificationData::ObservationMatchRef> assigned_matches;
-    for (const Feature& feat : *this)
-    {
-      assigned_matches.insert(feat.getIDMatches().begin(), feat.getIDMatches().end());
-      // @TODO: consider subordinate features? - probably not
-    }
-    std::set<IdentificationData::ObservationMatchRef> result;
-    const auto& matches = id_data_.getObservationMatches();
-    for (auto it = matches.begin(); it != matches.end(); ++it)
-    {
-      if (assigned_matches.count(it) == 0)
-      {
-        result.insert(it);
-      }
-    }
+    std::set<IdentificationData::MatchReference> all, assigned, result;
+    for (const auto& run : id_data_.getRuns())
+      for (const auto& source : run.getSources())
+        for (const auto& query : source.identifications)
+          for (const auto& match : query.getMatches())
+            all.insert({run.getUuid(), match.getId()});
+    const auto collect = [&](const auto& self, const Feature& feature) -> void {
+      assigned.insert(feature.getIDMatches().begin(), feature.getIDMatches().end());
+      for (const auto& subordinate : feature.getSubordinates())
+        self(self, subordinate);
+    };
+    for (const auto& feature : *this)
+      collect(collect, feature);
+    std::set_difference(all.begin(), all.end(), assigned.begin(), assigned.end(), std::inserter(result, result.end()));
     return result;
   }
 
+  std::vector<IdentificationData::QueryMatches> FeatureMap::getUnassignedIdentifications() const
+  {
+    std::set<IdentificationData::QueryReference> queries;
+    std::set<IdentificationData::MatchReference> matches;
+    const auto collect = [&](const auto& self, const Feature& feature) -> void {
+      queries.insert(feature.getIDQueries().begin(), feature.getIDQueries().end());
+      matches.insert(feature.getIDMatches().begin(), feature.getIDMatches().end());
+      for (const auto& subordinate : feature.getSubordinates())
+        self(self, subordinate);
+    };
+    for (const auto& feature : *this)
+      collect(collect, feature);
+    return id_data_.getUnlinked(queries, matches);
+  }
 
   const IdentificationData& FeatureMap::getIdentificationData() const
   {
