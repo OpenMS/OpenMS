@@ -485,9 +485,9 @@ namespace OpenMS
       float rt_ = -1;
       std::vector<double> mzs_;
       std::vector<int> scores_;
-      int scan_;
-      int index_;
-      Size length_;
+      int scan_ = 0;
+      int index_ = -1; ///< -1 until setIndex()
+      Size length_ = 0;
     };
 
     /// A generic Directed Acyclic Graph structure for FLASHTaggerAlgorithm and FLASHExtensionAlgorithm.
