@@ -13,7 +13,11 @@
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <boost/dynamic_bitset.hpp>
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
 #ifdef _OPENMP
   #include <omp.h>
 #endif
@@ -46,11 +50,60 @@ namespace OpenMS
   auto SpectralDeconvolution::Bitsets::operator=(Bitsets&& other) noexcept -> Bitsets& = default;
   SpectralDeconvolution::Bitsets::~Bitsets() = default;
 
+  namespace
+  {
+    /// round(a / b) given inv_b = 1 / b, without the division; false when the product is within 1e-7 of a rounding
+    /// boundary (or large or non-finite), in which case the caller divides. Same reasoning as in PeakGroup.cpp.
+    inline bool roundedQuotient(double a, double inv_b, int& rounded)
+    {
+      const double q = a * inv_b;
+      if (! (std::fabs(q) < 1e8)) { return false; }
+      const long long t = (long long)q;
+      const long long f = t - (long long)(q < (double)t);
+      const double frac = q - (double)f;
+      if (! (frac > 1e-7 && frac < 1 - 1e-7 && std::fabs(frac - 0.5) > 1e-7)) { return false; }
+      rounded = (int)(f + (long long)(frac > 0.5));
+      return true;
+    }
+  } // namespace
+
   /// harmonic charge factors that will be considered for harmonic mass reduction.
   inline const std::vector<int> harmonic_charges_ {2, 3, 5, 7, 11};
   /// high and low charges are differently deconvolved. This value determines the (inclusive) threshold for low charge.
   inline const int low_charge_ = 10; // 10 inclusive
   inline const double tol_div_factor = 2.5; // use narrow tolerance for deconvolution and at the end use the input tolerance to filter out overlapping masses.
+
+  /// whether one of the @p n values at @p p equals @p value; four at a time, as the 16-bit lanes of 64-bit words (w has a zero lane iff
+  /// (w - 0x0001..) & ~w & 0x8000.. is not 0)
+  static inline bool anyEquals_(const unsigned short* p, const long n, const int value)
+  {
+    if (value < 0 || value > (int)std::numeric_limits<unsigned short>::max()) { return false; }
+    const std::uint64_t lanes = 0x0001000100010001ULL;
+    const std::uint64_t pattern = lanes * (std::uint64_t)value;
+    long i = 0;
+    for (; i + 4 <= n; i += 4)
+    {
+      std::uint64_t w;
+      std::memcpy(&w, p + i, sizeof(w));
+      w ^= pattern;
+      if (((w - lanes) & ~w & (lanes << 15)) != 0) { return true; }
+    }
+    for (; i < n; i++)
+    {
+      if (p[i] == value) { return true; }
+    }
+    return false;
+  }
+
+  /// a hint to the processor to fetch the cache line of @p p for writing (no effect on any result)
+  static inline void prefetchForWrite_(const void* p)
+  {
+#if defined(__GNUC__) || defined(__clang__)
+    __builtin_prefetch(p, 1);
+#else
+    (void)p;
+#endif
+  }
 
   SpectralDeconvolution::SpectralDeconvolution(): DefaultParamHandler("SpectralDeconvolution")
   {
@@ -58,7 +111,11 @@ namespace OpenMS
       "tol", DoubleList {10.0, 10.0},
       "PPM Tolerance for MS1, 2, ...: Specify the tolerance values in parts per million (ppm) using the this option. For example, -tol 10.0 5.0 sets "
       "the tolerance to 10.0 ppm for MS1 and 5.0 ppm for MS2. "
-      "If a negative value (e.g., -1) is provided, the tolerance will be estimated automatically by a tolerance estimation algorithm.");
+      "If a negative value (e.g., -1) is given for an MS level, its tolerance is determined from the data: spectra of the level are deconvolved at 30 ppm "
+      "(every 64th, then more until 20,000 peak errors or every 4th spectrum), and the tolerance is set so that +-0.8 x tol (the window in which a peak is "
+      "taken) holds 98% of the peak errors of the masses of Qscore >= 0.9, after the random peaks are subtracted (no fit). If the errors reach beyond "
+      "a third of the window, at 100 and then 300 ppm. With fewer than 1,000 errors or no error distribution standing out of the random peaks, "
+      "10 ppm. The determined tolerance is logged.");
 
     defaults_.setValue("min_mass", 50.0, "Minimum mass (Da)");
     defaults_.setValue("max_mass", 100000.0, "Maximum mass (Da)");
@@ -68,6 +125,7 @@ namespace OpenMS
     defaults_.setValue(
       "max_charge", 100,
       "Maximum charge state for spectra (can be negative for negative mode). Apart from min_charge, this option applies to all MS levels.");
+
     defaults_.setValue("precursor_charge", 0,
                        "Charge state of the target precursor. All precursor charge for MSn (n > 1) is fixed to this value. When precursor m/z is "
                        "provided within the input mzML file or is specified using precursor_mz option, "
@@ -81,6 +139,15 @@ namespace OpenMS
       "default.");
     defaults_.setMinFloat("precursor_mz", 0.0);
     defaults_.addTag("precursor_mz", "advanced");
+
+    defaults_.setValue(
+      "precursor_mass", 0.0,
+      "Mass of the isolated precursor ion (Da), for when the mass is known and the charge is not: the mass of what was isolated, i.e. of "
+      "the whole complex if a complex was isolated, not of a subunit. Used when -precursor_charge is 0: the precursor charge of each MSn "
+      "spectrum is then round(precursor_mass / (precursor m/z - proton mass)), with the precursor m/z of the mzML file (or -precursor_mz), "
+      "and everything else is as with -precursor_charge at that charge (positive mode). The mass only decides the charge; an average or a "
+      "monoisotopic mass gives the same charge. 0: not used.");
+    defaults_.setMinFloat("precursor_mass", 0.0);
 
     defaults_.setValue("min_cos", DoubleList {.85, .85},
                        "Cosine similarity thresholds between avg. and observed isotope pattern for MS1, 2, ...: e.g., -min_cos 0.3 0.6 to specify 0.3 "
@@ -120,92 +187,43 @@ namespace OpenMS
                       << std::endl;
       return;
     }
+    // the charge given (precursor_charge), else the one at which the given mass of the isolated ion (precursor_mass) has the precursor m/z
+    int target_charge = target_precursor_charge_;
+    if (target_charge == 0)
+    {
+      const double mz = target_precursor_mz_ > 0 ? target_precursor_mz_ : spec.getPrecursors()[0].getMZ();
+      const double per_charge = mz - FLASHHelperClasses::getChargeMass(true);
+      if (target_precursor_mass_ <= 0 || per_charge <= 0) return;
+      target_charge = (int)std::lround(target_precursor_mass_ / per_charge);
+      if (target_charge < 1) return;
+    }
 
-    auto precursor = spec.getPrecursors()[0];
+    // Get precursor from spectrum if available, to keep its isolation window and other metadata
+    Precursor precursor;
+    if (!spec.getPrecursors().empty())
+    {
+      precursor = spec.getPrecursors()[0];
+    }
+    // An explicitly specified target m/z takes precedence over the one from the spectrum
+    if (target_precursor_mz_ > 0)
+    {
+      precursor.setMZ(target_precursor_mz_);
+    }
+
     double target_precursor_mass
-      = (precursor.getMZ() - FLASHHelperClasses::getChargeMass(target_precursor_charge_ > 0)) * std::abs(target_precursor_charge_);
-    precursor.setCharge(target_precursor_charge_);
-    PeakGroup precursorPeakGroup(1, std::abs(target_precursor_charge_), target_precursor_charge_ > 0);
+      = (precursor.getMZ() - FLASHHelperClasses::getChargeMass(target_charge > 0)) * std::abs(target_charge);
+    precursor.setCharge(target_charge);
+    PeakGroup precursorPeakGroup(1, std::abs(target_charge), target_charge > 0);
     precursorPeakGroup.push_back(FLASHHelperClasses::LogMzPeak());
     precursorPeakGroup.setMonoisotopicMass(target_precursor_mass);
     precursorPeakGroup.setSNR(1.0);
 
-    precursorPeakGroup.setRepAbsCharge(std::abs(target_precursor_charge_));
-    precursorPeakGroup.setChargeSNR(std::abs(target_precursor_charge_), 1.0);
+    precursorPeakGroup.setRepAbsCharge(std::abs(target_charge));
+    precursorPeakGroup.setChargeSNR(std::abs(target_charge), 1.0);
     precursorPeakGroup.setQscore(1.0);
 
     deconvolved_spectrum_.setPrecursor(precursor);
     deconvolved_spectrum_.setPrecursorPeakGroup(precursorPeakGroup);
-  }
-
-  void SpectralDeconvolution::prepareSignalDecoyExclusions_()
-  {
-    for (const auto& pg : *target_dspec_for_decoy_calculation_)
-    {
-      for (int i = 0; i <= 0; i++)
-      {
-        excluded_masses_for_decoy_runs_.push_back(pg.getMonoMass() + i * iso_da_distance_);
-        excluded_peak_masses_for_decoy_runs_.push_back(pg.getMonoMass() + avg_.getAverageMassDelta(pg.getMonoMass()) + i * iso_da_distance_);
-      }
-    }
-    std::sort(excluded_masses_for_decoy_runs_.begin(), excluded_masses_for_decoy_runs_.end());
-    excluded_masses_for_decoy_runs_.erase(unique(excluded_masses_for_decoy_runs_.begin(), excluded_masses_for_decoy_runs_.end()),
-                                          excluded_masses_for_decoy_runs_.end());
-
-    std::sort(excluded_peak_masses_for_decoy_runs_.begin(), excluded_peak_masses_for_decoy_runs_.end());
-    excluded_peak_masses_for_decoy_runs_.erase(unique(excluded_peak_masses_for_decoy_runs_.begin(), excluded_peak_masses_for_decoy_runs_.end()),
-                                               excluded_peak_masses_for_decoy_runs_.end());
-  }
-
-  void SpectralDeconvolution::prepareNoiseDecoySpectrum_(const MSSpectrum& spec)
-  {
-    std::set<double> signal_mzs;
-    for (const auto& pg : *target_dspec_for_decoy_calculation_)
-    {
-      for (const auto& p : pg)
-      {
-        signal_mzs.insert(p.mz);
-      }
-    }
-
-    auto nspec = spec;
-    nspec.clear(false);
-
-    for (const auto& p : spec)
-    {
-      if (signal_mzs.contains(p.getMZ())) { continue; }
-      nspec.push_back(p);
-    }
-    deconvolved_spectrum_.setOriginalSpectrum(nspec);
-  }
-
-  void SpectralDeconvolution::registerPrecursorForMSn_(const PeakGroup& precursor_peak_group)
-  {
-    for (const auto& precursor : deconvolved_spectrum_.getOriginalSpectrum().getPrecursors())
-    {
-      for (const auto& activation_method : precursor.getActivationMethods())
-      {
-        deconvolved_spectrum_.setActivationMethod(activation_method);
-        if (deconvolved_spectrum_.getActivationMethod() == Precursor::ActivationMethod::HCID)
-        {
-          deconvolved_spectrum_.setActivationMethod(Precursor::ActivationMethod::HCD);
-        }
-        break;
-      }
-      deconvolved_spectrum_.setPrecursor(precursor);
-    }
-
-    if (target_precursor_charge_ != 0 || target_precursor_mz_ > 0) { setTargetPrecursorCharge_(); }
-
-    if (deconvolved_spectrum_.getPrecursorPeakGroup().empty() && !precursor_peak_group.empty())
-    {
-      deconvolved_spectrum_.setPrecursorPeakGroup(precursor_peak_group);
-      deconvolved_spectrum_.setPrecursorScanNumber(precursor_peak_group.getScanNumber());
-      Precursor precursor(deconvolved_spectrum_.getPrecursor());
-      int abs_charge = (int)round(precursor_peak_group.getMonoMass() / precursor.getMZ());
-      precursor.setCharge(precursor_peak_group.isPositive() ? abs_charge : -abs_charge);
-      deconvolved_spectrum_.setPrecursor(precursor);
-    }
   }
 
   void SpectralDeconvolution::performSpectrumDeconvolution(const MSSpectrum& spec, const int scan_number, const PeakGroup& precursor_peak_group)
@@ -223,24 +241,95 @@ namespace OpenMS
     bitsets_.impl->excluded_mass_bins_for_decoy_runs_.reset();
     excluded_masses_for_decoy_runs_.clear();
 
-    if (target_decoy_type_ == PeakGroup::signal_decoy) { prepareSignalDecoyExclusions_(); }
+    if (target_decoy_type_ == PeakGroup::signal_decoy) // charge decoy
+    {
+      for (const auto& pg : *target_dspec_for_decoy_calculation_) // pg are the target peak groups from normal spectrum deconvolution
+      {
+        for (int i = -0; i <= 0; i++)
+        {
+          excluded_masses_for_decoy_runs_.push_back(pg.getMonoMass() + i * iso_da_distance_);
+          excluded_peak_masses_for_decoy_runs_.push_back(pg.getMonoMass() + activeAveragine_().getAverageMassDelta(pg.getMonoMass()) + i * iso_da_distance_);
+        }
+      }
+      std::sort(excluded_masses_for_decoy_runs_.begin(), excluded_masses_for_decoy_runs_.end());
+      excluded_masses_for_decoy_runs_.erase( unique(excluded_masses_for_decoy_runs_.begin(), excluded_masses_for_decoy_runs_.end() ),
+                                            excluded_masses_for_decoy_runs_.end() );
+
+      std::sort(excluded_peak_masses_for_decoy_runs_.begin(), excluded_peak_masses_for_decoy_runs_.end());
+      excluded_peak_masses_for_decoy_runs_.erase( unique(excluded_peak_masses_for_decoy_runs_.begin(), excluded_peak_masses_for_decoy_runs_.end() ),
+                                                 excluded_peak_masses_for_decoy_runs_.end() );
+    }
 
     ms_level_ = spec.getMSLevel();
     deconvolved_spectrum_ = DeconvolvedSpectrum(scan_number);
     deconvolved_spectrum_.setOriginalSpectrum(spec);
 
-    if (target_decoy_type_ == PeakGroup::noise_decoy) { prepareNoiseDecoySpectrum_(spec); }
+    // for noise decoy, we exclude all raw peaks used for the normal run
+    if (target_decoy_type_ == PeakGroup::noise_decoy)
+    {
+      std::set<double> signal_mzs;
+      for (const auto& pg : *target_dspec_for_decoy_calculation_)
+      {
+        for (const auto& p : pg)
+          signal_mzs.insert(p.mz);
+      }
 
-    if (ms_level_ > 1) { registerPrecursorForMSn_(precursor_peak_group); }
+      auto nspec = spec;
+      nspec.clear(false);
+
+      for (const auto& p : spec)
+      {
+        if (signal_mzs.find(p.getMZ()) != signal_mzs.end()) continue;
+        nspec.push_back(p);
+      }
+      deconvolved_spectrum_.setOriginalSpectrum(nspec);
+    }
+
+    // here register targeted peak mzs etc.
+    // for MSn (n>1) register precursor peak and peak group.
+    if (ms_level_ > 1)
+    {
+      for (const auto& precursor : deconvolved_spectrum_.getOriginalSpectrum().getPrecursors())
+      {
+        for (const auto& activation_method : precursor.getActivationMethods())
+        {
+          deconvolved_spectrum_.setActivationMethod(activation_method);
+          if (deconvolved_spectrum_.getActivationMethod() == Precursor::ActivationMethod::HCID) { deconvolved_spectrum_.setActivationMethod(Precursor::ActivationMethod::HCD); }
+          break;
+        }
+        deconvolved_spectrum_.setPrecursor(precursor);
+      }
+
+      // a target precursor m/z needs its charge (help of precursor_mz): without one it built a precursor of mass 0, which capped the MSn masses
+      if (target_precursor_charge_ != 0 || target_precursor_mass_ > 0) { setTargetPrecursorCharge_(); }
+
+      if (deconvolved_spectrum_.getPrecursorPeakGroup().empty())
+      {
+        if (! precursor_peak_group.empty())
+        {
+          deconvolved_spectrum_.setPrecursorPeakGroup(precursor_peak_group);
+          deconvolved_spectrum_.setPrecursorScanNumber(precursor_peak_group.getScanNumber());
+          Precursor precursor(deconvolved_spectrum_.getPrecursor());
+          int abs_charge = (int)round(precursor_peak_group.getMonoMass() / precursor.getMZ());
+          precursor.setCharge(precursor_peak_group.isPositive() ? abs_charge : -abs_charge);
+          deconvolved_spectrum_.setPrecursor(precursor);
+        }
+        else
+        {
+
+        }
+      }
+    }
 
     // based on MS level, adjust charge and mass ranges. Precursor charge and mass determine those.
-    current_max_charge_ = deconvolved_spectrum_.getCurrentMaxAbsCharge(max_abs_charge_);
+    current_max_charge_ = deconvolved_spectrum_.getCurrentMaxAbsCharge(max_abs_charge_); //
     current_max_mass_ = deconvolved_spectrum_.getCurrentMaxMass(max_mass_);
     current_min_mass_ = deconvolved_spectrum_.getCurrentMinMass(min_mass_);
 
     // set universal pattern filter and harmonic pattern filters
     setFilters_();
     // LogMzPeaks are generated from raw peaks
+
     updateLogMzPeaks_();
     if (log_mz_peaks_.empty()) { return; }
 
@@ -281,11 +370,12 @@ namespace OpenMS
 
     target_precursor_mz_ = param_.getValue("precursor_mz");
     target_precursor_charge_ = param_.getValue("precursor_charge");
+    target_precursor_mass_ = param_.getValue("precursor_mass");
   }
 
   const FLASHHelperClasses::PrecalculatedAveragine& SpectralDeconvolution::getAveragine()
   {
-    return avg_;
+    return activeAveragine_();
   }
 
   void SpectralDeconvolution::calculateAveragine(const bool use_RNA_averagine)
@@ -300,6 +390,7 @@ namespace OpenMS
     avg_ = FLASHHelperClasses::PrecalculatedAveragine(50, current_max_mass_, 25, generator, use_RNA_averagine,
                                                       target_decoy_type_ == PeakGroup::noise_decoy ? Constants::ISOTOPE_MASSDIFF_55K_U * noise_iso_delta_ : -1);
     avg_.setMaxIsotopeIndex((int)(max_isotope - 1));
+    shared_avg_.reset();
   }
 
   // generate filters
@@ -331,16 +422,25 @@ namespace OpenMS
   // Generate uncharged log mz transformated peaks
   void SpectralDeconvolution::updateLogMzPeaks_()
   {
-    log_mz_peaks_.clear();
-    log_mz_peaks_.reserve(deconvolved_spectrum_.getOriginalSpectrum().size());
-
-    for (const auto& peak : deconvolved_spectrum_.getOriginalSpectrum())
+    const auto& spec = deconvolved_spectrum_.getOriginalSpectrum();
+    // the log m/z of every peak once per spectrum; the peak recruitment of the scoring reuses them
+    original_log_mzs_.resize(spec.size());
+    for (Size i = 0; i < spec.size(); i++)
     {
+      original_log_mzs_[i] = FLASHHelperClasses::getLogMz(spec[i].getMZ(), is_positive_);
+    }
+    original_nearest_peaks_.build(spec);
+    log_mz_peaks_.clear();
+    log_mz_peaks_.reserve(spec.size());
+
+    for (Size i = 0; i < spec.size(); i++)
+    {
+      const auto& peak = spec[i];
       if (peak.getIntensity() <= 0) //
       {
         continue;
       }
-      log_mz_peaks_.emplace_back(peak, is_positive_);
+      log_mz_peaks_.emplace_back(peak, is_positive_, original_log_mzs_[i]);
     }
   }
 
@@ -360,7 +460,9 @@ namespace OpenMS
   // From log mz to mz bins.
   void SpectralDeconvolution::binLogMzPeaks_(const Size bin_number, std::vector<float>& binned_log_mz_peak_intensities)
   {
-    bitsets_.impl->binned_log_mz_peaks_ = boost::dynamic_bitset<>(bin_number);
+    // reuse the storage of the previous spectrum (all bits cleared)
+    bitsets_.impl->binned_log_mz_peaks_.resize(bin_number);
+    bitsets_.impl->binned_log_mz_peaks_.reset();
     double bin_mul_factor = bin_mul_factors_[ms_level_ - 1];
 
     for (const auto& p : log_mz_peaks_)
@@ -374,10 +476,11 @@ namespace OpenMS
   }
 
   // Find candidate mass bins from the current spectrum. The runtime of FLASHDeconv is determined by this function.
-  void SpectralDeconvolution::updateCandidateMassBins_(std::vector<float>& mass_intensities, const std::vector<float>& mz_intensities)
+  void SpectralDeconvolution::updateCandidateMassBins_(const std::vector<float>& mz_intensities, std::vector<std::pair<Size, long>>& chain_redirects)
   { //
     Size mz_bin_index = bitsets_.impl->binned_log_mz_peaks_.find_first();
-    auto mz_bin_index_reverse = std::vector<Size>();
+    auto& mz_bin_index_reverse = mz_bin_index_reverse_pool_; // pooled: refilled here
+    mz_bin_index_reverse.clear();
     mz_bin_index_reverse.reserve(bitsets_.impl->binned_log_mz_peaks_.count());
     // invert mz bins so charges are counted from small to large given a mass
 
@@ -389,86 +492,274 @@ namespace OpenMS
     size_t h_charge_size = harmonic_charges_.size();
     long bin_end = (long)bitsets_.impl->binned_log_masses_.size();
 
-    auto support_peak_count
-      = std::vector<unsigned short>(bitsets_.impl->binned_log_masses_.size(), 0); // per mass bin how many peaks are present to support that mass bin
+    // The state per mass bin is kept from spectrum to spectrum (mass_bin_scratch_), so that the three mass-bin sized arrays (~18 bytes per
+    // bin, 46-68 MB per spectrum at 5 ppm) are neither allocated nor filled per spectrum:
+    // - to calculate continuous charges, the previous charge value per mass should be stored. prev_charges holds it as a tag,
+    //   charge_tag_base + charge index, with a charge_tag_base above all tags of the previous spectra: a lower value is "no charge"
+    //   (no_charge resets a bin). The tags are reset (to 0) only when they would overflow, every few hundred spectra.
+    // - the rest of the state per mass bin in one struct (one cache line per peak and charge, not one per array): not just charges but
+    //   intensities are stored to see the intensity fold change, how many peaks are present to support that mass bin, and (see below) the
+    //   unrounded position of the last peak and the offset to the chain's bin. prev_charges stays apart for the chain search. A ChainState is
+    //   read only where prev_charges holds a tag of this spectrum, which is written together with all of its fields, so it is not reset.
+    // - mass_intensities is all zero between spectra: updateMassBins_ zeroes the bins written here (written_mass_bins) after filterMassBins_.
+    auto& scratch = mass_bin_scratch_;
+    auto& prev_charges = scratch.prev_charges;
+    auto& chain_states = scratch.chain_states;
+    auto& mass_intensities = scratch.mass_intensities;
+    if (prev_charges.size() < (Size)bin_end)
+    {
+      prev_charges.resize(bin_end, 0);
+      chain_states.resize(bin_end);
+    }
+    int charge_tag_base = 0; // 0: as without tags (the charge index itself; a charge range too wide for tags)
+    unsigned short no_charge = 0;
+    if (current_max_charge_ + 2 > (int)std::numeric_limits<unsigned short>::max())
+    {
+      no_charge = (unsigned short)(current_max_charge_ + 2);
+      std::fill(prev_charges.begin(), prev_charges.begin() + bin_end, no_charge);
+      std::fill(chain_states.begin(), chain_states.begin() + bin_end, MassBinScratch_::ChainState {});
+      scratch.charge_tag_base = 0;
+    }
+    else
+    {
+      if (scratch.charge_tag_base < 1 || scratch.charge_tag_base + current_max_charge_ > (int)std::numeric_limits<unsigned short>::max() + 1)
+      {
+        std::fill(prev_charges.begin(), prev_charges.end(), (unsigned short)0);
+        scratch.charge_tag_base = 1;
+      }
+      charge_tag_base = scratch.charge_tag_base;
+      scratch.charge_tag_base += std::max(current_max_charge_, 0);
+    }
 
-    // to calculate continuous charges, the previous charge value per mass should be stored
-    auto prev_charges = std::vector<unsigned short>(bitsets_.impl->binned_log_masses_.size(), current_max_charge_ + 2);
-
-    // not just charges but intensities are stored to see the intensity fold change
-    auto prev_intensities = std::vector<float>(bitsets_.impl->binned_log_masses_.size(), .0f);
-
-    mass_intensities = std::vector<float>(bitsets_.impl->binned_log_masses_.size(), .0f);
+    if (! scratch.mass_intensities_clean) { std::fill(mass_intensities.begin(), mass_intensities.end(), .0f); }
+    if (mass_intensities.size() < (Size)bin_end) { mass_intensities.resize(bin_end, .0f); }
+    scratch.mass_intensities_clean = false;
+    auto& written_mass_bins = scratch.written_mass_bins;
+    written_mass_bins.clear();
 
     double bin_mul_factor = bin_mul_factors_[ms_level_ - 1];
-    std::vector<float> sub_max_h_intensity(h_charge_size, .0f);
+    // per charge index: the intensity ratio between consecutive charges should not exceed the factor; for possible harmonics, half of it
+    std::vector<float> factors(current_max_charge_), hfactors(current_max_charge_);
+    for (int j = 0; j < current_max_charge_; j++)
+    {
+      const int abs_charge = (j + 1);
+      const float highest_factor = 10.0f;
+      factors[j] = abs_charge <= low_charge_ ? highest_factor : (highest_factor / 2 + highest_factor / 2 * low_charge_ / (float)abs_charge);
+      hfactors[j] = factors[j] / 2.0f;
+    }
+
+    // A high charge (> low_charge_) is accepted only as part of a chain of consecutive charges of one mass, and that continuity is decided
+    // on the unrounded masses, not by mass bin identity. A mass bin is the m/z bin of the peak plus the rounded charge offset, so two peaks
+    // of one isotope at consecutive charges land in the same mass bin only by chance (two roundings and the m/z error of each peak): on
+    // Eclip_1480, 70% of such pairs of real high-charge envelopes (median difference 1.5 ppm) fell in different 2-ppm bins, which broke the
+    // chain of their mass. A high-charge peak continues the chain of the previous charge whose last peak is within the tolerance
+    // (tol_div_factor bins) in unrounded mass, the closest one, and adds to the mass bin of that chain. A low-charge peak (and every peak in
+    // MSn) is accepted by its own isotope peaks; there the chain keeps the mass bin identity: with the unrounded rule at every charge,
+    // coincidental chains of unrelated peaks took peaks from their own masses (Eclip_1480 MSn: 5% fewer complementary fragment pairs).
+    // Per mass bin (ChainState): the unrounded position (in bins) of its last peak relative to the bin and the offset from the bin to the
+    // chain's bin.
+    const double chain_tol = tol_div_factor;                // tolerance in mass bins (= the input ppm tolerance)
+    const long chain_search = (long)(chain_tol + 2.0);      // + the two rounding errors (each <= 1/2 bin) of each of the two peaks
+    std::vector<double> exact_mass_offsets(current_max_charge_); // unrounded binned_universal_pattern_
+    for (int j = 0; j < current_max_charge_; j++)
+    {
+      exact_mass_offsets[j] = (mz_bin_min_value_ - universal_pattern_[j] - mass_bin_min_value_) * bin_mul_factor;
+    }
+    // unrounded position of each m/z bin (in bins): its most intense peak
+    auto& exact_mz_positions = exact_mz_positions_pool_; // pooled: refilled here
+    exact_mz_positions.assign(mz_bin_index_reverse.size(), .0);
+    {
+      Size k = 0;
+      float max_intensity = -1;
+      for (const auto& p : log_mz_peaks_)
+      {
+        Size bi = getBinNumber_(p.logMz, mz_bin_min_value_, bin_mul_factor);
+        while (k < mz_bin_index_reverse.size() && mz_bin_index_reverse[k] < bi)
+        {
+          k++;
+          max_intensity = -1;
+        }
+        if (k >= mz_bin_index_reverse.size()) { break; }
+        if (mz_bin_index_reverse[k] != bi || p.intensity <= max_intensity) { continue; }
+        max_intensity = p.intensity;
+        exact_mz_positions[k] = (p.logMz - mz_bin_min_value_) * bin_mul_factor;
+      }
+    }
+    chain_redirects.clear();
+
+    // The state of the mass bins of one peak (one per charge) is spread over the whole mass bin range: a cache miss per peak and charge.
+    // While a peak is processed, the state of the next peak's mass bin at the same charge is fetched (prev_charges over the chain search
+    // window and the ChainState written), one peak ahead.
+    auto prefetch_mass_bin = [&](const long next_mz_bin_index, const int j) {
+      const long b = next_mz_bin_index + binned_universal_pattern_[j];
+      if (b < 0 || b >= bin_end) { return; }
+      const long search = (j > 0 && j + 1 > low_charge_ && ms_level_ == 1) ? chain_search : 0;
+      prefetchForWrite_(prev_charges.data() + std::max(0L, b - search));
+      prefetchForWrite_(prev_charges.data() + std::min(bin_end - 1, b + search));
+      prefetchForWrite_(chain_states.data() + b);
+      prefetchForWrite_(reinterpret_cast<const char*>(chain_states.data() + b) + sizeof(MassBinScratch_::ChainState) - 1);
+    };
 
     // traverse from right to left in the log mz bin space
     for (auto iter = mz_bin_index_reverse.rbegin(); iter < mz_bin_index_reverse.rend(); iter++)
     {
       mz_bin_index = *iter;
+      const long next_mz_bin_index = iter + 1 < mz_bin_index_reverse.rend() ? (long)*(iter + 1) : -1; // the next peak (-1: none)
+      const double exact_mz_position = exact_mz_positions[mz_bin_index_reverse.rend() - iter - 1];
       const float intensity = mz_intensities[mz_bin_index];
       const double log_mz = getBinValue_(mz_bin_index, mz_bin_min_value_, bin_mul_factor); // uncharged log mz;
       const double mz = exp(log_mz);                                                       // uncharged mz
       const double iso_div_by_mz = iso_da_distance_ / mz;
+      // iso_div_by_mz / (abs_charge - 1), / abs_charge and / (abs_charge + 1) for the charge iso_div_charge (the isotope check below); for the
+      // next charge only the last one is new, and for d = -1 they are negated (the same values as of d * iso_div_by_mz)
+      int iso_div_charge = -1;
+      double iso_div_lower = 0, iso_div_this = 0, iso_div_upper = 0;
       // scan through charges
       for (int j = 0; j < current_max_charge_; j++) // loop over all charges
       {
+        if (next_mz_bin_index >= 0) { prefetch_mass_bin(next_mz_bin_index, j); }
         // mass is given by shifting by binned_universal_pattern_[j]
         const long mass_bin_index = (long)mz_bin_index + binned_universal_pattern_[j];
 
         if (mass_bin_index < 0) { continue; }
-        if (mass_bin_index >= bin_end) { break; }
+        if (mass_bin_index >= bin_end)
+        {
+          // the next peak (lower m/z) may have mass bins at higher charges
+          for (int k = j + 1; next_mz_bin_index >= 0 && k < current_max_charge_ && next_mz_bin_index + binned_universal_pattern_[k] < bin_end; k++)
+          {
+            prefetch_mass_bin(next_mz_bin_index, k);
+          }
+          break;
+        }
 
         if (! bitsets_.impl->excluded_mass_bins_for_decoy_runs_.empty() && bitsets_.impl->excluded_mass_bins_for_decoy_runs_[mass_bin_index]) { continue; }
 
-        auto& spc = support_peak_count[mass_bin_index];
         const int abs_charge = (j + 1);
-        float& prev_intensity = prev_intensities[mass_bin_index];
-        auto& prev_charge = prev_charges[mass_bin_index];
-        const bool charge_not_continous = prev_charge - j != -1 && (prev_charge <= current_max_charge_);
         bool pass_first_check = false;
 
         // intensity ratio between consecutive charges should not exceed the factor.
-        const float highest_factor = 10.0f;
-        const float factor = abs_charge <= low_charge_ ? highest_factor : (highest_factor / 2 + highest_factor / 2 * low_charge_ / (float)abs_charge);
+        const float factor = factors[j];
         // intensity ratio between consecutive charges for possible harmonic should be within this factor
+        const float hfactor = hfactors[j];
+        auto get_intensity_ratio = [&](const float prev_int) {
+          float r = prev_int <= 0 ? (factor + 1) : (intensity / prev_int);
+          return r < 1 ? 1.0f / r : r;
+        };
 
-        const float hfactor = factor / 2.0f;
-        // intensity of previous charge
-        // intensity ratio between current and previous charges
-        float intensity_ratio = prev_intensity <= 0 ? (factor + 1) : (intensity / prev_intensity);
-        intensity_ratio = intensity_ratio < 1 ? 1.0f / intensity_ratio : intensity_ratio;
+        // the chain of the previous charge this peak continues: the mass bin (for a high charge within chain_search bins, else its own) whose
+        // last peak is at the previous charge and within chain_tol in unrounded mass; of those, one within the intensity ratio factor first,
+        // then the closest
+        const float residual = (float)(exact_mz_position + exact_mass_offsets[j] - (double)mass_bin_index);
+        long chain_bin = -1;
+        double chain_dist = 0;
+        bool chain_ratio_ok = false;
+        if (j > 0)
+        {
+          const long search = (abs_charge > low_charge_ && ms_level_ == 1) ? chain_search : 0; // MSn keeps the mass bin identity
+          const int prev_charge_tag = charge_tag_base + j - 1;
+          const long first_s = std::max(0L, mass_bin_index - search), last_s = std::min(bin_end - 1, mass_bin_index + search);
+          // most windows hold no peak of the previous charge (Eclip_1480 MS1: 0.18 per window of 9 bins): all of them are compared at once first
+          const bool any_chain = anyEquals_(prev_charges.data() + first_s, last_s - first_s + 1, prev_charge_tag);
+          for (long s = first_s; any_chain && s <= last_s; s++)
+          {
+            if (prev_charges[s] != prev_charge_tag) { continue; }
+            const double d = std::abs((double)(mass_bin_index - s) + residual - chain_states[s].prev_residual);
+            if (d > chain_tol) { continue; }
+            const bool ratio_ok = get_intensity_ratio(chain_states[s].prev_intensity) <= factor;
+            if (chain_bin < 0 || (ratio_ok && ! chain_ratio_ok) || (ratio_ok == chain_ratio_ok && d < chain_dist))
+            {
+              chain_bin = s;
+              chain_dist = d;
+              chain_ratio_ok = ratio_ok;
+            }
+          }
+        }
+        const bool charge_continous = chain_bin >= 0;
+        // the mass bin this peak adds to: the bin of the chain it continues, else its own
+        const long target_bin = charge_continous ? chain_bin + chain_states[chain_bin].chain_offset : mass_bin_index;
+        unsigned short spc = charge_continous ? chain_states[chain_bin].support_peak_count : 0;
+        // read only for a continued chain (below); not loaded otherwise (a cache miss per peak and charge)
+        const float prev_intensity = charge_continous ? chain_states[chain_bin].prev_intensity : .0f;
+
         float support_peak_intensity = 0;
-        // check if peaks of continuous charges are present
-        std::fill(sub_max_h_intensity.begin(), sub_max_h_intensity.end(), .0f);
 
-        // if charge not continuous or intensity ratio is too high reset support_peak_count
-        if (charge_not_continous || intensity_ratio > factor) { spc = 0; }
+        // if charge not continuous or intensity ratio (between current and previous charges) is too high reset support_peak_count
+        if (! charge_continous || get_intensity_ratio(prev_intensity) > factor) { spc = 0; }
         else
         {
           pass_first_check = true;
           if (spc == 0 && abs_charge > low_charge_) { support_peak_intensity = prev_intensity; }
         }
 
-        // for low charges, check isotope peak presence.
-        if (! pass_first_check && abs_charge <= low_charge_)
+        // for low charges, check isotope peak presence. In MSn spectra for every charge: a fragment ion mostly appears at a single
+        // charge state, so the consecutive-charge check above rarely passes for it (Eclip_1480: of 588 fragments of the TopPIC-only
+        // PrSMs seen at one charge above 10, 5 were reported without this).
+        if (! pass_first_check && (abs_charge <= low_charge_ || ms_level_ > 1))
         {
           // find the next isotope peak(s) and try to avoid harmonic masses
-          for (int d = 1; d >= (avg_.getApexIndex(mz * abs_charge) > 0 ? -1 : 1); d -= 2)
+          const int last_d = activeAveragine_().getApexIndex(mz * abs_charge) > 0 ? -1 : 1; // once, not per loop condition check
+          if (iso_div_charge == abs_charge - 1)
+          {
+            iso_div_lower = iso_div_this;
+            iso_div_this = iso_div_upper;
+            iso_div_upper = iso_div_by_mz / (abs_charge + 1);
+          }
+          else if (iso_div_charge != abs_charge)
+          {
+            iso_div_lower = abs_charge > 1 ? iso_div_by_mz / (abs_charge - 1) : 0;
+            iso_div_this = iso_div_by_mz / abs_charge;
+            iso_div_upper = iso_div_by_mz / (abs_charge + 1);
+          }
+          iso_div_charge = abs_charge;
+          bool harmonic_found = false; // a harmonic peak between this peak and an isotope peak of it
+          for (int d = 1; d >= last_d; d -= 2)
           {
             bool iso_exist = false;
             int next_iso_bin = 0;
-            const int nib = (int)getBinNumber_(log_mz + d * iso_div_by_mz / abs_charge, mz_bin_min_value_, bin_mul_factor);
+            const int nib = (int)getBinNumber_(log_mz + (d > 0 ? iso_div_this : -iso_div_this), mz_bin_min_value_, bin_mul_factor);
             const int nibr
-              = abs_charge > 1 ? (int)getBinNumber_(log_mz + (d * iso_div_by_mz / (abs_charge - 1)), mz_bin_min_value_, bin_mul_factor) : 0;
-            const int nibl = (int)getBinNumber_(log_mz + (d * iso_div_by_mz / (abs_charge + 1)), mz_bin_min_value_, bin_mul_factor);
-            if (abs(nib - nibr) < tol_div_factor
-                || abs(nib - nibl)
-                     < tol_div_factor) // if different charges are not distinguishable, we ignore. Not informative and the source of the errors.
-              break;
+              = abs_charge > 1 ? (int)getBinNumber_(log_mz + (d > 0 ? iso_div_lower : -iso_div_lower), mz_bin_min_value_, bin_mul_factor) : 0;
+            const int nibl = (int)getBinNumber_(log_mz + (d > 0 ? iso_div_upper : -iso_div_upper), mz_bin_min_value_, bin_mul_factor);
+            // When the neighbouring isotope peak cannot tell this charge from the charges next to it (their isotope positions within the
+            // tolerance of each other: m/z x z x (z + 1) above about 100,000 at 10 ppm), the check is not informative and a source of
+            // errors, so MS1 skips it (its high charges come from chains of consecutive charges). In MSn a fragment mostly has one charge
+            // and its chain needs the same mass bin, so such fragments were lost: on Eclip_1480, FLASHDeconv reported 16% of the b and y
+            // fragments TopFD found there (charges 10-20) against 82% elsewhere, and 17% against 68% of the fragments of known proteins
+            // IsoDec found in 25 native MS2 spectra. In MSn the isotope far_k that does tell the charges apart (the difference of the
+            // spacings grows with the isotope count) is required instead, with all the isotopes up to it present, far_k within the
+            // isotope count of the averagine. With it: 64% on Eclip_1480 (identifications and entrapment unchanged), and on the expert
+            // annotation of PXD018043 precision 0.68 -> 0.75 and recall 0.42 -> 0.46 at Qscore >= 0.5 (TopFD 0.73 and 0.47).
+            int far_k = 0;
+            const bool before_d = pass_first_check;
+            if (std::abs(nib - nibr) < tol_div_factor || std::abs(nib - nibl) < tol_div_factor)
+            {
+              if (ms_level_ == 1) break;
+              const double mass_here = mz * abs_charge;
+              const int span = (int)(activeAveragine_().getLeftCountFromApex(mass_here) + activeAveragine_().getRightCountFromApex(mass_here));
+              // the spacings of this charge and the next higher one differ by this many bins per isotope; the binned positions can be
+              // tol_div_factor (2.5) bins apart only when the exact ones are more than 2 apart: no smaller k needs a look
+              const double bins_per_isotope = iso_div_by_mz * bin_mul_factor / ((double)abs_charge * (abs_charge + 1));
+              const double first_k = 2.0 / bins_per_isotope;
+              if (first_k > span) break;
+              for (int k2 = std::max(2, (int)first_k); k2 <= span; k2++)
+              {
+                const int b = (int)getBinNumber_(log_mz + std::log1p(d * k2 * iso_div_this), mz_bin_min_value_, bin_mul_factor);
+                const int br = abs_charge > 1 ? (int)getBinNumber_(log_mz + std::log1p(d * k2 * iso_div_lower), mz_bin_min_value_, bin_mul_factor) : -1000000;
+                const int bl = (int)getBinNumber_(log_mz + std::log1p(d * k2 * iso_div_upper), mz_bin_min_value_, bin_mul_factor);
+                if (std::abs(b - br) >= tol_div_factor && std::abs(b - bl) >= tol_div_factor)
+                {
+                  far_k = k2;
+                  break;
+                }
+              }
+              if (far_k == 0) break;
+            }
 
-            for (int t = -1; t < 2; t++)
+            // in MSn the neighbouring isotope peak is looked for within +-2 bins (~0.8 x the input tolerance), not within +-1 bin
+            // (~0.4 x, 2 ppm at 5 ppm): on Eclip_1480 the +-1 bin window lost 11% of the real fragment envelopes (fragments of the
+            // proteoforms TopPIC found and FLASHTnT did not), mostly at charges 1-4
+            const int iso_t = ms_level_ > 1 ? (int)tol_div_factor : 1;
+            for (int t = -iso_t; t <= iso_t; t++)
             {
               int nibt = nib + t;
               if (std::abs(nibt - (int)mz_bin_index) >= tol_div_factor && nibt > 0 && nibt < (int)bitsets_.impl->binned_log_mz_peaks_.size()
@@ -477,6 +768,25 @@ namespace OpenMS
                 iso_exist = true;
                 pass_first_check = true;
                 if (next_iso_bin == 0 || mz_intensities[next_iso_bin] < mz_intensities[nibt]) { next_iso_bin = nibt; }
+              }
+            }
+            if (far_k > 0 && iso_exist) // the isotopes 2..far_k of this charge must be there too
+            {
+              for (int k2 = 2; k2 <= far_k && iso_exist; k2++)
+              {
+                const int b = (int)getBinNumber_(log_mz + std::log1p(d * k2 * iso_div_this), mz_bin_min_value_, bin_mul_factor);
+                bool found = false;
+                for (int t = -iso_t; t <= iso_t && ! found; t++)
+                {
+                  const int bt = b + t;
+                  found = bt > 0 && bt < (int)bitsets_.impl->binned_log_mz_peaks_.size() && bitsets_.impl->binned_log_mz_peaks_[bt];
+                }
+                iso_exist = found;
+              }
+              if (! iso_exist)
+              {
+                pass_first_check = before_d;
+                next_iso_bin = 0;
               }
             }
 
@@ -491,7 +801,7 @@ namespace OpenMS
                 int harmonic_cntr = 0;
                 if (ms_level_ > 1 && hc * abs_charge > current_max_charge_) { break; }
 
-                const int hdiff = (int)round((double)(next_iso_bin - mz_bin_index)) / hc * (hc / 2);
+                const int hdiff = (int)round((double)((int)next_iso_bin - (int)mz_bin_index)) / hc * (hc / 2);
                 const int next_harmonic_iso_bin = (int)mz_bin_index + hdiff;
                 // check if there are harmonic peaks between the current peak and the next isotope peak.
 
@@ -502,7 +812,7 @@ namespace OpenMS
                     && mz_intensities[next_harmonic_iso_bin] > h_threshold / 2 && mz_intensities[next_harmonic_iso_bin] < h_threshold * 2)
                 {
                   harmonic_cntr++;
-                  sub_max_h_intensity[k] += mz_intensities[next_harmonic_iso_bin];
+                  harmonic_found = true;
                 }
 
                 if (harmonic_cntr > 0) { pass_first_check = false; }
@@ -513,12 +823,12 @@ namespace OpenMS
               support_peak_intensity += mz_intensities[next_iso_bin];
             }
           }
-          pass_first_check &= *std::max_element(sub_max_h_intensity.begin(), sub_max_h_intensity.end()) <= 0;
+          pass_first_check &= ! harmonic_found;
         }
 
         if (pass_first_check)
         {
-          if (prev_charge - j == -1) // check harmonic artifacts for high charge ranges
+          if (charge_continous) // check harmonic artifacts for high charge ranges
           {
             float max_intensity = intensity;
             float min_intensity = prev_intensity;
@@ -541,6 +851,7 @@ namespace OpenMS
 
             // check if harmonic peaks are present with different harmonic multiple factors (2, 3, 5, 7, 11  defined in harmonic_charges_).
             int min_dis = (int)(tol_div_factor + 1);
+            float max_harmonic_intensity = 0; // the largest of the harmonic intensities of the harmonic charges
             for (size_t k = 0; k < h_charge_size; k++)
             {
               if (ms_level_ > 1 && harmonic_charges_[k] * abs_charge > current_max_charge_) break;
@@ -555,7 +866,7 @@ namespace OpenMS
                   if (h_intensity > low_threshold && h_intensity < high_threshold)
                   {
                     is_harmonic = true;
-                    if (abs(t) < min_dis)
+                    if (std::abs(t) < min_dis)
                     {
                       harmonic_intensity = h_intensity;
                       min_dis = abs(t);
@@ -563,38 +874,47 @@ namespace OpenMS
                   }
                 }
               }
-              sub_max_h_intensity[k] += harmonic_intensity;
+              max_harmonic_intensity = std::max(max_harmonic_intensity, harmonic_intensity);
             }
 
             if (! is_harmonic) // if it is not harmonic
             {
-              mass_intensities[mass_bin_index] += intensity + support_peak_intensity;
+              if (mass_intensities[target_bin] == 0) { written_mass_bins.push_back((Size)target_bin); }
+              mass_intensities[target_bin] += intensity + support_peak_intensity;
 
-              if (! bitsets_.impl->binned_log_masses_[mass_bin_index])
+              if (! bitsets_.impl->binned_log_masses_[target_bin])
               {
                 spc++;
-                if (spc >= min_support_peak_count_ || spc >= abs_charge / 2) { bitsets_.impl->binned_log_masses_[mass_bin_index] = true; }
+                if (spc >= min_support_peak_count_ || spc >= abs_charge / 2) { bitsets_.impl->binned_log_masses_[target_bin] = true; }
               }
             }
             else // if harmonic
             {
-              mass_intensities[mass_bin_index]
-                -= *std::max_element(sub_max_h_intensity.begin(), sub_max_h_intensity.end());
+              if (mass_intensities[target_bin] == 0) { written_mass_bins.push_back((Size)target_bin); }
+              mass_intensities[target_bin] -= max_harmonic_intensity;
               if (spc > 0) { spc--; }
             }
           }
-          else if (abs_charge <= low_charge_) // for low charge, include the mass if isotope is present
+          else if (abs_charge <= low_charge_ || ms_level_ > 1) // for low charge (every charge in MSn), include the mass if isotope is present
           {
-            mass_intensities[mass_bin_index] += intensity + support_peak_intensity;
-            if (! bitsets_.impl->binned_log_masses_[mass_bin_index])
+            if (mass_intensities[target_bin] == 0) { written_mass_bins.push_back((Size)target_bin); }
+            mass_intensities[target_bin] += intensity + support_peak_intensity;
+            if (! bitsets_.impl->binned_log_masses_[target_bin])
             {
               spc++;
-              bitsets_.impl->binned_log_masses_[mass_bin_index] = true;
+              bitsets_.impl->binned_log_masses_[target_bin] = true;
             }
           }
         }
-        prev_intensity = intensity;
-        prev_charge = j;
+        // the chain continues from this peak (its state is kept in the peak's own mass bin); the chain it continued cannot be continued again
+        if (charge_continous && chain_bin != mass_bin_index) { prev_charges[chain_bin] = no_charge; }
+        if (target_bin != mass_bin_index) { chain_redirects.emplace_back(mz_bin_index * current_max_charge_ + j, target_bin); }
+        auto& chain_state = chain_states[mass_bin_index];
+        chain_state.prev_intensity = intensity;
+        prev_charges[mass_bin_index] = (unsigned short)(charge_tag_base + j);
+        chain_state.support_peak_count = spc;
+        chain_state.prev_residual = residual;
+        chain_state.chain_offset = (short)(target_bin - mass_bin_index);
       }
     }
   }
@@ -602,18 +922,33 @@ namespace OpenMS
   // Subfunction of updateMassBins_. If a peak corresponds to multiple masses, only one mass is selected for the peak based on intensities.
   // mass level harmonic check is also performed in this function
   // it also outputs the charge range of each mass bin
-  Matrix<int> SpectralDeconvolution::filterMassBins_(const std::vector<float>& mass_intensities)
+  std::vector<SpectralDeconvolution::MassBinChargeRange_> SpectralDeconvolution::filterMassBins_(const std::vector<float>& mass_intensities,
+                                                                                                 std::vector<std::pair<Size, long>>& chain_redirects)
   {
-    Matrix<int> abs_charge_ranges(2, bitsets_.impl->binned_log_masses_.size(), INT_MAX);
-    for (Size i = 0; i < bitsets_.impl->binned_log_masses_.size(); i++)
+    // chain_redirects in ascending order. updateCandidateMassBins_ adds them by m/z bin in descending order and, within one, by charge in
+    // ascending order (unique keys): the runs of the m/z bins in reverse order are sorted, with no sort (std::sort for any other order)
+    if (! std::is_sorted(chain_redirects.begin(), chain_redirects.end()))
     {
-      abs_charge_ranges.setValue(1, (int)i, INT_MIN);
+      std::reverse(chain_redirects.begin(), chain_redirects.end());
+      for (Size run_start = 0; run_start < chain_redirects.size();)
+      {
+        Size run_end = run_start + 1; // the run is now descending
+        while (run_end < chain_redirects.size() && chain_redirects[run_end].first < chain_redirects[run_end - 1].first) { run_end++; }
+        std::reverse(chain_redirects.begin() + run_start, chain_redirects.begin() + run_end);
+        run_start = run_end;
+      }
+      if (! std::is_sorted(chain_redirects.begin(), chain_redirects.end())) { std::sort(chain_redirects.begin(), chain_redirects.end()); }
     }
+    Size redirect_index = 0;
+    // (mass bin, charge index) per selection, reduced to a charge range per mass bin at the end: no table over all mass bins to fill
+    std::vector<std::pair<Size, int>> selections;
     Size mz_bin_index = bitsets_.impl->binned_log_mz_peaks_.find_first();
     long bin_size = (long)bitsets_.impl->binned_log_masses_.size();
 
-    auto to_skip = bitsets_.impl->binned_log_masses_.flip();
-    bitsets_.impl->binned_log_masses_.reset();
+    // the mass bins selected by updateCandidateMassBins_; binned_log_masses_ (all clear) collects the ones selected here
+    boost::dynamic_bitset<> candidate_bins(bitsets_.impl->binned_log_masses_.size());
+    candidate_bins.swap(bitsets_.impl->binned_log_masses_);
+    const bool targeted = ! target_mono_masses_.empty();
 
     const int select_top_N = 2; // select top N charges per peak. We allow up to 2 just to consider frequent coelution.
     std::vector<long> max_indices(select_top_N, -1);
@@ -633,7 +968,12 @@ namespace OpenMS
         if (mass_bin_index < 0) { continue; }
         if (mass_bin_index >= bin_size) { break; }
 
-        if (! target_mono_masses_.empty() && bitsets_.impl->target_mass_bins_[mass_bin_index])
+        // a peak that continued a consecutive-charge chain counts for the mass bin of the chain (updateCandidateMassBins_)
+        const Size key = mz_bin_index * current_max_charge_ + j;
+        while (redirect_index < chain_redirects.size() && chain_redirects[redirect_index].first < key) { redirect_index++; }
+        if (redirect_index < chain_redirects.size() && chain_redirects[redirect_index].first == key) { mass_bin_index = chain_redirects[redirect_index].second; }
+
+        if (targeted && bitsets_.impl->target_mass_bins_[mass_bin_index])
         {
           float t = mass_intensities[mass_bin_index];
 
@@ -655,7 +995,7 @@ namespace OpenMS
         }
         else
         {
-          if (to_skip[mass_bin_index]) { continue; }
+          if (! candidate_bins[mass_bin_index]) { continue; }
 
           float t = mass_intensities[mass_bin_index];
           if (t == 0) // no signal
@@ -684,30 +1024,61 @@ namespace OpenMS
         int max_intensity_abs_charge_range = max_intensity_abs_charge_ranges[i];
         if (max_index >= 0 && max_index < bin_size)
         {
-          abs_charge_ranges.setValue(0, max_index, std::min(abs_charge_ranges.getValue(0, max_index), max_intensity_abs_charge_range));
-          abs_charge_ranges.setValue(1, max_index, std::max(abs_charge_ranges.getValue(1, max_index), max_intensity_abs_charge_range));
+          selections.emplace_back((Size)max_index, max_intensity_abs_charge_range);
           bitsets_.impl->binned_log_masses_[max_index] = true;
         }
       }
       mz_bin_index = bitsets_.impl->binned_log_mz_peaks_.find_next(mz_bin_index);
     }
 
-    return abs_charge_ranges;
+    // per selected mass bin (the set bits of binned_log_masses_, in increasing order) the min and max of its charge indices: the selections
+    // sorted, as one 64-bit key each (bin, then charge index) when they fit
+    std::vector<MassBinChargeRange_> mass_bin_charge_ranges;
+    mass_bin_charge_ranges.reserve(selections.size());
+    auto add_selection = [&mass_bin_charge_ranges](const Size bin, const int charge_index) {
+      if (mass_bin_charge_ranges.empty() || mass_bin_charge_ranges.back().bin != bin) { mass_bin_charge_ranges.push_back({bin, charge_index, charge_index}); }
+      else { mass_bin_charge_ranges.back().max_charge_index = charge_index; }
+    };
+    if ((std::uint64_t)bin_size <= ((std::uint64_t)1 << 32))
+    {
+      std::vector<std::uint64_t> keys;
+      keys.reserve(selections.size());
+      for (const auto& [bin, charge_index] : selections) { keys.push_back(((std::uint64_t)bin << 32) | (std::uint32_t)charge_index); }
+      std::sort(keys.begin(), keys.end());
+      for (const std::uint64_t key : keys) { add_selection((Size)(key >> 32), (int)(std::uint32_t)key); }
+    }
+    else
+    {
+      std::sort(selections.begin(), selections.end());
+      for (const auto& [bin, charge_index] : selections) { add_selection(bin, charge_index); }
+    }
+    return mass_bin_charge_ranges;
   }
 
   // update mass bins which will be used to select peaks in the input spectrum...
-  Matrix<int> SpectralDeconvolution::updateMassBins_(const std::vector<float>& mz_intensities)
+  std::vector<SpectralDeconvolution::MassBinChargeRange_> SpectralDeconvolution::updateMassBins_(const std::vector<float>& mz_intensities)
   {
-    std::vector<float> mass_intensities;
-    updateCandidateMassBins_(mass_intensities, mz_intensities); // universal pattern matching
+    std::vector<std::pair<Size, long>> chain_redirects;
+    updateCandidateMassBins_(mz_intensities, chain_redirects); // universal pattern matching
 
-    auto per_mass_abs_charge_ranges = filterMassBins_(mass_intensities);
-
-    return per_mass_abs_charge_ranges;
+    auto mass_bin_charge_ranges = filterMassBins_(mass_bin_scratch_.mass_intensities, chain_redirects);
+    // mass_intensities all zero again for the next spectrum: the bins written (one cache line each), or all of them when they are more than the
+    // cache lines of the array (Eclip_1480 at 5 ppm: ~32,000 of 3.8 million bins per MS1 spectrum, ~2,300 of 2.6 million per MS2 spectrum)
+    auto& scratch = mass_bin_scratch_;
+    if (scratch.written_mass_bins.size() < bitsets_.impl->binned_log_masses_.size() / 16)
+    {
+      for (Size bin : scratch.written_mass_bins) { scratch.mass_intensities[bin] = .0f; }
+    }
+    else { std::fill(scratch.mass_intensities.begin(), scratch.mass_intensities.begin() + bitsets_.impl->binned_log_masses_.size(), .0f); }
+    scratch.written_mass_bins.clear();
+    scratch.mass_intensities_clean = true;
+    // a decoy instance (report_FDR) does not keep the state, which would be a second copy next to the one of its target instance
+    if (target_decoy_type_ != PeakGroup::target) { mass_bin_scratch_ = MassBinScratch_ {}; }
+    return mass_bin_charge_ranges;
   }
 
   // With the mass bins from updateMassBins_, select peaks from the same mass in the original input spectrum
-  void SpectralDeconvolution::getCandidatePeakGroups_(const Matrix<int>& per_mass_abs_charge_ranges)
+  void SpectralDeconvolution::getCandidatePeakGroups_(const std::vector<MassBinChargeRange_>& mass_bin_charge_ranges)
   {
     double bin_mul_factor = bin_mul_factors_[ms_level_ - 1];
     double tol = tolerance_[ms_level_ - 1];
@@ -716,35 +1087,44 @@ namespace OpenMS
     int log_mz_peak_size = (int)log_mz_peaks_.size();
     // this stores which peak is now being considered per charge. Per charge, peak is considered from left (lowest m/z) to right (highest m/z).
     auto current_peak_index = std::vector<int>(charge_range, 0);
-    deconvolved_spectrum_.reserve(bitsets_.impl->binned_log_masses_.count());
-    std::vector<Size> mass_bins;
-    for (Size bin = bitsets_.impl->binned_log_masses_.find_first(); bin != bitsets_.impl->binned_log_masses_.npos;
-         bin = bitsets_.impl->binned_log_masses_.find_next(bin)) mass_bins.push_back(bin);
-    auto peak_bin_numbers = std::vector<Size>(log_mz_peak_size);
+    // the candidates go into the vector of the previous spectrum's candidates (pooled, empty), for its capacity
+    candidate_pool_.clear();
+    deconvolved_spectrum_.swapPeakGroups(candidate_pool_);
+    candidate_pool_.clear(); // what the spectrum held before (nothing: generatePeakGroupsFromSpectrum_ cleared it) is dropped
+    deconvolved_spectrum_.reserve(mass_bin_charge_ranges.size());
+    Size range_index = 0; // the selected mass bin in mass_bin_charge_ranges
+    auto& peak_bin_numbers = peak_bin_numbers_pool_; // pooled: every element is set below
+    peak_bin_numbers.resize(log_mz_peak_size);
     // per peak, store the m/z bin number for fast processing
     for (int i = 0; i < log_mz_peak_size; i++)
     {
       peak_bin_numbers[i] = getBinNumber_(log_mz_peaks_[i].logMz, mz_bin_min_value_, bin_mul_factor);
     }
 
-    // main iteration. per_mass_abs_charge_ranges gives the range of charges for each mass bin
-    for (SignedSize group_index = 0; group_index < SignedSize(mass_bins.size()); ++group_index)
+    // main iteration. mass_bin_charge_ranges gives the range of charges for each mass bin
+    while (range_index < mass_bin_charge_ranges.size())
     {
-      const Size mass_bin_index = mass_bins[group_index];
+      const MassBinChargeRange_& charge_range_of_bin = mass_bin_charge_ranges[range_index];
+      const Size mass_bin_index = charge_range_of_bin.bin;
+      // a mass bin taken out by restrictCandidateMassBins_ (directed deconvolution) gives no candidate
+      if (! bitsets_.impl->binned_log_masses_[mass_bin_index])
+      {
+        range_index++;
+        continue;
+      }
       double log_m = getBinValue_(mass_bin_index, mass_bin_min_value_, bin_mul_factor);
       double mass = exp(log_m);
 
-      PeakGroup pg(1, per_mass_abs_charge_ranges.getValue(1, mass_bin_index) + 1, // make an empty peakGroup (mass)
-                   is_positive_);
-
-      pg.reserve(charge_range * 12);
-      pg.setIsotopeDaDistance(iso_da_distance_);
+      // Peaks for this mass bin are staged in a per-worker scratch buffer; a PeakGroup with an
+      // exact-size peak vector is only created when the bin yields a candidate.
+      static thread_local std::vector<LogMzPeak> bin_peaks;
+      bin_peaks.clear();
       // the range of isotope span. For a given peak the peaks within the span are searched.
-      Size right_index = avg_.getRightCountFromApex(mass);
-      Size left_index = avg_.getLeftCountFromApex(mass);
+      Size right_index = activeAveragine_().getRightCountFromApex(mass);
+      Size left_index = activeAveragine_().getLeftCountFromApex(mass);
 
       // scan through charge - from mass to m/z
-      for (size_t j = per_mass_abs_charge_ranges.getValue(0, mass_bin_index); j <= (size_t)per_mass_abs_charge_ranges.getValue(1, mass_bin_index); j++)
+      for (size_t j = charge_range_of_bin.min_charge_index; j <= (size_t)charge_range_of_bin.max_charge_index; j++)
       {
         int max_peak_index = -1;
         size_t abs_charge = j + 1;
@@ -789,6 +1169,7 @@ namespace OpenMS
         // now we have a matching peak for this mass of charge  abs_charge. From here, isotope peaks are collected
         const double mz = log_mz_peaks_[max_peak_index].mz; // charged mz
         const double iso_delta = iso_da_distance_ / (double)abs_charge;
+        const double inv_iso_delta = 1.0 / iso_delta;
         double mz_delta = std::min(max_mass_dalton_tolerance_ / (double)abs_charge, tol * mz); //
 
         double max_mz = mz;
@@ -797,7 +1178,8 @@ namespace OpenMS
         {
           const double observed_mz = log_mz_peaks_[peak_index].mz;
           double mz_diff = observed_mz - mz;
-          int tmp_i = (int)round(mz_diff / iso_delta);
+          int tmp_i;
+          if (! roundedQuotient(mz_diff, inv_iso_delta, tmp_i)) { tmp_i = (int)round(mz_diff / iso_delta); }
 
           if (observed_mz - max_mz > (double)right_index * iso_delta + mz_delta) { break; }
 
@@ -809,7 +1191,7 @@ namespace OpenMS
               LogMzPeak p(log_mz_peaks_[peak_index]);
               p.abs_charge = (int)abs_charge;
               p.isotopeIndex = tmp_i;
-              pg.push_back(p);
+              bin_peaks.push_back(p);
             }
           }
         }
@@ -818,7 +1200,8 @@ namespace OpenMS
         {
           const double observed_mz = log_mz_peaks_[peak_index].mz;
           double mz_diff = observed_mz - mz;
-          int tmp_i = (int)round(mz_diff / iso_delta);
+          int tmp_i;
+          if (! roundedQuotient(mz_diff, inv_iso_delta, tmp_i)) { tmp_i = (int)round(mz_diff / iso_delta); }
 
           if (max_mz - observed_mz > (float)left_index * iso_delta + mz_delta) { break; }
           if (std::abs(mz_diff - tmp_i * iso_delta) < mz_delta)
@@ -829,19 +1212,19 @@ namespace OpenMS
               LogMzPeak p(log_mz_peaks_[peak_index]);
               p.abs_charge = (int)abs_charge;
               p.isotopeIndex = tmp_i;
-              pg.push_back(p);
+              bin_peaks.push_back(p);
             }
           }
         }
       }
 
-      if (! pg.empty())
+      if (! bin_peaks.empty())
       {
         double max_intensity = -1.0;
         double t_mass = .0;
-        auto new_peaks = std::vector<LogMzPeak>();
-        new_peaks.reserve(pg.size());
-        for (const auto& p : pg)
+        static thread_local std::vector<LogMzPeak> new_peaks;
+        new_peaks.clear();
+        for (const auto& p : bin_peaks)
         {
           if (max_intensity < p.intensity)
           {
@@ -854,8 +1237,8 @@ namespace OpenMS
         int max_off = -1;
         int max_charge = -1;
 
-        int apex_index = (int)avg_.getApexIndex(t_mass);
-        for (auto& p : pg)
+        int apex_index = (int)activeAveragine_().getApexIndex(t_mass);
+        for (auto& p : bin_peaks)
         {
           p.isotopeIndex = (int)round((p.getUnchargedMass() - t_mass) / iso_da_distance_);
 
@@ -869,16 +1252,22 @@ namespace OpenMS
 
         if (min_off != max_off)
         {
-          pg.swap(new_peaks);
+          PeakGroup pg(1, charge_range_of_bin.max_charge_index + 1, // make an empty peakGroup (mass)
+                       is_positive_);
+          pg.setIsotopeDaDistance(iso_da_distance_);
+          std::vector<LogMzPeak> exact_peaks(new_peaks.begin(), new_peaks.end());
+          pg.swap(exact_peaks);
           pg.updateMonoMassAndIsotopeIntensities(tol);
 
           if (pg.getMonoMass() < current_min_mass_ || pg.getMonoMass() > current_max_mass_) { continue; }
           pg.setScanNumber(deconvolved_spectrum_.getScanNumber());
           pg.sort();
 
-          deconvolved_spectrum_.push_back(pg);
+          // fused: scored now (as scoreAndFilterPeakGroups_ would, in candidate order), and only kept if it passes
+          if (! fused_scoring_ || scorePeakGroup_(pg)) { deconvolved_spectrum_.push_back(std::move(pg)); }
         }
       }
+      range_index++;
     }
   }
 
@@ -905,11 +1294,11 @@ namespace OpenMS
 
     tmp_peak_cntr = tmp_peak_cntr < 0 ? 0 : tmp_peak_cntr;
     double mass_bin_max_value = std::min(log_mz_peaks_.back().logMz - universal_pattern_[tmp_peak_cntr],
-                                         log(current_max_mass_ + (double)avg_.getRightCountFromApex(current_max_mass_) + 1.0));
+                                         log(current_max_mass_ + (double)activeAveragine_().getRightCountFromApex(current_max_mass_) + 1.0));
 
     double bin_mul_factor = bin_mul_factors_[ms_level_ - 1];
 
-    mass_bin_min_value_ = log(std::max(1.0, 50 - avg_.getAverageMassDelta(50)));
+    mass_bin_min_value_ = log(std::max(1.0, 50 - activeAveragine_().getAverageMassDelta(50)));
     mz_bin_min_value_ = log_mz_peaks_[0].logMz;
 
     double mz_bin_max_value = log_mz_peaks_.back().logMz;
@@ -933,16 +1322,19 @@ namespace OpenMS
     }
 
     Size mz_bin_number = getBinNumber_(mz_bin_max_value, mz_bin_min_value_, bin_mul_factor) + 1;
-    auto binned_log_mz_peak_intensities = std::vector<float>(mz_bin_number, .0f);
+    auto& binned_log_mz_peak_intensities = mz_intensities_pool_; // pooled: refilled here
+    binned_log_mz_peak_intensities.assign(mz_bin_number, .0f);
 
     // bin log mzs
     binLogMzPeaks_(mz_bin_number, binned_log_mz_peak_intensities);
-    bitsets_.impl->binned_log_masses_ = boost::dynamic_bitset<>(mass_bin_number);
+    bitsets_.impl->binned_log_masses_.resize(mass_bin_number);
+    bitsets_.impl->binned_log_masses_.reset();
 
     // for FDR estimation
     if (! excluded_peak_masses_for_decoy_runs_.empty())
     {
-      bitsets_.impl->excluded_mass_bins_for_decoy_runs_ = boost::dynamic_bitset<>(bitsets_.impl->binned_log_masses_.size());
+      bitsets_.impl->excluded_mass_bins_for_decoy_runs_.resize(bitsets_.impl->binned_log_masses_.size());
+      bitsets_.impl->excluded_mass_bins_for_decoy_runs_.reset();
       // always positive
       int bin_offset = (int)round(tol_div_factor);
       for (double m : excluded_peak_masses_for_decoy_runs_)
@@ -960,14 +1352,14 @@ namespace OpenMS
     // for targeted deconvolution
     if (! target_mono_masses_.empty())
     {
+      bitsets_.impl->target_mass_bins_.resize(bitsets_.impl->binned_log_masses_.size());
       bitsets_.impl->target_mass_bins_.reset();
-      bitsets_.impl->target_mass_bins_ = boost::dynamic_bitset<>(bitsets_.impl->binned_log_masses_.size());
       for (double& tm : target_mono_masses_)
       {
         for (int off = -1; off < 2; off++)
         {
           double m = tm + off * iso_da_distance_;
-          double mass_delta = avg_.getMostAbundantMassDelta(m);
+          double mass_delta = activeAveragine_().getMostAbundantMassDelta(m);
 
           Size j = getBinNumber_(log(m + mass_delta), mass_bin_min_value_, bin_mul_factors_[ms_level_ - 1]);
           if (j < 1) { continue; }
@@ -982,9 +1374,19 @@ namespace OpenMS
     }
 
     // main algorithm to generate mass bins
-    const auto per_mass_abs_charge_ranges = updateMassBins_(binned_log_mz_peak_intensities);
-    // main algorithm to generate peak groups
-    const CandidateSelectionContext context{avg_, tolerance_[ms_level_ - 1],
+    const auto mass_bin_charge_ranges = updateMassBins_(binned_log_mz_peak_intensities);
+
+    // detection limit of the spectrum: the intensity of its weakest peak (after the peak filter). Noise below it cannot be observed;
+    // it floors the per-charge noise power of the peak groups (PeakGroup::updateChargeRange_)
+    detection_limit_ = 0;
+    for (const auto& p : deconvolved_spectrum_.getOriginalSpectrum())
+    {
+      if (p.getIntensity() <= 0) { continue; }
+      if (detection_limit_ == 0 || p.getIntensity() < detection_limit_) { detection_limit_ = p.getIntensity(); }
+    }
+    // A directed deconvolution (selectCandidateMassRanges_): the candidates of the initial intervals are built and scored first, all of
+    // them kept (not fused, see below), for the refinement of the intervals; then the candidates are built again from the refined ones.
+    const CandidateSelectionContext context{activeAveragine_(), tolerance_[ms_level_ - 1],
       iso_da_distance_, current_max_mass_, min_abs_charge_, current_max_charge_, is_positive_};
     const auto intervals = selectCandidateMassRanges_(context, nullptr, {});
     if (intervals)
@@ -992,7 +1394,8 @@ namespace OpenMS
       const auto all_bins = bitsets_.impl->binned_log_masses_;
       restrictCandidateMassBins_(*intervals);
       const auto seed_bins = bitsets_.impl->binned_log_masses_;
-      getCandidatePeakGroups_(per_mass_abs_charge_ranges);
+      fused_scoring_ = false;
+      getCandidatePeakGroups_(mass_bin_charge_ranges);
       const auto scored = scorePeakGroups_();
       const auto refined = selectCandidateMassRanges_(context, &deconvolved_spectrum_, scored);
       bitsets_.impl->binned_log_masses_ = all_bins;
@@ -1000,7 +1403,16 @@ namespace OpenMS
       bitsets_.impl->binned_log_masses_ |= seed_bins;
       deconvolved_spectrum_.clear();
     }
-    getCandidatePeakGroups_(per_mass_abs_charge_ranges);
+    // Inside an active parallel region (the spectrum workers of FLASHDeconvAlgorithm, or the two decoy runs of a spectrum) the candidates
+    // are scored serially in candidate order (scoreAndFilterPeakGroups_). There each candidate is scored as soon as it is built and kept
+    // only if it passes, so that a worker never holds all candidates of a spectrum: the scoring of a candidate reads only the candidate and
+    // state fixed before the candidates are built, so the kept groups, their scores and their order are the same.
+    fused_scoring_ = false;
+#ifdef _OPENMP
+    fused_scoring_ = omp_in_parallel();
+#endif
+    // main algorithm to generate peak groups
+    getCandidatePeakGroups_(mass_bin_charge_ranges);
     scoreAndFilterPeakGroups_();
   }
 
@@ -1010,23 +1422,98 @@ namespace OpenMS
     bool match = false;
     double mass = offset * iso_da_distance_ + peak_group.getMonoMass();
     double mass_da_tol = mass * tol;
-    auto upper
-      = std::upper_bound(excluded_masses_for_decoy_runs_.begin(), excluded_masses_for_decoy_runs_.end(), mass + mass_da_tol);
-    while (upper != excluded_masses_for_decoy_runs_.end())
+    // the excluded masses at or below mass + tol, downwards while within tol (a mass at or above the heaviest excluded one was not checked:
+    // the search started at end())
+    auto it = std::upper_bound(excluded_masses_for_decoy_runs_.begin(), excluded_masses_for_decoy_runs_.end(), mass + mass_da_tol);
+    while (it != excluded_masses_for_decoy_runs_.begin())
     {
-      double delta = mass - *upper;
+      --it;
+      double delta = mass - *it;
+      if (delta > mass_da_tol) break;
       if (std::abs(delta) < mass_da_tol)
       {
         match = true;
         break;
       }
-      if (delta > mass_da_tol) break;
-      if (upper == excluded_masses_for_decoy_runs_.begin()) { break; }
-      upper--;
     }
     return match;
   }
 
+
+  bool SpectralDeconvolution::scorePeakGroup_(PeakGroup& peak_group)
+  {
+    const double tol = tolerance_[ms_level_ - 1];
+    const double snr_threshold = min_snr_[ms_level_ - 1];
+    int offset = 0;
+    peak_group.setTargetDecoyType(target_decoy_type_);
+    peak_group.setDetectionLimit(detection_limit_);
+
+    if (isPeakGroupInExcludedMassForDecoyRuns_(peak_group, tol)) { return false; }
+
+    static thread_local std::vector<LogMzPeak> noisy_peaks; // per-worker scratch
+    int num_iteration = 10;
+    bool mass_determined = false;
+    double prev_cos = 0;
+    // isotope pattern matching and qscore update part. Isotope pattern matching is done multiple times until finding the maximum isotope cosine
+    for (int k = 0; k < num_iteration; k++)
+    {
+      peak_group.recruitAllPeaksInSpectrum(deconvolved_spectrum_.getOriginalSpectrum(), tol, activeAveragine_(),
+                                           peak_group.getMonoMass() + offset * iso_da_distance_, noisy_peaks, true, &original_log_mzs_,
+                                           &original_nearest_peaks_);
+      if (isPeakGroupInExcludedMassForDecoyRuns_(peak_group, tol)) { break; }
+      // min cosine is checked in here. mono mass is also updated one last time. SNR, per charge SNR, and avg errors are updated here.
+      const auto& [z1, z2] = peak_group.getAbsChargeRange();
+      offset = peak_group.updateQscore(noisy_peaks, activeAveragine_(), min_isotope_cosine_[ms_level_ - 1], tol,
+                                       (z1 + z2) < 2 * low_charge_, excluded_masses_for_decoy_runs_, false);
+
+      if (prev_cos > peak_group.getIsotopeCosine() || offset == 0 || k >= num_iteration - 1) //
+      {
+        if (peak_group.getChargeSNR(peak_group.getRepAbsCharge()) < snr_threshold) // to speed up
+          break;
+        if (offset != 0) peak_group.recruitAllPeaksInSpectrum(deconvolved_spectrum_.getOriginalSpectrum(), tol, activeAveragine_(),
+                                                              peak_group.getMonoMass() + offset * iso_da_distance_, noisy_peaks, true, &original_log_mzs_,
+                                                              &original_nearest_peaks_);
+
+        peak_group.updateQscore(noisy_peaks, activeAveragine_(), min_isotope_cosine_[ms_level_ - 1], tol,
+                                (z1 + z2) < 2 * low_charge_, excluded_masses_for_decoy_runs_, true);
+        mass_determined = true;
+        break;
+      }
+      prev_cos = peak_group.getIsotopeCosine();
+    }
+
+    if (isPeakGroupInExcludedMassForDecoyRuns_(peak_group, tol))
+    {
+      return false;
+    }
+
+    if (! mass_determined || peak_group.empty() || peak_group.getQscore() <= 0 || peak_group.getMonoMass() < current_min_mass_
+        || peak_group.getMonoMass() > current_max_mass_)
+      return false;
+
+    auto [z1, z2] = peak_group.getAbsChargeRange();
+
+    // a high-charge mass must span several charge states in MS1; fragment ions in MSn mostly appear at one charge
+    if (ms_level_ == 1 && z1 > low_charge_ && (z2 - z1) < min_support_peak_count_) { return false; }
+
+    if (! target_mono_masses_.empty())
+    {
+      double delta = peak_group.getMonoMass() * tolerance_[ms_level_ - 1] * 2;
+      auto upper = std::upper_bound(target_mono_masses_.begin(), target_mono_masses_.end(), peak_group.getMonoMass() + delta);
+
+      while (! peak_group.isTargeted())
+      {
+        if (upper != target_mono_masses_.end())
+        {
+          if (std::abs(*upper - peak_group.getMonoMass()) < delta) { peak_group.setTargeted(); }
+          if (peak_group.getMonoMass() - *upper > delta) { break; }
+        }
+        if (upper == target_mono_masses_.begin()) { break; }
+        --upper;
+      }
+    }
+    return true;
+  }
 
   std::optional<SpectralDeconvolution::MassRanges> SpectralDeconvolution::selectCandidateMassRanges_(
     const CandidateSelectionContext&, const DeconvolvedSpectrum*, const std::vector<Size>&) const
@@ -1063,79 +1550,30 @@ namespace OpenMS
 
   std::vector<Size> SpectralDeconvolution::scorePeakGroups_()
   {
-    double tol = tolerance_[ms_level_ - 1];
-    std::vector<unsigned char> selected(deconvolved_spectrum_.size(), 0);
-    double snr_threshold = min_snr_[ms_level_ - 1];
+    const int num_peak_groups = static_cast<int>(deconvolved_spectrum_.size());
+    std::vector<unsigned char> selected(num_peak_groups, 0);
 
-  #pragma omp parallel for default(none) shared(tol, selected, snr_threshold, std::cout)
-    for (int i = 0; i < (int)deconvolved_spectrum_.size(); i++)
+    // The peak groups are scored independently of each other, in parallel, except inside an active parallel region (the spectrum workers
+    // of FLASHDeconvAlgorithm, which deconvolve whole spectra in parallel): there the loop runs serially as a plain loop, so that an
+    // exception stays within the worker's own try/catch. The result is the same either way.
+    bool parallel_peak_groups = true;
+#ifdef _OPENMP
+    parallel_peak_groups = ! omp_in_parallel();
+#endif
+    if (parallel_peak_groups && num_peak_groups > 100) // a small spectrum is scored serially
     {
-      int offset = 0;
-      auto& peak_group = deconvolved_spectrum_[i];
-      peak_group.setTargetDecoyType(target_decoy_type_);
-
-      if (isPeakGroupInExcludedMassForDecoyRuns_(peak_group, tol)) { continue; }
-
-      int num_iteration = 10;
-      bool mass_determined = false;
-      double prev_cos = 0;
-      // isotope pattern matching and qscore update part. Isotope pattern matching is done multiple times until finding the maximum isotope cosine
-      for (int k = 0; k < num_iteration; k++)
+  #pragma omp parallel for default(none) shared(selected)
+      for (int i = 0; i < (int)deconvolved_spectrum_.size(); i++)
       {
-        auto noisy_peaks = peak_group.recruitAllPeaksInSpectrum(deconvolved_spectrum_.getOriginalSpectrum(), tol, avg_,
-                                                                peak_group.getMonoMass() + offset * iso_da_distance_);
-        if (isPeakGroupInExcludedMassForDecoyRuns_(peak_group, tol)) { break; }
-        // min cosine is checked in here. mono mass is also updated one last time. SNR, per charge SNR, and avg errors are updated here.
-        const auto& [z1, z2] = peak_group.getAbsChargeRange();
-        offset = peak_group.updateQscore(noisy_peaks, avg_, min_isotope_cosine_[ms_level_ - 1], tol,
-                                         (z1 + z2) < 2 * low_charge_, excluded_masses_for_decoy_runs_, false);
-
-        if (prev_cos > peak_group.getIsotopeCosine() || offset == 0 || k >= num_iteration - 1) //
-        {
-          if (peak_group.getChargeSNR(peak_group.getRepAbsCharge()) < snr_threshold) // to speed up
-            break;
-          if (offset != 0) noisy_peaks = peak_group.recruitAllPeaksInSpectrum(deconvolved_spectrum_.getOriginalSpectrum(), tol, avg_,
-                                                                              peak_group.getMonoMass() + offset * iso_da_distance_);
-
-          peak_group.updateQscore(noisy_peaks, avg_, min_isotope_cosine_[ms_level_ - 1], tol,
-                                  (z1 + z2) < 2 * low_charge_, excluded_masses_for_decoy_runs_, true);
-          mass_determined = true;
-          break;
-        }
-        prev_cos = peak_group.getIsotopeCosine();
+        if (scorePeakGroup_(deconvolved_spectrum_[i])) { selected[i] = 1; }
       }
-
-      if (isPeakGroupInExcludedMassForDecoyRuns_(peak_group, tol))
+    }
+    else
+    {
+      for (int i = 0; i < (int)deconvolved_spectrum_.size(); i++)
       {
-        continue;
+        if (scorePeakGroup_(deconvolved_spectrum_[i])) { selected[i] = 1; }
       }
-
-      if (! mass_determined || peak_group.empty() || peak_group.getQscore() <= 0 || peak_group.getMonoMass() < current_min_mass_
-          || peak_group.getMonoMass() > current_max_mass_)
-        continue;
-
-      auto [z1, z2] = peak_group.getAbsChargeRange();
-
-      if (z1 > low_charge_ && (z2 - z1) < min_support_peak_count_) { continue; }
-
-      if (! target_mono_masses_.empty())
-      {
-        double delta = peak_group.getMonoMass() * tolerance_[ms_level_ - 1] * 2;
-        auto upper = std::upper_bound(target_mono_masses_.begin(), target_mono_masses_.end(), peak_group.getMonoMass() + delta);
-
-        while (! peak_group.isTargeted())
-        {
-          if (upper != target_mono_masses_.end())
-          {
-            if (std::abs(*upper - peak_group.getMonoMass()) < delta) { peak_group.setTargeted(); }
-            if (peak_group.getMonoMass() - *upper > delta) { break; }
-          }
-          if (upper == target_mono_masses_.begin()) { break; }
-          --upper;
-        }
-      }
-
-      selected[i] = 1;
     }
 
     std::vector<Size> indices;
@@ -1148,26 +1586,61 @@ namespace OpenMS
 
   void SpectralDeconvolution::scoreAndFilterPeakGroups_()
   {
-    double snr_threshold = min_snr_[ms_level_ - 1];
     double tol = tolerance_[ms_level_ - 1];
-    auto selected = boost::dynamic_bitset<>(deconvolved_spectrum_.size());
-    for (Size i : scorePeakGroups_()) selected[i] = true;
+    const int num_peak_groups = static_cast<int>(deconvolved_spectrum_.size());
+    auto selected = boost::dynamic_bitset<>(num_peak_groups);
+    double snr_threshold = min_snr_[ms_level_ - 1];
+    // detection limit of the spectrum (generatePeakGroupsFromSpectrum_)
+    const float detection_limit = detection_limit_;
+
+    // The harmonics check below runs in parallel like the scoring (scorePeakGroups_): not inside an active parallel region.
+    bool parallel_peak_groups = true;
+#ifdef _OPENMP
+    parallel_peak_groups = ! omp_in_parallel();
+#endif
+    if (fused_scoring_)
+    {
+      // the candidates were scored as they were built (getCandidatePeakGroups_), and only those that passed were kept
+      selected.set();
+      fused_scoring_ = false;
+    }
+    else
+    {
+      for (Size i : scorePeakGroups_()) { selected[i] = true; }
+    }
+
     Size selected_count = selected.count();
     if (selected_count == 0)
     {
-      deconvolved_spectrum_.clear();
+      // no peak groups: the candidates are destroyed now, their vector (capacity) goes back to the pool
+      deconvolved_spectrum_.swapPeakGroups(candidate_pool_);
+      candidate_pool_.clear();
       return;
     }
 
     std::vector<PeakGroup> filtered_peak_groups;
     filtered_peak_groups.reserve(selected_count);
 
-    Size index = selected.find_first();
-    while (index != selected.npos)
+    // Candidates from different charge ranges can converge to the same monoisotopic mass, and masses move by isotope offsets during
+    // scoring, so the groups are not sorted by mass here. Sort them, and of the groups with the same mass (within tolerance) keep the
+    // one explaining the most signal: the first one in candidate order may cover only part of the ion's charge states.
+    std::vector<Size> selected_indices;
+    selected_indices.reserve(selected_count);
+    for (Size index = selected.find_first(); index != selected.npos; index = selected.find_next(index))
     {
-      if (filtered_peak_groups.empty() || filtered_peak_groups.back().getMonoMass() < deconvolved_spectrum_[index].getMonoMass())
-        filtered_peak_groups.push_back(deconvolved_spectrum_[index]);
-      index = selected.find_next(index);
+      selected_indices.push_back(index);
+    }
+    std::stable_sort(selected_indices.begin(), selected_indices.end(),
+                     [this](Size a, Size b) { return deconvolved_spectrum_[a].getMonoMass() < deconvolved_spectrum_[b].getMonoMass(); });
+    for (Size index : selected_indices) // each candidate is visited once, so it can be moved
+    {
+      auto& peak_group = deconvolved_spectrum_[index];
+      if (! filtered_peak_groups.empty() && peak_group.getMonoMass() - filtered_peak_groups.back().getMonoMass() <= peak_group.getMonoMass() * tol)
+      {
+        if (peak_group.getIntensity() > filtered_peak_groups.back().getIntensity()) { filtered_peak_groups.back() = std::move(peak_group); }
+        continue;
+      }
+      filtered_peak_groups.push_back(std::move(peak_group));
     }
 
     if (target_decoy_type_ == PeakGroup::noise_decoy)
@@ -1178,18 +1651,21 @@ namespace OpenMS
       }
     }
 
-    deconvolved_spectrum_.setPeakGroups(filtered_peak_groups);
+    deconvolved_spectrum_.swapPeakGroups(filtered_peak_groups);
+    // the remaining (moved-from or unselected) candidates are destroyed now, their vector (capacity) goes back to the pool
+    filtered_peak_groups.clear();
+    candidate_pool_.swap(filtered_peak_groups);
     deconvolved_spectrum_.sort();
 
     removeChargeErrorPeakGroups_(deconvolved_spectrum_, target_decoy_type_);
 
     // final harmonics removal
-    selected = boost::dynamic_bitset<>(deconvolved_spectrum_.size());
+    const int num_harmonics = static_cast<int>(deconvolved_spectrum_.size());
+    selected = boost::dynamic_bitset<>(num_harmonics);
     filtered_peak_groups = std::vector<PeakGroup>();
 
-  #pragma omp parallel for default(none) shared(tol, selected, harmonic_charges_)
-    for (int i = 0; i < (int)deconvolved_spectrum_.size(); i++)
-    {
+    // whether peak group i is no harmonic mass
+    const auto passes_harmonics = [&](const int i) -> bool {
       const auto& peak_group = deconvolved_spectrum_[i];
       bool pass = true;
       const auto& [z1, z2] = peak_group.getAbsChargeRange();
@@ -1198,11 +1674,14 @@ namespace OpenMS
       {
         PeakGroup pg(std::min(current_max_charge_, z1 * hz), std::min(current_max_charge_, z2 * hz), is_positive_);
         pg.setIsotopeDaDistance(iso_da_distance_);
+        pg.setDetectionLimit(detection_limit);
         const auto& [z1_, z2_] = pg.getAbsChargeRange();
         if (z2 - z1 > z2_ - z1_) break; // if harmonic charges are too high stop
         pg.setMonoisotopicMass(peak_group.getMonoMass() * hz);
-        auto nps = pg.recruitAllPeaksInSpectrum(deconvolved_spectrum_.getOriginalSpectrum(), tol, avg_, pg.getMonoMass());
-        pg.updateQscore(nps, avg_, min_isotope_cosine_[ms_level_ - 1], tol,
+        static thread_local std::vector<LogMzPeak> nps; // per-worker scratch
+        pg.recruitAllPeaksInSpectrum(deconvolved_spectrum_.getOriginalSpectrum(), tol, activeAveragine_(), pg.getMonoMass(), nps, true, &original_log_mzs_,
+                                     &original_nearest_peaks_);
+        pg.updateQscore(nps, activeAveragine_(), min_isotope_cosine_[ms_level_ - 1], tol,
                         (z1 + z2) * hz < 2 * low_charge_, excluded_masses_for_decoy_runs_, true);
 
         if (pg.getQscore() > 0 && pg.getSNR() > peak_group.getSNR())
@@ -1211,10 +1690,24 @@ namespace OpenMS
           break;
         }
       }
-      if (! pass) continue;
-
+      return pass;
+    };
+    if (parallel_peak_groups && num_harmonics > 100)
+    {
+  #pragma omp parallel for default(none) shared(selected, passes_harmonics)
+      for (int i = 0; i < (int)deconvolved_spectrum_.size(); i++)
+      {
+        if (! passes_harmonics(i)) { continue; }
   #pragma omp critical
-      selected[i] = true;
+        selected[i] = true;
+      }
+    }
+    else
+    {
+      for (int i = 0; i < (int)deconvolved_spectrum_.size(); i++)
+      {
+        if (passes_harmonics(i)) { selected[i] = true; }
+      }
     }
 
     selected_count = selected.count();
@@ -1225,29 +1718,28 @@ namespace OpenMS
     }
 
     filtered_peak_groups.reserve(selected_count);
-    index = selected.find_first();
+    Size index = selected.find_first();
 
     while (index != selected.npos)
     {
-      const auto& peak_group = deconvolved_spectrum_[index];
+      auto& peak_group = deconvolved_spectrum_[index];
       if (filtered_peak_groups.empty() || filtered_peak_groups.back().getMonoMass() < peak_group.getMonoMass())
-        filtered_peak_groups.push_back(peak_group);
+        filtered_peak_groups.push_back(std::move(peak_group));
 
       index = selected.find_next(index);
     }
 
-    deconvolved_spectrum_.setPeakGroups(filtered_peak_groups);
+    deconvolved_spectrum_.setPeakGroups(std::move(filtered_peak_groups));
     deconvolved_spectrum_.sort();
 
     removeOverlappingPeakGroups_(deconvolved_spectrum_, tol * 1.2, target_decoy_type_);
-    removeExcludedMasses_(deconvolved_spectrum_, excluded_masses_, tol);
 
-    /// test
     filtered_peak_groups.clear();
     filtered_peak_groups.reserve(deconvolved_spectrum_.size());
 
-    std::set<Size> indices;
-    if (target_decoy_type_ == PeakGroup::signal_decoy)
+    std::set<Size> indices; // the signal decoys that pass the checks below (none may pass)
+    const bool signal_decoy_run = target_decoy_type_ == PeakGroup::signal_decoy;
+    if (signal_decoy_run)
     {
       excluded_masses_for_decoy_runs_.clear();
       for (const auto& pg : *target_dspec_for_decoy_calculation_) // pg are the target peak groups from normal spectrum deconvolution
@@ -1285,17 +1777,19 @@ namespace OpenMS
     {
       auto& pg = deconvolved_spectrum_[k];
 
-      if (!indices.empty() && (!indices.contains(k)))
+      // a signal decoy must have passed the checks above (when none did, every one was kept)
+      if (signal_decoy_run && indices.find(k) == indices.end())
       {
         continue;
       }
       if (pg.getQscore() >= min_qscore_ && pg.getChargeSNR(pg.getRepAbsCharge()) > snr_threshold)
       {
-        filtered_peak_groups.push_back(pg);
+        filtered_peak_groups.push_back(std::move(pg));
       }
     }
 
-    deconvolved_spectrum_.setPeakGroups(filtered_peak_groups);
+    deconvolved_spectrum_.setPeakGroups(std::move(filtered_peak_groups));
+    removeExcludedMasses_(deconvolved_spectrum_, excluded_masses_, tol);
     deconvolved_spectrum_.sort();
   }
 
@@ -1309,7 +1803,7 @@ namespace OpenMS
   {
     offset = 0;
     if ((int)per_isotope_intensities.size() < min_iso_size + iso_int_shift) { return .0; }
-    auto iso = avg.get(mono_mass);
+    const auto& iso = avg.getReference_(mono_mass);
 
     int right = (int)avg.getApexIndex(mono_mass) / 4 + 1;
     int left = right;
@@ -1324,12 +1818,39 @@ namespace OpenMS
     {
       if (per_isotope_intensities[i] <= 0) { continue; }
 
-      if (min_isotope_index < 0) { min_isotope_index = i; }
+      min_isotope_index = i; // the first one
+      break;
     }
     if (max_isotope_index - min_isotope_index < min_iso_size) { return .0; }
 
-    std::vector<std::pair<int, float>> offset_cos;
+    static thread_local std::vector<std::pair<int, float>> offset_cos; // per-worker scratch
+    offset_cos.clear();
     offset_cos.reserve(right + left + 1);
+    // getCosine(per_isotope_intensities, min_isotope_index, max_isotope_index, iso, offset, min_iso_size) for each offset, with the norm of
+    // the observed intensities (the same for every offset, summed in the same order) computed once
+    const int a_start = std::max(0, min_isotope_index);
+    const int a_end = std::min((int)per_isotope_intensities.size(), max_isotope_index);
+    double a_norm = .0;
+    for (int j = a_start; j < a_end; j++)
+    {
+      a_norm += double(per_isotope_intensities[j]) * per_isotope_intensities[j];
+    }
+    const int iso_size = (int)iso.size(); // read once (IsotopeDistribution::size is not inline)
+    // the norm of the averagine pattern, as in getCosine: a trimmed pattern need not have norm one (#10543)
+    double b_norm = .0;
+    for (const auto& peak : iso) b_norm += double(peak.getIntensity()) * peak.getIntensity();
+    const auto cosine = [&](const int iso_offset) -> float {
+      double n = .0;
+      if (a_end - a_start < min_iso_size) { return 0; }
+      for (int j = a_start; j < a_end; j++)
+      {
+        int i = j - iso_offset;
+        if (i >= iso_size || i < 0 || iso[i].getIntensity() <= 0) { continue; }
+        else { n += double(per_isotope_intensities[j]) * iso[i].getIntensity(); }
+      }
+      if (a_norm <= 0 || b_norm <= 0) { return 0; }
+      return float(std::clamp(n / sqrt(a_norm * b_norm), 0.0, 1.0));
+    };
 
     for (int tmp_offset = -left; tmp_offset <= right; tmp_offset++)
     {
@@ -1348,13 +1869,33 @@ namespace OpenMS
         }
         if (exclude) continue;
       }
-      float tmp_cos = getCosine(per_isotope_intensities, min_isotope_index, max_isotope_index, iso, tmp_offset, min_iso_size);
+      float tmp_cos = cosine(tmp_offset);
       offset_cos.emplace_back(tmp_offset, tmp_cos);
     }
     if (offset_cos.empty()) return max_cos;
 
-    std::sort(offset_cos.begin(), offset_cos.end(),
-              [](const std::pair<int, float>& p1, const std::pair<int, float>& p2) { return p1.second > p2.second; });
+    // Only the first pair after the sort is used (all pairs pass the checks below). A unique largest cosine without NaN is first in any sort
+    // order: it is moved to the front. Otherwise (equal largest cosines, whose order the sort decides, or NaN) the sort runs as before.
+    Size max_pos = 0;
+    Size max_count = 1;
+    bool has_nan = std::isnan(offset_cos[0].second);
+    for (Size k = 1; k < offset_cos.size(); k++)
+    {
+      const float c = offset_cos[k].second;
+      has_nan = has_nan || std::isnan(c);
+      if (c > offset_cos[max_pos].second)
+      {
+        max_pos = k;
+        max_count = 1;
+      }
+      else if (c == offset_cos[max_pos].second) { max_count++; }
+    }
+    if (! has_nan && max_count == 1) { std::swap(offset_cos[0], offset_cos[max_pos]); }
+    else
+    {
+      std::sort(offset_cos.begin(), offset_cos.end(),
+                [](const std::pair<int, float>& p1, const std::pair<int, float>& p2) { return p1.second > p2.second; });
+    }
 
     for (const auto& [o, c] : offset_cos)
     {
@@ -1386,6 +1927,7 @@ namespace OpenMS
     if (a_end - a_start < min_iso_len) { return 0; }
 
     float max_intensity = 0;
+    const int b_size = (int)b.size(); // read once (IsotopeDistribution::size is not inline)
 
     for (int j = a_start; j < a_end; j++)
     {
@@ -1394,7 +1936,7 @@ namespace OpenMS
 
       if (max_intensity < a[j]) { max_intensity = a[j]; }
 
-      if (i >= (int)b.size() || i < 0 || b[i].getIntensity() <= 0) { continue; }
+      if (i >= b_size || i < 0 || b[i].getIntensity() <= 0) { continue; }
       else { n += double(a[j]) * b[i].getIntensity(); }
     }
 
@@ -1421,6 +1963,37 @@ namespace OpenMS
       }
     }
 
+    // A peak shared by groups of different charges counts as overlapped for a group only by the part that the winning group's own
+    // isotope envelope explains: its averagine pattern scaled on its peaks at that charge that no other group claims (without such
+    // peaks the whole peak is its). A low-charge fragment mixed with a weaker high-charge envelope on the same peaks then keeps them.
+    std::map<std::pair<int, int>, double> envelope_scales; // (group index, charge) -> scale of the averagine pattern
+    auto explained_intensity = [&](int j, int z, double pmz, float pint) -> float {
+      const auto& iso = activeAveragine_().getReference_(dspec[j].getMonoMass());
+      auto it = envelope_scales.find({j, z});
+      if (it == envelope_scales.end())
+      {
+        double num = 0, den = 0;
+        for (const auto& p : dspec[j])
+        {
+          if (p.abs_charge != z || p.isotopeIndex < 0 || p.isotopeIndex >= (int)iso.size()) continue;
+          auto shared = peak_to_pgs.find(p.mz);
+          if (shared != peak_to_pgs.end() && shared->second.size() > 1) continue;
+          const double e = iso[p.isotopeIndex].getIntensity();
+          num += e * p.intensity;
+          den += e * e;
+        }
+        it = envelope_scales.emplace(std::make_pair(j, z), den > 0 ? num / den : -1.0).first;
+      }
+      if (it->second < 0) return pint;
+      for (const auto& p : dspec[j])
+      {
+        if (p.abs_charge != z || p.mz != pmz) continue;
+        if (p.isotopeIndex < 0 || p.isotopeIndex >= (int)iso.size()) return pint;
+        return std::min(pint, (float)(it->second * iso[p.isotopeIndex].getIntensity()));
+      }
+      return pint;
+    };
+
     for (const auto& e : peak_to_pgs)
     {
       const auto& pg_is = e.second;
@@ -1432,6 +2005,7 @@ namespace OpenMS
       for (auto i : pg_is)
       {
         bool is_overlap = false;
+        float overlap_part = pint;
         double mass1 = dspec[i].getMonoMass();
         int repz1 = (int)round(mass1 / (pmz - FLASHHelperClasses::getChargeMass(is_positive_)));
         const double high_snr = 10;
@@ -1447,10 +2021,10 @@ namespace OpenMS
           if (dspec[i].getChargeSNR(repz1) > dspec[j].getChargeSNR(repz2)) { continue; }
 
           is_overlap = true;
-
+          overlap_part = explained_intensity((int)j, repz2, pmz, pint);
           break;
         }
-        if (is_overlap) overlap_intensity[i] += pint;
+        if (is_overlap) overlap_intensity[i] += overlap_part;
       }
     }
 
@@ -1466,9 +2040,9 @@ namespace OpenMS
       {
         continue;
       }
-      filtered_pg_vec.push_back(dspec[i]);
+      filtered_pg_vec.push_back(std::move(dspec[i]));
     }
-    dspec.setPeakGroups(filtered_pg_vec);
+    dspec.setPeakGroups(std::move(filtered_pg_vec));
   }
 
   void SpectralDeconvolution::removeOverlappingPeakGroups_(DeconvolvedSpectrum& dspec, double tol, PeakGroup::TargetDecoyType target_decoy_type)
@@ -1492,7 +2066,7 @@ namespace OpenMS
         {
           if (dspec[local_max_index].getTargetDecoyType() == target_decoy_type
               && last_local_max_index != local_max_index)
-            filtered_pg_vec.push_back(dspec[local_max_index]);
+            filtered_pg_vec.push_back(std::move(dspec[local_max_index]));
         }
         last_local_max_index = local_max_index;
         start_mass = mass;
@@ -1509,7 +2083,7 @@ namespace OpenMS
       if (dspec[i].isTargeted())
       {
         if (dspec[i].getTargetDecoyType() == target_decoy_type)
-          filtered_pg_vec.push_back(dspec[i]);
+          filtered_pg_vec.push_back(std::move(dspec[i]));
       }
     }
 
@@ -1519,12 +2093,11 @@ namespace OpenMS
       {
         if (dspec[local_max_index].getTargetDecoyType() == target_decoy_type
             && last_local_max_index != local_max_index)
-          filtered_pg_vec.push_back(dspec[local_max_index]);
+          filtered_pg_vec.push_back(std::move(dspec[local_max_index]));
       }
     }
 
-    dspec.setPeakGroups(filtered_pg_vec);
-    std::vector<PeakGroup>().swap(filtered_pg_vec);
+    dspec.setPeakGroups(std::move(filtered_pg_vec));
   }
 
   void SpectralDeconvolution::removeExcludedMasses_(DeconvolvedSpectrum& dspec, std::vector<double> excluded_masses, double tol) const
@@ -1534,7 +2107,7 @@ namespace OpenMS
     filtered_pg_vec.reserve(dspec.size());
     // spec.sort();
 
-    for (const auto& peak_group : dspec)
+    for (auto& peak_group : dspec)
     {
       if (peak_group.getTargetDecoyType() != target_decoy_type_) continue;
       double delta = peak_group.getMonoMass() * tol;
@@ -1551,10 +2124,9 @@ namespace OpenMS
         --upper;
       }
       if (exclude) { continue; }
-      filtered_pg_vec.push_back(peak_group);
+      filtered_pg_vec.push_back(std::move(peak_group));
     }
-    dspec.setPeakGroups(filtered_pg_vec);
-    std::vector<PeakGroup>().swap(filtered_pg_vec);
+    dspec.setPeakGroups(std::move(filtered_pg_vec));
   }
 
   void SpectralDeconvolution::setTargetMasses(const std::vector<double>& masses, bool excluded)
@@ -1573,7 +2145,7 @@ namespace OpenMS
     {
       int start = 0;
       int end = 0;
-      if (excluded) { end = (int)(avg_.getApexIndex(m) + avg_.getRightCountFromApex(m)); }
+      if (excluded) { end = (int)(activeAveragine_().getApexIndex(m) + activeAveragine_().getRightCountFromApex(m)); }
       for (int j = start; j <= end + 1; j++)
       {
         if (excluded) excluded_masses_.push_back(m + iso_da_distance_ * j);
@@ -1581,11 +2153,31 @@ namespace OpenMS
           target_mono_masses_.push_back(m + iso_da_distance_ * j);
       }
     }
+    // the lookups (upper_bound, then a walk down; the target bin loop stops at the first mass past the last bin) need ascending
+    // order, which the isotope masses of two targets within 1 Da break
+    if (excluded) std::sort(excluded_masses_.begin(), excluded_masses_.end());
+    else std::sort(target_mono_masses_.begin(), target_mono_masses_.end());
   }
 
   void SpectralDeconvolution::setAveragine(const SpectralDeconvolution::PrecalculatedAveragine& avg)
   {
-    avg_ = avg;
+    avg_ = avg; // copy first: avg may be the shared averagine
+    shared_avg_.reset();
+  }
+
+  void SpectralDeconvolution::setSharedAveragine_(std::shared_ptr<const PrecalculatedAveragine> avg)
+  {
+    if (! avg) { throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "The shared averagine must not be null"); }
+    shared_avg_ = std::move(avg);
+  }
+  void SpectralDeconvolution::releasePools()
+  {
+    std::vector<float>().swap(mz_intensities_pool_);
+    mass_bin_scratch_ = MassBinScratch_ {};
+    std::vector<double>().swap(exact_mz_positions_pool_);
+    std::vector<Size>().swap(mz_bin_index_reverse_pool_);
+    std::vector<Size>().swap(peak_bin_numbers_pool_);
+    std::vector<PeakGroup>().swap(candidate_pool_);
   }
   double SpectralDeconvolution::getMassFromMassBin_(Size mass_bin, double bin_mul_factor) const
   {
