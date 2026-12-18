@@ -386,6 +386,7 @@ namespace OpenMS
             if (kept.size() != s.size()) s.select(kept);
           }
         }
+        map.updateRanges(); // the ranges set by the load include the spectra and peaks removed above
         return;
       }
       FileHandler file_handler;
