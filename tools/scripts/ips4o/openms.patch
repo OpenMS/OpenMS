@@ -1,0 +1,53 @@
+diff --git a/include/ips4o/memory.hpp b/include/ips4o/memory.hpp
+index 24777b2..1e7c109 100644
+--- a/include/ips4o/memory.hpp
++++ b/include/ips4o/memory.hpp
+@@ -106 +106 @@ class AlignedPtr {
+-    T* value_;
++    T* value_ = nullptr;
+@@ -143 +143 @@ class AlignedPtr<void> {
+-    char* value_;
++    char* value_ = nullptr;
+diff --git a/include/ips4o/parallel.hpp b/include/ips4o/parallel.hpp
+index c98576d..7452329 100644
+--- a/include/ips4o/parallel.hpp
++++ b/include/ips4o/parallel.hpp
+@@ -218,2 +217,0 @@ void Sorter<Cfg>::processBigTaskPrimary(
+-    typename Sorter::BufferStorage partial_buffer_storage(
+-            partial_thread_pool->numThreads());
+@@ -368 +366,2 @@ class ParallelSorter {
+-        thread_pool_([this](int my_id, int) {
++        // Throw on the constructing thread before entering the pool barriers.
++        for (int my_id = 0; my_id < thread_pool_.numThreads(); ++my_id) {
+@@ -374 +373 @@ class ParallelSorter {
+-        });
++        }
+diff --git a/include/ips4o/thread_pool.hpp b/include/ips4o/thread_pool.hpp
+index 1a7d6ba..6861d46 100644
+--- a/include/ips4o/thread_pool.hpp
++++ b/include/ips4o/thread_pool.hpp
+@@ -50,0 +51 @@
++#include <mutex>
+@@ -180,2 +181,20 @@ inline StdThreadPool::Impl::Impl(int num_threads)
+-    for (int i = 1; i < num_threads; ++i)
+-        threads_.emplace_back(&Impl::main, this, i);
++    // No worker may enter the fixed-size barrier until every launch succeeds.
++    struct Gate { std::mutex mutex; bool cancelled = false; };
++    auto gate = std::make_shared<Gate>();
++    std::unique_lock<std::mutex> starting(gate->mutex);
++    try {
++        for (int i = 1; i < num_threads; ++i) {
++            threads_.emplace_back([this, gate, i] {
++                {
++                    std::lock_guard<std::mutex> lock(gate->mutex);
++                    if (gate->cancelled) return;
++                }
++                main(i);
++            });
++        }
++    } catch (...) {
++        gate->cancelled = true;
++        starting.unlock();
++        for (auto& t : threads_) t.join();
++        throw;
++    }

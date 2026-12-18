@@ -204,6 +204,7 @@ set(format_executables_list
   BedRModFile_test
   BrukerTimsFile_test
   BrukerTimsImagingFile_test
+  BrukerTimsImagingReader_test
   PASEFHillCentroider_test
   MSNumpressCoder_test
   Bzip2Ifstream_test
@@ -264,6 +265,8 @@ set(format_executables_list
   MzPeakFile_test
   ImzMLFile_test
   ImzMLFile_all_modes_test
+  ImzMLImagingReader_test
+  ImzMLSpectrumDecoder_test
   MzMLSpectrumDecoder_test
   MzMLSqliteHandler_test
   MzMLSqliteSwathHandler_test
@@ -742,6 +745,13 @@ set(imaging_executables_list
   MSImagingGeometry_test
   MSImagingExperiment_test
   MSImagingRegion_test
+  SpectrumCursor_test
+  SumWindows_test
+  IMSImagingExperiment_test
+  IonImageStack_test
+  IonImageExtraction_test
+  IMSImagingReader_test
+  OnDiscMSImagingExperiment_test
 )
 
 if(NOT DISABLE_OPENSWATH)

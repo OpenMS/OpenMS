@@ -14,12 +14,15 @@
 #include <OpenMS/FORMAT/FileTypes.h>
 #include <OpenMS/FORMAT/ImzMLFile.h>
 #include <OpenMS/FORMAT/HANDLERS/ImzMLHandlerHelper.h>
+#include <OpenMS/FORMAT/HANDLERS/ImzMLSpectrumDecoder.h>
 #include <OpenMS/IMAGING/MSImagingExperiment.h>
 #include <OpenMS/IMAGING/MSImagingGeometry.h>
 #include <OpenMS/INTERFACES/IMSDataConsumer.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
-#include <OpenMS/KERNEL/OnDiscImzMLExperiment.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
+
+#include <cstdio>
 
 using namespace OpenMS;
 using namespace std;
@@ -44,9 +47,9 @@ namespace
     for (Size i = 0; i < exp.getNrSpectra(); ++i)
     {
       const MSSpectrum& s = exp[i];
-      if (s.metaValueExists("imzml:x") && s.metaValueExists("imzml:y")
-          && static_cast<Int>(s.getMetaValue("imzml:x")) == x
-          && static_cast<Int>(s.getMetaValue("imzml:y")) == y)
+      if (s.metaValueExists("coordinate_x") && s.metaValueExists("coordinate_y")
+          && static_cast<Int>(s.getMetaValue("coordinate_x")) == x
+          && static_cast<Int>(s.getMetaValue("coordinate_y")) == y)
       {
         return i;
       }
@@ -74,8 +77,8 @@ START_SECTION(mode 1: full load into MSExperiment)
   if (!exp.empty())
   {
     TEST_EQUAL(exp[0].size() > 0, true)
-    TEST_EQUAL(static_cast<Int>(exp[0].getMetaValue("imzml:x")), 1)
-    TEST_EQUAL(static_cast<Int>(exp[0].getMetaValue("imzml:y")), 1)
+    TEST_EQUAL(static_cast<Int>(exp[0].getMetaValue("coordinate_x")), 1)
+    TEST_EQUAL(static_cast<Int>(exp[0].getMetaValue("coordinate_y")), 1)
   }
 }
 END_SECTION
@@ -152,27 +155,31 @@ START_SECTION(mode 4: loadSpectraIndex for on-disc access)
 END_SECTION
 
 /////////////////////////////////////////////////////////////
-START_SECTION(mode 5: OnDiscImzMLExperiment random access)
+START_SECTION(mode 5: ImzMLSpectrumDecoder random access)
 {
-  OnDiscImzMLExperiment od;
-  od.open(continuous_path);
+  const Internal::ImzMLSpectrumDecoder decoder = Internal::ImzMLSpectrumDecoder::open(continuous_path, PeakFileOptions());
 
-  TEST_EQUAL(od.isOpen(), true)
-  TEST_EQUAL(od.getNrSpectra(), k_continuous_spectra)
-  TEST_EQUAL(od.gridWidth(), k_grid)
-  TEST_EQUAL(od.gridHeight(), k_grid)
-  TEST_EQUAL(od.getImzMLMeta().imaging_mode, "continuous")
+  TEST_EQUAL(decoder.size(), k_continuous_spectra)
+  TEST_EQUAL(decoder.getMeta().max_count_x, k_grid)
+  TEST_EQUAL(decoder.getMeta().max_count_y, k_grid)
+  TEST_EQUAL(decoder.getMeta().imaging_mode, "continuous")
 
-  if (od.getNrSpectra() > 0)
+  FILE* ibd = PathUtils::fopen(decoder.getIbdPath(), "rb");
+  TEST_TRUE(ibd != nullptr)
+  if (ibd != nullptr && decoder.size() > 0)
   {
-    MSSpectrum by_index = od.getSpectrum(0);
+    MSSpectrum by_index = decoder.decode(ibd, 0);
+    by_index.sortByPosition(); // the old on-disc class sorted
     TEST_EQUAL(by_index.size() > 0, true)
 
-    const ImzMLSpectrumIndex& e0 = od.getIndex(0);
-    MSSpectrum by_coord = od.getSpectrumAtCoord(e0.x, e0.y, e0.z);
+    // the same spectrum through the full load, located by its file coordinate
+    const MSExperiment full = loadImzMLExperiment_(continuous_path);
+    const ImzMLSpectrumIndex& e0 = decoder.getIndex()[0];
+    const MSSpectrum& by_coord = full[findSpectrumIndexByImzMLCoord_(full, static_cast<Int>(e0.x), static_cast<Int>(e0.y))];
     TEST_EQUAL(by_coord.size(), by_index.size())
-    TEST_EQUAL(by_coord.size() > 0, true)
+    TEST_TRUE(by_coord == by_index)
   }
+  if (ibd != nullptr) { std::fclose(ibd); }
 }
 END_SECTION
 
@@ -182,67 +189,50 @@ START_SECTION(mode 6: MSImagingExperiment in-memory pixel lookup)
   MSImagingExperiment imaging;
   ImzMLFile().load(continuous_path, imaging);
 
-  TEST_EQUAL(imaging.getNumberOfSpectra(), k_continuous_spectra)
-  TEST_EQUAL(imaging.getNumberOfPixels(), k_continuous_spectra)
+  TEST_EQUAL(imaging.getNrSpectra(), k_continuous_spectra)
+  TEST_EQUAL(imaging.getGeometry().getNumberOfPixels(), k_continuous_spectra)
   TEST_EQUAL(imaging.getGeometry().getWidth(), k_grid)
   TEST_EQUAL(imaging.getGeometry().getHeight(), k_grid)
-  TEST_EQUAL(imaging.hasPixel(0, 0), true)
-  TEST_EQUAL(imaging.hasPixel(2, 2), true)
-  if (imaging.hasPixel(0, 0))
+  TEST_EQUAL(imaging.getGeometry().find(PixelCoord{0, 0}).has_value(), true)
+  TEST_EQUAL(imaging.getGeometry().find(PixelCoord{2, 2}).has_value(), true)
+  if (const std::optional<MSSpectrum> s = imaging.getSpectrum(PixelCoord{0, 0}))
   {
-    TEST_EQUAL(imaging.getSpectrum(0, 0).size() > 0, true)
+    TEST_EQUAL(s->size() > 0, true)
   }
-  if (imaging.hasPixel(2, 2))
+  if (const std::optional<MSSpectrum> s = imaging.getSpectrum(PixelCoord{2, 2}))
   {
-    TEST_EQUAL(imaging.getSpectrum(2, 2).size() > 0, true)
-  }
-}
-END_SECTION
-
-/////////////////////////////////////////////////////////////
-START_SECTION(mode 7: buildImagingGeometry from MSExperiment)
-{
-  MSExperiment exp = loadImzMLExperiment_(continuous_path);
-
-  MSImagingGeometry geom;
-  ImzMLFile::buildImagingGeometry(exp, geom);
-  TEST_EQUAL(geom.getNumberOfPixels(), k_continuous_spectra)
-  if (geom.getNumberOfPixels() > 0)
-  {
-    TEST_EQUAL(geom.getSpectrumIndex(0, 0), 0)
-    TEST_EQUAL(geom.getSpectrumIndex(2, 2), findSpectrumIndexByImzMLCoord_(exp, 3, 3))
+    TEST_EQUAL(s->size() > 0, true)
   }
 }
 END_SECTION
 
 /////////////////////////////////////////////////////////////
-START_SECTION(cross-mode consistency: full load vs on-disc vs RAM lookup)
+START_SECTION(cross-mode consistency: full load vs decoder vs RAM lookup)
 {
   MSExperiment exp = loadImzMLExperiment_(continuous_path);
 
   MSImagingExperiment imaging;
   ImzMLFile().load(continuous_path, imaging);
 
-  OnDiscImzMLExperiment od;
-  od.open(continuous_path);
+  const Internal::ImzMLSpectrumDecoder decoder = Internal::ImzMLSpectrumDecoder::open(continuous_path, PeakFileOptions());
+  FILE* ibd = PathUtils::fopen(decoder.getIbdPath(), "rb");
+  TEST_TRUE(ibd != nullptr)
 
   const Int px = 2;
   const Int py = 3;
-  const Size idx = findSpectrumIndexByImzMLCoord_(exp, px, py);
+  const Size idx = findSpectrumIndexByImzMLCoord_(exp, px, py); // the decoder's index is in file order, as exp
   const MSSpectrum& ref = exp[idx];
-  Int pz = 1;
-  if (ref.metaValueExists("imzml:z"))
-  {
-    pz = static_cast<Int>(ref.getMetaValue("imzml:z"));
-  }
   const Size full_size = ref.size();
-  const Size ram_size = imaging.getSpectrum(static_cast<UInt>(px - 1), static_cast<UInt>(py - 1)).size();
-  const Size disc_size = od.getSpectrumAtCoord(static_cast<uint32_t>(px), static_cast<uint32_t>(py),
-                                                static_cast<uint32_t>(pz)).size();
+  const MSSpectrum ram = imaging.getSpectrum(PixelCoord{static_cast<UInt>(px - 1), static_cast<UInt>(py - 1)}).value();
+  MSSpectrum disc = decoder.decode(ibd, idx);
+  disc.sortByPosition(); // the old on-disc class sorted
+  std::fclose(ibd);
 
   TEST_EQUAL(full_size > 0, true)
-  TEST_EQUAL(ram_size, full_size)
-  TEST_EQUAL(disc_size, full_size)
+  TEST_EQUAL(ram.size(), full_size)
+  TEST_TRUE(ram == ref)
+  TEST_EQUAL(disc.size(), full_size)
+  TEST_TRUE(disc == ref)
 }
 END_SECTION
 
@@ -258,13 +248,19 @@ START_SECTION(processed imzML encoding)
     TEST_EQUAL(exp[0].size() > 0, true)
   }
 
-  OnDiscImzMLExperiment od;
-  od.open(processed_path);
-  TEST_EQUAL(od.getImzMLMeta().imaging_mode, "processed")
-  if (od.getNrSpectra() > 0)
+  const Internal::ImzMLSpectrumDecoder decoder = Internal::ImzMLSpectrumDecoder::open(processed_path, PeakFileOptions());
+  TEST_EQUAL(decoder.getMeta().imaging_mode, "processed")
+  TEST_EQUAL(decoder.size(), exp.getNrSpectra())
+  FILE* ibd = PathUtils::fopen(decoder.getIbdPath(), "rb");
+  TEST_TRUE(ibd != nullptr)
+  if (ibd != nullptr && decoder.size() > 0)
   {
-    TEST_EQUAL(od.getSpectrum(0).size() > 0, true)
+    MSSpectrum disc = decoder.decode(ibd, 0);
+    disc.sortByPosition(); // the old on-disc class sorted
+    TEST_EQUAL(disc.size() > 0, true)
+    TEST_TRUE(disc == exp[0])
   }
+  if (ibd != nullptr) { std::fclose(ibd); }
 }
 END_SECTION
 

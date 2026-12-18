@@ -28,6 +28,7 @@
 #include <map>
 #include <set>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace OpenMS
@@ -1253,31 +1254,13 @@ namespace OpenMS
     {
       // don't filter the protein hits by "N best" here - filter the peptides
       // and update the protein hits!
-      PeptideIdentificationList all_peptides; // IDs from all spectra
-      // filter peptide hits:
-      for (PeptideIdentification& peptide_id : annotated_data.getPeptideIdentifications())
-      {
-        // Create a temporary vector with a single PeptideIdentification
-        PeptideIdentificationList temp_vec = {peptide_id};
-        keepNBestHits(temp_vec, n);
-        // Copy back the filtered hits
-        if (!temp_vec.empty())
-        {
-          peptide_id = temp_vec[0];
-        }
-        else
-        {
-          peptide_id.getHits().clear();
-        }
-        
-        // Since we're working with individual PeptideIdentifications, we don't need to remove empty ones
-        // but we still need to update protein references
-        temp_vec = {peptide_id};
-        removeDanglingProteinReferences(temp_vec, annotated_data.getProteinIdentifications());
-        all_peptides.push_back(peptide_id);
-      }
+      PeptideIdentificationList& peptides = annotated_data.getPeptideIdentifications();
+      // filter peptide hits (empty IDs are kept: they belong to their spectra):
+      keepNBestHits(peptides, n);
+      // remove references to proteins that are not in the protein IDs (one pass over all peptide IDs):
+      removeDanglingProteinReferences(peptides, annotated_data.getProteinIdentifications());
       // update protein hits:
-      removeUnreferencedProteins(annotated_data.getProteinIdentifications(), all_peptides);
+      removeUnreferencedProteins(annotated_data.getProteinIdentifications(), std::as_const(peptides));
     }
 
     /// Filter identifications by "N best" PeptideIdentification objects (better PeptideIdentification means better [best] PeptideHit than other).
