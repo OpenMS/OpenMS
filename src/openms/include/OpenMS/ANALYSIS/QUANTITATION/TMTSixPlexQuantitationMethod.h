@@ -17,6 +17,11 @@ namespace OpenMS
   /**
     @brief TMT 6plex quantitation to be used with the IsobaricQuantitation.
 
+    The channels are 126, 127N, 128C, 129N, 130C and 131. With 'reporter_resolution' "nominal" (the default) the
+    -1/+1 impurities of the correction matrix fall on the neighbouring 6-plex channels, as when the 6 mDa N/C pairs
+    are not resolved; with "resolved" they fall on the unmeasured C/N partners and only reduce the channel's own
+    intensity (see getIsotopeCorrectionMatrix()).
+
     @htmlinclude OpenMS_TMTSixPlexQuantitationMethod.parameters
   */
   class OPENMS_DLLAPI TMTSixPlexQuantitationMethod :
@@ -42,6 +47,8 @@ public:
 
     Size getNumberOfChannels() const override;
 
+    /// The matrix of 'correction_matrix'; with 'reporter_resolution' "resolved" without the -1/+1 impurities off
+    /// the diagonal (the diagonal is the same in both modes: 100 % minus all impurities of the channel)
     Matrix<double> getIsotopeCorrectionMatrix() const override;
 
     Size getReferenceChannel() const override;

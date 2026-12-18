@@ -50,7 +50,7 @@ namespace OpenMS
       StringList correction_matrix;
       /// TMT 6-plex only: the reporter ions are resolved from their 13C partners (e.g. 127N from 127C), so the -1 and
       /// +1 impurities of correction_matrix reduce a label's own channel but add to no other channel (false: they add
-      /// to the next channels, as with reporter ions of nominal mass)
+      /// to the next channels, as with reporter ions of nominal mass); the method's 'reporter_resolution' "resolved"
       bool resolved_reporters = false;
       double reporter_mass_shift = 0.002;  ///< maximal m/z deviation of a reporter ion from its theoretical m/z, in Th
       double min_reporter_intensity = 0.0; ///< reporter ions below this intensity are ignored

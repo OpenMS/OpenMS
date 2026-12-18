@@ -56,6 +56,13 @@ namespace OpenMS
       },
       "Correction matrix for isotope distributions (see documentation); use the following format: <-2Da>/<-1Da>/<+1Da>/<+2Da>; e.g. '0/0.3/4/0', '0.1/0.3/3/0.2'");
 
+    defaults_.setValue("reporter_resolution", "nominal", "Whether the 6 mDa N/C pairs of the reporter ions (e.g. 127N/127C) are resolved. "
+      "'nominal': they are not, and the -1/+1 impurities of a channel fall on its neighbouring 6-plex channels. "
+      "'resolved' (e.g. Orbitrap reporter scans at high resolution, TurboTMT): the -1/+1 impurities (mostly one 13C) fall on the unused C/N "
+      "partner (126 + 13C is 127C, not the measured 127N); they are only taken from the channel's own intensity, the -2/+2 impurities "
+      "still fall on the measured channels. The same as 'tmt10plex' with the rows of the matrix on 126, 127N, 128C, 129N, 130C and 131.");
+    defaults_.setValidStrings("reporter_resolution", {"nominal", "resolved"});
+
     defaultsToParam_();
   }
 
@@ -96,7 +103,20 @@ namespace OpenMS
   Matrix<double> TMTSixPlexQuantitationMethod::getIsotopeCorrectionMatrix() const
   {
     StringList iso_correction = ListUtils::toStringList<std::string>(getParameters().getValue("correction_matrix"));
-    return stringListToIsotopeCorrectionMatrix_(iso_correction);
+    Matrix<double> m = stringListToIsotopeCorrectionMatrix_(iso_correction);
+    if (getParameters().getValue("reporter_resolution").toString() == "resolved")
+    {
+      // the -1/+1 impurities land on the unmeasured C/N partners: off the neighbouring channels, kept off the diagonal
+      for (const IsobaricChannelInformation& channel : channels_)
+      {
+        for (const Size column : {Size(1), Size(2)}) // -1 and +1
+        {
+          const Int target = channel.affected_channels[column];
+          if (target >= 0) m(target, channel.id) = 0.0;
+        }
+      }
+    }
+    return m;
   }
 
   Size TMTSixPlexQuantitationMethod::getReferenceChannel() const

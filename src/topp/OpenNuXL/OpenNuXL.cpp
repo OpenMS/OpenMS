@@ -1234,11 +1234,12 @@ protected:
       "also for reporter ions resolved from their 13C partners (see 'isobaric:resolved_reporters'). Empty: the method's "
       "default matrix.", false, true);
     registerStringOption_("isobaric:resolved_reporters", "<bool>", "false",
-      "TMT 6-plex only: the reporter ions are resolved from their 13C partners (e.g. at the resolution of an Orbitrap: "
-      "126 + 13C is 127C at 127.1311, 6.3 mTh from the 127N measured). The isotope correction then takes the -1 and +1 "
-      "(one 13C) impurities from each label's own channel but adds them to no other channel; with 'false' they add to "
-      "the next channels, as with reporter ions of nominal mass. The -2 and +2 impurities land on measured channels "
-      "either way.", false, true);
+      "TMT 6-plex only: the reporter ions are resolved from their C/N partners (e.g. at the resolution of an Orbitrap, "
+      "TurboTMT: 126 + 13C is 127C at 127.1311, 6.3 mTh from the 127N measured). The isotope correction then takes the "
+      "-1 and +1 (mostly one 13C) impurities from each label's own channel but adds them to no other channel; with "
+      "'false' they add to the next channels, as with reporter ions of nominal mass. The -2 and +2 impurities land on "
+      "measured channels either way. Sets the method's 'reporter_resolution' to 'resolved' (IsobaricAnalyzer); the same "
+      "as 'tmt10plex' with the matrix rows on 126, 127N, 128C, 129N, 130C and 131.", false, true);
     setValidStrings_("isobaric:resolved_reporters", {"true", "false"});
     registerDoubleOption_("isobaric:reporter_mass_shift", "<Th>", 0.002,
       "Maximal m/z deviation of a reporter ion from its theoretical m/z (at most 0.003 for TMT 10-plex and 11-plex).", false, true);
