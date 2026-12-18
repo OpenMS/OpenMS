@@ -716,7 +716,7 @@ namespace OpenMS
       }
 
     private:
-      Size vertex_count_;
+      Size vertex_count_ = 0;
       // 0, 1, 2, ... ,vertex_count - 1
       /// the edges as added (vertex1, vertex2), duplicates included
       std::vector<std::pair<Size, Size>> edges_;
