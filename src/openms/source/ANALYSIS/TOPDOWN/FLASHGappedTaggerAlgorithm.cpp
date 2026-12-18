@@ -16,8 +16,11 @@
 #include <bit>
 #include <cmath>
 #include <map>
+#include <memory>
 #include <numeric>
+#include <type_traits>
 #include <unordered_map>
+#include <utility>
 #ifdef _OPENMP
   #include <omp.h>
 #endif
@@ -32,6 +35,33 @@ constexpr double min_residue_mass = 57.02146;
 /// residue masses are rounded to the 0.1 mDa grid of the plausibility set; their sum over up to max_gap_mass / 57 residues can be off by
 /// this much (35 x 0.05 mDa), so a plausibility window is widened by it
 constexpr double plausible_margin = 0.002;
+
+/// an allocator whose value-less construction leaves the element uninitialized (resize without zero-filling), for buffers that are
+/// written in full before they are read
+template<class T>
+struct DefaultInitAllocator : std::allocator<T>
+{
+  template<class U>
+  struct rebind
+  {
+    using other = DefaultInitAllocator<U>;
+  };
+  DefaultInitAllocator() noexcept = default;
+  template<class U>
+  DefaultInitAllocator(const DefaultInitAllocator<U>&) noexcept
+  {
+  }
+  template<class U>
+  void construct(U* p) noexcept(std::is_nothrow_default_constructible<U>::value)
+  {
+    ::new (static_cast<void*>(p)) U;
+  }
+  template<class U, class... Args>
+  void construct(U* p, Args&&... args)
+  {
+    ::new (static_cast<void*>(p)) U(std::forward<Args>(args)...);
+  }
+};
 
 /// dst |= src << shift (bits) in the words [begin, end) of dst, both of the same length and distinct
 void orShifted(std::vector<std::uint64_t>& dst, const std::vector<std::uint64_t>& src, std::int64_t shift, Size begin, Size end)
