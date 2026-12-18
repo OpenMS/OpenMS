@@ -201,6 +201,7 @@ void FLASHGappedTaggerAlgorithm::buildIndex(const std::vector<std::string>& prot
     {
       const std::int64_t key = key_(cum_mass_[stop] - base);
       if (key > key_max_) break;
+      if (key < key_min_) continue; // a window made lighter than the first bin by negative fixed masses has no bin
       f(key);
     }
   };
