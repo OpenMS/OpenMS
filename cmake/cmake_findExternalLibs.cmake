@@ -637,7 +637,7 @@ if (WITH_OPENTIMS)
     add_library(opentims::opentims_cpp ALIAS opentims_cpp)
 
     # Add opentims_cpp to both the install-tree and build-tree export sets
-    # (same pattern as Evergreen, IsoSpec, and other bundled deps).
+    # (same pattern as IsoSpec and other bundled deps).
     # install_library() → OpenMSTargets install export
     # openms_register_export_target() → _OPENMS_EXPORT_TARGETS build-tree export()
     install_library(opentims_cpp)

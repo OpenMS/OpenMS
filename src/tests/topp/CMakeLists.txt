@@ -1781,125 +1781,6 @@ add_test("TOPP_IsobaricWorkflow_hyperscore_peptide" ${TOPP_BIN_PATH}/IsobaricWor
   -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_hyperscore_peptide_out.tmp.consensusXML)
 add_test("TOPP_IsobaricWorkflow_hyperscore_peptide_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_hyperscore_peptide_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_hyperscore_peptide_out.consensusXML )
 set_tests_properties("TOPP_IsobaricWorkflow_hyperscore_peptide_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_hyperscore_peptide")
-# The same with the PEP input and Bayesian inference, which turns each PSM's PEP into a posterior
-# probability (higher is better) before the FDR. All four targets must stay at -psmFDR 0.25. Checked
-# with FileInfo instead of a reference file: Bayesian inference leaves the two proteins, which tie
-# at a q-value of 0.33, in a platform-dependent order.
-add_test("TOPP_IsobaricWorkflow_bayesian" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
-  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
-  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML
-  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
-  -inference_method bayesian -psmFDR 0.25
-  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_out.tmp.consensusXML)
-add_test("TOPP_IsobaricWorkflow_bayesian_out1" ${TOPP_BIN_PATH}/FileInfo -test -in ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_out.tmp.consensusXML)
-set_tests_properties("TOPP_IsobaricWorkflow_bayesian_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian" PASS_REGULAR_EXPRESSION "peptides \\(with different mod. and charge\\) observed in 10 maps: 4")
-# The PSMs keep the score they had before the FDR (the posterior probability, 1 - PEP) as a meta value, as with an FDR
-# run on the map itself: GIRAFFERK (PEP 0.04) 0.96. The FDR is computed on the identifications before inference, whose
-# score is still the PEP. Also with the peptide-level FDR, which names the meta value after the score type alone.
-add_test("TOPP_IsobaricWorkflow_bayesian_out2" ${CMAKE_COMMAND} -E cat ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_out.tmp.consensusXML)
-set_tests_properties("TOPP_IsobaricWorkflow_bayesian_out2" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian" PASS_REGULAR_EXPRESSION "name=\"Posterior Probability_score\" value=\"0\\.96\"")
-add_test("TOPP_IsobaricWorkflow_bayesian_peptide" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
-  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
-  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML
-  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
-  -inference_method bayesian -FDR_type PSM+peptide -psmFDR 0.25
-  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_peptide_out.tmp.consensusXML)
-add_test("TOPP_IsobaricWorkflow_bayesian_peptide_out1" ${CMAKE_COMMAND} -E cat ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_peptide_out.tmp.consensusXML)
-set_tests_properties("TOPP_IsobaricWorkflow_bayesian_peptide_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian_peptide" PASS_REGULAR_EXPRESSION "name=\"Posterior Probability\" value=\"0\\.96\"")
-# Bayesian inference with a main score that is no PEP: the input is that of TOPP_IsobaricWorkflow_1 with a q-value of
-# 0.01 as the main score of every PSM and the PEP as a meta value (the decoy's at 0.035). The inference switches the map
-# to the PEP, and so the PSM-level FDR does: 1/3 for the three better targets, 1/2 for GIRAFFERK, which -psmFDR 0.4
-# removes (3 peptides). On the tied q-values, all PSMs had 1/2 and the run failed ("No proteins left after FDR
-# filtering"). Also with the peptide-level FDR.
-foreach(fdr_type PSM PSM+peptide)
-  string(REPLACE "+" "_" fdr_suffix "${fdr_type}")
-  add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_${fdr_suffix}" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
-    -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
-    -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_qvalue_pep_meta_input.idXML
-    -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
-    -inference_method bayesian -FDR_type ${fdr_type} -psmFDR 0.4
-    -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_${fdr_suffix}_out.tmp.consensusXML)
-  add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_${fdr_suffix}_out1" ${TOPP_BIN_PATH}/FileInfo -test -in ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_${fdr_suffix}_out.tmp.consensusXML)
-  set_tests_properties("TOPP_IsobaricWorkflow_bayesian_qvalue_${fdr_suffix}_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian_qvalue_${fdr_suffix}" PASS_REGULAR_EXPRESSION "peptides \\(with different mod. and charge\\) observed in 10 maps: 3")
-endforeach()
-# The same input with the identification of the first feature (scan=24221) without hits: the PEP is found in the next
-# feature, as in the map, not only in the first identification. The FDR rates the three targets left and the decoy:
-# 1/2 for IMTELLERK and MYFINGERK, 2/3 for GIRAFFERK, which -psmFDR 0.6 removes (2 peptides). Before, the run failed
-# ("First encountered ID does not have the requested score type").
-add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_no_hit" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
-  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
-  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_qvalue_pep_meta_no_hit_input.idXML
-  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
-  -inference_method bayesian -psmFDR 0.6
-  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_no_hit_out.tmp.consensusXML)
-add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_no_hit_out1" ${TOPP_BIN_PATH}/FileInfo -test -in ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_no_hit_out.tmp.consensusXML)
-set_tests_properties("TOPP_IsobaricWorkflow_bayesian_qvalue_no_hit_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian_qvalue_no_hit" PASS_REGULAR_EXPRESSION "peptides \\(with different mod. and charge\\) observed in 10 maps: 2")
-# The same, with a PEP as the score type of the identification without hits: the PEPs are still found in the meta values
-# of the hits of the others (IDScoreSwitcherAlgorithm). Before, the switch stopped at that identification and Bayesian
-# inference failed ("Epifany needs Posterior (Error) Probabilities").
-add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_no_hit_pep" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
-  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
-  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_qvalue_pep_meta_no_hit_pep_input.idXML
-  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
-  -inference_method bayesian -psmFDR 0.6
-  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_no_hit_pep_out.tmp.consensusXML)
-add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_no_hit_pep_out1" ${TOPP_BIN_PATH}/FileInfo -test -in ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_no_hit_pep_out.tmp.consensusXML)
-set_tests_properties("TOPP_IsobaricWorkflow_bayesian_qvalue_no_hit_pep_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian_qvalue_no_hit_pep" PASS_REGULAR_EXPRESSION "peptides \\(with different mod. and charge\\) observed in 10 maps: 2")
-# The input of TOPP_IsobaricWorkflow_bayesian_qvalue_PSM with two more (unassigned) PSMs of ELEFANTK (PEP 0.011 and
-# 0.012). Bayesian inference keeps the best PSM per peptide (keep_best_PSM_only), and the PSM-level FDR is calibrated on
-# those, as on develop: 1/3 for the three better targets, 1/2 for GIRAFFERK, which -psmFDR 0.4 removes (3 peptides).
-# Calibrated on all PSMs, the q-values were 1/5 and 1/3, and GIRAFFERK was kept (4 peptides). The peptide-level FDR counts
-# one PSM per peptide either way (3 peptides).
-foreach(fdr_type PSM PSM+peptide)
-  string(REPLACE "+" "_" fdr_suffix "${fdr_type}")
-  add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_${fdr_suffix}" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
-    -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
-    -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_qvalue_pep_meta_repeated_input.idXML
-    -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
-    -inference_method bayesian -FDR_type ${fdr_type} -psmFDR 0.4
-    -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_repeated_${fdr_suffix}_out.tmp.consensusXML)
-  add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_${fdr_suffix}_out1" ${TOPP_BIN_PATH}/FileInfo -test -in ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_repeated_${fdr_suffix}_out.tmp.consensusXML)
-  set_tests_properties("TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_${fdr_suffix}_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_${fdr_suffix}" PASS_REGULAR_EXPRESSION "peptides \\(with different mod. and charge\\) observed in 10 maps: 3")
-endforeach()
-# The decoy's identification, whose hit the peptide-level FDR removes, keeps the score type it has in the map (the
-# posterior probability, as on develop), not that of the snapshot (the PEP).
-add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_PSM_peptide_out2" ${CMAKE_COMMAND} -E cat ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_repeated_PSM_peptide_out.tmp.consensusXML)
-set_tests_properties("TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_PSM_peptide_out2" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_PSM_peptide" PASS_REGULAR_EXPRESSION "score_type=\"Posterior Probability\" higher_score_better=\"true\" significance_threshold=\"0\" MZ=\"479\\.744303406726\"")
-# With keep_best_PSM_only false, Bayesian inference keeps every PSM, and the FDR counts them all, as on develop: 1/5 and
-# 1/3, GIRAFFERK is kept (4 peptides).
-add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_all_PSMs" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
-  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
-  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_qvalue_pep_meta_repeated_input.idXML
-  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
-  -inference_method bayesian -BayesianProteinInference:keep_best_PSM_only false -psmFDR 0.4
-  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_repeated_all_PSMs_out.tmp.consensusXML)
-add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_all_PSMs_out1" ${TOPP_BIN_PATH}/FileInfo -test -in ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_repeated_all_PSMs_out.tmp.consensusXML)
-set_tests_properties("TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_all_PSMs_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_all_PSMs" PASS_REGULAR_EXPRESSION "peptides \\(with different mod. and charge\\) observed in 10 maps: 4")
-# The same input with two hits for the decoy's spectrum (scan=24220): the decoy with the better main q-value (0.005)
-# but PEP 0.9, then a target (TIGERMYK) with q-value 0.01 but PEP 0.005. Ranked by the PEP, as Bayesian inference ranks
-# the hits, the target is the first hit: five targets and no decoy, 1/5 each, which pass -psmFDR 0.22 (5 peptides).
-# Ranked by the main score, the decoy was the first hit: 1/4 each, and the run failed ("No proteins left").
-add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_hit_order" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
-  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
-  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_qvalue_pep_meta_hit_order_input.idXML
-  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
-  -inference_method bayesian -psmFDR 0.22
-  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_hit_order_out.tmp.consensusXML)
-add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_hit_order_out1" ${TOPP_BIN_PATH}/FileInfo -test -in ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_hit_order_out.tmp.consensusXML)
-set_tests_properties("TOPP_IsobaricWorkflow_bayesian_qvalue_hit_order_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian_qvalue_hit_order" PASS_REGULAR_EXPRESSION "peptides \\(with different mod. and charge\\) observed in 10 maps: 5")
-# Bayesian inference keeping every PSM (keep_best_PSM_only false) leaves each identification all of
-# its hits. The input adds a second identification for scan=24221, listed first: its best hit is a
-# decoy scoring better than ELEFANTK, its second a target (MYFINGERK) scoring worse. The FDR removes
-# the decoy hit, so the spectrum must be credited to ELEFANTK (4 peptides). Ranking the
-# identifications by their first hit instead of their best target hit credits MYFINGERK (3 peptides).
-add_test("TOPP_IsobaricWorkflow_bayesian_decoy_top_hit" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
-  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
-  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_top_hit_input.idXML
-  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
-  -inference_method bayesian -BayesianProteinInference:keep_best_PSM_only false
-  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_decoy_top_hit_out.tmp.consensusXML)
-add_test("TOPP_IsobaricWorkflow_bayesian_decoy_top_hit_out1" ${TOPP_BIN_PATH}/FileInfo -test -in ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_decoy_top_hit_out.tmp.consensusXML)
-set_tests_properties("TOPP_IsobaricWorkflow_bayesian_decoy_top_hit_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian_decoy_top_hit" PASS_REGULAR_EXPRESSION "peptides \\(with different mod. and charge\\) observed in 10 maps: 4")
 
 # An MS2 with no preceding MS1 has no survey scan to measure isolation purity against.
 # TMTTenPlexMethod_test.mzML begins with one (its MS1 is the SECOND spectrum), which made
@@ -6538,7 +6419,7 @@ set_tests_properties("TOPP_EntrapmentEvaluator_1_out" PROPERTIES DEPENDS "TOPP_E
 add_test("TOPP_EntrapmentEvaluator_2" ${TOPP_BIN_PATH}/EntrapmentEvaluator -test -in ${DATA_DIR_TOPP}/EntrapmentEvaluator_2_input.idXML -database ${DATA_DIR_TOPP}/DecoyDatabase_10_out.fasta -out ${TESTS_TEMP_DIR}/EntrapmentEvaluator_2.tmp.tsv -q_value 0.005 0.01)
 add_test("TOPP_EntrapmentEvaluator_2_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/EntrapmentEvaluator_2.tmp.tsv -in2 ${DATA_DIR_TOPP}/EntrapmentEvaluator_2_output.tsv )
 set_tests_properties("TOPP_EntrapmentEvaluator_2_out" PROPERTIES DEPENDS "TOPP_EntrapmentEvaluator_2")
-# protein and protein-group levels from protein q-values (as Epifany -protein_fdr true writes them)
+# protein and protein-group levels from protein q-values (as FalseDiscoveryRate -protein true writes them)
 add_test("TOPP_EntrapmentEvaluator_3" ${TOPP_BIN_PATH}/EntrapmentEvaluator -test -in ${DATA_DIR_TOPP}/EntrapmentEvaluator_3_input.idXML -database ${DATA_DIR_TOPP}/DecoyDatabase_10_out.fasta -out ${TESTS_TEMP_DIR}/EntrapmentEvaluator_3.tmp.tsv -q_value 0.01 0.05)
 add_test("TOPP_EntrapmentEvaluator_3_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/EntrapmentEvaluator_3.tmp.tsv -in2 ${DATA_DIR_TOPP}/EntrapmentEvaluator_3_output.tsv )
 set_tests_properties("TOPP_EntrapmentEvaluator_3_out" PROPERTIES DEPENDS "TOPP_EntrapmentEvaluator_3")
@@ -9755,51 +9636,6 @@ set_tests_properties("TOPP_Digestor_3_out" PROPERTIES DEPENDS "TOPP_Digestor_3")
 add_test("TOPP_EICExtractor_1" ${TOPP_BIN_PATH}/EICExtractor -rt_collect -1)
 set_tests_properties("TOPP_EICExtractor_1" PROPERTIES PASS_REGULAR_EXPRESSION "rt_collect")
 
-
-#------------------------------------------------------------------------------
-# EPIFANY:
-add_test("TOPP_Epifany_1" ${TOPP_BIN_PATH}/Epifany -test -in ${DATA_DIR_TOPP}/THIRDPARTY/FidoAdapter_1_input.idXML -algorithm:model_parameters:prot_prior 0.7 -algorithm:model_parameters:pep_spurious_emission 0.001 -algorithm:model_parameters:pep_emission 0.1 -out ${TESTS_TEMP_DIR}/Epifany_1_out.tmp.idXML)
-add_test("TOPP_Epifany_1_out" ${DIFF} -whitelist "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/Epifany_1_out.tmp.idXML -in2 ${DATA_DIR_TOPP}/Epifany_1_out.idXML)
-set_tests_properties("TOPP_Epifany_1_out" PROPERTIES DEPENDS "TOPP_Epifany_1")
-add_test("TOPP_Epifany_2" ${TOPP_BIN_PATH}/Epifany -test -in ${DATA_DIR_TOPP}/Epifany_2_input.consensusXML -algorithm:model_parameters:prot_prior 0.7 -algorithm:model_parameters:pep_spurious_emission 0.001 -algorithm:model_parameters:pep_emission 0.1 -out ${TESTS_TEMP_DIR}/Epifany_2_out.tmp.consensusXML -out_type consensusXML)
-add_test("TOPP_Epifany_2_out" ${DIFF} -whitelist "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/Epifany_2_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/Epifany_2_out.consensusXML)
-set_tests_properties("TOPP_Epifany_2_out" PROPERTIES DEPENDS "TOPP_Epifany_2")
-add_test("TOPP_Epifany_3" ${TOPP_BIN_PATH}/Epifany -test -in ${DATA_DIR_TOPP}/Epifany_2_input.consensusXML -algorithm:keep_best_PSM_only false -algorithm:model_parameters:prot_prior 0.7 -algorithm:model_parameters:pep_spurious_emission 0.001 -algorithm:model_parameters:pep_emission 0.1 -out ${TESTS_TEMP_DIR}/Epifany_3_out.tmp.consensusXML -out_type consensusXML)
-add_test("TOPP_Epifany_3_out" ${DIFF} -whitelist "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/Epifany_3_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/Epifany_3_out.consensusXML)
-set_tests_properties("TOPP_Epifany_3_out" PROPERTIES DEPENDS "TOPP_Epifany_3")
-add_test("TOPP_Epifany_4" ${TOPP_BIN_PATH}/Epifany -test -in ${DATA_DIR_TOPP}/THIRDPARTY/FidoAdapter_1_input_singlerun.idXML -algorithm:model_parameters:prot_prior 0.7 -algorithm:model_parameters:pep_spurious_emission 0.001 -algorithm:model_parameters:pep_emission 0.1 -greedy_group_resolution remove_proteins_wo_evidence -out ${TESTS_TEMP_DIR}/Epifany_4_out.tmp.idXML)
-add_test("TOPP_Epifany_4_out" ${DIFF} -whitelist "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/Epifany_4_out.tmp.idXML -in2 ${DATA_DIR_TOPP}/Epifany_4_out_singlerun.idXML)
-set_tests_properties("TOPP_Epifany_4_out" PROPERTIES DEPENDS "TOPP_Epifany_4")
-add_test("TOPP_Epifany_5" ${TOPP_BIN_PATH}/Epifany -test -in ${DATA_DIR_TOPP}/THIRDPARTY/FidoAdapter_1_input_singlerun.idXML -algorithm:model_parameters:prot_prior 0.7 -algorithm:model_parameters:pep_spurious_emission 0.001 -algorithm:model_parameters:pep_emission 0.1 -greedy_group_resolution remove_proteins_wo_evidence -protein_fdr true -picked_fdr false -out ${TESTS_TEMP_DIR}/Epifany_5_out.tmp.idXML)
-add_test("TOPP_Epifany_5_out" ${DIFF} -whitelist "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/Epifany_5_out.tmp.idXML -in2 ${DATA_DIR_TOPP}/Epifany_4_out_singlerun_fdr.idXML)
-set_tests_properties("TOPP_Epifany_5_out" PROPERTIES DEPENDS "TOPP_Epifany_5")
-# protein q-values from the posteriors (no decoys needed)
-add_test("TOPP_Epifany_6" ${TOPP_BIN_PATH}/Epifany -test -in ${DATA_DIR_TOPP}/THIRDPARTY/FidoAdapter_1_input_singlerun.idXML -algorithm:model_parameters:prot_prior 0.7 -algorithm:model_parameters:pep_spurious_emission 0.001 -algorithm:model_parameters:pep_emission 0.1 -greedy_group_resolution remove_proteins_wo_evidence -protein_fdr true -protein_fdr_method posterior -out ${TESTS_TEMP_DIR}/Epifany_6_out.tmp.idXML)
-add_test("TOPP_Epifany_6_out" ${DIFF} -whitelist "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/Epifany_6_out.tmp.idXML -in2 ${DATA_DIR_TOPP}/Epifany_6_out.idXML)
-set_tests_properties("TOPP_Epifany_6_out" PROPERTIES DEPENDS "TOPP_Epifany_6")
-# unobserved peptides: Epifany_7_input.fasta is synthetic (the observed peptides of each protein of the input, plus one
-# unobserved tryptic peptide for every second protein); the input itself serves as the reference run
-add_test("TOPP_Epifany_7" ${TOPP_BIN_PATH}/Epifany -test -in ${DATA_DIR_TOPP}/THIRDPARTY/FidoAdapter_1_input_singlerun.idXML -algorithm:model_parameters:prot_prior 0.7 -algorithm:model_parameters:pep_spurious_emission 0.001 -algorithm:model_parameters:pep_emission 0.1 -greedy_group_resolution remove_proteins_wo_evidence -missing_peptides:fasta ${DATA_DIR_TOPP}/Epifany_7_input.fasta -missing_peptides:reference ${DATA_DIR_TOPP}/THIRDPARTY/FidoAdapter_1_input_singlerun.idXML -out ${TESTS_TEMP_DIR}/Epifany_7_out.tmp.idXML)
-add_test("TOPP_Epifany_7_out" ${DIFF} -whitelist "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/Epifany_7_out.tmp.idXML -in2 ${DATA_DIR_TOPP}/Epifany_7_out.idXML)
-set_tests_properties("TOPP_Epifany_7_out" PROPERTIES DEPENDS "TOPP_Epifany_7")
-# parameters chosen by the marginal likelihood (grid search without decoys), small components solved exactly, undamped trees
-add_test("TOPP_Epifany_8" ${TOPP_BIN_PATH}/Epifany -test -in ${DATA_DIR_TOPP}/THIRDPARTY/FidoAdapter_1_input_singlerun.idXML -algorithm:param_optimize:objective marginal_likelihood -algorithm:exact_inference:max_proteins 12 -algorithm:exact_inference:undamped_trees true -greedy_group_resolution remove_proteins_wo_evidence -out ${TESTS_TEMP_DIR}/Epifany_8_out.tmp.idXML)
-add_test("TOPP_Epifany_8_out" ${DIFF} -whitelist "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/Epifany_8_out.tmp.idXML -in2 ${DATA_DIR_TOPP}/Epifany_8_out.idXML)
-set_tests_properties("TOPP_Epifany_8_out" PROPERTIES DEPENDS "TOPP_Epifany_8")
-# pep_prior estimated from the PSMs (1 - mean probability of the target PSMs)
-add_test("TOPP_Epifany_9" ${TOPP_BIN_PATH}/Epifany -test -in ${DATA_DIR_TOPP}/THIRDPARTY/FidoAdapter_1_input_singlerun.idXML -algorithm:model_parameters:prot_prior 0.7 -algorithm:model_parameters:pep_spurious_emission 0.001 -algorithm:model_parameters:pep_emission 0.1 -algorithm:model_parameters:pep_prior_from_data true -greedy_group_resolution remove_proteins_wo_evidence -out ${TESTS_TEMP_DIR}/Epifany_9_out.tmp.idXML)
-add_test("TOPP_Epifany_9_out" ${DIFF} -whitelist "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/Epifany_9_out.tmp.idXML -in2 ${DATA_DIR_TOPP}/Epifany_9_out.idXML)
-set_tests_properties("TOPP_Epifany_9_out" PROPERTIES DEPENDS "TOPP_Epifany_9")
-# detectabilities scaled by MS1 intensity: Epifany_10_input.idXML holds the first 50 spectra of
-# FidoAdapter_1_input_singlerun.idXML with spectrum references, Epifany_10_input.mzML their spectra (precursors only, with
-# synthetic intensities: low if a protein of the spectrum has an unobserved theoretical peptide, else high); the input
-# serves as the reference run
-add_test("TOPP_Epifany_10" ${TOPP_BIN_PATH}/Epifany -test -in ${DATA_DIR_TOPP}/Epifany_10_input.idXML -algorithm:model_parameters:prot_prior 0.7 -algorithm:model_parameters:pep_spurious_emission 0.001 -algorithm:model_parameters:pep_emission 0.1 -greedy_group_resolution remove_proteins_wo_evidence -missing_peptides:fasta ${DATA_DIR_TOPP}/Epifany_7_input.fasta -missing_peptides:reference ${DATA_DIR_TOPP}/Epifany_10_input.idXML -missing_peptides:reference_spectra ${DATA_DIR_TOPP}/Epifany_10_input.mzML -missing_peptides:spectra ${DATA_DIR_TOPP}/Epifany_10_input.mzML -missing_peptides:intensity_bins 3 -out ${TESTS_TEMP_DIR}/Epifany_10_out.tmp.idXML)
-add_test("TOPP_Epifany_10_out" ${DIFF} -whitelist "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/Epifany_10_out.tmp.idXML -in2 ${DATA_DIR_TOPP}/Epifany_10_out.idXML)
-set_tests_properties("TOPP_Epifany_10_out" PROPERTIES DEPENDS "TOPP_Epifany_10")
-# reference spectra need one mzML per reference run
-add_test("TOPP_Epifany_10_wrong_reference_spectra" ${TOPP_BIN_PATH}/Epifany -test -in ${DATA_DIR_TOPP}/Epifany_10_input.idXML -missing_peptides:fasta ${DATA_DIR_TOPP}/Epifany_7_input.fasta -missing_peptides:reference ${DATA_DIR_TOPP}/Epifany_10_input.idXML -missing_peptides:reference_spectra ${DATA_DIR_TOPP}/Epifany_10_input.mzML ${DATA_DIR_TOPP}/Epifany_10_input.mzML -out ${TESTS_TEMP_DIR}/Epifany_10_wrong.tmp.idXML)
-set_tests_properties("TOPP_Epifany_10_wrong_reference_spectra" PROPERTIES WILL_FAIL 1)
 
 #------------------------------------------------------------------------------
 # QCCalculator:

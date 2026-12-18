@@ -11,14 +11,12 @@
 #include <OpenMS/CONCEPT/Types.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/KERNEL/StandardTypes.h>
-#include <OpenMS/METADATA/ExperimentalDesign.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 
 #include <functional>
 #include <limits>
-#include <optional>
 #include <queue>
 #include <set>
 #include <unordered_map>
@@ -35,6 +33,7 @@
 
 namespace OpenMS
 {
+  class ConsensusMap;
   struct ScoreToTgtDecLabelPairs;
 
   namespace Internal
@@ -140,113 +139,6 @@ namespace OpenMS
       static constexpr vertex_t unmapped() { return std::numeric_limits<vertex_t>::max(); }
     };
 
-    ///@brief Visits nodes in the boost graph (ptrs to an ID Object) and depending on their type creates a label
-    /// e.g. for printing to dot format
-    class LabelVisitor:
-        public boost::static_visitor<std::string>
-    {
-    public:
-
-      std::string operator()(const PeptideHit* pep) const
-      {
-        return pep->getSequence().toString() + "_" + pep->getCharge();
-      }
-
-      std::string operator()(const ProteinHit* prot) const
-      {
-        return prot->getAccession();
-      }
-
-      std::string operator()(const ProteinGroup& /*protgrp*/) const
-      {
-        return "PG";
-      }
-
-      std::string operator()(const PeptideCluster& /*pc*/) const
-      {
-        return "PepClust";
-      }
-
-      std::string operator()(const Peptide& peptide) const
-      {
-        return peptide;
-      }
-
-      std::string operator()(const RunIndex& ri) const
-      {
-        return "rep" + StringUtils::toStr(ri);
-      }
-
-      std::string operator()(const Charge& chg) const
-      {
-        return "chg" + StringUtils::toStr(chg);
-      }
-
-    };
-
-    /// @brief Visits nodes in the boost graph (either ptrs to an ID Object or some lightweight surrogates)
-    /// and depending on their type sets the posterior
-    /// Don't forget to set higherScoreBetter and score names in the parent ID objects.
-    class SetPosteriorVisitor:
-        public boost::static_visitor<>
-    {
-    public:
-
-      void operator()(PeptideHit* pep, double posterior) const
-      {
-        pep->setScore(posterior);
-      }
-
-      void operator()(ProteinHit* prot, double posterior) const
-      {
-        prot->setScore(posterior);
-      }
-
-      void operator()(ProteinGroup& pg, double posterior) const
-      {
-        pg.score = posterior;
-      }
-
-      // Everything else, do nothing for now
-      template <class T>
-      void operator()(T& /*any node type*/, double /*posterior*/) const
-      {
-        // do nothing
-      }
-
-    };
-
-    /// @brief Visits nodes in the boost graph (either ptrs to an ID Object or some lightweight surrogates)
-    /// and depending on their type gets the score (usually the posterior)
-    class GetPosteriorVisitor:
-        public boost::static_visitor<double>
-    {
-    public:
-
-      double operator()(PeptideHit* pep) const
-      {
-        return pep->getScore();
-      }
-
-      double operator()(ProteinHit* prot) const
-      {
-        return prot->getScore();
-      }
-
-      double operator()(ProteinGroup& pg) const
-      {
-        return pg.score;
-      }
-
-      // Everything else, do nothing for now
-      template <class T>
-      double operator()(T& /*any node type*/) const
-      {
-        return -1.0;
-      }
-
-    };
-
     /// @brief Visits nodes in the boost graph (either ptrs to an ID Object or some lightweight surrogates)
     /// and depending on their type gets the score (usually the posterior) plus if it is a decoy or a target.
     /// @throw Exception::MissingInformation if a hit's target/decoy status is unknown (the
@@ -304,36 +196,20 @@ namespace OpenMS
     IDBoostGraph(ProteinIdentification& proteins,
                 PeptideIdentificationList& idedSpectra,
                 Size use_top_psms,
-                bool use_run_info,
-                bool best_psms_annotated,
-                const std::optional<const ExperimentalDesign>& ed = std::optional<const ExperimentalDesign>());
+                bool best_psms_annotated);
 
     IDBoostGraph(ProteinIdentification& proteins,
                 ConsensusMap& cmap,
                 Size use_top_psms,
-                bool use_run_info,
                 bool use_unassigned_ids,
-                bool best_psms_annotated,
-                const std::optional<const ExperimentalDesign>& ed = std::optional<const ExperimentalDesign>());
+                bool best_psms_annotated);
 
-
-    //TODO think about templating to avoid wrapping to std::function
-    // although we usually do long-running tasks per CC such that the extra virtual call does not matter much
-    // Instead we gain type erasure.
-    /// Do sth on connected components (your functor object has to inherit from std::function or be a lambda)
-    void applyFunctorOnCCs(const std::function<unsigned long(Graph&, unsigned int)>& functor);
     /// Do sth on connected components single threaded (your functor object has to inherit from std::function or be a lambda)
     void applyFunctorOnCCsST(const std::function<void(Graph&)>& functor);
 
     /// Add intermediate nodes to the graph that represent indist. protein groups and peptides with the same parents
     /// this will save computation time and oscillations later on.
     void clusterIndistProteinsAndPeptides();
-
-    //TODO create a new class for an extended Graph and try to reuse as much as possible
-    // use inheritance or templates
-    /// (under development) As above but adds charge, replicate and sequence layer of nodes (untested)
-    /// @todo needs to be finished, updated with latest additions (i.e. check clusterIndistProteinsAndPeptides), and tested
-    void clusterIndistProteinsAndPeptidesAndExtendGraph();
 
     /// Annotate indistinguishable proteins by adding the groups to the underlying
     /// ProteinIdentification::ProteinGroups object.
@@ -371,15 +247,6 @@ namespace OpenMS
     /// @return the component as graph
     const Graph& getComponent(Size cc);
 
-    /// @brief Returns the underlying protein identifications for viewing
-    /// @return const ref to the protein ID run in this graph (can only be one)
-    const ProteinIdentification& getProteinIDs();
-
-    /// @brief Prints a graph (component or if not split, the full graph) in graphviz (i.e. dot) format
-    /// @param[in] out an ostream to print to
-    /// @param[in] fg the graph to print
-    static void printGraph(std::ostream& out, const Graph& fg);
-
     /// @brief Searches for all upstream nodes from a (set of) start nodes that are lower
     ///    or equal than a given level. The ordering is the same as in the IDPointer variant typedef.
     /// @param[in] q a queue of start nodes
@@ -406,35 +273,10 @@ namespace OpenMS
     /// The difference to querying the underlying ProteinIdentification structure is that not all
     /// proteins might be included in the graph due to using only the best psm per peptide
     void getProteinScores_(ScoreToTgtDecLabelPairs& scores_and_tgt);
-    /// Gets the scores and target decoy fraction from groups and score + binary values for singleton
-    /// proteins. This function is usually used to create input for FDR calculations
-    void getProteinGroupScoresAndTgtFraction(ScoreToTgtDecLabelPairs& scores_and_tgt_fraction);
 
   private:
 
     ProteinIdentification& protIDs_;
-
-    struct SequenceToReplicateChargeVariantHierarchy;
-
-
-    //TODO introduce class hierarchy:
-    /*
-     * IDGraph<UnderlyingIDStruc>
-     *
-     * - BasicGraph<>
-     * - ExtendedGraphClustered<>
-     * - ExtendedGraphClusteredWithRunInfo<>
-     *
-     * in theory extending a basic one is desirable to create the extended one. But it means we have to
-     * copy/move the graph (node by node) because the nodes are of a broader boost::variant type. So we probably have to
-     * duplicate code and offer a from-scratch step-wise building for the extended graph, too.
-     * Note that there could be several levels of extension in the future. For now I keep everything in one
-     * class by having potential storage for the broadest extended type. Differences in the underlying ID structure
-     * e.g. ConsensusMap or PeptideIDs from idXML currently only have an effect during building, so I just overload
-     * the constructors. In theory it would be nice to generalize on that, too, especially when we adapt to the new
-     * ID data structure.
-     */
-
 
     /* ----------------  Either of them is used, preferably second  --------------- */
     /// the initial boost Graph (will be cleared when split into CCs)
@@ -443,25 +285,6 @@ namespace OpenMS
     /// the Graph split into connected components
     Graphs ccs_;
     /* ---------------------------------------------------------------------------- */
-
-
-    /* ----  Only used when run information was available --------- */
-
-    //TODO think about preallocating it, but the number of peptide hits is not easily computed
-    // since they are inside the pepIDs
-    //TODO would multiple sets be better?
-
-    /// if a graph is built with run information, this will store the run, each peptide hit
-    /// vertex belongs to. Important for extending the graph.
-    std::unordered_map<vertex_t, Size> pepHitVtx_to_run_;
-
-    /// this basically stores the number of different values in the pepHitVtx_to_run
-    /// a Prefractionation group (previously called run) is a unique combination
-    /// of all non-fractionation related entries in the exp. design
-    /// i.e. one (sub-)experiment before fractionation
-    Size nrPrefractionationGroups_ = 0;
-
-    /* ----------------------------------------------------------- */
 
 
     /// helper function to add a vertex if it is not present yet, otherwise return the present one
@@ -498,42 +321,13 @@ namespace OpenMS
                     bool use_unassigned_ids,
                     bool best_psms_annotated = false);
 
-    /// Used during building. If @p prefractionation_group is given, it is stored for the added PSM vertices.
+    /// Used during building
     void addPeptideIDWithAssociatedProteins_(
         PeptideIdentification& spectrum,
         std::unordered_map<IDPointer, vertex_t, boost::hash<IDPointer>>& vertex_map,
         const std::unordered_map<std::string, ProteinHit*>& accession_map,
         Size use_top_psms,
-        bool best_psms_annotated,
-        std::optional<Size> prefractionation_group = std::nullopt);
-
-    /// As above, with the prefractionation group looked up from the id_merge_index of @p spectrum
-    void addPeptideAndAssociatedProteinsWithRunInfo_(
-        PeptideIdentification& spectrum,
-        const std::unordered_map<unsigned, unsigned>& indexToPrefractionationGroup,
-        std::unordered_map<IDPointer, vertex_t, boost::hash<IDPointer>>& vertex_map,
-        const std::unordered_map<std::string, ProteinHit*>& accession_map,
-        Size use_top_psms
-        );
-
-    /// Initialize and store the graph. Also stores run information to later group
-    /// peptides more efficiently.
-    /// IMPORTANT: Once the graph is built, editing members like (protein/peptide)_hits_ will invalidate it!
-    /// 
-    /// @p use_top_psms is the number of top PSMs used per spectrum (<= 0 means all)
-    /// @todo we could include building the graph in important "main" functions like inferPosteriors
-    /// to make the methods safer, but it is also nice to be able to reuse the graph
-    void buildGraphWithRunInfo_(ProteinIdentification& proteins,
-                               ConsensusMap& cmap,
-                               Size use_top_psms,
-                               bool use_unassigned_ids,
-                               const ExperimentalDesign& ed);
-
-    void buildGraphWithRunInfo_(ProteinIdentification& proteins,
-                               PeptideIdentificationList& idedSpectra,
-                               Size use_top_psms,
-                               const ExperimentalDesign& ed);
-
+        bool best_psms_annotated);
 
     /// see equivalent public method
     void resolveGraphPeptideCentric_(Graph& fg, bool removeAssociationsInData);
