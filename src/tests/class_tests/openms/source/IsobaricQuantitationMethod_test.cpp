@@ -118,6 +118,12 @@ START_SECTION((virtual Matrix<double> getIsotopeCorrectionMatrix() const =0 with
   // missing entry
   quant_method->correction_list = ListUtils::create<std::string>("0.0/1.0/5.9/0.2,0.0/2.0/    0.1,0.0/3.0/4.5/0.1,0.1/4.0/3.5/0.1");
   TEST_EXCEPTION(Exception::InvalidValue, quant_method->getIsotopeCorrectionMatrix())
+  // entries that are no percentage: out of range, infinite or not a number (which parses)
+  for (const std::string entry : {"100.1", "-0.1", "inf", "-inf", "nan", "NaN"})
+  {
+    quant_method->correction_list = ListUtils::create<std::string>("0.0/1.0/5.9/0.2,0.0/2.0/" + entry + "/0.1,0.0/3.0/4.5/0.1,0.1/4.0/3.5/0.1");
+    TEST_EXCEPTION(Exception::InvalidValue, quant_method->getIsotopeCorrectionMatrix())
+  }
   delete quant_method;
 }
 END_SECTION

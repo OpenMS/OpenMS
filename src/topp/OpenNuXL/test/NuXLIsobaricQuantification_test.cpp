@@ -137,6 +137,12 @@ START_SECTION((static void checkSettings(const Settings& settings)))
   TEST_EXCEPTION(Exception::InvalidValue, NuXLIsobaricQuantification::checkSettings(s))
   s.correction_matrix.back() = "0.1/2.9/x/0.0";
   TEST_EXCEPTION(Exception::InvalidValue, NuXLIsobaricQuantification::checkSettings(s))
+  // not a percentage either
+  for (const std::string cell : {"nan", "NaN", "inf", "-inf", "100.1", "-0.1"})
+  {
+    s.correction_matrix.back() = "0.1/2.9/" + cell + "/0.0";
+    TEST_EXCEPTION(Exception::InvalidValue, NuXLIsobaricQuantification::checkSettings(s))
+  }
   s.type = "tmt7plex";
   TEST_EXCEPTION(Exception::InvalidParameter, NuXLIsobaricQuantification::checkSettings(s))
   // resolved reporter ions: TMT 6-plex only

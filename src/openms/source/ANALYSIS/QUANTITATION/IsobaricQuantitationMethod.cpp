@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <iterator> // std::size
 
 namespace OpenMS
@@ -194,7 +195,7 @@ namespace OpenMS
             throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,std::string("Correction entry #") + affected_channel_idx + " in channel ID " + contributing_channel + " must be one of na/NA/-1 or a floating point number representation!", c);
           }
 
-          if (correction < 0.0 || correction > 100.0)
+          if (!std::isfinite(correction) || correction < 0.0 || correction > 100.0) // also NaN ("nan" parses)
           {
             throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,std::string("Correction entry #") + affected_channel_idx + " in channel ID " + contributing_channel + " must be a percentage between 0 and 100!", c);
           }
