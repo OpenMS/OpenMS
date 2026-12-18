@@ -28,6 +28,7 @@
 #include <map>
 #include <set>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace OpenMS
@@ -1244,7 +1245,8 @@ namespace OpenMS
        @brief Filters the identifications of an AnnotatedMSRun by keeping the N best matches of every identification
 
        Works on its identification data, as keepNBestPeptideHits() for maps (an identification of several spectra keeps
-       its @p n best matches). Proteins that no match refers to any more are removed.
+       its @p n best matches). Sequence evidence of proteins that are not among the proteins of its run is removed (the
+       matches stay, also without any), as by filterHitsByScore(). Proteins that no match refers to any more are removed.
     */
     static void keepNBestHits(AnnotatedMSRun& annotated_data, Size n);
 

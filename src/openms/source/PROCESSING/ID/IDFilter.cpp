@@ -1132,6 +1132,9 @@ namespace OpenMS
     // don't filter the proteins by "N best" here - filter the matches and update the proteins!
     keepNBest(annotated_data, n);
     auto& data = annotated_data.getIdentificationData();
+    // remove the sequence evidence of proteins that are not in the run's proteins (as filterHitsByScore() does); the
+    // matches stay, also without any
+    filterReferences(annotated_data, [&](const ID::Run& run) { return proteinAccessions(data, run); }, false);
     const auto referenced = referencedAccessions(data, nullptr);
     keepProteins(data, [&](const std::string& key, const std::string& accession) {
       const auto found = referenced.find(key);

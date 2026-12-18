@@ -16,6 +16,7 @@
 #include <OpenMS/ANALYSIS/ID/OpenSearchModificationAnalysis.h>
 #include <OpenMS/CHEMISTRY/EnzymaticDigestion.h>
 #include <OpenMS/CHEMISTRY/ModifiedPeptideGenerator.h>
+#include <OpenMS/CHEMISTRY/ResidueModification.h>
 #include <OpenMS/FORMAT/FASTAFile.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
@@ -161,6 +162,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       std::string recalibrate;                 ///< calibration:recalibrate ("none", or empty, when the spectra are not corrected)
       bool peptide_mass_mode = false;
       bool chunked = false;
+      bool files_overlapped = false;           ///< a file was post-processed next to the search of the next one
       std::string decoy_mode;                  ///< "generated" | "external" | "none (target-only)"
       double psm_fdr_threshold = 0.0, protein_fdr_threshold = 0.0;
       Size db_target_proteins = 0;             ///< target entries in the searched (augmented) db
@@ -1064,10 +1066,37 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       uint16_t matched_suffix_ions = 0; ///< number of matched suffix ions (x/y/z)
       UInt32 index_peptide = 0; ///< Index in getPeptides() only for unpartitioned mapping. A merged hit has a transient shortlist position.
 
+      /// The order of AASequence::operator<, with modifications compared by full id instead of by address: by length, then
+      /// the N-terminal modification, then per residue its one-letter code and its modification, then the C-terminal one.
+      /// No modification comes first, so of two positional isomers the one modified later is first, as on develop.
+      /// Returns -1, 0 or 1.
+      static int compareSequences(const AASequence& a, const AASequence& b)
+      {
+        if (a.size() != b.size()) return a.size() < b.size() ? -1 : 1;
+        const auto mod = [](const ResidueModification* x, const ResidueModification* y)
+        {
+          if (x == y) return 0;
+          if (x == nullptr) return -1;
+          if (y == nullptr) return 1;
+          const int c = x->getFullId().compare(y->getFullId());
+          return c < 0 ? -1 : c > 0 ? 1 : 0;
+        };
+        if (const int c = mod(a.getNTerminalModification(), b.getNTerminalModification())) return c;
+        for (Size i = 0; i < a.size(); ++i)
+        {
+          const int letter = a[i].getOneLetterCode().compare(b[i].getOneLetterCode());
+          if (letter != 0) return letter < 0 ? -1 : 1;
+          if (const int c = mod(a[i].getModification(), b[i].getModification())) return c;
+        }
+        return mod(a.getCTerminalModification(), b.getCTerminalModification());
+      }
+
       static bool hasBetterScore(const AnnotatedHit_& a, const AnnotatedHit_& b)
       {
         if (a.score != b.score) return a.score > b.score;
-        return a.sequence < b.sequence;
+        if (const int c = compareSequences(a.sequence, b.sequence)) return c < 0;
+        if (a.applied_charge != b.applied_charge) return a.applied_charge < b.applied_charge;
+        return a.isotope_error < b.isotope_error;
       }
     };
 
@@ -1087,8 +1116,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      * chunked search paths, where each chunk contributes its own candidates for
      * the same spectrum. With peptide:deduplicate enabled for a fragment index,
      * repeated peptidoform/charge/isotope hypotheses in later chunks are skipped
-     * before add(). The per-chunk candidate cap still determines which distinct
-     * hypotheses enter the pool; chunked and unchunked pools can therefore differ.
+     * before add(). Fragment-index searches apply the global cap once, after merging
+     * the per-chunk shortlists. Peptide-mass mode retains per-chunk scoring.
      *
      * The mean, SD and count describe every scored candidate. `best` and
      * `second_best` only count the candidates that can be reported (those with
@@ -1525,6 +1554,13 @@ class OPENMS_DLLAPI ProSEAlgorithm :
         std::vector<ProteinIdentification>& protein_ids,
         PeptideIdentificationList& peptide_ids) const;
 
+    struct ScanRoute_
+    {
+      std::vector<SignedSize> order;
+      std::vector<uint8_t> final_visit;
+      bool scheduled = false;
+    };
+
     /**
      * @brief Score all spectra against one FragmentIndex.
      *
@@ -1552,6 +1588,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      *                     across chunks and scored after the last chunk. Null for a single index.
      * @pre For protein partitions, pass contiguous slices of full_db in ascending order, starting at
      *      offset zero. Reuse the same pool_stats across calls. Only the last slice triggers scoring.
+     * @param[in] route Mass partitions instead use the full database at offset zero and mark
+     *                  the last visit of each scan individually. Each scan occurs at most once per call.
      * @param[in] offset Zero-based index of the first protein of @p db in @p full_db.
      */
     void scoreSpectraAgainstIndex_(
@@ -1567,7 +1605,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
         const std::string& progress_label,
         const PeakMap* query_spectra = nullptr,
         const std::vector<FASTAFile::FASTAEntry>* full_db = nullptr,
-        Size offset = 0) const;
+        Size offset = 0, const ScanRoute_* route = nullptr) const;
 
     /**
      * @brief The order in which scoreSpectraAgainstIndex_() scores the spectra: the scan indices sorted by the neutral
@@ -1990,6 +2028,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     /// meanwhile (see applyPsmFDR_()); the holder joins it when it goes (at the next rescoring of this object, or with
     /// the last copy of this object that shares it).
     mutable std::shared_ptr<void> released_hits_;
+    /// Called by search() where it no longer needs the fragment index (the multi-file search starts the next file then)
+    mutable std::function<void()> front_done_;
 
     /// rescore_reuse: how the PSMs of a run are scored instead of training Percolator on them (defined in the .cpp file)
     struct ReuseScoring_;

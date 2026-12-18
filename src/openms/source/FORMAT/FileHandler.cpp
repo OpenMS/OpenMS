@@ -27,6 +27,7 @@
 #include <OpenMS/FORMAT/IdXMLFile.h>
 #include <OpenMS/FORMAT/IdentificationDataFile.h>
 #include <OpenMS/FORMAT/ImzMLFile.h>
+#include <OpenMS/FORMAT/ImzMLImagingReader.h>
 #include <OpenMS/FORMAT/KroenikFile.h>
 #include <OpenMS/FORMAT/MS2File.h>
 #include <OpenMS/FORMAT/MSPFile.h>
@@ -54,6 +55,7 @@
 #include <OpenMS/KERNEL/ChromatogramTools.h>
 #include <OpenMS/KERNEL/ConsensusMap.h>
 #include <OpenMS/IMAGING/MSImagingExperiment.h>
+#include <OpenMS/IMAGING/OnDiscMSImagingExperiment.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/METADATA/ID/IdentificationData.h>
 #include <OpenMS/METADATA/ID/IdentificationDataAdapter.h>
@@ -66,6 +68,7 @@
 #ifdef WITH_OPENTIMS
 #include <OpenMS/FORMAT/BrukerTimsFile.h>
 #include <OpenMS/FORMAT/BrukerTimsImagingFile.h>
+#include <OpenMS/FORMAT/BrukerTimsImagingReader.h>
 #endif
 
 #ifdef WITH_THERMO_RAW
@@ -1484,6 +1487,12 @@ namespace OpenMS
                                           const std::vector<FileTypes::Type> allowed_types,
                                           ProgressLogger::LogType log)
   {
+    // a missing path would otherwise be reported as a file of unknown type; a path that cannot be looked at goes on
+    std::error_code ec;
+    if (!std::filesystem::exists(to_path(filename), ec) && !ec)
+    {
+      throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
+    }
     FileTypes::Type type = getType(filename);
     if (!allowed_types.empty() && !FileTypeList(allowed_types).contains(type))
     {
@@ -1521,6 +1530,34 @@ namespace OpenMS
                                          "type " + FileTypes::typeToName(type) + " is not a mass spectrometry imaging format; use loadExperiment");
       }
     }
+  }
+
+  OnDiscMSImagingExperiment FileHandler::openImagingExperiment(const std::string& filename) const
+  {
+    // a missing path would otherwise be reported as a file of unknown type; a path that cannot be looked at goes on
+    std::error_code ec;
+    if (!std::filesystem::exists(to_path(filename), ec) && !ec)
+    {
+      throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
+    }
+    const FileTypes::Type type = getType(filename);
+    if (type == FileTypes::IMZML)
+    {
+      return OnDiscMSImagingExperiment(std::make_shared<const ImzMLImagingReader>(filename, options_));
+    }
+#ifdef WITH_OPENTIMS
+    if (type == FileTypes::BRUKER_TDF)
+    {
+      // the default Config; the handler's PeakFileOptions are not applied, as in loadImagingExperiment()
+      return OnDiscMSImagingExperiment(std::make_shared<const BrukerTimsImagingReader>(filename));
+    }
+    throw Exception::InvalidFileType(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename,
+                                     "type " + FileTypes::typeToName(type) + " cannot be opened on disc; only imzML and Bruker timsTOF imaging data can");
+#else
+    throw Exception::InvalidFileType(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename,
+                                     "type " + FileTypes::typeToName(type) + " cannot be opened on disc; only imzML can "
+                                     "(Bruker timsTOF data needs an OpenMS built with opentims, WITH_OPENTIMS)");
+#endif
   }
 
   void FileHandler::applyPostLoadOptions_(MSExperiment& exp) const
@@ -1695,7 +1732,7 @@ namespace OpenMS
       {
         // imzML is a mass spectrometry imaging format; FileHandler does not store it from a
         // flat MSExperiment. Use ImzMLFile::store with an MSImagingExperiment (geometry-driven),
-        // or ImzMLFile::store(MSExperiment) directly if the spectra already carry imzml:x/y.
+        // or ImzMLFile::store(MSExperiment) directly if the spectra already carry coordinate_x/y.
         throw Exception::InvalidFileType(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename,
           "imzML is a mass spectrometry imaging format; store it via ImzMLFile from an MSImagingExperiment");
       }

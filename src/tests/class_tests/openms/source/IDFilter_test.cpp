@@ -1687,12 +1687,15 @@ START_SECTION(([EXTRA] AnnotatedMSRun: filterHitsByScore, keepNBestHits, keepHit
   TEST_EQUAL(evidence(annotated, "PEPF"), "")
   TEST_EQUAL(proteins(annotated), "P1,P2")
 
-  // the best match of each identification; proteins that no match refers to go
+  // the best match of each identification; evidence of absent proteins goes (the matches stay); proteins that no match
+  // refers to go
   annotated = make();
   IDFilter::keepNBestHits(annotated, 1);
   TEST_EQUAL(representations(annotated, 0), "PEPC")
   TEST_EQUAL(representations(annotated, 1), "PEPF")
   TEST_EQUAL(representations(annotated, 2), "PEPG")
+  TEST_EQUAL(evidence(annotated, "PEPC"), "P1")
+  TEST_EQUAL(evidence(annotated, "PEPF"), "")
   TEST_EQUAL(proteins(annotated), "P1,P2")
   annotated.eraseMatches([](const ID::Run&, const ID::Identification&, const ID::Match& match) { return match.representation == "PEPG"; });
   IDFilter::keepNBestHits(annotated, 1);
@@ -2105,6 +2108,81 @@ START_SECTION((static void removeGroupScoreThreshold(ProteinIdentification& prot
   TEST_EQUAL(run.getMetaValue("other"), 1)
   IDFilter::removeGroupScoreThreshold(run); // nothing to remove
   TEST_EQUAL(run.metaValueExists(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD), false)
+}
+END_SECTION
+
+START_SECTION((static void keepNBestHits(AnnotatedMSRun& annotated_data, Size n)))
+{
+  ProteinIdentification prot;
+  prot.setIdentifier("run");
+  for (const char* acc : {"P1", "P2", "P3"})
+  {
+    ProteinHit prot_hit;
+    prot_hit.setAccession(acc);
+    prot.insertHit(prot_hit);
+  }
+
+  auto make_hit = [](double score, const vector<std::string>& accs) {
+    vector<PeptideEvidence> evs;
+    for (const std::string& acc : accs)
+    {
+      PeptideEvidence ev;
+      ev.setProteinAccession(acc);
+      evs.push_back(ev);
+    }
+    PeptideHit hit;
+    hit.setScore(score);
+    hit.setSequence(AASequence::fromString("PEPTIDE")); // (a match of identification data needs a sequence)
+    hit.setPeptideEvidences(evs);
+    return hit;
+  };
+  PeptideIdentification pep1, pep2, pep3;
+  for (PeptideIdentification* pep : {&pep1, &pep2, &pep3})
+  {
+    pep->setIdentifier("run");
+    pep->setScoreType("score"); // (identification data keeps the scores of hits only under a score type)
+    pep->setHigherScoreBetter(true);
+  }
+  pep1.setHits({make_hit(1.0, {"P3"}), make_hit(5.0, {"P1", "DANGLING"}), make_hit(3.0, {"P2"})});
+  pep2.setHits({make_hit(2.0, {"DANGLING"})});
+  // pep3 has no hits: stays (IDs belong to spectra)
+
+  // the identifications of an AnnotatedMSRun are identification data: import the peptide identifications, link one to
+  // each spectrum, and export them again for the checks
+  MSExperiment exp;
+  exp.resize(3);
+  AnnotatedMSRun run(std::move(exp));
+  IdentificationDataConverter::importIDs(run.getIdentificationData(), {prot}, PeptideIdentificationList{pep1, pep2, pep3});
+  Size spectrum = 0;
+  for (const auto& id_run : run.getIdentificationData().getRuns())
+  {
+    for (const auto& source : id_run.getSources())
+    {
+      for (const auto& query : source.identifications) run.addSpectrumIDQuery(spectrum++, {id_run.getUuid(), query.getId()});
+    }
+  }
+  TEST_EQUAL(spectrum, 3)
+  IDFilter::keepNBestHits(run, 1);
+
+  vector<ProteinIdentification> proteins;
+  PeptideIdentificationList peps;
+  IdentificationDataConverter::exportIDs(run.getIdentificationData(), proteins, peps);
+  TEST_EQUAL(peps.size(), 3)
+  // N best hits per spectrum:
+  TEST_EQUAL(peps[0].getHits().size(), 1)
+  TEST_REAL_SIMILAR(peps[0].getHits()[0].getScore(), 5.0)
+  // reference to a kept protein stays, dangling reference is removed:
+  TEST_EQUAL(peps[0].getHits()[0].getPeptideEvidences().size(), 1)
+  TEST_EQUAL(peps[0].getHits()[0].getPeptideEvidences()[0].getProteinAccession(), "P1")
+  // hit with only dangling references loses them, but the hit itself is kept:
+  TEST_EQUAL(peps[1].getHits().size(), 1)
+  TEST_EQUAL(peps[1].getHits()[0].getPeptideEvidences().empty(), true)
+  TEST_EQUAL(peps[2].getHits().empty(), true)
+  // protein hits that are no longer referenced are removed:
+  ABORT_IF(proteins.size() != 1)
+  const vector<ProteinHit>& prot_hits = proteins[0].getHits();
+  TEST_EQUAL(prot_hits.size(), 1)
+  TEST_EQUAL(prot_hits[0].getAccession(), "P1")
 }
 END_SECTION
 

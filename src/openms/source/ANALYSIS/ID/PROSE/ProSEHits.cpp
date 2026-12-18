@@ -1313,8 +1313,12 @@ namespace OpenMS
           match_ions(model, generators.forSpectrum(spectra[scan]), static_cast<Size>(scan), hit.getSequence(), charge, scratch, ions);
           features = model.score(ions);
         }
-        if (write_llr) hit.setMetaValue(mv_llr, features.log_likelihood_ratio);
-        if (write_explained) hit.setMetaValue(mv_explained, features.explained_presence);
+        // A few ulps of libm variation in log/exp can break an otherwise exact
+        // tie between localization isomers in Percolator. Quantize the two
+        // continuous features at the model boundary, before training and scoring.
+        const auto stable_feature = [](double x) { return std::round(x * 1.0e8) / 1.0e8; };
+        if (write_llr) hit.setMetaValue(mv_llr, stable_feature(features.log_likelihood_ratio));
+        if (write_explained) hit.setMetaValue(mv_explained, stable_feature(features.explained_presence));
         if (write_topk) hit.setMetaValue(mv_topk, features.top_predicted_observed);
         ++annotated;
       }
