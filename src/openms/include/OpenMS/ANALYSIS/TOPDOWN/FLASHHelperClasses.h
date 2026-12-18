@@ -457,9 +457,10 @@ namespace OpenMS
         return true;
       }
 
+      /// true if vertex is in the set. The lookup remembers its page (the mutable cache), so one set is not for concurrent lookups.
       bool contains(Size vertex) const
       {
-        const uint64_t* page = const_cast<VisitedVertexSet*>(this)->page_(vertex >> page_bits_, false);
+        const uint64_t* page = const_cast<VisitedVertexSet*>(this)->page_(vertex >> page_bits_, false); // writes the cache only
         if (page == nullptr) return false;
         const Size bit = vertex & (page_size_ - 1);
         return (page[bit >> 6] >> (bit & 63)) & 1;
@@ -493,8 +494,8 @@ namespace OpenMS
       Size table_mask_ = 0;
       Size page_count_ = 0;
       Size count_ = 0;
-      Size last_page_id_ = empty_;
-      Size last_page_number_ = 0;
+      mutable Size last_page_id_ = empty_; // the page of the last lookup or insertion (cache), also set by contains()
+      mutable Size last_page_number_ = 0;
 
       static Size slot_(Size id, Size mask)
       {
