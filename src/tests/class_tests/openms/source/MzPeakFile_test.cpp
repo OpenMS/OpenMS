@@ -25,6 +25,7 @@
 #include <OpenMS/SYSTEM/File.h>
 
 #include <algorithm>
+#include <clocale>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -1288,6 +1289,78 @@ START_SECTION([EXTRA] the chunked layout of the reference implementation)
   TEST_EQUAL(peaks, 243054)
   TEST_EQUAL(differ, 0)
   TEST_EQUAL(reconstructed, 16)
+}
+END_SECTION
+
+START_SECTION([EXTRA] CV parameter values are numbers in any C locale)
+{
+  // MzPeakFile_cv_numbers.mzpeak: MzPeakFile_1.mzpeak with a parameters column (of the reference writer's type) added to
+  // its scans member with pyarrow, and its member checksums updated. Spectrum 0 has the user parameters "test exponent"
+  // (1.5e-10), "test large" (1.25e20) and "test fraction" (30.5), spectrum 2 (MS1, without an ion_mobility_value) the
+  // term MS:1002476 (ion mobility drift time, 1.25 ms), all as float values; the index has an instrument configuration
+  // with MS:1000028 (detector resolution, 2.5) as a JSON number. The library gives these values as text with '.' as
+  // the decimal point, which must be read the same in a C locale with a decimal comma (QApplication sets the user's).
+  const std::string file = OPENMS_GET_TEST_DATA_PATH("MzPeakFile_cv_numbers.mzpeak");
+  struct Read
+  {
+    std::string locale;
+    std::string error;
+    PeakMap exp;
+    Size in_im_range = 0; ///< the spectra a load with the ion mobility range [2, 3] keeps
+  };
+  const auto read = [&file](const std::string& locale)
+  {
+    Read r;
+    r.locale = locale;
+    try
+    {
+      MzPeakFile().load(file, r.exp);
+      MzPeakFile f;
+      f.getOptions().setIMRange(DRange<1>(DPosition<1>(2.0), DPosition<1>(3.0)));
+      PeakMap in_range;
+      f.load(file, in_range);
+      r.in_im_range = in_range.getNrSpectra();
+    }
+    catch (const Exception::BaseException& e) { r.error = e.what(); }
+    catch (const std::exception& e) { r.error = e.what(); }
+    return r;
+  };
+  std::vector<Read> reads;
+  reads.push_back(read("C")); // (first: it also loads the PSI-MS CV in the C locale)
+  // then in a C locale with a decimal comma, where one is installed (the TEST macros run after the locale is restored)
+  const std::string saved = std::setlocale(LC_ALL, nullptr);
+  for (const char* name : {"de_DE.UTF-8", "de_DE.utf8", "de_DE", "fr_FR.UTF-8", "fr_FR.utf8", "fr_FR", "German_Germany.1252"})
+  {
+    if (std::setlocale(LC_ALL, name) != nullptr && std::localeconv()->decimal_point[0] == ',')
+    {
+      reads.push_back(read(name));
+      break;
+    }
+  }
+  std::setlocale(LC_ALL, saved.c_str());
+  if (reads.size() == 1) { STATUS("no C locale with a decimal comma is installed: read in the C locale only") }
+  for (const Read& r : reads)
+  {
+    STATUS("C locale " << r.locale)
+    TEST_STRING_EQUAL(r.error, "")
+    TEST_EQUAL(r.exp.getNrSpectra(), 4)
+    if (r.exp.getNrSpectra() != 4) { continue; }
+    // the scan's drift time (spectrum 2), and so the ion mobility range: spectra 0 and 1 (7.1 and 8.1 ms, the scans
+    // facet's ion_mobility_value) and 2 are outside it, spectrum 3 has no ion mobility and is kept
+    TEST_EQUAL(r.exp[2].getDriftTime(), 1.25)
+    TEST_EQUAL(static_cast<int>(r.exp[2].getDriftTimeUnit()), static_cast<int>(DriftTimeUnit::MILLISECOND))
+    TEST_EQUAL(r.in_im_range, 1)
+    // numbers, exactly (also those whose exponent ends in 0)
+    for (const auto& [name, value] : std::vector<std::pair<std::string, double>>{{"test exponent", 1.5e-10}, {"test large", 1.25e20}, {"test fraction", 30.5}})
+    {
+      const DataValue& v = r.exp[0].getMetaValue(name);
+      TEST_EQUAL(static_cast<int>(v.valueType()), static_cast<int>(DataValue::DOUBLE_VALUE))
+      if (v.valueType() == DataValue::DOUBLE_VALUE) { TEST_EQUAL(double(v), value) }
+    }
+    const DataValue& resolution = r.exp.getInstrument().getMetaValue("detector resolution");
+    TEST_EQUAL(static_cast<int>(resolution.valueType()), static_cast<int>(DataValue::DOUBLE_VALUE))
+    if (resolution.valueType() == DataValue::DOUBLE_VALUE) { TEST_EQUAL(double(resolution), 2.5) }
+  }
 }
 END_SECTION
 

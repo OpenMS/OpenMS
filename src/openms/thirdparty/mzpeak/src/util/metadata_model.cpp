@@ -503,9 +503,10 @@ std::string get_string(const Facet& s, const char* name, int64_t row)
 }
 
 /// M2 — deterministic double-to-string conversion used for CvParam values.
-/// Prints with full precision (17 significant digits), then strips trailing
-/// zeros and a trailing decimal point so that 35.0 -> "35", 1.5 -> "1.5",
-/// and 810.789428710938 -> "810.789428710938".
+/// Prints with full precision (17 significant digits) as printf's `%.17g`,
+/// which itself drops trailing zeros and a trailing decimal point: 35.0 ->
+/// "35", 1.5 -> "1.5", 1.25e20 -> "1.25e+20".  Nothing is trimmed afterwards:
+/// a trim of trailing zeros cut exponents (1.25e+20 -> "1.25e+2").
 ///
 /// std::to_string(double) is FORBIDDEN for value-union floats — it produces
 /// "35.000000" for 35.0, making string assertions fragile.
@@ -530,18 +531,6 @@ std::string format_double_canonical(double v)
     std::ostringstream oss;
     oss << std::defaultfloat << std::setprecision(17) << v;
     s = oss.str();
-  }
-  // Strip trailing zeros after a decimal point.
-  if (s.find('.') != std::string::npos) {
-    auto last = s.find_last_not_of('0');
-    if (last != std::string::npos) {
-      // If the last non-zero char is '.', strip it too.
-      if (s[last] == '.') {
-        s.erase(last);
-      } else {
-        s.erase(last + 1);
-      }
-    }
   }
   return s;
 }

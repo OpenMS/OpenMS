@@ -99,6 +99,11 @@ the OpenMS interface.
   `format_double_canonical` formats finite values with `std::to_chars(general, 17)` (the characters of the former
   `std::ostringstream` at precision 17 in the classic locale); the scan pass runs in the four index ranges of the
   precursor pass, on four threads of its own.
+- CV parameter values as text (`src/util/metadata_model.cpp`, `src/run_metadata.cpp`): `format_double_canonical` no
+  longer trims trailing zeros after `to_chars(general, 17)`, which (as `%.17g`) drops them itself; the trim cut
+  exponents that end in 0 (1.25e+20 became "1.25e+2", 1.5e-10 "1.5e-1"). The JSON numbers of the run metadata's CV
+  parameters are formatted with `std::format("{:f}")` instead of `std::to_string()`: the same characters as the latter
+  in the C locale, but always with '.' as the decimal point (a decimal comma in the C locale gave "2,500000").
 - Chunked-layout decode without Arrow objects per chunk: `Decoders::Flattened` (`include/mzpeak/util/decoders.h`) reads
   a chunk straight from the list's child array (values buffer and validity bitmap) when its transformer describes the
   chunk with `raw_step()` (`Decoders::RawStep`: as is, start value prepended, or delta decoded as

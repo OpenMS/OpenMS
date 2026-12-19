@@ -15,7 +15,9 @@
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/FORMAT/FileTypes.h>
 #include <OpenMS/FORMAT/DATAACCESS/MSDataStoringConsumer.h>
+#include <OpenMS/FORMAT/DATAACCESS/MSDataTransformingConsumer.h>
 #include <OpenMS/FORMAT/MzMLFile.h>
+#include <OpenMS/FORMAT/MzPeakFile.h>
 #include <OpenMS/IONMOBILITY/IMDataConverter.h>
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/FORMAT/FeatureMapArrowIO.h>
@@ -46,6 +48,7 @@
 #include "BrukerTimsTestData.h"
 #endif
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -1236,6 +1239,42 @@ START_SECTION(([EXTRA] the peaks of chosen MS levels are skipped for any format)
       else
       {
         TEST_EQUAL(exp[i] == full[i], true)
+      }
+    }
+  }
+}
+END_SECTION
+
+START_SECTION(([EXTRA] transformExperiment reads with the options it was called with, also when the consumer changes them))
+{
+  // MzMLFile_1.mzML (and MzPeakFile_1.mzpeak, written from it): MS levels 1, 2, 1, 1 with 15, 10, 15 and 0 peaks. At the
+  // first spectrum the consumer changes the MS levels whose peaks the handler skips: that applies from the next call on.
+  std::vector<std::string> files{OPENMS_GET_TEST_DATA_PATH("MzMLFile_1.mzML")};
+  if (MzPeakFile::isSupported()) { files.push_back(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_1.mzpeak")); }
+  for (const std::string& file : files)
+  {
+    PeakMap full;
+    FileHandler().loadExperiment(file, full);
+    TEST_EQUAL(full.size(), 4)
+    FileHandler fh;
+    fh.getOptions().setSkipPeaksMSLevels({1});
+    for (const std::vector<Int>& next : std::vector<std::vector<Int>>{{2}, {1}})
+    {
+      const std::vector<Int> skipped = fh.getOptions().getSkipPeaksMSLevels();
+      PeakMap got;
+      MSDataTransformingConsumer consumer;
+      consumer.setSpectraProcessingFunc([&](MSSpectrum& s)
+      {
+        if (got.empty()) { fh.getOptions().setSkipPeaksMSLevels(next); }
+        got.addSpectrum(s);
+      });
+      fh.transformExperiment(file, &consumer);
+      TEST_EQUAL(got.size(), full.size())
+      if (got.size() != full.size()) { continue; }
+      for (Size i = 0; i < full.size(); ++i)
+      {
+        const bool skip = std::find(skipped.begin(), skipped.end(), Int(full[i].getMSLevel())) != skipped.end();
+        TEST_EQUAL(got[i].size(), skip ? 0 : full[i].size())
       }
     }
   }

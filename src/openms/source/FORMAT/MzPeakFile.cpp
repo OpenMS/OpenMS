@@ -15,6 +15,7 @@
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/DATASTRUCTURES/DateTime.h>
+#include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/IONMOBILITY/IMDataArrayUtils.h>
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
@@ -336,13 +337,13 @@ namespace OpenMS
       }
     }
 
-    /// Whether @p v is a number (nothing but a number), and its value
+    /// Whether @p v is a number (nothing but a number, after leading whitespace), and its value. Independent of the C
+    /// locale (LC_NUMERIC): the values are canonical, with '.' as the decimal point.
     bool parseDouble(const std::string& v, double& d)
     {
-      if (v.empty()) { return false; }
-      char* end = nullptr;
-      d = std::strtod(v.c_str(), &end);
-      return end == v.c_str() + v.size() && end != v.c_str();
+      const char* const end = v.data() + v.size();
+      const char* p = StringUtils::skipWhitespace(v.data(), end);
+      return p != end && StringUtils::extractDouble(p, end, d) && p == end;
     }
 
     /// A CV parameter's value as a DataValue: a number if it parses as one, else the string
@@ -927,14 +928,15 @@ namespace OpenMS
           if (std::shared_ptr<const MzPeak::Index> index = it->second.index.lock()) { return {index, key, stamp}; }
         }
       }
-      // opened outside the lock (it reads the archive's index member), so that other archives open meanwhile; a shared
-      // Index opens the stamped (canonical) path: it re-opens its members by the path it was opened with, and a later
-      // read of the same file that shares it must not get another file's members through a symlink retargeted or a
-      // relative path resolved against another working directory meanwhile
+      // opened outside the lock (it reads the archive's index member), so that other archives open meanwhile; by its
+      // canonical path, wherever it has one: the Index opens its members again by the path it was opened with (a
+      // directory archive, which has no stamp and is not shared, each member as path/name on every use), and neither
+      // this read nor a later one that shares the Index must get another archive's members through a symbolic link
+      // retargeted or a relative path resolved against another working directory meanwhile
       std::shared_ptr<const MzPeak::Index> index;
       try
       {
-        index = std::make_shared<const MzPeak::Index>(MzPeak::open(shared ? key : to_path(filename)));
+        index = std::make_shared<const MzPeak::Index>(MzPeak::open(!key.empty() ? key : to_path(filename)));
       }
       catch (const std::exception& e)
       {
