@@ -48,6 +48,7 @@ namespace OpenMS
     fails with Exception::ParseError rather than combine two files. The readers read the later spectra from the file
     they opened: a write to that file in place (e.g. a copy over it) fails the read at its next batch of spectra as
     well, while another file renamed over the path (as store() writes one) leaves the read with the file it opened.
+    An archive stored as a directory is not checked: it must not change while it is read.
 
     Writing: m/z, intensity, representation, MS level, retention time, polarity, native ID, spectrum type (from the
     scan mode, else the meta value "spectrum type"), precursors (isolation window, selected ion, charge, intensity) and
@@ -83,8 +84,9 @@ public:
       options gives it). A read then gives only the spectra at these positions that the options keep as well, in file
       order whatever the order of @p indices; a position given more than once is read once, and positions past the
       last spectrum are ignored. Each spectrum is the one a read of the whole run gives at its position, and the
-      consumer of transform() is told their number (setExpectedSize()). The chromatograms are read as before. Only the
-      spectra selected are decoded, so this reads a sample of a large run at a fraction of the cost of reading all of it.
+      consumer of transform() is told their number (setExpectedSize(); an upper bound if an ion mobility range is set,
+      see transform()). The chromatograms are read as before. Only the spectra selected are decoded, so this reads a
+      sample of a large run at a fraction of the cost of reading all of it.
     */
     void setSpectrumIndices(const std::vector<Size>& indices);
 
@@ -110,10 +112,25 @@ public:
       @brief Streams the spectra (and chromatograms) of an mzPeak archive or directory into @p consumer
 
       The consumer gets the experimental settings and the expected sizes first, then the spectra in file order, then
-      the chromatograms, all on the calling thread. The spectra are decoded in batches, in parallel with as many OpenMP
-      threads as the calling thread has when a batch starts. A run of more than one batch is decoded on a thread of its
-      own, the next batch while the consumer takes the spectra of one, so the consumer gets them sooner; inside an
-      active parallel region the calling thread decodes them itself, between the batches it hands on.
+      the chromatograms, all on the calling thread. The expected number of spectra is the number the scan-level options
+      keep. An ion mobility range drops a spectrum whose single ion mobility lies outside it only when the spectrum is
+      decoded, so with such a range set the consumer may get fewer spectra than announced.
+
+      The spectra are decoded in batches, in parallel with as many OpenMP threads as the calling thread has when a
+      batch starts. A run of more than one batch is decoded on a thread of its own, the next batch while the consumer
+      takes the spectra of one, so the consumer gets them sooner; inside an active parallel region the calling thread
+      decodes them itself, between the batches it hands on. A change the consumer makes to the calling thread's OpenMP
+      settings (thread count, dynamic adjustment, nesting) applies to the batches started after it: with a decoding
+      thread of its own, from the batch after the next one, which was started before the consumer got the current one
+      (the spectra are the same either way).
+
+      The decoding thread's OpenMP team is a second one beside the calling thread's, of up to the same size: the
+      process then holds up to twice the threads the calling thread's settings name (the calling thread keeps the
+      threads of its earlier parallel regions), and runs up to twice as many at once if the consumer runs a parallel
+      region of its own. OMP_THREAD_LIMIT bounds each team, not both together. The process must be able to start these
+      threads: an OpenMP runtime that cannot start a thread of a team (a limit such as ulimit -u or a container's
+      pids.max) ends the process. With libgomp and OMP_PROC_BIND set, both teams are bound to the same places, so they
+      share cores.
 
       @exception Exception::FileNotFound is thrown if the file could not be opened
       @exception Exception::ParseError is thrown if an error occurs during parsing

@@ -16,13 +16,16 @@
 #include <OpenMS/FORMAT/DATAACCESS/MSDataTransformingConsumer.h>
 #include <OpenMS/FORMAT/MzPeakFile.h>
 #include <OpenMS/FORMAT/ZipArchiveFile.h>
+#include <OpenMS/IONMOBILITY/IMDataArrayUtils.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/METADATA/ExperimentalSettings.h>
 #include <OpenMS/SYSTEM/TempFiles.h>
 
 #include <atomic>
+#include <cmath>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <thread>
@@ -292,6 +295,36 @@ START_SECTION((MSSpectrum getSpectrumPeaks(Size index)))
 }
 END_SECTION
 
+START_SECTION([EXTRA] getSpectrumPeaks(): the unit of an ion mobility array named only by a scan CV term)
+{
+  // MzPeakFile_im_scan_term.mzpeak: MzPeakFile_1.mzpeak with a per-peak 'mean ion mobility array' (MS:1002816, which
+  // names no unit; the array index entry's own unit is UO:0000186, dimensionless) added to its peak member with
+  // pyarrow, and in its scans member no ion_mobility_value/_type but a parameters column (of the reference writer's
+  // type) with the term MS:1002476 (ion mobility drift time, 7.1 ms) for every scan; the member checksums updated.
+  // That term is the only one that names the unit, and the metadata map leaves it for later.
+  const string file = OPENMS_GET_TEST_DATA_PATH("MzPeakFile_im_scan_term.mzpeak");
+  OnDiscMzPeakExperiment exp;
+  exp.openFile(file);
+  const MSSpectrum peaks = exp.getSpectrumPeaks(0); // (first: before any getSpectrum() took the rest of the metadata)
+  const MSSpectrum all = exp.getSpectrum(0);
+  TEST_EQUAL(all.containsIMData(), true)
+  TEST_EQUAL(peaks.containsIMData(), true)
+  ABORT_IF(!all.containsIMData() || !peaks.containsIMData())
+  DriftTimeUnit unit_all = DriftTimeUnit::NONE, unit_peaks = DriftTimeUnit::NONE;
+  IMDataArrayUtils::getIMUnit(all.getFloatDataArrays()[all.getIMData().first], unit_all);
+  IMDataArrayUtils::getIMUnit(peaks.getFloatDataArrays()[peaks.getIMData().first], unit_peaks);
+  TEST_EQUAL(unit_all, DriftTimeUnit::MILLISECOND) // (from the scan CV term alone)
+  TEST_EQUAL(unit_peaks, DriftTimeUnit::MILLISECOND)
+  TEST_EQUAL(peaks.getFloatDataArrays() == all.getFloatDataArrays(), true)
+  PeakMap loaded;
+  MzPeakFile().load(file, loaded);
+  ABORT_IF(loaded.empty() || !loaded[0].containsIMData())
+  DriftTimeUnit unit_loaded = DriftTimeUnit::NONE;
+  IMDataArrayUtils::getIMUnit(loaded[0].getFloatDataArrays()[loaded[0].getIMData().first], unit_loaded);
+  TEST_EQUAL(unit_loaded, DriftTimeUnit::MILLISECOND)
+}
+END_SECTION
+
 START_SECTION((double getSpectrumRT(Size index) const))
 {
   for (const string& file : files)
@@ -368,6 +401,29 @@ START_SECTION((Size findFirstRT(double rt) const))
   TEST_EQUAL(exp.getSpectrumRT(first) >= rt, true)
   TEST_EQUAL(first == 0 || exp.getSpectrumRT(first - 1) < rt, true)
   TEST_EQUAL(exp.findFirstRT(1e12), exp.getNrSpectra())
+
+  // a run with a NaN retention time is not sorted: the search skips that spectrum (a binary search would stop at it)
+  PeakMap run;
+  for (const double spectrum_rt : {std::numeric_limits<double>::quiet_NaN(), 10.0})
+  {
+    MSSpectrum s;
+    s.setRT(spectrum_rt);
+    s.setMSLevel(1);
+    s.setNativeID("scan=" + to_string(run.size() + 1));
+    s.emplace_back(100.0, 1.0f);
+    run.addSpectrum(s);
+  }
+  string tmp;
+  NEW_TMP_FILE(tmp);
+  tmp += ".mzpeak";
+  MzPeakFile().store(tmp, run);
+  OnDiscMzPeakExperiment with_nan;
+  with_nan.openFile(tmp);
+  ABORT_IF(with_nan.getNrSpectra() != 2)
+  TEST_EQUAL(std::isnan(with_nan.getSpectrumRT(0)), true)
+  TEST_EQUAL(with_nan.isSortedByRT(), false)
+  TEST_EQUAL(with_nan.findFirstRT(5.0), 1)
+  TEST_EQUAL(with_nan.findFirstRT(20.0), 2)
 }
 END_SECTION
 

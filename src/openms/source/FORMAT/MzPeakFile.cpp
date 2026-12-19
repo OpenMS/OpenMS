@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -51,6 +52,7 @@
 
 #include <condition_variable>
 #include <exception>
+#include <functional>
 #include <future>
 #include <mutex>
 #include <system_error>
@@ -503,8 +505,12 @@ namespace OpenMS
       return true;
     }
 
-    /// The MSSpectrum of an mzPeak spectrum: its metadata @p md, and the peaks of @p in unless that is null
-    void toSpectrum(const MzPeak::SpectrumMetadata& md, const MzPeak::Spectrum* in, MSSpectrum& out, const PeakFileOptions& options)
+    /// The MSSpectrum of an mzPeak spectrum: its metadata @p md, and the peaks of @p in unless that is null. For a
+    /// record left without the rest of its metadata (MetadataDetail::Deferred, not completed: getSpectrumPeaks()),
+    /// @p deferred gives that rest (null without one): the unit of a per-peak ion mobility array is taken from it where
+    /// neither the array's type nor the scans facet's ion_mobility_type names one, as for the completed record.
+    void toSpectrum(const MzPeak::SpectrumMetadata& md, const MzPeak::Spectrum* in, MSSpectrum& out, const PeakFileOptions& options,
+                    const std::function<const MzPeak::SpectrumExtras*()>& deferred = {})
     {
       out.setNativeID(md.id);
       if (md.ms_level) { out.setMSLevel(static_cast<UInt>(*md.ms_level)); }
@@ -606,11 +612,25 @@ namespace OpenMS
         for (Size i = 0; i < n; ++i) { im_array[i] = static_cast<float>(mobility[i]); }
         // the unit of the array: what its array type says (a drift time or an inverse reduced mobility array), else
         // the scans facet's ion_mobility_type, else the unit the spectrum's or the selected ion's ion mobility named,
-        // else 1/K0 (timsTOF data, which is what carries per-peak mobilities)
+        // else 1/K0 (timsTOF data, which is what carries per-peak mobilities). The spectrum's and the selected ion's
+        // units are those of the completed record (a record not completed, see @p deferred, lacks the CV terms that
+        // may name them).
         DriftTimeUnit unit = arrayUnit(in->ion_mobility_array_type());
         if (unit == DriftTimeUnit::NONE) { unit = driftTimeUnit(md.ion_mobility_type); }
-        if (unit == DriftTimeUnit::NONE) { unit = out.getDriftTimeUnit(); }
-        if (unit == DriftTimeUnit::NONE && !out.getPrecursors().empty()) { unit = out.getPrecursors().front().getDriftTimeUnit(); }
+        const MSSpectrum* named = &out;
+        MSSpectrum completed;
+        if (unit == DriftTimeUnit::NONE && deferred)
+        {
+          if (const MzPeak::SpectrumExtras* extras = deferred())
+          {
+            MzPeak::SpectrumMetadata full = md;
+            extras->fill(full);
+            toSpectrum(full, nullptr, completed, options); // (metadata only: returns before this block)
+            named = &completed;
+          }
+        }
+        if (unit == DriftTimeUnit::NONE) { unit = named->getDriftTimeUnit(); }
+        if (unit == DriftTimeUnit::NONE && !named->getPrecursors().empty()) { unit = named->getPrecursors().front().getDriftTimeUnit(); }
         if (unit == DriftTimeUnit::NONE && !md.precursors.empty() && !md.precursors.front().selected_ions.empty())
         {
           unit = driftTimeUnit(md.precursors.front().selected_ions.front().ion_mobility_type); // (a type without a value)
@@ -637,9 +657,10 @@ namespace OpenMS
     /// The MSSpectrum of spectrum @p i, whose record is @p md, in @p s: what load() and transform() give for it. The
     /// peaks are decoded with @p reader, unless @p no_peaks (withoutPeaks()) and no ion mobility range has to see the
     /// peaks' mobilities (as FileHandler applies that range before it clears the peaks); @p reader may be null if they
-    /// are not. False, and @p s empty, if the peak-level options exclude the spectrum.
+    /// are not. @p deferred: for a record not completed, see toSpectrum(). False, and @p s empty, if the peak-level
+    /// options exclude the spectrum.
     bool decodeSpectrum(const MzPeak::SpectrumMetadata& md, MzPeak::Spectra* reader, Size i, bool no_peaks, const PeakFileOptions& options,
-                        MSSpectrum& s)
+                        MSSpectrum& s, const std::function<const MzPeak::SpectrumExtras*()>& deferred = {})
     {
       if (no_peaks && !options.hasIMRange())
       {
@@ -648,7 +669,7 @@ namespace OpenMS
       else
       {
         const MzPeak::Spectrum in = (*reader)[i];
-        toSpectrum(md, &in, s, options);
+        toSpectrum(md, &in, s, options, deferred);
       }
       if (!filterPeaks(options, s))
       {
@@ -1097,9 +1118,6 @@ namespace OpenMS
         std::exception_ptr error;      // the first error (written under the critical section below)
         std::atomic<bool> failed{false}; // whether one happened (read by every thread without a lock)
         const bool metadata_only = options_.getMetadataOnly() || !options_.getFillData();
-        // (the peaks are still decoded if an ion mobility range has to see per-peak mobilities, as FileHandler
-        // applies that range before it clears the peaks)
-        const bool any_peaks = !metadata_only || options_.hasIMRange();
         const auto fail = [&error, &failed]()
         {
 #ifdef _OPENMP
@@ -1119,46 +1137,16 @@ namespace OpenMS
 #pragma omp parallel num_threads(team)
 #endif
         {
-          // this thread's reader (the library's concurrency model: one per thread), if the pass decodes peaks. The
-          // vector is grown under the lock, as the team may be larger than in an earlier batch; the reader itself
-          // stays where it is, so the pointer taken here stays valid.
+          // this thread's reader (the library's concurrency model: one per thread), made with the thread's first
+          // spectrum whose peaks are decoded (see below) and kept for the later batches
           MzPeak::Spectra* local = nullptr;
-          if (any_peaks)
-          {
-#ifdef _OPENMP
-#pragma omp critical(MzPeakFile_reader)
-#endif
-            {
-              try
-              {
-#ifdef _OPENMP
-                const Size t = static_cast<Size>(omp_get_thread_num());
-#else
-                const Size t = 0;
-#endif
-                if (readers_.size() <= t) { readers_.resize(t + 1); }
-                // (peaks only: the metadata comes from the shared map; Spectra is not movable)
-                if (!readers_[t])
-                {
-                  opened = true;
-                  readers_[t].reset(new MzPeak::Spectra(index_.spectra(MzPeak::MetadataDetail::Deferred, MzPeak::SpectraParts::NoMetadataHandles)));
-                }
-                local = readers_[t].get();
-              }
-              catch (...)
-              {
-                fail();
-              }
-            }
-          }
-          // every thread takes part in the worksharing loop (a thread without a reader skips its iterations)
 #ifdef _OPENMP
 #pragma omp for schedule(dynamic, chunk)
 #endif
           for (SignedSize k = 0; k < static_cast<SignedSize>(n); ++k)
           {
             if (static_cast<Size>(k) < reused) { out[k] = MSSpectrum(); } // (the previous batch's spectrum)
-            if ((any_peaks && local == nullptr) || failed.load(std::memory_order_acquire)) { continue; }
+            if (failed.load(std::memory_order_acquire)) { continue; }
             try
             {
               MSSpectrum& s = out[k];
@@ -1166,7 +1154,43 @@ namespace OpenMS
               // the spectrum's record, completed (a copy of its own: the map is shared)
               MzPeak::SpectrumMetadata md = metadata(i);
               if (extras_) { extras_->fill(md); }
-              if (!decodeSpectrum(md, local, i, withoutPeaks(md, options_, metadata_only), options_, s)) { excluded[k] = 1; }
+              const bool no_peaks = withoutPeaks(md, options_, metadata_only);
+              // (the peaks are still decoded if an ion mobility range has to see per-peak mobilities, as FileHandler
+              // applies that range before it clears the peaks)
+              if (local == nullptr && (!no_peaks || options_.hasIMRange()))
+              {
+                // The vector is grown under the lock, as the team may be larger than in an earlier batch; the reader
+                // itself stays where it is, so the pointer taken here stays valid. (No exception may leave the
+                // critical section: an error is rethrown after it.)
+                std::exception_ptr made_error;
+#ifdef _OPENMP
+#pragma omp critical(MzPeakFile_reader)
+#endif
+                {
+                  try
+                  {
+#ifdef _OPENMP
+                    const Size t = static_cast<Size>(omp_get_thread_num());
+#else
+                    const Size t = 0;
+#endif
+                    if (readers_.size() <= t) { readers_.resize(t + 1); }
+                    // (peaks only: the metadata comes from the shared map; Spectra is not movable)
+                    if (!readers_[t])
+                    {
+                      opened = true;
+                      readers_[t].reset(new MzPeak::Spectra(index_.spectra(MzPeak::MetadataDetail::Deferred, MzPeak::SpectraParts::NoMetadataHandles)));
+                    }
+                    local = readers_[t].get();
+                  }
+                  catch (...)
+                  {
+                    made_error = std::current_exception();
+                  }
+                }
+                if (made_error) { std::rethrow_exception(made_error); }
+              }
+              if (!decodeSpectrum(md, local, i, no_peaks, options_, s)) { excluded[k] = 1; }
             }
             catch (...)
             {
@@ -1176,7 +1200,7 @@ namespace OpenMS
         }
         // (before an error: a file changed meanwhile explains it better)
         if (opened) { checkUnchanged(archive_, filename); }
-        else if (any_peaks) { checkNotWritten(archive_, filename); } // (the readers of an earlier batch read this one)
+        else if (!readers_.empty()) { checkNotWritten(archive_, filename); } // (the readers of an earlier batch read this one)
         if (error)
         {
           try
@@ -1242,7 +1266,7 @@ namespace OpenMS
       DecodeAhead& operator=(const DecodeAhead&) = delete;
 
       /// Starts decoding kept[first..last) into @p out and @p excluded, with @p threads OpenMP threads (those of the
-      /// calling thread now: a caller that changes its thread count between batches changes the team of the next one).
+      /// calling thread now: a change the caller makes after this call applies from the next start(), not to this job).
       /// The calling thread's dynamic adjustment and nesting limit go with it: a thread of its own starts from the
       /// process's initial settings, not from what the caller set.
       void start(Size first, Size last, std::vector<MSSpectrum>* out, std::vector<char>* excluded, int threads)
@@ -1835,14 +1859,18 @@ namespace OpenMS
       {
         // the spectrum's record, completed (a copy of its own: the map is shared)
         MzPeak::SpectrumMetadata md = shared.metadata(i);
-        if (part != Part::PEAKS)
+        const auto take_extras = [this, &shared]() -> const MzPeak::SpectrumExtras*
         {
           if (!extras_read)
           {
             extras = shared.spectrumExtras();
             extras_read = true;
           }
-          if (extras != nullptr) { extras->fill(md); }
+          return extras;
+        };
+        if (part != Part::PEAKS)
+        {
+          if (const MzPeak::SpectrumExtras* x = take_extras()) { x->fill(md); }
         }
         const bool metadata_only = part == Part::METADATA || options.getMetadataOnly() || !options.getFillData();
         const bool no_peaks = withoutPeaks(md, options, metadata_only);
@@ -1854,7 +1882,10 @@ namespace OpenMS
           checkUnchanged(shared.archive, shared.filename);
           spectra = std::move(made);
         }
-        decodeSpectrum(md, spectra.get(), i, no_peaks, options, s); // (excludes no spectrum without an ion mobility range)
+        // (excludes no spectrum without an ion mobility range; the record of getSpectrumPeaks() is not completed: the
+        // extras only name the unit of a per-peak ion mobility array that neither its type nor the scan's type names)
+        decodeSpectrum(md, spectra.get(), i, no_peaks, options, s,
+                       part == Part::PEAKS ? std::function<const MzPeak::SpectrumExtras*()>(take_extras) : nullptr);
       }
       catch (Exception::BaseException&)
       {
@@ -1975,7 +2006,8 @@ namespace OpenMS
       const MzPeak::SpectrumMetadata& md = shared->metadata(kept[k]);
       shared->rt[k] = md.retention_time ? *md.retention_time : unset.getRT();
       shared->ms_level[k] = md.ms_level ? static_cast<UInt>(*md.ms_level) : unset.getMSLevel();
-      if (k > 0 && shared->rt[k] < shared->rt[k - 1]) { shared->sorted_by_rt = false; }
+      // (a NaN retention time has no place in the order: findFirstRT() then searches linearly, which skips it)
+      if (std::isnan(shared->rt[k]) || (k > 0 && shared->rt[k] < shared->rt[k - 1])) { shared->sorted_by_rt = false; }
     }
     checkUnchanged(shared->archive, filename); // (the map was read from members opened by the archive's path)
     reader_.reset();

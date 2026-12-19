@@ -792,6 +792,62 @@ START_SECTION((void setSpectrumIndices(const std::vector<Size>& indices)))
 }
 END_SECTION
 
+#if defined(_OPENMP) && (defined(__linux__) || defined(__APPLE__)) // (the open descriptors are listed in /dev/fd)
+START_SECTION([EXTRA] a read of few spectra makes readers only for the threads that decode peaks)
+{
+  // Every reader holds a descriptor (at least) of the peak member. The descriptors open while the consumer gets the
+  // spectrum: a read of one spectrum holds as many with 8 threads as with 1, and a read of a spectrum whose peaks are
+  // skipped as many as a read without peaks (none of them makes a reader).
+  std::string tmp;
+  NEW_TMP_FILE(tmp);
+  tmp += ".mzpeak";
+  PeakMap run;
+  for (Size i = 0; i < 100; ++i)
+  {
+    MSSpectrum s;
+    s.setRT(1.0 + static_cast<double>(i));
+    s.setNativeID("scan=" + std::to_string(i));
+    s.setMSLevel(i % 4 == 0 ? 1 : 2);
+    s.emplace_back(100.0 + static_cast<double>(i), 1.0f);
+    run.addSpectrum(s);
+  }
+  MzPeakFile().store(tmp, run);
+  const auto open_fds = []()
+  {
+    std::error_code ec;
+    Size count = 0;
+    for (std::filesystem::directory_iterator it("/dev/fd", ec), end; !ec && it != end; it.increment(ec)) { ++count; }
+    return count;
+  };
+  struct CountFds : MSDataTransformingConsumer
+  {
+    std::function<Size()> count;
+    Size fds = 0;
+    void consumeSpectrum(SpectrumType&) override { fds = count(); }
+  };
+  const auto fds = [&tmp, &open_fds](int threads, const PeakFileOptions& options, Size position)
+  {
+    omp_set_num_threads(threads);
+    MzPeakFile f;
+    f.setOptions(options);
+    f.setSpectrumIndices({position});
+    CountFds consumer;
+    consumer.count = open_fds;
+    f.transform(tmp, &consumer);
+    return consumer.fds;
+  };
+  const int threads_before = omp_get_max_threads();
+  fds(8, PeakFileOptions(), 1); // (warm-up: what the first read of a process opens and keeps)
+  TEST_EQUAL(fds(8, PeakFileOptions(), 1), fds(1, PeakFileOptions(), 1))
+  PeakFileOptions skip, none;
+  skip.setSkipPeaksMSLevels({1});
+  none.setFillData(false);
+  TEST_EQUAL(fds(8, skip, 0), fds(8, none, 0)) // (position 0: an MS1 spectrum)
+  omp_set_num_threads(threads_before);
+}
+END_SECTION
+#endif
+
 START_SECTION([EXTRA] FileHandler preserves independent SRM traces and unique spectrum IDs in mzPeak)
 {
   PeakMap input;

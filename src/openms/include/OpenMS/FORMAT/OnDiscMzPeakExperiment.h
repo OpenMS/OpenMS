@@ -35,15 +35,25 @@ namespace OpenMS
     @code
     OnDiscMzPeakExperiment exp;
     exp.openFile("run.mzpeak");
+    std::exception_ptr error; // (no exception may leave an OpenMP region: the first is rethrown after it)
     #pragma omp parallel
     {
       std::unique_ptr<IMSExperimentRandomAccess> reader = exp.clone(); // one per thread
       #pragma omp for schedule(dynamic, 256)
       for (SignedSize i = 0; i < SignedSize(exp.size()); ++i)
       {
-        MSSpectrum s = reader->getSpectrumMSLevel(i) == 2 ? reader->getSpectrum(i) : reader->getSpectrumMetadata(i);
+        try
+        {
+          MSSpectrum s = reader->getSpectrumMSLevel(i) == 2 ? reader->getSpectrum(i) : reader->getSpectrumMetadata(i);
+        }
+        catch (...)
+        {
+          #pragma omp critical
+          if (!error) { error = std::current_exception(); }
+        }
       }
     }
+    if (error) { std::rethrow_exception(error); }
     @endcode
 
     @note An instance decodes peaks with a reader of its own (made when it first decodes peaks) and is not
@@ -57,10 +67,13 @@ namespace OpenMS
     row group: about 12 MB for a point archive of Thermo centroids, 40 MB for a chunked one), until it reads another
     group or is destroyed; this is on top of the row group cache's budget (1 GiB). Copies that read nearby spectra
     (e.g. chunks of consecutive indices handed out in order) mostly hold the same groups. Destroy copies that are done.
+    The copies are not bounded by the limit on open files (as the readers of MzPeakFile are): with many copies and a
+    low limit, a copy's first spectrum with peaks fails with Exception::ParseError.
 
     @note If the archive file is replaced or written to after openFile(), the next call that opens members of it (a
     copy's first spectrum with peaks, the first spectrum's metadata, the chromatograms) throws Exception::ParseError
-    rather than combine two files.
+    rather than combine two files. This holds for an archive file (.mzpeak). An archive stored as a directory is not
+    checked and must not change while the experiment, or any copy of it, is open.
 
     @ingroup FileIO
   */
@@ -152,9 +165,14 @@ namespace OpenMS
       The spectrum getSpectrum() gives, less what the archive's metadata map leaves for later: the CV parameters of
       the spectrum, of its scan (the filter string, and an ion mobility given only as a scan CV term), of the
       precursors' isolation windows and selected ions, and the precursors' activation. Cheaper, as these are most
-      of a spectrum's meta values.
+      of a spectrum's meta values. A per-peak ion mobility array has the unit getSpectrum() gives it: where neither
+      its array type nor the scan's ion mobility type names one, it is taken from those CV terms (for which the rest of
+      the metadata is read, as getSpectrum() reads it).
 
       @throws Exception::IndexOverflow if @p index is out of range
+      @throws Exception::ParseError if the spectrum cannot be read
+      @throws Exception::InvalidValue if a per-peak ion mobility array gets a unit no such array can have (FAIMS, CCS),
+      as getSpectrum() throws it
     */
     MSSpectrum getSpectrumPeaks(Size index) override;
 
@@ -170,6 +188,7 @@ namespace OpenMS
     /// The index in the archive (of all its spectra) of spectrum @p index: the same unless scan-level options are set
     Size getSpectrumArchiveIndex(Size index) const;
 
+    /// True if the spectra are sorted by ascending retention time (false if one has a NaN retention time)
     bool isSortedByRT() const override;
 
     /**
