@@ -2798,6 +2798,11 @@ START_SECTION(([EXTRA] store() in parallel throws when a chunk cannot be written
     explicit GlobalLocale(const std::locale& l) : previous(std::locale::global(l)) {}
     ~GlobalLocale() { std::locale::global(previous); }
   };
+  struct ProgressDepth : ProgressLogger
+  {
+    static int get() { return recursion_depth_.load(); }
+  };
+  const int depth = ProgressDepth::get();
   bool threw = false;
   std::string what;
   {
@@ -2814,6 +2819,7 @@ START_SECTION(([EXTRA] store() in parallel throws when a chunk cannot be written
   }
   TEST_EQUAL(threw, true)
   TEST_STRING_EQUAL(what, "injected write failure")
+  TEST_EQUAL(ProgressDepth::get(), depth)   // the progress display of the failed store was ended
 }
 END_SECTION
 #endif

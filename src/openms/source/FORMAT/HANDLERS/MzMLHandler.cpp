@@ -5007,7 +5007,11 @@ namespace OpenMS::Internal
                 }
               }
             }
-            if (wr_err) { std::rethrow_exception(wr_err); }
+            if (wr_err)
+            {
+              logger_.endProgress();   // the display started above; the endProgress() below is not reached
+              std::rethrow_exception(wr_err);
+            }
           }
         }
         os << "\t\t</spectrumList>\n";
