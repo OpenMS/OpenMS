@@ -191,12 +191,16 @@ namespace OpenMS::OpenDIA
     double matched_scans = 0.0;        ///< Scans that contributed points.
     double peak_width_seconds = 0.0;
     double abs_rt_error_seconds = 0.0; ///< |apex - (calibrated) library RT|; 0 without a library RT.
+    double peak_rank = 0.0;            ///< Co-elution rank of the peak among the precursor's peaks (0 = best).
+    double peaks_in_window = 0.0;      ///< Peaks the search found in the precursor's RT window.
   };
   /// Number of search columns.
-  constexpr std::size_t SEARCH_FEATURES = 4;
-  /// Search column names: transition_support, log_matched_scans, log_peak_width, abs_library_rt_error.
+  constexpr std::size_t SEARCH_FEATURES = 6;
+  /// Search column names: transition_support, log_matched_scans, log_peak_width, abs_library_rt_error, peak_rank,
+  /// log_peaks_in_window.
   const std::array<std::string, SEARCH_FEATURES>& searchFeatureNames();
-  /// The four search columns of one candidate: support, log1p(scans), log1p(width), |RT error|.
+  /// The search columns of one candidate: support, log1p(scans), log1p(width), |RT error|, co-elution rank,
+  /// log1p(peaks in window).
   std::array<double, SEARCH_FEATURES> searchFeatures(const SearchPeakFeatures& peak);
 
 }

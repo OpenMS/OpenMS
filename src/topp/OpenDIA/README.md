@@ -24,6 +24,8 @@ get the runs in input order.
   Before each run starts, the available memory must hold one more peak, else the run waits.
 - `-parallel_runs <n>`: at most `n` runs at the same time, without the measurement.
 - The spectrum cache uses one cache for each concurrent run. Make sure that the cache directory has room for the selected number of runs.
+  A complete cache stays for a later stage that reads the same run again (FASTA survey to run stage, first pass to
+  cross-run pass), but only while the disk has room for one more cache per concurrent run.
 - `-memory_limit <GB>`: the memory for the whole process. Default 0: the smallest of the cgroup memory limit of the job
   (also on a cgroup above the task), SLURM's memory request and the free system memory. A container can hide the job
   limits (for example Singularity `--cleanenv`): then only the free memory of the machine is left. Set
@@ -46,34 +48,42 @@ and scorer diagnostics.
 Per run:
 1. **Calibration**, identification-free: library RT to run RT map and tolerance, fragment and precursor m/z offsets and fitted ppm
    tolerance, 1/K0 line, peak-boundary cap. A windowed second pass runs when the whole-run pass finds too few anchors.
+   If the library panel also fails in that pass, a spectrum-centric search of the run (`PanelSearch`: pseudo-spectra
+   matched to the b/y ions of every target-decoy pair, binomial score) chooses a new panel: the pairs with the best
+   scores. `-calibration:panel search` uses that search panel first and the library panel as the fallback.
    The search, grid and interference use 0.6 × the calibrated 1/K0 half width (`-extraction:im_tolerance_scale`, with
    +4.3 % IDs at 1 % true FDP on the r ≈ 7 HeLa entrapment, calibration unchanged). `-extraction:im_tolerance_scale 1` restores
    the calibrated width.
-2. **Candidate search** with the calibrated library: native-scan XIC peak picking, up to 5 peaks per precursor. A
+2. **Candidate search** with the calibrated library: native-scan XIC peak picking, up to 10 peaks per precursor in the first
+   pass. The later passes keep a count from the co-elution ranks of the first-pass IDs (`-extraction:max_peaks 0`,
+   default; a fixed count otherwise). A
    fragment's value in a scan is the sum of the points inside its m/z and 1/K0 window (on diaPASEF, one fragment is
    many points of a frame), as in the extraction grid and the calibration.
 3. **Population**: every candidate of each target-decoy pair whose best candidate has at least 3 supporting fragments.
 4. **One more pass over the spectra** collects the scoring evidence: 6-fragment traces (each fragment within ±10 ppm,
-   `-scoring:trace_tolerance_ppm`) and apex b/y ions, and the 12-fragment grid of every window. A grid is held only while its
+   `-scoring:trace_tolerance_ppm`) and apex b/y ions (a match counts above the median peak intensity of the spectrum), and the 12-fragment grid of every window. A grid is held only while its
    window is open.
-5. **49 scorer features**:
-   - search 4, boundary 5, b/y ions 2, 12-fragment evidence 6, fragment deficit 3, shared-signal interference 4;
+5. **51 scorer features**:
+   - search 6 (with the co-elution rank of the peak and the peaks in the window), boundary 5, b/y ions 2, 12-fragment evidence 6, fragment deficit 3, shared-signal interference 4;
    - evidence block 12 (core fragment and MS1 mass error, MS1 co-elution, isotope and area, MS2 area, ion-mobility
      centroid, co-elution and share);
    - matched filter 9 (`mt_`; per-fragment robust z, leave-one-out correlation, cosine, dominance, LLR);
    - charge-state siblings 4 (`s_n`, `s_co`, `s_best`, `s_best_d`, from the first scoring pass; see step 6).
 6. **Scoring**:
    - `OpenDIA::CrossFitScorer`, three folds by peptide family. Seeds are the calibration anchors' windows and decoy
-     windows. The scorer is a small network with a decoy-whitened readout and two self-training rounds, then one window
+     windows. The scorer is a small network with a decoy-whitened readout and two self-training rounds (the first also keeps
+     the seed positives; more rounds follow while the positives grow by more than the q share), then one window
      per precursor, decoy-tail calibrated scores and pooled paired target-decoy q-values.
-   - Sibling rescoring: the sibling features are computed from those out-of-fold scores and the network scores again.
+   - Sibling rescoring: the sibling features are computed from those out-of-fold scores and the network scores again,
+     with the first-run targets at `-scoring:gbm_positive_q` as the seed positives.
    - Hard-negative GBM rescoring: up to five cross-fitted histogram gradient boosting rounds on the final features,
      trained on q ≤ 0.01 targets against all windows of the hardest 2 % of decoy precursors of each fold. Each fold has
      its own model, so targets and decoys compete inside each fold (q = (D + 1) / T per fold), not across folds, and the
      hard decoys are also selected inside each fold. The rounds form one chain with a fixed number of rounds: no round
      is chosen by its target count, because that would select on the statistic that gives the q-values. Only a
      degenerate round (no split, no training rows or one held-out score in a fold) stops the chain at the round
-     before. The chain is cross-fitted but not nested: from round 2 on, a fold's model depends on its own decoys
+     before. A fold that loses all its targets at q <= `-scoring:gbm_positive_q` in a round keeps its scores of the
+     round before. The chain is cross-fitted but not nested: from round 2 on, a fold's model depends on its own decoys
      through the labels of the other folds.
      The scores are on the per-fold decoy tail scale (comparable across folds), the q-values come from the competition
      inside each fold. Both are final.
@@ -115,21 +125,24 @@ One fixed library is built for all runs, then the analysis runs on it unchanged.
 2. **Coordinates.** PeptDeep RT for every peptidoform (library RT = 100 x PeptDeep RT; the calibration maps any
    monotone scale) and, with `-fasta_library:library_im` (auto: for Bruker `.d` and `.d.zip` runs), CCS converted to 1/K0 for every precursor.
 3. **Survey library** (`<stem>.candidates.<key hash>.parquet`): every pair gets PeptDeep MS2 once, with the fragment
-   rules of step 5. The survey library holds the top 6 fragments (the survey searches them), and
-   `<survey library>.fragments.parquet` the next ones up to `-fasta_library:fragments`. Up to
+   rules of step 5. The survey library holds the top 6 fragments, and
+   `<survey library>.fragments.parquet` the next ones up to `-fasta_library:fragments`. The survey searches all of them. Up to
    40,000 calibration panel pairs (charge 2, no variable modification or
    missed cleavage, length 7-20, even stride over RT) come first. Only the panel pairs calibrate. A survey run that
    fails calibration on this panel is surveyed again with a panel of the same size from the other runs: the pairs with
-   the largest stage-1 co-elution of target or decoy.
+   the largest stage-1 score of target or decoy.
 4. **Survey** (`-fasta_library:prefilter_pairs K > 0`): per run, the unchanged calibration and a two-stage candidate
-   search, with no extraction or scoring. Stage 1 searches the top 6 fragments of every precursor in the calibrated RT
-   tolerance. The pairs of the run are ranked by the larger best stage-1 co-elution of target and decoy. For the top
+   search, with no extraction or scoring. Stage 1 is the calibrated spectrum-centric search (`PanelSearch`) of every
+   pair: pseudo-spectra (peak clusters per mobility slice) are matched to the survey fragments of each precursor with
+   the calibrated fragment m/z offset and tolerance and the calibrated 1/K0. Each precursor is scored only in its
+   calibrated RT window. Its stage-1 score is its best binomial score, and the RT of that spectrum is its apex. The pairs
+   of the run are ranked by the larger stage-1 score of target and decoy. For the top
    2 × K pairs of this ranking, stage 2 searches every survey fragment (the survey library and its side file) and the
-   MS1 isotopes M0..M2 again, only in ±10 s around the apex of the best stage-1 peak (from the spectrum cache). Each
+   MS1 isotopes M0..M2 again, only in ±10 s around the stage-1 apex (from the spectrum cache). Each
    precursor with a stage-2 peak gives one row per run of 15 features: co-elution, fragment support, matched scans, RT
    error, FWHM, peaks in the window, cosine of the apex and area intensities with the library, top-1 and top-3 library
    fragments at the apex, 1/K0 error, MS1 M0 area and apex, MS1 correlation with the fragments and MS1 isotope shape.
-   A logistic model of these features is learned on the run set in 2 rounds that start from the stage-1 co-elution:
+   A logistic model of these features is learned on the run set in 2 rounds that start from the stage-1 score:
    positives are targets at pair q-value <= 1 %, negatives are decoys, with 3 folds by pair (each fold is scored by
    the model of the other two). The statistic of a target or decoy is its largest probability over all runs, and the
    pair's raw statistic is the larger of its target and decoy statistics. Thus targets and decoys are selected alike.
@@ -222,8 +235,13 @@ annotations and unestimable level q-values are `NA` in TSV or null in Parquet, n
 ### Configurable reporting filters
 
 `-report:q 0.01`, `-report:peptide_q 0.01` and `-report:protein_q 0.01` are the defaults. Precursor quantities require both run-level
-and global precursor cuts. Peptide/protein quantities require their selected-context and global cuts in addition.
-`-report:inference_context run-specific|experiment-wide` selects the reporting context (default `run-specific`). All three
+and global precursor cuts. The global cut controls the search over the whole library. The run q of a precursor that passes
+it is therefore estimated only over the confident library (the target-decoy pairs whose target passes the global cut, as
+the match-between-runs pass of DIA-NN). Other precursors keep the run q of the whole-library search. Peptide/protein
+quantities require their selected-context and global cuts in addition.
+`-report:inference_context run-specific|experiment-wide|global` selects the reporting context (default `run-specific`).
+With `global`, a peptide or protein group is gated on its global q alone, and a run value still needs a precursor that
+passes the cuts in that run. All three
 contexts remain exported, and explicit run-specific columns never change meaning with this option. These options
 filter reports and quantities, not the underlying candidate evidence.
 

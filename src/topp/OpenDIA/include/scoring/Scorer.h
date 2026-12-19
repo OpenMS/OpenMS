@@ -99,6 +99,9 @@ namespace OpenMS::OpenDIA
     2. Round 0 trains on the seed rows (e.g. anchor windows as positives, decoy windows as negatives).
     3. Rounds 1 and 2 relabel: the training folds are scored by the previous model, precursor winners compete in the
        pooled paired TDC, target winners at q <= self_q[r] are the positives and all decoy precursor winners the negatives.
+       Round 1 also keeps the seed positives of the training folds, so a weak round-0 model cannot empty its positives.
+       Further rounds at the last self_q follow while the previous model finds more positives than it was trained on, by
+       more than the last self_q share of them (at most max_extra_rounds).
     4. Each fit uses Adam on minibatches of batch_positive + batch_negative rows for at most max_epochs epochs of
        steps_per_epoch steps, and keeps the parameters with the best readout objective on a validation share of the
        rows (selected by a hash of the row's group, so pairs or families stay together; patience `patience` epochs).
@@ -135,6 +138,10 @@ namespace OpenMS::OpenDIA
       double learning_rate = 1e-3;
       unsigned validation_percent = 15; ///< Rows whose group hash % 100 is below this validate.
       std::vector<double> self_q = {0.15, 0.05}; ///< One self-training round per entry.
+      /// Up to this many further rounds at the last self_q, each only while the previous model found more positives than
+      /// its own training round used, by more than the last self_q share of them (the expected false positives).
+      /// A weak run (few seed anchors) can still gain after the self_q rounds.
+      std::size_t max_extra_rounds = 8;
     };
 
     struct Seed

@@ -97,6 +97,10 @@ add_executable(OpenDIACalibration_test Calibration_test.cpp)
 target_link_libraries(OpenDIACalibration_test PRIVATE OpenDIA_impl)
 add_test(NAME OpenDIACalibration_test COMMAND OpenDIACalibration_test)
 
+add_executable(OpenDIAPanelSearch_test PanelSearch_test.cpp)
+target_link_libraries(OpenDIAPanelSearch_test PRIVATE OpenDIA_impl)
+add_test(NAME OpenDIAPanelSearch_test COMMAND OpenDIAPanelSearch_test)
+
 add_executable(OpenDIAPeakFeatures_test PeakFeatures_test.cpp)
 target_link_libraries(OpenDIAPeakFeatures_test PRIVATE OpenDIA_impl)
 add_test(NAME OpenDIAPeakFeatures_test COMMAND OpenDIAPeakFeatures_test)

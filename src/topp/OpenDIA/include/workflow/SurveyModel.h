@@ -50,8 +50,8 @@ namespace OpenMS::OpenDIA::SurveyModel
 
   /**
     Learned survey statistic. Rows (one per run and precursor with a stage-2 peak, @p precursor the library index) of
-    STAGE2_FEATURES features in @p x. @p s1 is the stage-1 co-elution of each row. 2 rounds starting from the stage-1
-    co-elution: positives are targets at pair q <= 1 % (their best row), negatives decoys (best row, at most
+    STAGE2_FEATURES features in @p x. @p s1 is the stage-1 score of each row. 2 rounds starting from the stage-1
+    score: positives are targets at pair q <= 1 % (their best row), negatives decoys (best row, at most
     max(3 x positives, 200,000), fixed seed), 3 folds by pair, each fold scored by the model of the other two.
     Returns the best probability per precursor (0 without rows).
   */
