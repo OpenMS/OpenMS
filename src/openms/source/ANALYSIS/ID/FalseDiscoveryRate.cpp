@@ -224,6 +224,13 @@ namespace OpenMS
       return;
     }
 
+    // the search score is kept as meta value "<score type>_score": an invalid name throws here, before any
+    // identification is sorted, cut or converted
+    for (const PeptideIdentification& id : ids)
+    {
+      MetaInfoInterface::metaRegistry().registerName(id.getScoreType() + "_score");
+    }
+
     bool higher_score_better = ids.begin()->isHigherScoreBetter();
 
     // first search for all identifiers and charge variants
@@ -439,7 +446,8 @@ namespace OpenMS
             continue;
           }
 
-          std::string score_type = it->getScoreType() + "_score";
+          // (the name was checked at the top, so this is only a lookup)
+          const UInt score_index = MetaInfoInterface::metaRegistry().registerName(it->getScoreType() + "_score");
           vector<PeptideHit> hits;
           for (PeptideHit& hit : it->getHits()) // moved to 'hits', which replaces them below
           {
@@ -479,7 +487,7 @@ namespace OpenMS
                 }
               }              
             }
-            hit.setMetaValue(score_type, hit.getScore());
+            hit.setMetaValue(score_index, hit.getScore());
             hit.setScore(score_to_fdr[hit.getScore()]);
             hits.push_back(std::move(hit));
           }

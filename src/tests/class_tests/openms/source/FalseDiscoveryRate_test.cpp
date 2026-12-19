@@ -1769,7 +1769,72 @@ START_SECTION((void applyEstimated(ProteinIdentification& id, bool groups_too = 
 }
 END_SECTION
 
-END_TEST
+START_SECTION([EXTRA] apply(PeptideIdentificationList&) with a score type that is no valid meta value name leaves the hits intact)
+{
+  // the search score is kept as meta value "<score type>_score"; a non-ASCII name is rejected by MetaInfoRegistry
+  auto make_ids = []()
+  {
+    PeptideIdentification id;
+    id.setScoreType("Sc\xC3\xB6re");
+    id.setHigherScoreBetter(true);
+    for (const auto& [sequence, charge, score, label] : vector<tuple<string, int, double, string>>{
+           {"PEPTIDER", 3, 9.0, "target"}, {"PEPTIDEK", 2, 8.0, "target"}, {"KEDITPEP", 2, 5.0, "decoy"}})
+    {
+      PeptideHit hit;
+      hit.setSequence(AASequence::fromString(sequence));
+      hit.setCharge(charge);
+      hit.setScore(score);
+      hit.setMetaValue("target_decoy", label);
+      id.insertHit(hit);
+    }
+    return PeptideIdentificationList{id};
+  };
+  FalseDiscoveryRate fdr;
+  Param p = fdr.getParameters();
+  p.setValue("use_all_hits", "true");
+  p.setValue("split_charge_variants", "true");
+  fdr.setParameters(p);
+  // charge 2 is processed first: the charge 3 hit must not have been moved out (leaving an empty hit) when the name is rejected
+  PeptideIdentificationList ids = make_ids();
+  TEST_EXCEPTION(Exception::InvalidMetaValueName, fdr.apply(ids))
+  TEST_EQUAL(ids[0].getHits().size(), 3)
+  TEST_EQUAL(ids[0].getHits()[0].getSequence().toString(), "PEPTIDER")
+  TEST_EQUAL(ids[0].getHits()[0].metaValueExists("target_decoy"), true)
+  TEST_REAL_SIMILAR(ids[0].getHits()[0].getScore(), 9.0)
 
+  // with peptide FDRs: the first hit must not have got its peptide q-value when the name is rejected
+  p.setValue("split_charge_variants", "false");
+  fdr.setParameters(p);
+  ids = make_ids();
+  TEST_EXCEPTION(Exception::InvalidMetaValueName, fdr.apply(ids, true))
+  TEST_EQUAL(ids[0].getHits()[0].getSequence().toString(), "PEPTIDER")
+  TEST_EQUAL(ids[0].getHits()[0].metaValueExists(Constants::UserParam::PEPTIDE_Q_VALUE), false)
+
+  // with the default use_all_hits=false: the identification must not have been cut to its best hit
+  p.setValue("use_all_hits", "false");
+  fdr.setParameters(p);
+  ids = make_ids();
+  TEST_EXCEPTION(Exception::InvalidMetaValueName, fdr.apply(ids))
+  TEST_EQUAL(ids[0].getHits().size(), 3)
+
+  // several identifications: the first (valid name) must not have been converted when the second, with or without
+  // hits, is rejected
+  p.setValue("use_all_hits", "true");
+  fdr.setParameters(p);
+  for (const bool second_has_hits : {true, false})
+  {
+    ids = make_ids();
+    PeptideIdentification second = ids[0];
+    if (!second_has_hits) { second.getHits().clear(); }
+    ids.push_back(second);
+    ids[0].setScoreType("Score");
+    TEST_EXCEPTION(Exception::InvalidMetaValueName, fdr.apply(ids))
+    TEST_EQUAL(ids[0].getHits().size(), 3)
+    TEST_REAL_SIMILAR(ids[0].getHits()[0].getScore(), 9.0)
+  }
+}
+END_SECTION
+
+END_TEST
 
 
