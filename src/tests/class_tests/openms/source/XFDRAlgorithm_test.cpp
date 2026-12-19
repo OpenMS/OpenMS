@@ -115,4 +115,21 @@ START_SECTION([EXTRA] a hit in the last bin of the score histograms gets the FDR
 }
 END_SECTION
 
+START_SECTION([EXTRA] a score range wider than Int counts its bins without overflow)
+{
+  // the score bounds are Int: max - min = 3e9 overflowed in Int arithmetic
+  PeptideIdentificationList peptide_ids;
+  std::vector<ProteinIdentification> protein_ids;
+  XQuestResultXMLFile().load(OPENMS_GET_TEST_DATA_PATH("XFDRAlgorithm_input.xquest.xml"), peptide_ids, protein_ids);
+  peptide_ids[0].getHits()[0].setScore(-1.5e9);
+  peptide_ids[1].getHits()[0].setScore(1.5e9);
+  XFDRAlgorithm fdr_algorithm;
+  Param algo_param = fdr_algorithm.getParameters();
+  algo_param.setValue("binsize", 1e8);
+  fdr_algorithm.setParameters(algo_param);
+  TEST_EQUAL(fdr_algorithm.run(peptide_ids, protein_ids[0]), XFDRAlgorithm::ExitCodes::EXECUTION_OK)
+  TEST_EQUAL(peptide_ids[1].getHits()[0].metaValueExists("XFDR:FDR"), true)
+}
+END_SECTION
+
 END_TEST

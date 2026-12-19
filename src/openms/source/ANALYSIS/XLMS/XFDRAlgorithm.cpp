@@ -399,7 +399,7 @@ using namespace OpenMS;
     // One value per histogram bin, counted as Math::Histogram does. Stepping a bin centre up to max_score_ stopped one bin
     // short whenever (max - min) / binsize is not an integer or the sum drifts, and the hits in the last bin then read
     // past the end of fdr.
-    const Size n_bins = this->max_score_ > this->min_score_ ? Size(std::ceil((this->max_score_ - this->min_score_) / arg_binsize_)) : 1;
+    const Size n_bins = this->max_score_ > this->min_score_ ? Size(std::ceil((double(this->max_score_) - this->min_score_) / arg_binsize_)) : 1;
     fdr.reserve(n_bins);
     for (Size bin = 0; bin < n_bins; ++bin)
     {
