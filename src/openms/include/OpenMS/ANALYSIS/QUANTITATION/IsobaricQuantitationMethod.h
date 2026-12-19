@@ -165,8 +165,8 @@ protected:
       @param[in] stringlist The StringList to convert.
       @return An isotope correction matrix as Matrix<double>.
       @throws Exception::InvalidParameter if @p stringlist does not have one row per channel
-      @throws Exception::InvalidValue if a row has the wrong number of columns, an entry that is neither 'NA' nor a
-              number between 0 and 100, or (iTRAQ) impurities that sum to more than 100 %
+      @throws Exception::InvalidValue if a row has the wrong number of columns, an entry that is neither 'NA' or '-1' (no
+              impurity) nor a number between 0 and 100, or (iTRAQ) impurities that sum to more than 100 %
     */
     Matrix<double> stringListToIsotopeCorrectionMatrix_(const std::vector<std::string>& stringlist) const;
 
