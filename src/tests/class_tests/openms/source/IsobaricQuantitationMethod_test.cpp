@@ -167,11 +167,23 @@ START_SECTION([EXTRA] TMT data sheets: impurities relative to the main peak)
   TEST_REAL_SIMILAR(itraq.getIsotopeCorrectionMatrix()(0, 0), 0.929)
   TEST_REAL_SIMILAR(itraq.getIsotopeCorrectionMatrix()(1, 0), 0.059)
 
-  // impurities above 100 % in sum: no share left for iTRAQ, a main peak below half of the ions for TMT
+  // impurities above 100 % in sum: no share left for iTRAQ, impurities larger than the main peak for TMT
   tmt.correction_list = ListUtils::create<std::string>("0.0/1.0/5.9/0.2,60.0/60.0/0.0/0.0,0.0/3.0/4.5/0.1,0.1/4.0/3.5/0.1");
-  TEST_REAL_SIMILAR(tmt.getIsotopeCorrectionMatrix()(1, 1), 100.0 / 220.0)
+  TEST_EXCEPTION(Exception::InvalidValue, tmt.getIsotopeCorrectionMatrix())
   itraq.correction_list = tmt.correction_list;
   TEST_EXCEPTION(Exception::InvalidValue, itraq.getIsotopeCorrectionMatrix())
+  // exactly 100 %: a whole iTRAQ label in other channels (diagonal 0), but for TMT impurities as large as the main peak
+  // (reciprocal ones would make two columns identical: 126 and 127 each with 100 % at the other's position)
+  tmt.correction_list = ListUtils::create<std::string>("0.0/0.0/100.0/0.0,0.0/100.0/0.0/0.0,0.0/3.0/4.5/0.1,0.1/4.0/3.5/0.1");
+  TEST_EXCEPTION(Exception::InvalidValue, tmt.getIsotopeCorrectionMatrix())
+  itraq.correction_list = tmt.correction_list;
+  TEST_EQUAL(itraq.getIsotopeCorrectionMatrix()(0, 0), 0.0)
+  // just below the main peak: accepted, and the label keeps more than half of its ions (100 / 199.9)
+  tmt.correction_list = ListUtils::create<std::string>("0.0/0.0/99.9/0.0,0.0/1.0/5.9/0.2,0.0/3.0/4.5/0.1,0.1/4.0/3.5/0.1");
+  TEST_REAL_SIMILAR(tmt.getIsotopeCorrectionMatrix()(0, 0), 100.0 / 199.9)
+  // a misplaced decimal point (83/30 for 8.3/0.3)
+  tmt.correction_list = ListUtils::create<std::string>("0.0/0.0/83.0/30.0,0.0/1.0/5.9/0.2,0.0/3.0/4.5/0.1,0.1/4.0/3.5/0.1");
+  TEST_EXCEPTION(Exception::InvalidValue, tmt.getIsotopeCorrectionMatrix())
 }
 END_SECTION
 

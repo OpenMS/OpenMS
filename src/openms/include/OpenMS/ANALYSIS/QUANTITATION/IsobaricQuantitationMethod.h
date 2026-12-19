@@ -155,7 +155,9 @@ protected:
       read depends on the vendor's convention (impuritiesRelativeToMainPeak_()):
       - TMT (Thermo data sheets, "Reporter Ion Isotopic Distributions"): relative to the label's main peak, which the
         sheet gives as 100 %. Of 100 + S ions of the label (S: the sum of its impurities), 100 are in its own channel
-        and p in the channel of an impurity p: the diagonal is 100 / (100 + S), an entry p / (100 + S).
+        and p in the channel of an impurity p: the diagonal is 100 / (100 + S), an entry p / (100 + S). A row with S of
+        100 % or more (impurities as large as the main peak) is rejected; below that, each column is strictly diagonally
+        dominant, so the matrix is invertible.
       - iTRAQ (SCIEX certificates) and any other method type: shares of all ions of the label, which sum to 100 % with
         the main peak: the diagonal is (100 - S) / 100, an entry p / 100. A row with S above 100 % is rejected.
 
@@ -166,7 +168,8 @@ protected:
       @return An isotope correction matrix as Matrix<double>.
       @throws Exception::InvalidParameter if @p stringlist does not have one row per channel
       @throws Exception::InvalidValue if a row has the wrong number of columns, an entry that is neither 'NA' or '-1' (no
-              impurity) nor a number between 0 and 100, or (iTRAQ) impurities that sum to more than 100 %
+              impurity) nor a number between 0 and 100, or impurities that sum to more than 100 % (iTRAQ) or to 100 % or
+              more (TMT)
     */
     Matrix<double> stringListToIsotopeCorrectionMatrix_(const std::vector<std::string>& stringlist) const;
 

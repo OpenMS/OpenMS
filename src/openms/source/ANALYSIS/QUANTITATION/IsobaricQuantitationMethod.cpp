@@ -234,6 +234,12 @@ namespace OpenMS
       double total;
       if (impuritiesRelativeToMainPeak_())
       {
+        // impurities as large as the main peak, by definition the label's largest, are an input error (e.g. a misplaced
+        // decimal point); below it every column is strictly diagonally dominant, so the matrix stays invertible
+        if (impurity_sum >= 100.0)
+        {
+          throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, std::string("The corrections for channel ") + getChannelInformation()[contributing_channel].name + " (ID #" + contributing_channel + ") sum to 100% or more of its main peak!", l);
+        }
         total = 100.0 + impurity_sum;
         self_share = 100.0 / total;
       }
