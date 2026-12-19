@@ -3502,6 +3502,13 @@ namespace OpenMS::Internal
                                        const std::string& value,
                                        const std::string& unit_accession)
     {
+      // SampledNoise::SKIP loads no sampled noise, also not as a spectrum userParam of that name (the noise of a spectrum
+      // is a meta value of that name, see populateSpectraWithData_()): skipped before its value or unit is converted
+      if (parent_tag == "spectrum"sv && options_.getSampledNoise() == PeakFileOptions::SampledNoise::SKIP && isSampledNoiseArray(name))
+      {
+        return;
+      }
+
       // create a DataValue that contains the data in the right type
       DataValue data_value = fromXSDString(type, value);
 
@@ -3577,9 +3584,6 @@ namespace OpenMS::Internal
       }
       else if (parent_tag == "spectrum"sv)
       {
-        // SampledNoise::SKIP loads no sampled noise, also not as a userParam of that name (the noise of a spectrum is a
-        // meta value of that name, see populateSpectraWithData_())
-        if (options_.getSampledNoise() == PeakFileOptions::SampledNoise::SKIP && isSampledNoiseArray(name)) { return; }
         spec_.setMetaValue(name, data_value);
       }
       else if (parent_tag == "chromatogram"sv)

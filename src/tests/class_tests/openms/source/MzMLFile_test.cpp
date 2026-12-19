@@ -2324,7 +2324,8 @@ START_SECTION((Thermo metadata survives mzML serialization, sorting, and reloadi
   string with_user_param = encoded;
   const Size scan_list = with_user_param.find("<scanList");
   TEST_NOT_EQUAL(scan_list, string::npos)
-  with_user_param.insert(scan_list, "<userParam name=\"sampled noise intensity array\" type=\"xsd:string\" value=\"0.5\"/>\n");
+  // (not converted either: this value is no xsd:double)
+  with_user_param.insert(scan_list, "<userParam name=\"sampled noise intensity array\" type=\"xsd:double\" value=\"n/a\"/>\n");
   PeakMap user_param_skipped;
   noise_file.loadBuffer(with_user_param, user_param_skipped);
   TEST_FALSE(user_param_skipped[0].metaValueExists("sampled noise intensity array"))
