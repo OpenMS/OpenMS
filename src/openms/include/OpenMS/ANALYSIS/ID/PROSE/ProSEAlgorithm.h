@@ -109,6 +109,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       Size decoy_psms = 0;                     ///< decoy PSMs in the final IDs (after FDR, if applied)
       bool fdr_applied = false;                ///< true if PSM-level FDR filtering ran
       double achieved_psm_fdr = -1.0;          ///< max retained q-value after FDR (<0 = n/a)
+      double lowest_psm_q_value = -1.0;        ///< lowest PSM q-value before FDR:PSM filtered (<0 = n/a); above FDR:PSM, no PSM passes
       Size unique_peptides = 0;                ///< distinct peptide sequences among top hits
       Size unique_proteins = 0;                ///< distinct protein accessions among top hits
       std::map<Int, Size> charge_histogram;    ///< precursor charge -> PSM count
@@ -214,7 +215,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       bool classic_training = false; ///< Percolator's training up to 3.09 (parameter 'rescoring:classic_training')
       bool single_cneg = false;    ///< one Cneg candidate instead of three
       std::string solver = "newton"; ///< Percolator's SVM solver (parameter 'rescore_solver', default 'newton')
-      std::string use_pi0 = "true"; ///< pi0 estimate in the q-values and PEPs ('rescoring:use_pi0': true, false (the executable with TDC), auto)
+      std::string use_pi0 = "false"; ///< pi0 estimate in the q-values and PEPs ('rescoring:use_pi0': true, false (the executable with TDC), auto)
       bool calc_mass_feature = false; ///< Percolator trains on CalcMass ('rescoring:calc_mass_feature'; off, as the tool's default and OpenMS develop since #10717)
       bool fixed_enzyme_termini = false; ///< protein termini are enzymatic sites for enzN/enzC ('rescoring:fixed_enzyme_termini'; UNSAFE: breaks FDR control with Met clipping, keep false)
       bool peptide_level = true;   ///< also Percolator's peptide-level q-values and PEPs (parameter 'rescoring:peptide_level', default)
@@ -531,7 +532,9 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     /**
      * @brief Annotate PSM q-values by target-decoy competition of the best hit of each spectrum, as FDR:PSM does.
      *
-     * Uses FalseDiscoveryRate (decoy hits are kept and annotated) and replaces hit scores by q-values; no filtering.
+     * The q-values are (D + 1) / T (D decoys and T targets scoring at least as well), as Percolator's with
+     * target-decoy competition, so a file has the same estimate whether Percolator rescored it or not. The best hit of
+     * each spectrum is kept, decoys included, and its score replaced by the q-value; no filtering.
      * With FDR:PSM_groups = 'scored_charges' and multiply charged fragments scored (scoring:fragment_charges), PSMs
      * whose best hits were scored with different numbers of fragment charges compete separately, because HyperScore
      * grows with the number of theoretical ions. With one group, or a group without target or decoy hits, all PSMs
@@ -656,7 +659,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      *
      * For PSMs that rescoreWithPercolator() rescored (@p rescored), the scores are Percolator
      * q-values already. Otherwise they get q-values by annotatePsmQValues() first (FDR:PSM_groups
-     * of this instance; without a decoy PSM the conservative 1/T), provided the run has decoy proteins
+     * of this instance), provided the run has decoy proteins
      * (protein hits with 'target_decoy' "decoy"). The PSMs are then filtered at @p psm_fdr
      * (IDFilter::filterHitsByScore); target and decoy PSMs are filtered alike, decoys are not removed
      * (that is the protein FDR's finalization, see applyCompleteSetProteinFDR()).
@@ -2356,11 +2359,16 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     static bool hasPSMs_(const PeptideIdentificationList& ids);
 
     /// Helper: target-decoy q-values of the PSMs of @p peptide_ids by their main scores, competing all together
-    /// (FalseDiscoveryRate, decoys kept), and without a decoy PSM the conservative 1/T of the T PSMs instead of 0.
-    /// With @p plus_one, the +1-corrected (D + 1) / T at every score, as Percolator estimates its q-values, also with
-    /// decoys (for PSMs that Percolator scored, see rescoreFilesTogether_()).
-    static void tdcQValues_(PeptideIdentificationList& peptide_ids, bool plus_one = false);
+    /// (decoys kept): the +1-corrected (D + 1) / T at every score, as Percolator estimates its q-values without pi0.
+    /// Without a decoy PSM that is 1/T for each of the T PSMs.
+    static void tdcQValues_(PeptideIdentificationList& peptide_ids);
 
+    /// Helper: the lowest score of the first hits of @p peptide_ids (their lowest q-value, before FDR:PSM filters);
+    /// -1 without a hit.
+    static double lowestScore_(const PeptideIdentificationList& peptide_ids);
+
+    /// Helper: a warning if FDR:PSM was applied and the lowest q-value of @p stats is above it, so that no PSM passes.
+    void warnIfNoPsmPasses_(const RunStatistics& stats) const;
 
     /// The pre-FDR copy may replace the final PSMs. Retry rejected models only for ordinary per-file
     /// Percolator, also where 'joint'/'static' fall back to it (chunked or open search): an empty
