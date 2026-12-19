@@ -250,17 +250,27 @@ if(WITH_ONNX)
     endif()
 
     if(NOT MODEL_IS_VALID)
-      message(STATUS "Fetching PeptDeep model: ${MODEL} from archive...")
-      file(
-        DOWNLOAD "${OPENMS_PEPTDEEP_MODEL_URL}/${MODEL}" "${MODEL_PATH}"
-        STATUS DOWNLOAD_STATUS
-        SHOW_PROGRESS
-        TLS_VERIFY ON
-        EXPECTED_HASH "SHA256=${EXPECTED_SHA256}"
-      )
+      # Retry a few times: a dropped connection (e.g. curl error 56) on a CI
+      # runner should not fail the whole configure step.
+      foreach(DOWNLOAD_ATTEMPT RANGE 1 3)
+        message(STATUS "Fetching PeptDeep model: ${MODEL} from archive (attempt ${DOWNLOAD_ATTEMPT}/3)...")
+        file(
+          DOWNLOAD "${OPENMS_PEPTDEEP_MODEL_URL}/${MODEL}" "${MODEL_PATH}"
+          STATUS DOWNLOAD_STATUS
+          SHOW_PROGRESS
+          TLS_VERIFY ON
+          EXPECTED_HASH "SHA256=${EXPECTED_SHA256}"
+        )
 
-      list(GET DOWNLOAD_STATUS 0 DOWNLOAD_CODE)
-      list(GET DOWNLOAD_STATUS 1 DOWNLOAD_MESSAGE)
+        list(GET DOWNLOAD_STATUS 0 DOWNLOAD_CODE)
+        list(GET DOWNLOAD_STATUS 1 DOWNLOAD_MESSAGE)
+
+        if(DOWNLOAD_CODE EQUAL 0)
+          break()
+        endif()
+        file(REMOVE "${MODEL_PATH}")
+        message(STATUS "Download of PeptDeep model ${MODEL} failed: ${DOWNLOAD_MESSAGE}")
+      endforeach()
 
       if(NOT DOWNLOAD_CODE EQUAL 0)
         file(REMOVE "${MODEL_PATH}")
