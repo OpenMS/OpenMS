@@ -3577,6 +3577,9 @@ namespace OpenMS::Internal
       }
       else if (parent_tag == "spectrum"sv)
       {
+        // SampledNoise::SKIP loads no sampled noise, also not as a userParam of that name (the noise of a spectrum is a
+        // meta value of that name, see populateSpectraWithData_())
+        if (options_.getSampledNoise() == PeakFileOptions::SampledNoise::SKIP && isSampledNoiseArray(name)) { return; }
         spec_.setMetaValue(name, data_value);
       }
       else if (parent_tag == "chromatogram"sv)

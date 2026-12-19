@@ -2320,6 +2320,15 @@ START_SECTION((Thermo metadata survives mzML serialization, sorting, and reloadi
   {
     TEST_FALSE(without_noise[0].metaValueExists(name))
   }
+  // nor as a spectrum userParam of that name (e.g. written by another program)
+  string with_user_param = encoded;
+  const Size scan_list = with_user_param.find("<scanList");
+  TEST_NOT_EQUAL(scan_list, string::npos)
+  with_user_param.insert(scan_list, "<userParam name=\"sampled noise intensity array\" type=\"xsd:string\" value=\"0.5\"/>\n");
+  PeakMap user_param_skipped;
+  noise_file.loadBuffer(with_user_param, user_param_skipped);
+  TEST_FALSE(user_param_skipped[0].metaValueExists("sampled noise intensity array"))
+  TEST_EQUAL(user_param_skipped[0].size(), 2)
   noise_file.getOptions().setSampledNoise(PeakFileOptions::SampledNoise::LOAD);
   PeakMap with_noise;
   noise_file.loadBuffer(encoded, with_noise);
