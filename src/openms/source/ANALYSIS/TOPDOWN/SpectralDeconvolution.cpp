@@ -134,9 +134,9 @@ namespace OpenMS
 
     defaults_.setValue(
       "precursor_mz", 0.0,
-      "Target precursor m/z value. This option must be used in combination with the -precursor_charge option; otherwise, it will be ignored. "
-      "If the -precursor_charge option is specified but this option is not, the precursor m/z value from the input mzML file will be used as the "
-      "default.");
+      "Target precursor m/z value. This option must be used in combination with the -precursor_charge or the -precursor_mass option; otherwise, "
+      "it will be ignored. If one of them is specified but this option is not, the precursor m/z value from the input mzML file will be used as "
+      "the default.");
     defaults_.setMinFloat("precursor_mz", 0.0);
     defaults_.addTag("precursor_mz", "advanced");
 

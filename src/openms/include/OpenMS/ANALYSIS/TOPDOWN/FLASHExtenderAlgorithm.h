@@ -1,9 +1,9 @@
-// Copyright (c) 2002-2024, The OpenMS Team -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
 //
 // --------------------------------------------------------------------------
-// $Maintainer: Kyowon Jeong$
-// $Authors: Kyowon Jeong$
+// $Maintainer: Kyowon Jeong $
+// $Authors: Kyowon Jeong $
 // --------------------------------------------------------------------------
 
 #pragma once
@@ -593,7 +593,7 @@ private:
   void loadCleavageTables_();
   std::vector<double> suffix_shifts_;
   std::vector<ProteinHit> proteoform_hits_;
-  double tol_;
+  double tol_ = 0; ///< set by run()
 
   bool skip_precursor_inference_ = true;
   /// set MatchedMassIndices on every proteoform hit (setReportMatchedMasses)

@@ -14,17 +14,6 @@
 
 namespace OpenMS
 {
-  namespace
-  {
-    /// the process-wide feature index (numberFeatures)
-    uint next_feature_index = 1;
-  }
-
-  void MassFeatureTrace::resetFeatureIndex()
-  {
-    next_feature_index = 1;
-  }
-
   MassFeatureTrace::MassFeatureTrace() : DefaultParamHandler("MassFeatureTrace")
   {
     Param mtd_defaults = MassTraceDetection().getDefaults();
@@ -57,14 +46,14 @@ namespace OpenMS
   }
 
   std::vector<FLASHHelperClasses::MassFeature> MassFeatureTrace::findFeaturesAndUpdateQscore2D(const PrecalculatedAveragine& averagine, std::vector<DeconvolvedSpectrum>& deconvolved_spectra,
-                                                                                                     int ms_level, bool is_decoy)
+                                                                                                     int ms_level, bool is_decoy, uint& next_feature_index)
   {
     auto traced = traceFeatures(averagine, deconvolved_spectra, ms_level, is_decoy);
-    return numberFeatures(traced, deconvolved_spectra);
+    return numberFeatures(traced, deconvolved_spectra, next_feature_index);
   }
 
   std::vector<FLASHHelperClasses::MassFeature> MassFeatureTrace::numberFeatures(TracedFeatures& traced, std::vector<DeconvolvedSpectrum>& deconvolved_spectra,
-                                                                                const std::vector<Size>& spectrum_indices)
+                                                                                uint& next_feature_index, const std::vector<Size>& spectrum_indices)
   {
     // the tracing reads no feature index or 2D Qscore, so labelling the peak groups of all features after it (in the feature order, so a
     // peak group labelled twice keeps the later one) leaves them as labelling each feature when it was found did
@@ -381,10 +370,11 @@ namespace OpenMS
       mass_feature.per_charge_intensity = per_charge_intensity;
       mass_feature.per_isotope_intensity = per_isotope_intensity;
 
-      // m/z of the representative charge state: the z protons the ion carries divide down to
-      // exactly one proton, independent of z. Omitting it made every Rep_average_mz /
-      // Precursor_average_mz short by 1.00727646688 Th.
-      mass_feature.rep_mz = mass_feature.avg_mass / rep_pg.getRepAbsCharge() + Constants::PROTON_MASS_U;
+      // m/z of the representative charge state: the z protons the ion carries (positive mode) or lacks (negative mode)
+      // divide down to exactly one proton, independent of z. The double constant, not the float of
+      // FLASHHelperClasses::getChargeMass(): the positive mode values stay as they were.
+      mass_feature.rep_mz = mass_feature.avg_mass / rep_pg.getRepAbsCharge()
+                            + (is_positive ? Constants::PROTON_MASS_U : -Constants::PROTON_MASS_U);
       mass_feature.scan_number = rep_pg.getScanNumber();
       mass_feature.min_scan_number = min_scan_number;
       mass_feature.max_scan_number = max_scan_number;

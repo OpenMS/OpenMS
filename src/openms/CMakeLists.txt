@@ -78,7 +78,7 @@ set(OPENMS_DEP_LIBRARIES)
 ## setup the arguments to 'target_link_libraries(OpenMS PRIVATE ${OPENMS_DEP_PRIVATE_LIBRARIES})'
 ## Note: Eigen3::Eigen is PRIVATE because Eigen types are not exposed in the public API
 ## Note: Evergreen is PRIVATE because it's only used internally by BayesianProteinInferenceAlgorithm
-## Note: CRoaring is PRIVATE because it's only used internally by FLASHGappedTaggerAlgorithm
+## Note: CRoaring (OPENMS_ROARING_TARGET) is PRIVATE because it's only used internally by FLASHGappedTaggerAlgorithm
 ## Note: LibSVM::LibSVM is PRIVATE because LIBSVM types are not exposed in the public API;
 ##       they are fully encapsulated by the SimpleSVM wrapper (Pimpl) (see #8547).
 set(OPENMS_DEP_PRIVATE_LIBRARIES
@@ -89,7 +89,7 @@ set(OPENMS_DEP_PRIVATE_LIBRARIES
   BZip2::BZip2
   Eigen3::Eigen
   Evergreen
-  CRoaring
+  ${OPENMS_ROARING_TARGET}
   GTE
   LibSVM::LibSVM
   Quadtree
@@ -610,6 +610,14 @@ endif()
 # option has no effect when LibXml2::LibXml2 resolves to a shared library.
 if(NOT MSVC AND NOT APPLE AND NOT OPENMS_PYTHON_WHEEL)
   target_link_options(OpenMS PRIVATE "LINKER:--exclude-libs,libxml2.a")
+endif()
+
+# The same for a statically linked CRoaring from vcpkg or the system (libroaring.a): only
+# FLASHGappedTaggerAlgorithm uses it, so its C functions stay out of the exports of libOpenMS
+# and cannot interpose with another copy of CRoaring in the process. No effect with a shared
+# libroaring; the fetched sources are compiled with hidden visibility (extern/CMakeLists.txt).
+if(NOT MSVC AND NOT APPLE AND NOT OPENMS_PYTHON_WHEEL)
+  target_link_options(OpenMS PRIVATE "LINKER:--exclude-libs,libroaring.a")
 endif()
 
 if (MSVC)

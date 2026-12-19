@@ -41,9 +41,9 @@ min_peaks matched peaks, the ppm error of the monoisotopic peak (if kept and mat
 the median error corrects the observed m/z. Fewer than 5 such envelopes: no correction.
 
 Score: a raw match count grows with the number of fragments tried and with the density of the spectrum. The chance
-match rate p0 is therefore measured per PrSM, in its own spectrum, with the same rule and charges on decoy fragment sets
-(every target envelope, i.e. its isotope pattern and charges, moved by each of decoy_shifts):
-p0 = (decoy matched hypotheses + 1) / (K * n + 2), with K the number of shifts and n the fragment hypotheses. A hypothesis
+match rate p0 is therefore measured per spectrum, with the same rule and charges on decoy fragment sets (every target envelope,
+i.e. its isotope pattern and charges, moved by each of decoy_shifts), over all PrSMs annotated on the spectrum in one annotate() call:
+p0 = (sum of decoy matched hypotheses + 1) / (K * sum of n + 2), with K the number of shifts and n the fragment hypotheses of a PrSM. A hypothesis
 is an ion type and a length with at least min_peaks predicted isotope peaks and at least one charge whose most abundant
 peak falls in the spectrum m/z range; ion types whose masses differ by one to three isotope spacings (z, z+1 and z+2) put
 their envelopes on the same peaks and form one hypothesis. A hypothesis counts once, whatever the number of its matched

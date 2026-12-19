@@ -1,4 +1,4 @@
-// Copyright (c) 2002-2023, The OpenMS Team -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
 //
 // --------------------------------------------------------------------------
@@ -388,10 +388,6 @@ namespace OpenMS
 
     /// if this FeatureGroup is within the target, pass any filter
     bool isNotTarget = true;
-//    if (with_target_masses_ && isThisMassOneOfTargets_(fg.getMonoisotopicMass(), fg.getRtOfMostAbundantMT()))
-//    {
-//      isNotTarget = false;
-//    }
 
     /// filter if the number of charges are not enough
     if (isNotTarget && (fg.getChargeSet().size() < min_nr_charges_))
@@ -2248,32 +2244,6 @@ namespace OpenMS
     //    double upper_rt_bound = fitter->getUpperRTBound();
   }
 
-  bool FLASHQuantAlgorithm::isThisMassOneOfTargets_(const double &candi_mass, const double &candi_rt) const
-  {
-    auto low_it = std::lower_bound(target_masses_.begin(), target_masses_.end(), std::make_pair(candi_mass - 1.5, .0));
-    auto up_it = std::upper_bound(target_masses_.begin(), target_masses_.end(), std::make_pair(candi_mass + 1.5, .0));
-
-    bool is_it_in_the_list = false;
-    // if only one mass is found
-    if (low_it == up_it)
-    {
-      // check if any mass is within range
-      if (abs(low_it->first-candi_mass) <= 1.5 && abs(low_it->second-candi_rt) < 180)
-      {
-        return true;
-      }
-    }
-    for (auto tmp_it = low_it; tmp_it != up_it; ++tmp_it)
-    {
-      // check if any mass is within range
-      if (abs(tmp_it->first-candi_mass) <= 1.5 && abs(tmp_it->second-candi_rt) < 180)
-      {
-        is_it_in_the_list = true;
-      }
-    }
-    return is_it_in_the_list;
-  }
-
   void FLASHQuantAlgorithm::detectElutionPeaks_(MassTrace& mt, std::vector<MassTrace>& single_mtraces, const ElutionPeakDetection& epd) const
   {
     if (mt.getSize() < min_peaks_of_trace_()) return;
@@ -2729,7 +2699,7 @@ namespace OpenMS
     for (Size g = 0; g < groups.size(); ++g)
     {
       auto& abundance = group_abundance[g];
-      if (groups[g].charges_of_trace.empty()) // no raw trace of at least 4 peaks (a peak seen in one scan): no abundance
+      if (groups[g].charges_of_trace.empty()) // no raw trace of at least 3 peaks (a peak seen in one scan): no abundance
       {
         abundance = MassAbundance(std::numeric_limits<double>::quiet_NaN(), 0);
         without_trace++;

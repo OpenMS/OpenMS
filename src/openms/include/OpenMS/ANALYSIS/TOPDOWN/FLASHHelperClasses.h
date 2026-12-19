@@ -350,64 +350,6 @@ namespace OpenMS
       bool operator==(const LogMzPeak& other) const;
     };
 
-    class OPENMS_DLLAPI MassTag
-    {
-    public:
-      /// constructor
-      explicit MassTag(const std::string& full_seq, const std::vector<int>& positions, int scan);
-
-      /// copy constructor
-      MassTag(const MassTag&) = default;
-
-      /// destructor
-      ~MassTag() = default;
-
-      bool operator<(const MassTag& a) const;
-      bool operator>(const MassTag& a) const;
-      bool operator==(const MassTag& other) const;
-
-      [[nodiscard]] const std::string& getSequence() const;
-      [[nodiscard]] double getNtermMass() const;
-      [[nodiscard]] double getCtermMass() const;
-      Size getLength() const;
-      int getScore() const;
-      int getScore(int pos) const;
-      int getScan() const;
-      int getIndex() const
-      {
-        return index_;
-      }
-
-      void setIndex(int i)
-      {
-        index_ = i;
-      }
-
-      float getRetentionTime() const
-      {
-        return rt_;
-      }
-
-      void setRetentionTime(float i)
-      {
-        rt_ = i;
-      }
-
-      std::string toString() const;
-      const std::vector<double>& getMzs() const;
-
-    private:
-      double n_mass_ = -1, c_mass_ = -1;
-      std::string seq_;
-      float rt_ = -1;
-      int scan_;
-      std::vector<int> positions_;
-      std::vector<double> masses_;
-      int index_;
-      Size length_;
-    };
-
-
     /// Sequence tag used for FLASHTaggerAlgorithm. No mass gap is allowed in the seq.
     /// The mass gap containing tag should be enumerated into multiple Tag instances from outside.
     class OPENMS_DLLAPI Tag
@@ -485,9 +427,9 @@ namespace OpenMS
       float rt_ = -1;
       std::vector<double> mzs_;
       std::vector<int> scores_;
-      int scan_;
-      int index_;
-      Size length_;
+      int scan_ = 0;
+      int index_ = -1; ///< -1 until setIndex()
+      Size length_ = 0;
     };
 
     /// A generic Directed Acyclic Graph structure for FLASHTaggerAlgorithm and FLASHExtensionAlgorithm.
@@ -515,9 +457,10 @@ namespace OpenMS
         return true;
       }
 
+      /// true if vertex is in the set. The lookup remembers its page (the mutable cache), so one set is not for concurrent lookups.
       bool contains(Size vertex) const
       {
-        const uint64_t* page = const_cast<VisitedVertexSet*>(this)->page_(vertex >> page_bits_, false);
+        const uint64_t* page = const_cast<VisitedVertexSet*>(this)->page_(vertex >> page_bits_, false); // writes the cache only
         if (page == nullptr) return false;
         const Size bit = vertex & (page_size_ - 1);
         return (page[bit >> 6] >> (bit & 63)) & 1;
@@ -551,8 +494,8 @@ namespace OpenMS
       Size table_mask_ = 0;
       Size page_count_ = 0;
       Size count_ = 0;
-      Size last_page_id_ = empty_;
-      Size last_page_number_ = 0;
+      mutable Size last_page_id_ = empty_; // the page of the last lookup or insertion (cache), also set by contains()
+      mutable Size last_page_number_ = 0;
 
       static Size slot_(Size id, Size mask)
       {
@@ -716,7 +659,7 @@ namespace OpenMS
       }
 
     private:
-      Size vertex_count_;
+      Size vertex_count_ = 0;
       // 0, 1, 2, ... ,vertex_count - 1
       /// the edges as added (vertex1, vertex2), duplicates included
       std::vector<std::pair<Size, Size>> edges_;
