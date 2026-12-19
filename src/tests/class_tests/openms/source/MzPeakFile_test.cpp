@@ -1037,8 +1037,7 @@ START_SECTION([EXTRA] reads of one archive at the same time share it; a store() 
   // A read of an archive while another read of it runs shares that read's open archive (and its metadata): the
   // spectra must be those of a read on its own, whatever the options of either read.
   std::string path;
-  NEW_TMP_FILE(path)
-  path += ".mzpeak";
+  NEW_TMP_FILE_EXT(path, ".mzpeak");
   std::filesystem::copy_file(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_small.mzpeak"), path, std::filesystem::copy_options::overwrite_existing);
   PeakMap full, meta;
   MzPeakFile file;
@@ -1122,10 +1121,9 @@ START_SECTION([EXTRA] reads of one archive at the same time share it; a store() 
   // shares that read's archive, and must still get this file's spectra (not those of the link's new target)
   {
     std::string other_path, link;
-    NEW_TMP_FILE(other_path)
-    other_path += ".mzpeak";
+    NEW_TMP_FILE_EXT(other_path, ".mzpeak");
     NEW_TMP_FILE(link)
-    link += ".mzpeak";
+    link += ".mzpeak"; // (removed below: END_TEST would find the link's target removed already, and skip the link)
     PeakMap two;
     two.addSpectrum(reference[0]);
     two.addSpectrum(reference[1]);
@@ -1208,8 +1206,7 @@ START_SECTION([EXTRA] an archive replaced while a transform() of it runs: the re
   // with the new file's filter strings, without an error; another one, a Parquet error about the page headers.
 #ifndef _WIN32 // (Windows does not replace a file that a reader holds open)
   std::string path;
-  NEW_TMP_FILE(path)
-  path += ".mzpeak";
+  NEW_TMP_FILE_EXT(path, ".mzpeak");
   const auto run = [](const std::string& id, const std::string& filter, double rt, double mz)
   {
     PeakMap exp;
@@ -1273,23 +1270,32 @@ END_SECTION
 
 START_SECTION([EXTRA] an archive written to in place while a transform() of it runs: the read fails; one renamed over it does not)
 {
-  // After the first batch, the per-thread readers read the later batches from the members they hold open and open
-  // nothing by the archive's path. Another file renamed over the path (as store() writes one) leaves them the file
-  // they opened; a write to that file in place (a copy over it, as std::filesystem::copy_file with overwrite_existing
-  // does) gives them its new bytes, and must fail the read. Three batches, so that the third is decoded after the
-  // consumer changed the file, whenever the second was; the team keeps its size, so no later batch makes a reader
-  // (which checks the archive anyway).
+  // After the first batch, the reader of the one decoding thread (made with the first spectrum) reads the later
+  // batches from the members it holds open and opens nothing by the archive's path. Another file renamed over the path
+  // (as store() writes one) leaves it the file it opened; a write to that file in place (a copy over it, as
+  // std::filesystem::copy_file with overwrite_existing does) gives it its new bytes, and must fail the read. Three
+  // batches, so that the third is decoded after the consumer changed the file, whenever the second was; 256 peaks per
+  // spectrum, so that the third batch is the second row group (the writer ends a row group at 2^20 points), which the
+  // reader reads after the change. One thread: with more, a thread that got no spectrum of the first batch makes its
+  // reader in a later one, by the path, which fails the read after a rename as well (see the class documentation).
+#ifdef _OPENMP
+  struct OneThread // (the thread count before is restored at the section's end, also after an ABORT_IF)
+  {
+    const int before = omp_get_max_threads();
+    OneThread() { omp_set_num_threads(1); }
+    ~OneThread() { omp_set_num_threads(before); }
+  } one_thread;
+#endif
   std::string path;
-  NEW_TMP_FILE(path)
-  path += ".mzpeak";
-  const Size n = 5000;
-  const PeakMap many = filteredRun(n, "FTMS + p NSI Full ms ");
+  NEW_TMP_FILE_EXT(path, ".mzpeak");
+  const Size n = 5000, peaks = 256;
+  PeakMap many = filteredRun(n, "FTMS + p NSI Full ms ");
+  for (MSSpectrum& s : many)
+  {
+    for (Size k = 1; k < peaks; ++k) { s.emplace_back(s[0].getMZ() + 0.001 * static_cast<double>(k), 1.0f); }
+  }
   MzPeakFile file;
   file.store(path, many);
-#ifdef _OPENMP
-  const int dynamic_before = omp_get_dynamic();
-  omp_set_dynamic(0);
-#endif
   // written to in place: the same file with another modification time (a write that keeps the inode changes it)
   {
     Size got = 0;
@@ -1316,29 +1322,28 @@ START_SECTION([EXTRA] an archive written to in place while a transform() of it r
     else { STATUS("the modification time of the open archive cannot be set here: not checked") }
   }
 #ifndef _WIN32 // (Windows does not replace a file that a reader holds open)
-  // another file renamed over the path: the read gives the spectra of the file it opened
+  // another file renamed over the path: the read gives the spectra of the file it opened, the last ones (the second
+  // row group) read after the rename
   {
-    PeakMap got;
+    Size got = 0;
+    MSSpectrum last;
     std::string error;
     MSDataTransformingConsumer consumer;
     consumer.setSpectraProcessingFunc([&](MSSpectrum& s)
     {
-      if (got.empty()) { MzPeakFile().store(path, filteredRun(3, "ITMS + c NSI Full ms ")); }
-      got.addSpectrum(s);
+      if (got++ == 0) { MzPeakFile().store(path, filteredRun(3, "ITMS + c NSI Full ms ")); }
+      last = s;
     });
     try { file.transform(path, &consumer); }
     catch (const Exception::BaseException& e) { error = e.what(); }
     TEST_STRING_EQUAL(error, "")
-    TEST_EQUAL(got.getNrSpectra(), n)
-    ABORT_IF(got.getNrSpectra() != n)
-    TEST_STRING_EQUAL(got[n - 1].getNativeID(), many[n - 1].getNativeID())
-    TEST_EQUAL(got[n - 1].size(), 1)
-    ABORT_IF(got[n - 1].size() != 1)
-    TEST_EQUAL(got[n - 1][0].getMZ(), many[n - 1][0].getMZ())
+    TEST_EQUAL(got, n)
+    TEST_STRING_EQUAL(last.getNativeID(), many[n - 1].getNativeID())
+    TEST_EQUAL(last.size(), peaks)
+    ABORT_IF(last.size() != peaks)
+    TEST_REAL_SIMILAR(last.front().getMZ(), many[n - 1].front().getMZ())
+    TEST_REAL_SIMILAR(last.back().getMZ(), many[n - 1].back().getMZ())
   }
-#endif
-#ifdef _OPENMP
-  omp_set_dynamic(dynamic_before);
 #endif
   std::filesystem::remove(path);
 }
@@ -1349,8 +1354,7 @@ START_SECTION([EXTRA] a read that fails after its progress display started ends 
   // The depth of the progress displays is shared by all loggers of the process: a display a failed read leaves open
   // would indent every later one. Each display started is recorded with its depth.
   std::string path;
-  NEW_TMP_FILE(path)
-  path += ".mzpeak";
+  NEW_TMP_FILE_EXT(path, ".mzpeak");
   const PeakMap first = filteredRun(40, "FTMS + p NSI Full ms ");
   MzPeakFile().store(path, first);
   MzPeakFile file;
@@ -1396,8 +1400,7 @@ START_SECTION([EXTRA] a load() whose archive is replaced after its spectra leave
   // experiment gets the spectra of one file and the chromatograms of another
 #ifndef _WIN32 // (Windows does not replace a file that a reader holds open)
   std::string path;
-  NEW_TMP_FILE(path)
-  path += ".mzpeak";
+  NEW_TMP_FILE_EXT(path, ".mzpeak");
   MzPeakFile().store(path, filteredRun(40, "FTMS + p NSI Full ms "));
   const PeakMap other = filteredRun(30, "ITMS + c NSI Full ms ");
   MzPeakFile file;
