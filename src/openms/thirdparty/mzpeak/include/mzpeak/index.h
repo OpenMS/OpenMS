@@ -138,6 +138,19 @@ public:
   Spectra spectra(MetadataDetail detail = MetadataDetail::Full,
                   SpectraSource source = SpectraSource::Data) const;
 
+  /// (OpenMS change) The same, keeping only @p parts open (see SpectraParts).
+  Spectra spectra(MetadataDetail detail, SpectraParts parts,
+                  SpectraSource source = SpectraSource::Data) const;
+
+  /**
+   * (OpenMS change) The Full-only fields of a `MetadataDetail::Deferred` map:
+   * `extras->fill(md)` turns a record of `spectra(MetadataDetail::Deferred)`
+   * into the record `Full` gives.  Read once per archive (only those columns of
+   * the four metadata members) and shared like the map; null when the archive
+   * has no spectrum metadata.
+   */
+  std::shared_ptr<const SpectrumExtras> spectrum_extras() const;
+
   /**
    * TOF -> m/z calibration declared by this archive, for the Bruker TDF
    * "ims-compact" layout.  `valid` is false when the archive declares none.
