@@ -135,7 +135,7 @@ namespace OpenMS
     auto isr = IDScoreSwitcherAlgorithm::switchToScoreType(cmap, requested_score_type_as_string, include_unassigned);
     // Here: we can be sure that we have the requested score type that as the main score now    
  
-    // determine inital values for protein scores based on score type
+    // determine initial values for protein scores based on score type
     bool pep_scores = (isr.requested_score_type == IDScoreSwitcherAlgorithm::ScoreType::PEP);
     double initScore = getInitScoreForAggMethod_(aggregation_method, pep_scores || isr.requested_score_higher_better); // if we have pep scores, we will complement to pp during aggregation
 
