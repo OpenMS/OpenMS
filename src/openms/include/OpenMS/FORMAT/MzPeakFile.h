@@ -45,7 +45,9 @@ namespace OpenMS
     it) or whose size or modification time changed is opened anew; an archive stored as a directory is never shared.
     A read opens parts of the archive again by its path after it started (the metadata read with the first spectra,
     the readers of the decoding threads, the chromatograms): if the file was replaced or written to by then, the read
-    fails with Exception::ParseError rather than combine two files.
+    fails with Exception::ParseError rather than combine two files. The readers read the later spectra from the file
+    they opened: a write to that file in place (e.g. a copy over it) fails the read at its next batch of spectra as
+    well, while another file renamed over the path (as store() writes one) leaves the read with the file it opened.
 
     Writing: m/z, intensity, representation, MS level, retention time, polarity, native ID, spectrum type (from the
     scan mode, else the meta value "spectrum type"), precursors (isolation window, selected ion, charge, intensity) and

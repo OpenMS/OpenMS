@@ -909,6 +909,23 @@ namespace OpenMS
                                   "the mzPeak archive changed while it was being read (replaced or written to)");
     }
 
+    /// Throws a ParseError if the file @p archive was opened from has been written to in place since: the same file
+    /// (device and inode), with another size or modification time. Called by a batch that opened no members, whose
+    /// readers read the members they hold open: those of a file written to in place give its new bytes, while a file
+    /// renamed over the path (a new inode) or removed leaves them the file they opened, which is not checked here
+    /// (checkUnchanged() fails the read wherever it opens members again). Without an inode (Windows, which does not
+    /// replace or remove a file held open), any change fails the read. A directory archive has no stamp and is not
+    /// checked.
+    void checkNotWritten(const OpenArchive& archive, const std::string& filename)
+    {
+      if (archive.stamped.empty()) { return; }
+      FileStamp now;
+      if (!fileStamp(archive.stamped, now) || now == archive.stamp) { return; } // (gone, or unchanged)
+      if (now.device != archive.stamp.device || now.inode != archive.stamp.inode) { return; } // (another file renamed over it)
+      throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename,
+                                  "the mzPeak archive changed while it was being read (written to)");
+    }
+
     /// Opens the archive, or shares the Index of a read of it that is still running (see IndexCache), with the
     /// library's errors as OpenMS exceptions. An archive file that changes while it is opened is not shared, and the
     /// read fails at its first checkUnchanged().
@@ -1002,7 +1019,8 @@ namespace OpenMS
     ///
     /// The extras and the readers open their members by the archive's path, after the index was read: the first batch
     /// (which takes the extras) and a batch that made a reader check that the archive file is still the one opened
-    /// (checkUnchanged()) before it returns a spectrum.
+    /// (checkUnchanged()) before it returns a spectrum; a later batch, whose readers read the members they hold open,
+    /// that the file they hold was not written to in place (checkNotWritten()).
     class SpectraReader
     {
     public:
@@ -1158,6 +1176,7 @@ namespace OpenMS
         }
         // (before an error: a file changed meanwhile explains it better)
         if (opened) { checkUnchanged(archive_, filename); }
+        else if (any_peaks) { checkNotWritten(archive_, filename); } // (the readers of an earlier batch read this one)
         if (error)
         {
           try
@@ -1517,16 +1536,19 @@ namespace OpenMS
   {
     ReleaseDecodeBuffers release; // (first: destroyed after the index and the reader)
     exp.reset();
+    // the options of the call's start, for the spectra and the chromatograms (a progress logger may change options_ meanwhile)
+    const PeakFileOptions options = options_;
     const OpenArchive archive = openIndex(filename);
     const MzPeak::Index& index = *archive.index;
     toSettings(index, filename, exp);
-    SpectraReader reader(archive, options_, has_spectrum_indices_ ? &spectrum_indices_ : nullptr);
+    SpectraReader reader(archive, options, has_spectrum_indices_ ? &spectrum_indices_ : nullptr);
     const std::vector<Size>& kept = reader.kept();
-    startProgress(0, kept.size(), "Loading mzPeak file");
     std::vector<MSSpectrum> spectra;
     std::vector<char> excluded;
-    reader.decode(0, kept.size(), spectra, excluded, filename);
-    endProgress();
+    {
+      const ProgressScope progress(*this, 0, static_cast<SignedSize>(kept.size()), "Loading mzPeak file"); // (ended on an error as well)
+      reader.decode(0, kept.size(), spectra, excluded, filename);
+    }
     // drop the spectra the peak-level options excluded
     Size n = 0;
     for (Size i = 0; i < spectra.size(); ++i)
@@ -1536,9 +1558,10 @@ namespace OpenMS
       ++n;
     }
     spectra.resize(n);
+    std::vector<MSChromatogram> chromatograms = readChromatograms(index, options, filename);
+    checkUnchanged(archive, filename); // (the chromatograms opened their member after the spectra; before exp gets either)
     exp.setSpectra(std::move(spectra));
-    exp.setChromatograms(readChromatograms(index, options_, filename));
-    checkUnchanged(archive, filename); // (the chromatograms opened their member after the spectra)
+    exp.setChromatograms(std::move(chromatograms));
     exp.setLoadedFileType(FileTypes::MZPEAK); // (not by content: DocumentIdentifier would open the ZIP as a compressed single file)
     exp.setLoadedFilePath(filename);
     exp.updateRanges();
@@ -1575,64 +1598,65 @@ namespace OpenMS
     checkUnchanged(archive, filename); // (before the consumer gets anything; each batch that opens members checks again)
     consumer->setExperimentalSettings(settings);
     consumer->setExpectedSize(kept.size(), chromatograms.size());
-    startProgress(0, kept.size(), "Reading mzPeak file");
-    // Two batches: while the consumer gets the spectra of one, a DecodeAhead thread decodes the next into the other
-    // (declared before it, so that they outlive a decode in flight when the consumer throws). A run of one batch has
-    // nothing to overlap; a transform() inside an active parallel region decodes on its calling thread as before (a
-    // thread of its own would start a team of its own, where the region's nested ones are its threads only), and so
-    // does one where no thread can be started.
-    const Size n = kept.size();
-    std::vector<MSSpectrum> batches[2];
-    std::vector<char> excluded[2];
-    const auto consume = [&](Size b, Size last)
     {
-      std::vector<MSSpectrum>& batch = batches[b];
-      for (Size k = 0; k < batch.size(); ++k)
+      const ProgressScope progress(*this, 0, static_cast<SignedSize>(kept.size()), "Reading mzPeak file"); // (first: ended after the decoder, also on an error)
+      // Two batches: while the consumer gets the spectra of one, a DecodeAhead thread decodes the next into the other
+      // (declared before it, so that they outlive a decode in flight when the consumer throws). A run of one batch has
+      // nothing to overlap; a transform() inside an active parallel region decodes on its calling thread as before (a
+      // thread of its own would start a team of its own, where the region's nested ones are its threads only), and so
+      // does one where no thread can be started.
+      const Size n = kept.size();
+      std::vector<MSSpectrum> batches[2];
+      std::vector<char> excluded[2];
+      const auto consume = [&](Size b, Size last)
       {
-        if (excluded[b][k]) { continue; } // by the peak-level options
-        consumer->consumeSpectrum(batch[k]);
-      }
-      setProgress(last);
-    };
-    bool ahead = n > BATCH_SIZE;
+        std::vector<MSSpectrum>& batch = batches[b];
+        for (Size k = 0; k < batch.size(); ++k)
+        {
+          if (excluded[b][k]) { continue; } // by the peak-level options
+          consumer->consumeSpectrum(batch[k]);
+        }
+        setProgress(last);
+      };
+      bool ahead = n > BATCH_SIZE;
 #ifdef _OPENMP
-    ahead = ahead && !omp_in_parallel();
+      ahead = ahead && !omp_in_parallel();
 #endif
-    std::unique_ptr<DecodeAhead> decoder;
-    if (ahead)
-    {
-      try
+      std::unique_ptr<DecodeAhead> decoder;
+      if (ahead)
       {
-        decoder = std::make_unique<DecodeAhead>(reader, filename);
+        try
+        {
+          decoder = std::make_unique<DecodeAhead>(reader, filename);
+        }
+        catch (const std::system_error&)
+        {
+          // (no thread to be had: the calling thread decodes, as below)
+        }
       }
-      catch (const std::system_error&)
+      if (!decoder)
       {
-        // (no thread to be had: the calling thread decodes, as below)
+        for (Size first = 0; first < n; first += BATCH_SIZE)
+        {
+          const Size last = std::min(first + BATCH_SIZE, n);
+          reader.decode(first, last, batches[0], excluded[0], filename);
+          consume(0, last);
+        }
+      }
+      else
+      {
+        decoder->start(0, BATCH_SIZE, &batches[0], &excluded[0], callerThreads());
+        Size b = 0;
+        for (Size first = 0; first < n; first += BATCH_SIZE)
+        {
+          const Size last = std::min(first + BATCH_SIZE, n);
+          decoder->wait();
+          if (last < n) { decoder->start(last, std::min(last + BATCH_SIZE, n), &batches[1 - b], &excluded[1 - b], callerThreads()); }
+          consume(b, last);
+          b = 1 - b;
+        }
       }
     }
-    if (!decoder)
-    {
-      for (Size first = 0; first < n; first += BATCH_SIZE)
-      {
-        const Size last = std::min(first + BATCH_SIZE, n);
-        reader.decode(first, last, batches[0], excluded[0], filename);
-        consume(0, last);
-      }
-    }
-    else
-    {
-      decoder->start(0, BATCH_SIZE, &batches[0], &excluded[0], callerThreads());
-      Size b = 0;
-      for (Size first = 0; first < n; first += BATCH_SIZE)
-      {
-        const Size last = std::min(first + BATCH_SIZE, n);
-        decoder->wait();
-        if (last < n) { decoder->start(last, std::min(last + BATCH_SIZE, n), &batches[1 - b], &excluded[1 - b], callerThreads()); }
-        consume(b, last);
-        b = 1 - b;
-      }
-    }
-    endProgress();
     for (MSChromatogram& c : chromatograms) { consumer->consumeChromatogram(c); }
   }
 

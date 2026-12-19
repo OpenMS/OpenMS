@@ -25,6 +25,7 @@
 #include <OpenMS/SYSTEM/File.h>
 
 #include <algorithm>
+#include <chrono>
 #include <clocale>
 #include <cmath>
 #include <filesystem>
@@ -96,6 +97,58 @@ std::string between(const std::string& text, const std::string& from, const std:
   if (end == std::string::npos) { return ""; }
   return text.substr(begin, end - begin);
 }
+
+/// A run of @p n MS1 spectra of one peak each, with the filter strings @p filter followed by the spectrum's number
+PeakMap filteredRun(Size n, const std::string& filter)
+{
+  PeakMap exp;
+  for (Size i = 0; i < n; ++i)
+  {
+    MSSpectrum s;
+    s.setRT(10.0 + static_cast<double>(i));
+    s.setNativeID("scan=" + std::to_string(i));
+    s.setMSLevel(1);
+    s.setMetaValue("filter string", filter + std::to_string(i));
+    s.emplace_back(100.0 + static_cast<double>(i), 1.0f);
+    exp.addSpectrum(s);
+  }
+  return exp;
+}
+
+/// A progress display that records the depth of each display it starts, and runs a hook once (at_start at the next
+/// start, at_end at the next end; each is cleared before it runs), as a progress logger may run any code there. A hook
+/// runs inside a try block, as an end may be called by a destructor; ran tells whether the last one completed.
+struct HookedProgress : ProgressLogger::ProgressLoggerImpl
+{
+  mutable std::vector<int> starts;
+  mutable std::function<void()> at_start, at_end;
+  mutable bool ran = false;
+
+  void startProgress(const SignedSize, const SignedSize, const std::string&, const int current_recursion_depth) const override
+  {
+    starts.push_back(current_recursion_depth);
+    run(at_start);
+  }
+  void setProgress(const SignedSize, const int) const override {}
+  SignedSize nextProgress() const override { return 0; }
+  void endProgress(const int, UInt64) const override { run(at_end); }
+
+  void run(std::function<void()>& hook) const
+  {
+    if (!hook) { return; }
+    const std::function<void()> h = std::move(hook);
+    hook = nullptr;
+    ran = false;
+    try
+    {
+      h();
+      ran = true;
+    }
+    catch (...)
+    {
+    }
+  }
+};
 
 START_TEST(MzPeakFile, "$Id$")
 
@@ -1152,6 +1205,188 @@ START_SECTION([EXTRA] an archive replaced while a transform() of it runs: the re
   TEST_STRING_EQUAL(now[0].getMetaValue("filter string").toString(), "ITMS + c NSI Full ms 0")
   std::filesystem::remove(path);
 #endif
+}
+END_SECTION
+
+START_SECTION([EXTRA] an archive written to in place while a transform() of it runs: the read fails; one renamed over it does not)
+{
+  // After the first batch, the per-thread readers read the later batches from the members they hold open and open
+  // nothing by the archive's path. Another file renamed over the path (as store() writes one) leaves them the file
+  // they opened; a write to that file in place (a copy over it, as std::filesystem::copy_file with overwrite_existing
+  // does) gives them its new bytes, and must fail the read. Three batches, so that the third is decoded after the
+  // consumer changed the file, whenever the second was; the team keeps its size, so no later batch makes a reader
+  // (which checks the archive anyway).
+  std::string path;
+  NEW_TMP_FILE(path)
+  path += ".mzpeak";
+  const Size n = 5000;
+  const PeakMap many = filteredRun(n, "FTMS + p NSI Full ms ");
+  MzPeakFile file;
+  file.store(path, many);
+#ifdef _OPENMP
+  const int dynamic_before = omp_get_dynamic();
+  omp_set_dynamic(0);
+#endif
+  // written to in place: the same file with another modification time (a write that keeps the inode changes it)
+  {
+    Size got = 0;
+    bool touched = false;
+    std::string error;
+    MSDataTransformingConsumer consumer;
+    consumer.setSpectraProcessingFunc([&](MSSpectrum&)
+    {
+      if (got++ == 0)
+      {
+        std::error_code ec;
+        const std::filesystem::file_time_type mtime = std::filesystem::last_write_time(path, ec);
+        if (!ec) { std::filesystem::last_write_time(path, mtime + std::chrono::hours(1), ec); }
+        touched = !ec;
+      }
+    });
+    try { file.transform(path, &consumer); }
+    catch (const Exception::BaseException& e) { error = e.what(); }
+    if (touched)
+    {
+      TEST_EQUAL(error.find("changed while it was being read") != std::string::npos, true)
+      TEST_EQUAL(got < n, true)
+    }
+    else { STATUS("the modification time of the open archive cannot be set here: not checked") }
+  }
+#ifndef _WIN32 // (Windows does not replace a file that a reader holds open)
+  // another file renamed over the path: the read gives the spectra of the file it opened
+  {
+    PeakMap got;
+    std::string error;
+    MSDataTransformingConsumer consumer;
+    consumer.setSpectraProcessingFunc([&](MSSpectrum& s)
+    {
+      if (got.empty()) { MzPeakFile().store(path, filteredRun(3, "ITMS + c NSI Full ms ")); }
+      got.addSpectrum(s);
+    });
+    try { file.transform(path, &consumer); }
+    catch (const Exception::BaseException& e) { error = e.what(); }
+    TEST_STRING_EQUAL(error, "")
+    TEST_EQUAL(got.getNrSpectra(), n)
+    ABORT_IF(got.getNrSpectra() != n)
+    TEST_STRING_EQUAL(got[n - 1].getNativeID(), many[n - 1].getNativeID())
+    TEST_EQUAL(got[n - 1].size(), 1)
+    ABORT_IF(got[n - 1].size() != 1)
+    TEST_EQUAL(got[n - 1][0].getMZ(), many[n - 1][0].getMZ())
+  }
+#endif
+#ifdef _OPENMP
+  omp_set_dynamic(dynamic_before);
+#endif
+  std::filesystem::remove(path);
+}
+END_SECTION
+
+START_SECTION([EXTRA] a read that fails after its progress display started ends it)
+{
+  // The depth of the progress displays is shared by all loggers of the process: a display a failed read leaves open
+  // would indent every later one. Each display started is recorded with its depth.
+  std::string path;
+  NEW_TMP_FILE(path)
+  path += ".mzpeak";
+  const PeakMap first = filteredRun(40, "FTMS + p NSI Full ms ");
+  MzPeakFile().store(path, first);
+  MzPeakFile file;
+  HookedProgress* progress = new HookedProgress;
+  file.setLogger(progress); // (owned by file)
+  // a consumer that throws
+  struct Throwing : MSDataTransformingConsumer
+  {
+    void consumeSpectrum(SpectrumType&) override { throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "stop here", "0"); }
+  };
+  Throwing throwing;
+  TEST_EXCEPTION(Exception::InvalidValue, file.transform(path, &throwing))
+  PeakMap exp;
+  file.load(path, exp);
+  TEST_EQUAL(progress->starts.size(), 2)
+  ABORT_IF(progress->starts.size() != 2)
+  TEST_EQUAL(progress->starts[1], progress->starts[0])
+#ifndef _WIN32 // (Windows does not replace a file that a reader holds open)
+  // an archive replaced once the display started (here by the display, as by any other writer), with one of the same
+  // layout (only the filter strings' first letter differs): the read fails where it checks the archive, in load()
+  // after the spectra were decoded, in transform() after the first batch
+  const PeakMap same_layout = filteredRun(40, "ITMS + p NSI Full ms ");
+  progress->at_start = [&path, &same_layout] { MzPeakFile().store(path, same_layout); };
+  TEST_EXCEPTION(Exception::ParseError, file.load(path, exp))
+  TEST_EQUAL(progress->ran, true)
+  MzPeakFile().store(path, first);
+  progress->at_start = [&path, &same_layout] { MzPeakFile().store(path, same_layout); };
+  MSDataTransformingConsumer consumer;
+  TEST_EXCEPTION(Exception::ParseError, file.transform(path, &consumer))
+  TEST_EQUAL(progress->ran, true)
+  file.load(path, exp);
+  TEST_EQUAL(progress->starts.size(), 5)
+  for (const int depth : progress->starts) { TEST_EQUAL(depth, progress->starts[0]) }
+#endif
+  std::filesystem::remove(path);
+}
+END_SECTION
+
+START_SECTION([EXTRA] a load() whose archive is replaced after its spectra leaves no spectra in the experiment)
+{
+  // load() reads the chromatograms after the spectra, from a member opened again by the archive's path: an archive
+  // replaced in between (here by the progress display, which ends between the two) fails the load before the
+  // experiment gets the spectra of one file and the chromatograms of another
+#ifndef _WIN32 // (Windows does not replace a file that a reader holds open)
+  std::string path;
+  NEW_TMP_FILE(path)
+  path += ".mzpeak";
+  MzPeakFile().store(path, filteredRun(40, "FTMS + p NSI Full ms "));
+  const PeakMap other = filteredRun(30, "ITMS + c NSI Full ms ");
+  MzPeakFile file;
+  HookedProgress* progress = new HookedProgress;
+  file.setLogger(progress); // (owned by file)
+  progress->at_end = [&path, &other] { MzPeakFile().store(path, other); };
+  PeakMap exp;
+  TEST_EXCEPTION(Exception::ParseError, file.load(path, exp))
+  TEST_EQUAL(progress->ran, true)
+  TEST_EQUAL(exp.getNrSpectra(), 0)
+  TEST_EQUAL(exp.getNrChromatograms(), 0)
+  // the next load reads the archive that is there now
+  file.load(path, exp);
+  TEST_EQUAL(exp.getNrSpectra(), 30)
+  std::filesystem::remove(path);
+#endif
+}
+END_SECTION
+
+START_SECTION([EXTRA] load(): the spectra and the chromatograms are read with the options at the start of the call)
+{
+  // MzPeakFile_chromatogram_precursor.mzpeak: MzPeakFile_1.mzpeak with the four chromatogram members of
+  // MzPeakFile_small.mzpeak (its TIC) added with pyarrow, the member checksums of the index updated. The two precursor
+  // facets, empty there, got one row each with their schemas: the TIC's precursor has the isolation window target m/z
+  // 400 and the selected ion m/z 401. (The writer stores no chromatograms.)
+  const std::string path = OPENMS_GET_TEST_DATA_PATH("MzPeakFile_chromatogram_precursor.mzpeak");
+  PeakMap exp;
+  MzPeakFile file;
+  file.load(path, exp);
+  compareSpectra(reference, exp);
+  TEST_EQUAL(exp.getNrChromatograms(), 1)
+  ABORT_IF(exp.getNrChromatograms() != 1)
+  TEST_REAL_SIMILAR(exp.getChromatograms()[0].getPrecursor().getMZ(), 401.0)
+  file.getOptions().setPrecursorMZSelectedIon(false);
+  file.load(path, exp);
+  ABORT_IF(exp.getNrChromatograms() != 1)
+  TEST_REAL_SIMILAR(exp.getChromatograms()[0].getPrecursor().getMZ(), 400.0)
+  // a progress display may run any code, also code that changes the options while a load runs: the chromatograms,
+  // read after the spectra, are read with the options of the call's start as well
+  file.getOptions() = PeakFileOptions();
+  HookedProgress* progress = new HookedProgress;
+  file.setLogger(progress); // (owned by file)
+  progress->at_start = [&file] { file.getOptions().setPrecursorMZSelectedIon(false); };
+  file.load(path, exp);
+  TEST_EQUAL(progress->ran, true)
+  TEST_EQUAL(file.getOptions().getPrecursorMZSelectedIon(), false)
+  ABORT_IF(exp.getNrChromatograms() != 1)
+  TEST_REAL_SIMILAR(exp.getChromatograms()[0].getPrecursor().getMZ(), 401.0)
+  // the next load starts with the option changed
+  file.load(path, exp);
+  ABORT_IF(exp.getNrChromatograms() != 1)
+  TEST_REAL_SIMILAR(exp.getChromatograms()[0].getPrecursor().getMZ(), 400.0)
 }
 END_SECTION
 
