@@ -333,6 +333,8 @@ namespace OpenMS
       }
       raw_options.metadata_only = options.getMetadataOnly() || ! options.getFillData();
       raw_options.skip_chromatograms = options.getSkipChromatograms();
+      // The sampled noise is read only on request: it is not needed by most tools (FORMAT_DEFAULT does not read it).
+      raw_options.noise_data = options.getSampledNoise() == PeakFileOptions::SampledNoise::LOAD;
       return raw_options;
     }
 #endif

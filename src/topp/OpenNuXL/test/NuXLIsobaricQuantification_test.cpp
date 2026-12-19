@@ -491,8 +491,8 @@ START_SECTION((static Size annotate(PeptideIdentificationList& peptide_ids, cons
 {
   const vector<string> channels = NuXLIsobaricQuantification::channelNames("tmt6plex");
   NuXLIsobaricQuantification::Quantifications q;
-  q["scan=2"] = {{1.0, 2.0, 3.0, 4.0, 5.0, 6.0}, 0.75, ""};
-  q["scan=5"] = {{0.0, 0.0, 0.0, 0.0, 0.0, 0.0}, -1.0, "scan=6"};
+  q["scan=2"] = {{1.0, 2.0, 3.0, 4.0, 5.0, 6.0}, 0.75, "", {}};
+  q["scan=5"] = {{0.0, 0.0, 0.0, 0.0, 0.0, 0.0}, -1.0, "scan=6", {}};
 
   PeptideIdentificationList ids(4);
   ids[0].setMetaValue("spectrum_reference", "scan=2");

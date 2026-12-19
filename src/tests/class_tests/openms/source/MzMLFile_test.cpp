@@ -2302,6 +2302,42 @@ START_SECTION((Thermo metadata survives mzML serialization, sorting, and reloadi
     TEST_EQUAL(filtered[0].getMetaValue(name).toDoubleList(), parent.getMetaValue(name).toDoubleList())
   }
 
+  // PeakFileOptions::SampledNoise: SKIP does not load the noise arrays (the peaks and other arrays are kept), LOAD does,
+  // as the format default of mzML
+  MzMLFile noise_file;
+  noise_file.getOptions().setSampledNoise(PeakFileOptions::SampledNoise::SKIP);
+  PeakMap without_noise;
+  noise_file.loadBuffer(encoded, without_noise);
+  TEST_EQUAL(without_noise.size(), 3)
+  TEST_EQUAL(without_noise[0].size(), 2)
+  TEST_REAL_SIMILAR(without_noise[0][0].getMZ(), 499)
+  TEST_EQUAL(without_noise[0].getIntegerDataArrays().size(), 1)
+  TEST_EQUAL(without_noise[0].getIntegerDataArrays()[0].size(), 2)
+  TEST_EQUAL(without_noise[0].getFloatDataArrays().size(), 0)
+  TEST_EQUAL(without_noise[2].size(), 2)
+  TEST_EQUAL(without_noise.getChromatograms()[0].size(), 2)
+  for (const auto& name : {"sampled noise m/z array", "sampled noise intensity array", "sampled noise baseline array"})
+  {
+    TEST_FALSE(without_noise[0].metaValueExists(name))
+  }
+  // nor as a spectrum userParam of that name (e.g. written by another program)
+  string with_user_param = encoded;
+  const Size scan_list = with_user_param.find("<scanList");
+  TEST_NOT_EQUAL(scan_list, string::npos)
+  // (not converted either: this value is no xsd:double)
+  with_user_param.insert(scan_list, "<userParam name=\"sampled noise intensity array\" type=\"xsd:double\" value=\"n/a\"/>\n");
+  PeakMap user_param_skipped;
+  noise_file.loadBuffer(with_user_param, user_param_skipped);
+  TEST_FALSE(user_param_skipped[0].metaValueExists("sampled noise intensity array"))
+  TEST_EQUAL(user_param_skipped[0].size(), 2)
+  noise_file.getOptions().setSampledNoise(PeakFileOptions::SampledNoise::LOAD);
+  PeakMap with_noise;
+  noise_file.loadBuffer(encoded, with_noise);
+  for (const auto& name : {"sampled noise m/z array", "sampled noise intensity array", "sampled noise baseline array"})
+  {
+    TEST_EQUAL(with_noise[0].getMetaValue(name).toDoubleList(), parent.getMetaValue(name).toDoubleList())
+  }
+
   // A zero-valued measurement is distinct from an absent intensity: the "peak intensity"
   // meta value forces the export of a zero intensity (as ThermoRawFileParser does). Editing
   // a previously zero isolation offset must override its preservation metadata.

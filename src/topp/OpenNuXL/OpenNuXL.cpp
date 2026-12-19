@@ -17,9 +17,6 @@
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/FORMAT/MzMLFile.h>
 #include <OpenMS/FORMAT/FileHandler.h>
-#ifdef WITH_THERMO_RAW
-#include <OpenMS/FORMAT/ThermoRawFile.h>
-#endif
 #include <OpenMS/IONMOBILITY/FAIMSHelper.h>
 #include <OpenMS/METADATA/SpectrumMetaDataLookup.h>
 #include <OpenMS/CONCEPT/LogStream.h>
@@ -1535,42 +1532,19 @@ protected:
   /**
     @brief Loads the input spectra @p filename (see spectraFileTypes_()) with the PeakFileOptions @p options
 
-    With @p noise_data, a Thermo .raw file is read with the noise sampled by the instrument (the spectrum meta values
-    "sampled noise ... array", for the S/N of isobaric reporter ions), which FileHandler does not read; otherwise as
-    FileHandler reads it (Thermo's peak picking). Only the MS levels of @p options are applied to it then: OpenNuXL sets
-    no other options for these reads. An mzML carries the noise arrays if it has them. Without @p noise_data, they are
-    removed after loading: only the isobaric quantification needs them, and the reads for the search and the other
-    steps would otherwise hold them in memory (three arrays per spectrum, e.g. of a .raw converted with
-    ThermoRawFileParser '-N').
+    With @p noise_data, the noise sampled by the instrument is loaded (the spectrum meta values "sampled noise ... array",
+    for the S/N of isobaric reporter ions): FileHandler reads it from a Thermo .raw then, and an mzML carries it if it
+    has the noise arrays (e.g. converted with ThermoRawFileParser '-N'). Without @p noise_data, it is not loaded: only the
+    isobaric quantification needs it, and the reads for the search and the other steps would otherwise hold three arrays
+    per spectrum in memory. (The sampled noise setting of @p options is replaced.)
   */
   static void loadSpectra_(const std::string& filename, PeakMap& spectra, const PeakFileOptions& options = PeakFileOptions(),
                            ProgressLogger::LogType log = ProgressLogger::NONE, bool noise_data = false)
   {
-#ifdef WITH_THERMO_RAW
-    if (noise_data && FileHandler::getType(filename) == FileTypes::RAW)
-    {
-      ThermoRawFile raw;
-      raw.setLogType(log);
-      ThermoRawFile::Options raw_options = raw.getOptions();
-      raw_options.centroid = true;  // as FileHandler
-      raw_options.checksum = false; // as FileHandler
-      raw_options.noise_data = true;
-      if (options.hasMSLevels()) { raw_options.ms_levels = options.getMSLevels(); }
-      raw.setOptions(raw_options);
-      raw.load(filename, spectra);
-      spectra.updateRanges();
-      return;
-    }
-#else
-    (void)noise_data;
-#endif
     FileHandler f;
     f.getOptions() = options;
+    f.getOptions().setSampledNoise(noise_data ? PeakFileOptions::SampledNoise::LOAD : PeakFileOptions::SampledNoise::SKIP);
     f.loadExperiment(filename, spectra, spectraFileTypes_(), log);
-    if (!noise_data)
-    {
-      for (MSSpectrum& s : spectra) { removeSampledNoise_(s); }
-    }
   }
 
   /// Removes the noise sampled by the instrument (the meta values of IsobaricSpectrumQuantifier) from @p spectrum
