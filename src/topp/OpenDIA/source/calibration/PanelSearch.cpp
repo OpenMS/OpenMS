@@ -341,7 +341,9 @@ namespace OpenMS::OpenDIA
     std::vector<std::vector<Peak>> slices;
     for (const auto& region : raw.regions)
     {
-      const auto inside = [&](std::size_t i) { return !mobility || !(raw.im[i] < region.im_lower || raw.im[i] > region.im_upper); };
+      const auto inside = [&](std::size_t i) {
+        return !mobility || !raw.per_peak_im || !(raw.im[i] < region.im_lower || raw.im[i] > region.im_upper);
+      };
       if (!mobility || !raw.per_peak_im || im_slice_ <= 0.0)
       {
         mz.clear();

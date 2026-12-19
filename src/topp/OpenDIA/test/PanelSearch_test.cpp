@@ -213,12 +213,12 @@ int main()
 
     // A scalar VSSC value must constrain matching without triggering per-peak singleton filtering.
     std::vector<double> scalar_library_im(n, -1.0);
-    scalar_library_im[2] = 1.0;
+    scalar_library_im[2] = 1.1;
     scalar_library_im[4] = 1.2;
     PanelSearch scalar(pairs, SyntheticLibrary{n, scalar_library_im}, 15.0, 0.015, 0.02);
     MSSpectrum scalar_spectrum = spectrumWithIM(peaks);
     scalar_spectrum.getFloatDataArrays().clear();
-    scalar_spectrum.setDriftTime(1.0);
+    scalar_spectrum.setDriftTime(1.1);
     scalar_spectrum.setDriftTimeUnit(DriftTimeUnit::VSSC);
     scalar.consumeSpectrum(scalar_spectrum);
     scalar.finish();
