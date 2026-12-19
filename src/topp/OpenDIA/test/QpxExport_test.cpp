@@ -337,7 +337,33 @@ int main(int argc, char** argv)
               "masked sentinel is not a canonical margin or q-value");
     require(intensities(excluded_features)->null_count() == 3, "unscored candidates have no canonical intensity");
 
-    // A row group boundary must not change values or drop rows.
+    // Cross the configured Parquet row-group boundary, not merely a conversion batch boundary.
+    auto row_group_boundary = sample;
+    row_group_boundary.windows.clear();
+    row_group_boundary.features.clear();
+    constexpr std::uint32_t row_group_rows = 256 * 4096 + 1;
+    row_group_boundary.windows.reserve(row_group_rows);
+    row_group_boundary.features.reserve(static_cast<std::size_t>(row_group_rows) * 2);
+    for (std::uint32_t i = 0; i < row_group_rows; ++i)
+    {
+      auto w = sample.windows[0];
+      w.candidate = i;
+      row_group_boundary.windows.push_back(w);
+      row_group_boundary.features.insert(row_group_boundary.features.end(), {0.25f, -0.5f});
+    }
+    writeCandidateEvidence((output / "row_group_boundary").string(), lib, row_group_boundary);
+    {
+      auto parquet_reader = parquet::ParquetFileReader::OpenFile(
+        (output / "row_group_boundary/opendia/acquisition.candidates.parquet").string());
+      require(parquet_reader->metadata()->num_rows() == row_group_rows && parquet_reader->metadata()->num_row_groups() == 2,
+              "rows crossing row-group boundary retained");
+      auto boundary_table = read(output / "row_group_boundary/opendia/acquisition.candidates.parquet");
+      require(column<arrow::Int64Array>(boundary_table, "opendia_candidate_row")->Value(0) == 0
+                && column<arrow::Int64Array>(boundary_table, "opendia_candidate_row")->Value(row_group_rows - 1) == row_group_rows - 1,
+              "row-group boundary preserves first and last candidate identities");
+    }
+
+
     auto large = sample;
     large.windows.clear();
     large.features.clear();
@@ -352,7 +378,7 @@ int main(int argc, char** argv)
     {
       // Scoped: Windows cannot remove the workspace at the end while this reader holds the file open.
       auto parquet_reader = parquet::ParquetFileReader::OpenFile((output / "large/opendia/acquisition.candidates.parquet").string());
-      require(parquet_reader->metadata()->num_rows() == 8201 && parquet_reader->metadata()->num_row_groups() == 3, "bounded row groups");
+      require(parquet_reader->metadata()->num_rows() == 8201 && parquet_reader->metadata()->num_row_groups() == 1, "batches in one row group");
     }
 #ifdef _OPENMP
     // The wave hand-off must preserve rows and row groups at every thread count.
@@ -365,7 +391,7 @@ int main(int argc, char** argv)
       writeCandidateEvidence(directory.string(), lib, large);
       const auto path = directory / "opendia/acquisition.candidates.parquet";
       auto wave_reader = parquet::ParquetFileReader::OpenFile(path.string());
-      require(wave_reader->metadata()->num_row_groups() == 3, "row groups independent of thread count");
+      require(wave_reader->metadata()->num_row_groups() == 1, "row groups independent of thread count");
       const auto table = read(path);
       if (! wave_reference) wave_reference = table;
       require(table->Equals(*wave_reference), "candidate rows independent of thread count");
