@@ -1901,20 +1901,79 @@ namespace OpenMS
         return base_mass;
       };
 
-      // The entries of the span [start, start + seq_len) of protein protein_idx, appended to thread_peptides[tid]
-      const auto emit_entries = [&](const int tid, const SignedSize protein_idx, const size_t start, const size_t seq_len)
+      // peptide:deduplicate: spans with the same residues and protein-terminal context get the same entries (their masses
+      // and buildModSlots_() depend on nothing else). Collapsed, only the first of them in (protein, start) order, whose
+      // entries build() would keep, gets entries; the others are recorded in span_repeats_ (getProteinOccurrences()).
+      // Only the spans with at least span_collapse_min_subsets_ subsets of modification slots are collapsed: finding the
+      // repeats of the other spans takes longer than generating their few entries and having build() remove the
+      // repeats. build() also removes the repeats of a peptidoform among spans of different context.
+      const bool dedup_spans = deduplicate_ && peptidoformRendering_().runs_hold_peptidoforms;
+      struct Span
+      {
+        uint64_t key; // hash of the residues and the context
+        UInt32 protein;
+        uint16_t start, length;
+      };
+      vector<vector<Span>> thread_spans(dedup_spans ? num_threads : 0); // the spans to collapse
+      span_repeats_.clear();
+      span_repeat_entries_ = 0;
+      // num_subsets[n]: the subsets of n modification slots with at most max_variable_mods_per_peptide_ slots. A span
+      // with n slots has that many entries unless slots exclude each other or masses are out of range.
+      std::array<uint64_t, MAX_ENUMERATED_SLOTS + 1> num_subsets;
+      for (size_t n = 0; n <= MAX_ENUMERATED_SLOTS; ++n)
+      {
+        num_subsets[n] = 0;
+        uint64_t choices = 1; // of k slots out of n
+        for (size_t k = 0; k <= std::min(n, max_variable_mods_per_peptide_); ++k)
+        {
+          num_subsets[n] += choices;
+          choices = choices * (n - k) / (k + 1);
+        }
+      }
+      // The variable modifications shift the mass of a span by at least min_shift and at most max_shift: a span outside
+      // of the peptide mass range by more has no entries. (The masses of the entries are compared as float, and summed
+      // up in another order: 0.01.)
+      double min_shift = 0.0, max_shift = 0.0;
+      const auto widen = [&](const vector<VarModEntry>& entries)
+      {
+        for (const VarModEntry& entry : entries)
+        {
+          min_shift = std::min(min_shift, entry.delta_mass * max_variable_mods_per_peptide_);
+          max_shift = std::max(max_shift, entry.delta_mass * max_variable_mods_per_peptide_);
+        }
+      };
+      widen(variable_nterm_mods_);
+      widen(variable_cterm_mods_);
+      for (const vector<VarModEntry>& entries : variable_mod_table_) widen(entries);
+      const auto out_of_mass_range = [&](const double base_mass)
+      {
+        return static_cast<float>(base_mass + max_shift + 0.01) < peptide_min_mass_ || static_cast<float>(base_mass + min_shift - 0.01) > peptide_max_mass_;
+      };
+
+      // The entries of the span [start, start + seq_len) of protein protein_idx, appended to thread_peptides[tid]. A span
+      // to collapse (collapsible, with at least span_collapse_min_subsets_ subsets) is appended to thread_spans[tid] instead.
+      const auto emit_entries = [&](const int tid, const SignedSize protein_idx, const size_t start, const size_t seq_len, const bool collapsible)
       {
         const FASTAFile::FASTAEntry& protein = fasta_entries[protein_idx];
         const char* seq_ptr = protein.sequence.c_str() + start;
         const double base_mass = base_mass_of(seq_ptr, seq_len);
+        if (out_of_mass_range(base_mass)) return;
+
+        const bool is_prot_nterm = isProteinNTerminal_(protein.sequence, start);
+        const bool is_prot_cterm = (start + seq_len == protein.sequence.size());
+        ModSlot slots[MAX_MOD_SLOTS];
+        size_t n_slots = has_variable_mods ? buildModSlots_(seq_ptr, seq_len, slots, is_prot_nterm, is_prot_cterm) : 0;
+        if (collapsible && num_subsets[std::min(n_slots, MAX_ENUMERATED_SLOTS)] >= span_collapse_min_subsets_)
+        {
+          const uint64_t key = std::hash<std::string_view>{}(std::string_view(seq_ptr, seq_len))
+                               ^ ((uint64_t(is_prot_nterm) << 1 | uint64_t(is_prot_cterm)) * 0x9E3779B97F4A7C15ull);
+          thread_spans[tid].push_back({key, static_cast<UInt32>(protein_idx), static_cast<uint16_t>(start), static_cast<uint16_t>(seq_len)});
+          return;
+        }
 
         if (has_variable_mods)
         {
           // Bitmask-based variable modification enumeration
-          bool is_prot_nterm = isProteinNTerminal_(protein.sequence, start);
-          bool is_prot_cterm = (start + seq_len == protein.sequence.size());
-          ModSlot slots[MAX_MOD_SLOTS];
-          size_t n_slots = buildModSlots_(seq_ptr, seq_len, slots, is_prot_nterm, is_prot_cterm);
           if (n_slots > MAX_ENUMERATED_SLOTS)
           {
             // buildModSlots_() stops at MAX_MOD_SLOTS; the first 31 slots keep their bits
@@ -1991,35 +2050,6 @@ namespace OpenMS
         }
       };
 
-      // peptide:deduplicate: spans with the same residues and protein-terminal context get the same entries (their masses
-      // and buildModSlots_() depend on nothing else). Only the first of them in (protein, start) order, whose entries
-      // build() would keep, gets entries; the others are recorded in span_repeats_ (getProteinOccurrences()). build() then
-      // removes only the repeats of a peptidoform among spans of different context.
-      const bool dedup_spans = deduplicate_ && peptidoformRendering_().runs_hold_peptidoforms;
-      struct Span
-      {
-        uint64_t key; // hash of the residues and the context
-        UInt32 protein;
-        uint16_t start, length;
-      };
-      vector<vector<Span>> thread_spans(dedup_spans ? num_threads : 0);
-      span_repeats_.clear();
-      span_repeat_entries_ = 0;
-      // the variable modifications shift the mass of a span by at least min_shift and at most max_shift: a span outside
-      // of the peptide mass range by more is not stored (emit_entries() would give it no entries)
-      double min_shift = 0.0, max_shift = 0.0;
-      const auto widen = [&](const vector<VarModEntry>& entries)
-      {
-        for (const VarModEntry& entry : entries)
-        {
-          min_shift = std::min(min_shift, entry.delta_mass * max_variable_mods_per_peptide_);
-          max_shift = std::max(max_shift, entry.delta_mass * max_variable_mods_per_peptide_);
-        }
-      };
-      widen(variable_nterm_mods_);
-      widen(variable_cterm_mods_);
-      for (const vector<VarModEntry>& entries : variable_mod_table_) widen(entries);
-
       vector<pair<size_t, size_t>> digested_peptides;
       vector<size_t> cleavage_sites;
       #pragma omp parallel for private(digested_peptides, cleavage_sites)
@@ -2079,19 +2109,7 @@ namespace OpenMS
             if (!matchesMotif_(sub.data(), sub.size())) continue; // peptide:motif
           }
 
-          if (dedup_spans)
-          {
-            const bool nterm = isProteinNTerminal_(protein.sequence, digested_peptide.first);
-            const bool cterm = digested_peptide.first + digested_peptide.second == protein.sequence.size();
-            const std::string_view residues(protein.sequence.data() + digested_peptide.first, digested_peptide.second);
-            const double base_mass = base_mass_of(residues.data(), residues.size());
-            if (base_mass + max_shift < peptide_min_mass_ - 0.01 || base_mass + min_shift > peptide_max_mass_ + 0.01) continue; // (0.01: float rounding)
-            const uint64_t key = std::hash<std::string_view>{}(residues) ^ ((uint64_t(nterm) << 1 | uint64_t(cterm)) * 0x9E3779B97F4A7C15ull);
-            thread_spans[tid].push_back({key, static_cast<UInt32>(protein_idx), static_cast<uint16_t>(digested_peptide.first),
-                                         static_cast<uint16_t>(digested_peptide.second)});
-            continue;
-          }
-          emit_entries(tid, protein_idx, digested_peptide.first, digested_peptide.second);
+          emit_entries(tid, protein_idx, digested_peptide.first, digested_peptide.second, dedup_spans);
         }
       }
       if (dedup_spans)
@@ -2155,7 +2173,7 @@ namespace OpenMS
               if (repeated) continue;
               kept.push_back(i);
               const size_t before = thread_peptides[tid].size();
-              emit_entries(tid, span.protein, span.start, span.length);
+              emit_entries(tid, span.protein, span.start, span.length, false);
               kept_entries.push_back(thread_peptides[tid].size() - before);
             }
           }
@@ -2174,7 +2192,10 @@ namespace OpenMS
         boost::sort::block_indirect_sort(span_repeats_.begin(), span_repeats_.end(), [](const SpanRepeat_& a, const SpanRepeat_& b)
           { return std::tie(a.kept_protein, a.kept_start, a.length, a.protein, a.start) < std::tie(b.kept_protein, b.kept_start, b.length, b.protein, b.start); },
           static_cast<uint32_t>(num_threads));
-        OPENMS_LOG_INFO << "Collapsed " << num_repeats << " repeated spans of " << num_spans << " before their peptidoforms were generated." << std::endl;
+        if (num_spans > 0)
+        {
+          OPENMS_LOG_INFO << "Collapsed " << num_repeats << " repeated spans of " << num_spans << " before their peptidoforms were generated." << std::endl;
+        }
       }
       if (skipped_peptides > 0)
       {
@@ -3343,22 +3364,42 @@ namespace OpenMS
         }
         OPENMS_LOG_INFO << "Collapsed " << (num_peptides - kept_total) << " repeated peptidoform occurrences." << std::endl;
         fi_peptides_.erase(fi_peptides_.begin() + kept_total, fi_peptides_.end());
+        // The storage of the removed entries back if they were many (a redundant database: the repeated spans that
+        // generatePeptides() did not collapse). The kept entries are copied as generatePeptides() merges them.
+        if (num_peptides - kept_total > num_peptides / 4)
+        {
+          vector<Peptide> kept(kept_total); // (Peptide() writes nothing)
+          adviseHugePages(kept);
+          #pragma omp parallel for schedule(static, 1)
+          for (int t = 0; t < num_threads; ++t)
+          {
+            const size_t from = kept_total * t / num_threads, to = kept_total * (t + 1) / num_threads;
+            std::copy(fi_peptides_.begin() + from, fi_peptides_.begin() + to, kept.begin() + from);
+          }
+          releasePagesInParallel(fi_peptides_);
+          fi_peptides_.swap(kept);
+        }
 
-        // The removed occurrences under the final index of their kept entry; stable, so that the occurrences of an
-        // entry stay in the order met (a run, and so every kept entry with its repeats, lies in one portion)
-        removed_occurrences_.clear();
-        removed_occurrences_.reserve(num_peptides - kept_total);
+        // The removed occurrences under the final index of their kept entry, in index order; stable, so that the
+        // occurrences of an entry stay in the order met. A run, and so every kept entry with its repeats, lies in one
+        // portion, and the portions hold ascending ranges of the index: they are sorted each on its own.
+        vector<size_t> removed_start(num_portions + 1, 0);
         for (SignedSize portion = 0; portion < num_portions; ++portion)
         {
-          for (RemovedOccurrence occurrence : removed_of_portion[portion])
-          {
-            occurrence.peptide_idx += static_cast<UInt32>(portion_start[portion]);
-            removed_occurrences_.push_back(occurrence);
-          }
-          vector<RemovedOccurrence>().swap(removed_of_portion[portion]);
+          removed_start[portion + 1] = removed_start[portion] + removed_of_portion[portion].size();
         }
-        std::stable_sort(removed_occurrences_.begin(), removed_occurrences_.end(),
-                         [](const RemovedOccurrence& a, const RemovedOccurrence& b) { return a.peptide_idx < b.peptide_idx; });
+        removed_occurrences_.clear();
+        removed_occurrences_.resize(removed_start[num_portions]);
+        #pragma omp parallel for schedule(dynamic)
+        for (SignedSize portion = 0; portion < num_portions; ++portion)
+        {
+          vector<RemovedOccurrence>& removed = removed_of_portion[portion];
+          for (RemovedOccurrence& occurrence : removed) occurrence.peptide_idx += static_cast<UInt32>(portion_start[portion]);
+          std::stable_sort(removed.begin(), removed.end(),
+                           [](const RemovedOccurrence& a, const RemovedOccurrence& b) { return a.peptide_idx < b.peptide_idx; });
+          std::copy(removed.begin(), removed.end(), removed_occurrences_.begin() + removed_start[portion]);
+          vector<RemovedOccurrence>().swap(removed);
+        }
       }
 
       // Turn the counts into the position at which each portion fills each bin; returns the number of fragments
@@ -4960,39 +5001,26 @@ init_hits.hits_.erase(it_zero, init_hits.hits_.end());
       constexpr size_t NONE = std::numeric_limits<size_t>::max();
       thread_local std::vector<DedupKey_> keys;            // per hit offset i - first_hit
       thread_local std::vector<ActiveSlot_> active_slots;  // the active slots of all hits, consecutively
-      thread_local std::vector<size_t> by_key;             // the hit offsets sorted by key
+      thread_local std::vector<size_t> by_key;             // the hit offsets by count (the highest first), those of a grouped count sorted by key
       thread_local std::vector<size_t> representative;     // per hit offset: the representative of its group if the hit is the group's first, else NONE
       const size_t n = sms.hits_.size() - first_hit;
-      keys.clear();
+      // The occurrences of a peptidoform match the same fragments (within this query): the hits of a key have one
+      // num_matched_, by which the cut below ranks first. So the hits are grouped count by count, from the highest, and
+      // only until the groups fill the cut: the hits of the lower counts are dropped here, as the cut would drop them.
+      // (A non-specific search emits tens of thousands of hits per spectrum with min_matched_peaks 1; sorting them all
+      // by their residues took as long as generating them.)
+      thread_local std::vector<size_t> count_begin; // per count, from the highest: where its hits start in by_key
+      uint32_t max_count = 0;
+      for (size_t i = first_hit; i < sms.hits_.size(); ++i) max_count = std::max(max_count, sms.hits_[i].num_matched_);
+      count_begin.assign(size_t(max_count) + 2, 0);
+      for (size_t i = first_hit; i < sms.hits_.size(); ++i) ++count_begin[max_count - sms.hits_[i].num_matched_ + 1];
+      for (size_t c = 1; c < count_begin.size(); ++c) count_begin[c] += count_begin[c - 1];
+      by_key.resize(n);
+      for (size_t o = 0; o < n; ++o) by_key[count_begin[max_count - sms.hits_[first_hit + o].num_matched_]++] = o;
+      keys.resize(n);
       active_slots.clear();
+      representative.assign(n, NONE);
       ModSlot slots[MAX_MOD_SLOTS];
-      for (size_t i = first_hit; i < sms.hits_.size(); ++i)
-      {
-        const SpectrumMatch& hit = sms.hits_[i];
-        const Peptide& mother = fi_peptides_[hit.peptide_idx_];
-        const std::string& protein = fasta_entries[mother.protein_idx].sequence;
-        const size_t start = mother.sequence_.first;
-        DedupKey_& key = keys.emplace_back();
-        key.protein_idx = mother.protein_idx;
-        key.start = static_cast<uint32_t>(start);
-        key.slots_begin = active_slots.size();
-        key.length = hit.realized_length_;
-        key.n_slots = 0;
-        key.charge = hit.precursor_charge_;
-        key.isotope_error = hit.isotope_error_;
-        if (hit.subset_bitmask_ != 0)
-        {
-          const size_t n_slots = buildModSlots_(protein.data() + start, hit.realized_length_, slots,
-                                                isProteinNTerminal_(protein, start),
-                                                start + hit.realized_length_ == protein.size());
-          for (size_t s = 0; s < n_slots; ++s)
-          {
-            if (!(hit.subset_bitmask_ & (1u << s))) continue;
-            active_slots.push_back({slots[s].position, slots[s].mod_ptr});
-            ++key.n_slots;
-          }
-        }
-      }
       // Any strict weak order whose equivalence is the key equality does; the cheap fields first
       const auto key_less = [&](size_t a, size_t b)
       {
@@ -5014,29 +5042,61 @@ init_hits.hits_.erase(it_zero, init_hits.hits_.end());
         }
         return false;
       };
-      by_key.resize(n);
-      std::iota(by_key.begin(), by_key.end(), size_t{0});
-      std::sort(by_key.begin(), by_key.end(), key_less);
-      representative.assign(n, NONE);
-      for (size_t g = 0; g < n;)
+      // hits of earlier queries are cut together with these (trimHits() below): all counts then
+      size_t num_groups = 0;
+      for (size_t begin = 0, end = 0; begin < n && (first_hit > 0 || num_groups < max_processed_hits_); begin = end)
       {
-        size_t h = g + 1;
-        while (h < n && !key_less(by_key[g], by_key[h])) ++h; // sorted: not less means equal
-        // the group by_key[g, h): its first hit and the hit that represents it
-        size_t first = by_key[g];
-        size_t rep = by_key[g];
-        for (size_t k = g + 1; k < h; ++k)
+        // by_key[begin, end): the hits of the next count
+        const uint32_t count = sms.hits_[first_hit + by_key[begin]].num_matched_;
+        for (end = begin; end < n && sms.hits_[first_hit + by_key[end]].num_matched_ == count; ++end)
         {
-          const size_t o = by_key[k];
-          first = std::min(first, o);
-          const DedupKey_& c = keys[o];
-          const DedupKey_& r = keys[rep];
-          // the occurrence that comes first in the fragment index represents the peptidoform; among equal ones the
-          // first emitted
-          if (std::tie(c.protein_idx, c.start, o) < std::tie(r.protein_idx, r.start, rep)) rep = o;
+          const size_t o = by_key[end];
+          const SpectrumMatch& hit = sms.hits_[first_hit + o];
+          const Peptide& mother = fi_peptides_[hit.peptide_idx_];
+          const std::string& protein = fasta_entries[mother.protein_idx].sequence;
+          const size_t start = mother.sequence_.first;
+          DedupKey_& key = keys[o];
+          key.protein_idx = mother.protein_idx;
+          key.start = static_cast<uint32_t>(start);
+          key.slots_begin = active_slots.size();
+          key.length = hit.realized_length_;
+          key.n_slots = 0;
+          key.charge = hit.precursor_charge_;
+          key.isotope_error = hit.isotope_error_;
+          if (hit.subset_bitmask_ != 0)
+          {
+            const size_t n_slots = buildModSlots_(protein.data() + start, hit.realized_length_, slots,
+                                                  isProteinNTerminal_(protein, start),
+                                                  start + hit.realized_length_ == protein.size());
+            for (size_t s = 0; s < n_slots; ++s)
+            {
+              if (!(hit.subset_bitmask_ & (1u << s))) continue;
+              active_slots.push_back({slots[s].position, slots[s].mod_ptr});
+              ++key.n_slots;
+            }
+          }
         }
-        representative[first] = rep;
-        g = h;
+        std::sort(by_key.begin() + begin, by_key.begin() + end, key_less);
+        for (size_t g = begin; g < end; ++num_groups)
+        {
+          size_t h = g + 1;
+          while (h < end && !key_less(by_key[g], by_key[h])) ++h; // sorted: not less means equal
+          // the group by_key[g, h): its first hit and the hit that represents it
+          size_t first = by_key[g];
+          size_t rep = by_key[g];
+          for (size_t k = g + 1; k < h; ++k)
+          {
+            const size_t o = by_key[k];
+            first = std::min(first, o);
+            const DedupKey_& c = keys[o];
+            const DedupKey_& r = keys[rep];
+            // the occurrence that comes first in the fragment index represents the peptidoform; among equal ones the
+            // first emitted
+            if (std::tie(c.protein_idx, c.start, o) < std::tie(r.protein_idx, r.start, rep)) rep = o;
+          }
+          representative[first] = rep;
+          g = h;
+        }
       }
       size_t kept = first_hit;
       for (size_t i = first_hit; i < sms.hits_.size(); ++i)
