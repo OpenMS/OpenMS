@@ -211,6 +211,38 @@ int main()
     require(panel.size() == 3 && panel[0] == pairs[1] && panel[1] == pairs[3] && panel[2] == pairs[4], "slices not searched alone");
     require(whole.panel(10).size() == 1, "a spectrum without slices has more than one top member");
 
+    // A scalar VSSC value must constrain matching without triggering per-peak singleton filtering.
+    std::vector<double> scalar_library_im(n, -1.0);
+    scalar_library_im[2] = 1.1;
+    scalar_library_im[4] = 1.2;
+    PanelSearch scalar(pairs, SyntheticLibrary{n, scalar_library_im}, 15.0, 0.015, 0.02);
+    MSSpectrum scalar_spectrum = spectrumWithIM(peaks);
+    scalar_spectrum.getFloatDataArrays().clear();
+    scalar_spectrum.setDriftTime(1.1);
+    scalar_spectrum.setDriftTimeUnit(DriftTimeUnit::VSSC);
+    scalar.consumeSpectrum(scalar_spectrum);
+    scalar.finish();
+    require(std::isfinite(scalar.score(1, 0)), "scalar VSSC mobility not matched");
+    require(!std::isfinite(scalar.score(2, 0)), "scalar VSSC mobility did not filter the precursor");
+
+    MSSpectrum invalid_rt = spectrum(104.0, fragments(2, 6, 100.0));
+    invalid_rt.setRT(std::numeric_limits<double>::quiet_NaN());
+    PanelSearch no_invalid_rt(pairs, SyntheticLibrary{n}, 15.0);
+    no_invalid_rt.consumeSpectrum(invalid_rt);
+    no_invalid_rt.finish();
+    require(no_invalid_rt.scoredPairs() == 0, "nonfinite RT entered the search");
+
+    bool rejected_infinite_slice = false;
+    try
+    {
+      PanelSearch{pairs, SyntheticLibrary{n}, 15.0, std::numeric_limits<double>::infinity()};
+    }
+    catch (const std::invalid_argument&)
+    {
+      rejected_infinite_slice = true;
+    }
+    require(rejected_infinite_slice, "infinite mobility slice accepted");
+
     PanelSearch centroid(pairs, SyntheticLibrary{n}, 15.0, 0.015);
     MSSpectrum centroid_spectrum = spectrumWithIM([&]
     {

@@ -1837,7 +1837,7 @@ namespace OpenMS::OpenDIA
     std::size_t parallel = 1;
     if (partition)
     {
-      parallel = options_.extraction_parallel == 0 ? static_cast<std::size_t>(std::max(1, threads / 4)) : options_.extraction_parallel;
+      parallel = options_.extraction_parallel == 0 ? static_cast<std::size_t>(std::max(1, threads / 2)) : options_.extraction_parallel;
       parallel = std::clamp<std::size_t>(parallel, 1, group_count);
     }
     const int group_threads = std::max(1, threads / static_cast<int>(parallel));

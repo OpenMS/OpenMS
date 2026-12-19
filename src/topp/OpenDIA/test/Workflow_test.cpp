@@ -880,7 +880,7 @@ void runPoolTests()
     require(stopped, "RunPool propagates an error of a worker");
   }
 
-  // Automatic: 64 cores / 16 threads per run = 4 runs by the cores. The largest run runs first and alone. It peaks
+  // Automatic: 64 cores / THREADS_PER_RUN threads per run = 8 runs by the cores. The largest run runs first and alone. It peaks
   // 10 GB above the memory before it and keeps 1 GB. With 25 GB available, the 5 other runs keep 5 GB, and 20 GB hold
   // 2 transient peaks: 2 runs at the same time.
   {
@@ -922,11 +922,11 @@ void runPoolTests()
         memory = 5 * GB;
       }
     }, [&](const std::string& line) { log.push_back(line); });
-    require(!order.empty() && order[0] == 1 && alone_flags[0] && threads[0] == 16,
+    require(!order.empty() && order[0] == 1 && alone_flags[0] && threads[0] == RunPool::THREADS_PER_RUN,
             "RunPool measures the largest run first, alone, with the share of the cores");
     const bool two = std::any_of(log.begin(), log.end(), [](const std::string& l) { return l.rfind("Parallel runs: 2 (", 0) == 0; });
-    require(two, "RunPool sets 2 runs from the cores (4) and the measured memory (2)");
-    require(order.size() == 6 && std::all_of(threads.begin() + 1, threads.end(), [](int t) { return t == 16; }),
+    require(two, "RunPool sets 2 runs from the cores (8) and the measured memory (2)");
+    require(order.size() == 6 && std::all_of(threads.begin() + 1, threads.end(), [](int t) { return t == RunPool::THREADS_PER_RUN; }),
             "RunPool gives each run the measured thread share");
   }
   require(RunPool::inputSize("/nonexistent/opendia/run.d") == 0, "RunPool::inputSize of a missing input is 0");
