@@ -6934,6 +6934,17 @@ START_SECTION((static void tdcQValues_(PeptideIdentificationList& peptide_ids)))
   ids = make_ids({{10.0, false}, {9.0, true}, {8.0, false}, {8.0, false}, {7.0, false}});
   ProSEAlgorithm_test::tdcQValues_(ids);
   for (const PeptideIdentification& id : ids) { TEST_REAL_SIMILAR(id.getHits()[0].getScore(), 0.5) }
+
+  // a PSM with an invalid score gets q-value 1 and changes nothing for the others, as a target or as a decoy
+  const double nan = std::numeric_limits<double>::quiet_NaN(), infinity = std::numeric_limits<double>::infinity();
+  ids = make_ids({{10.0, false}, {nan, false}, {9.0, false}, {nan, true}, {infinity, true}, {8.0, false}, {-infinity, false}, {1.0, true}});
+  ProSEAlgorithm_test::tdcQValues_(ids);
+  for (Size i : {0, 2, 5}) { TEST_REAL_SIMILAR(ids[i].getHits()[0].getScore(), 1.0 / 3.0) }
+  for (Size i : {1, 3, 4, 6}) { TEST_REAL_SIMILAR(ids[i].getHits()[0].getScore(), 1.0) }
+  TEST_REAL_SIMILAR(ids[7].getHits()[0].getScore(), 2.0 / 3.0)
+  ids = make_ids({{nan, false}, {nan, true}});
+  ProSEAlgorithm_test::tdcQValues_(ids);
+  for (const PeptideIdentification& id : ids) { TEST_REAL_SIMILAR(id.getHits()[0].getScore(), 1.0) }
 }
 END_SECTION
 
@@ -8047,6 +8058,34 @@ START_SECTION(([EXTRA] PSM q-values are (decoys + 1) / targets whether Percolato
       TEST_EQUAL(occurrences(warnings, "No PSM of " + File::basename(files[f]) + " passes FDR:PSM"), 1)
     }
     TEST_EQUAL(occurrences(warnings, "passes FDR:PSM"), files.size())
+  }
+
+  // search() of one file names it as well, with the whole database and in chunks; a later search in memory has no file
+  for (const int chunk_size : {0, 500})
+  {
+    ProSEAlgorithm algo;
+    configure_merge(algo, "generate");
+    Param p = algo.getParameters();
+    p.setValue("FDR:PSM", 1e-6);
+    p.setValue("database:chunk_size", chunk_size);
+    algo.setParameters(p);
+    std::vector<ProteinIdentification> proteins;
+    PeptideIdentificationList peptides;
+    std::ostringstream captured;
+    OPENMS_LOG_WARN.insert(captured);
+    const ProSEAlgorithm::ExitCodes of_file = algo.search(small_file, merge_database_file, proteins, peptides);
+    const std::string file_warnings = captured.str();
+    captured.str("");
+    std::vector<FASTAFile::FASTAEntry> database;
+    FASTAFile().load(merge_database_file, database);
+    PeakMap spectra = some;
+    const ProSEAlgorithm::ExitCodes in_memory = algo.search(spectra, database, proteins, peptides);
+    OPENMS_LOG_WARN.remove(captured);
+    TEST_TRUE(of_file == ProSEAlgorithm::ExitCodes::EXECUTION_OK)
+    TEST_TRUE(in_memory == ProSEAlgorithm::ExitCodes::EXECUTION_OK)
+    TEST_EQUAL(occurrences(file_warnings, "No PSM of " + File::basename(small_file) + " passes FDR:PSM"), 1)
+    TEST_EQUAL(occurrences(file_warnings, "passes FDR:PSM"), 1)
+    TEST_EQUAL(occurrences(captured.str(), "No PSM passes FDR:PSM"), 1)
   }
 }
 END_SECTION

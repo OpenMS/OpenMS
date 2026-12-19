@@ -665,7 +665,8 @@ namespace OpenMS
                        "charge 3 and above but not for charge 2, a pooled competition is dominated by the higher precursor charges. "
                        "With singly charged fragments only (deisotoped, high-resolution spectra) there is one group, as with 'pooled'. "
                        "With fragment:max_charge above 2, precursor charges of 4 and above form further groups, which accept few PSMs "
-                       "per run (tens), so their q-values ((decoys + 1) / targets) are coarse. "
+                       "per run (tens), so their q-values ((decoys + 1) / targets) are coarse, and a group with fewer than "
+                       "1 / FDR:PSM target PSMs reports none. "
                        "A group without decoy or without target PSMs falls back to 'pooled'.",
                        {"advanced"});
     defaults_.setValidStrings("FDR:PSM_groups", {"scored_charges", "pooled"});
@@ -1204,6 +1205,7 @@ namespace OpenMS
     // Reset per-run stats here so the chunked single-file path (searchChunked_,
     // which does not route through search(spectra, ctx, ...)) starts clean too.
     last_run_stats_ = RunStatistics{};
+    last_run_stats_.input_file = searched_file_;
     last_percolator_ = PercolatorRescoring{};
     inference_only_peptide_ids_ = PeptideIdentificationList();
 
@@ -1266,6 +1268,7 @@ namespace OpenMS
     // their SearchResult::stats after search() returns OK. The same for the pre-FDR PSMs: a copy
     // left by an earlier search must not end up in this file's result.
     last_run_stats_ = RunStatistics{};
+    last_run_stats_.input_file = searched_file_;
     last_percolator_ = PercolatorRescoring{};
     pre_fdr_peptide_ids_ = PeptideIdentificationList();
     inference_only_peptide_ids_ = PeptideIdentificationList();
@@ -1773,6 +1776,8 @@ namespace OpenMS
     // credentials and query (FileHandler::displayName()). in_spectra_location is what the readers are given.
     const std::string in_spectra = FileHandler::displayName(in_spectra_location);
     reset_run_name_ = in_spectra; // names the RESET stem table of the run (reset:stem_table a directory)
+    searched_file_ = File::basename(in_spectra);
+    const OnScopeExit end_file_search([this]() { searched_file_.clear(); });
     // load MS2 map
     PeakMap spectra;
 

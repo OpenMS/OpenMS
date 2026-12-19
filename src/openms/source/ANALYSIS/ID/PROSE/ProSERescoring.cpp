@@ -91,6 +91,7 @@ namespace OpenMS
     // The best hit of each PSM (its score, oriented higher-better, and whether it is a decoy), which FalseDiscoveryRate
     // keeps, before it replaces the scores.
     std::vector<std::tuple<double, bool, Size>> best; // score, decoy, PSM
+    std::vector<Size> invalid; // PSMs with an invalid score (NaN or infinite): no part in the competition, q-value 1
     Size targets = 0, decoys = 0;
     for (Size i = 0; i < peptide_ids.size(); ++i)
     {
@@ -98,6 +99,7 @@ namespace OpenMS
       if (id.getHits().empty()) { continue; }
       id.sort();
       const PeptideHit& hit = id.getHits()[0];
+      if (!std::isfinite(hit.getScore())) { invalid.push_back(i); continue; }
       best.emplace_back(id.isHigherScoreBetter() ? hit.getScore() : -hit.getScore(), hit.isDecoy(), i);
       (hit.isDecoy() ? decoys : targets) += 1;
     }
@@ -130,6 +132,10 @@ namespace OpenMS
     for (Size k = 0; k < best.size(); ++k)
     {
       for (PeptideHit& hit : peptide_ids[std::get<2>(best[k])].getHits()) { hit.setScore(q[k]); }
+    }
+    for (const Size i : invalid)
+    {
+      for (PeptideHit& hit : peptide_ids[i].getHits()) { hit.setScore(1.0); }
     }
   }
 

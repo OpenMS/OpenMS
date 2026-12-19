@@ -7155,12 +7155,12 @@ foreach(_rescore OFF ON)
 endforeach()
 add_test("TOPP_ProSE_12_pin_rescore_vs_norescore_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProSE_12_pin_rescore.tmp.tsv -in2 ${TESTS_TEMP_DIR}/ProSE_12_pin.tmp.tsv)
 set_tests_properties("TOPP_ProSE_12_pin_rescore_vs_norescore_out" PROPERTIES DEPENDS "TOPP_ProSE_12_pin_rescore;TOPP_ProSE_12_pin")
-# Test 12 (open search): -out_pin changes no other output. FDR:PSM 0.0005 removes the PSMs ranked below the one decoy,
+# Test 12 (open search): -out_pin changes no other output. FDR:PSM 0.002 removes the PSMs ranked below the first decoys,
 # so the idXML and the modification-analysis tables count fewer PSMs than the .pin, which equals the .pin without FDR.
 set(_open -Search:rescore false -Search:precursor:mass_tolerance_lower 100 -Search:precursor:mass_tolerance_upper 300
   -Search:precursor:mass_tolerance_unit Da -Search:FDR:protein 0)
 foreach(_v pin nopin nofdr)
-  set(_opt -Search:FDR:PSM 0.0005 -out_idxml ${TESTS_TEMP_DIR}/ProSE_12_open_${_v}.tmp.idXML -out_mod_analysis_dir ${TESTS_TEMP_DIR}/ProSE_12_open_${_v})
+  set(_opt -Search:FDR:PSM 0.002 -out_idxml ${TESTS_TEMP_DIR}/ProSE_12_open_${_v}.tmp.idXML -out_mod_analysis_dir ${TESTS_TEMP_DIR}/ProSE_12_open_${_v})
   if(_v STREQUAL "pin")
     list(APPEND _opt -out_pin ${TESTS_TEMP_DIR}/ProSE_12_open_pin.tmp.tsv)
   elseif(_v STREQUAL "nofdr")
@@ -7175,6 +7175,10 @@ set_tests_properties("TOPP_ProSE_12_open_pin_out" PROPERTIES DEPENDS "TOPP_ProSE
 add_test("TOPP_ProSE_12_open_idXML_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProSE_12_open_pin.tmp.idXML -in2 ${TESTS_TEMP_DIR}/ProSE_12_open_nopin.tmp.idXML
   -whitelist "IdentificationRun date" "search_engine_version")
 set_tests_properties("TOPP_ProSE_12_open_idXML_out" PROPERTIES DEPENDS "TOPP_ProSE_12_open_pin;TOPP_ProSE_12_open_nopin")
+# (PSMs are reported: two empty outputs would be equal as well)
+add_test("TOPP_ProSE_12_open_info" ${TOPP_BIN_PATH}/FileInfo -test -in ${TESTS_TEMP_DIR}/ProSE_12_open_pin.tmp.idXML)
+set_tests_properties("TOPP_ProSE_12_open_info" PROPERTIES DEPENDS "TOPP_ProSE_12_open_pin"
+  PASS_REGULAR_EXPRESSION "peptide hits: +[1-9]")
 foreach(_t DeltaMassStats OutputTable PTMStats)
   add_test("TOPP_ProSE_12_open_${_t}_out" ${DIFF}
     -in1 ${TESTS_TEMP_DIR}/ProSE_12_open_pin/DatabaseSuitability_in_spec_ModificationAnalysis_${_t}.tsv
@@ -7338,9 +7342,10 @@ add_test("TOPP_ProSE_15_empty_merged_summary" ${CMAKE_COMMAND}
 set_tests_properties("TOPP_ProSE_15_empty_merged_summary" PROPERTIES DEPENDS "TOPP_ProSE_15_empty_merged")
 
 # Test 16: Search:FDR:protein_inference_PSM. The protein inference and the protein FDR use the PSMs up to it (default 0.1),
-# while FDR:PSM still filters the reported PSMs. With ProSE's own scores and FDR:PSM 0.001 the search leaves PSMs between
-# the two cutoffs (113 on Linux), which the inference uses (the log says how many); with the cutoff at 0 it uses the PSMs of
-# FDR:PSM only. The reported PSMs are the same either way (FileInfo counts, produced-vs-produced).
+# while FDR:PSM still filters the reported PSMs. With ProSE's own scores and FDR:PSM 0.002 the search reports PSMs and
+# leaves others between the two cutoffs (668 and 228 on Linux), which the inference uses (the log says how many); with the
+# cutoff at 0 it uses the PSMs of FDR:PSM only. The reported PSMs are the same either way (FileInfo counts,
+# produced-vs-produced).
 foreach(_v looser fdr_psm)
   set(_opt)
   set(_log "Protein inference on [0-9]+ PSMs \\([1-9][0-9]* of them up to FDR:protein_inference_PSM")
@@ -7349,7 +7354,7 @@ foreach(_v looser fdr_psm)
     set(_log "Protein inference on [0-9]+ PSMs \\(0 of them up to FDR:protein_inference_PSM")
   endif()
   add_test("TOPP_ProSE_16_inference_${_v}" ${TOPP_BIN_PATH}/ProSE -test -ini ${DATA_DIR_TOPP}/ProSE_6_fdr.ini
-    -Search:rescore false -Search:FDR:PSM 0.001 ${_opt}
+    -Search:rescore false -Search:FDR:PSM 0.002 ${_opt}
     -in ${DATA_DIR_TOPP}/THIRDPARTY/DatabaseSuitability_in_spec.mzML
     -database ${DATA_DIR_TOPP}/THIRDPARTY/DatabaseSuitability_database.fasta
     -out_idxml ${TESTS_TEMP_DIR}/ProSE_16_inference_${_v}.tmp.idXML)
@@ -7357,17 +7362,24 @@ foreach(_v looser fdr_psm)
   add_test("TOPP_ProSE_16_inference_${_v}_info" ${TOPP_BIN_PATH}/FileInfo -test
     -in ${TESTS_TEMP_DIR}/ProSE_16_inference_${_v}.tmp.idXML
     -out_tsv ${TESTS_TEMP_DIR}/ProSE_16_inference_${_v}_info.tmp.tsv)
-  set_tests_properties("TOPP_ProSE_16_inference_${_v}_info" PROPERTIES DEPENDS "TOPP_ProSE_16_inference_${_v}")
+  set_tests_properties("TOPP_ProSE_16_inference_${_v}_info" PROPERTIES DEPENDS "TOPP_ProSE_16_inference_${_v}"
+    PASS_REGULAR_EXPRESSION "peptide hits: +[1-9]")
 endforeach()
 # The same with Percolator rescoring: the PSMs between FDR:PSM and FDR:protein_inference_PSM are collected from the
-# rescored q-values as well (here every PSM with q <= 0.1 is above FDR:PSM 0.001, so the inference uses only those).
+# rescored q-values as well. An open search, whose rescored PSMs include enough decoys for PSMs on both sides of FDR:PSM
+# (964 reported and 254 more for the inference on Linux).
 add_test("TOPP_ProSE_16_inference_rescore" ${TOPP_BIN_PATH}/ProSE -test -ini ${DATA_DIR_TOPP}/ProSE_6_fdr.ini
-  -Search:rescore true -Search:FDR:PSM 0.001
+  -Search:rescore true -Search:FDR:PSM 0.002 -Search:precursor:mass_tolerance_lower 100
+  -Search:precursor:mass_tolerance_upper 300 -Search:precursor:mass_tolerance_unit Da
   -in ${DATA_DIR_TOPP}/THIRDPARTY/DatabaseSuitability_in_spec.mzML
   -database ${DATA_DIR_TOPP}/THIRDPARTY/DatabaseSuitability_database.fasta
   -out_idxml ${TESTS_TEMP_DIR}/ProSE_16_inference_rescore.tmp.idXML)
 set_tests_properties("TOPP_ProSE_16_inference_rescore" PROPERTIES
   PASS_REGULAR_EXPRESSION "Protein inference on [1-9][0-9]* PSMs \\([1-9][0-9]* of them up to FDR:protein_inference_PSM")
+add_test("TOPP_ProSE_16_inference_rescore_info" ${TOPP_BIN_PATH}/FileInfo -test
+  -in ${TESTS_TEMP_DIR}/ProSE_16_inference_rescore.tmp.idXML)
+set_tests_properties("TOPP_ProSE_16_inference_rescore_info" PROPERTIES DEPENDS "TOPP_ProSE_16_inference_rescore"
+  PASS_REGULAR_EXPRESSION "peptide hits: +[1-9]")
 add_test("TOPP_ProSE_16_inference_psms" ${DIFF}
   -in1 ${TESTS_TEMP_DIR}/ProSE_16_inference_looser_info.tmp.tsv
   -in2 ${TESTS_TEMP_DIR}/ProSE_16_inference_fdr_psm_info.tmp.tsv

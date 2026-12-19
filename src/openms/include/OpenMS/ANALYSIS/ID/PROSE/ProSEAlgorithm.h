@@ -1765,6 +1765,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     bool rescore_{true}; ///< rescore: Percolator rescoring of every run before its PSM-level FDR
     PercolatorTraining percolator_training_; ///< rescoring:...: options of Percolator's training
     Param percolator_extra_; ///< rescore_method 'reset': Percolator's RESET parameters (empty: Percolator)
+    mutable std::string searched_file_; ///< spectra file of a running search(file, database, ...), named in its warnings; else empty
     mutable std::string reset_run_name_; ///< spectra file of the run being rescored (names its RESET stem table)
     bool pooled_psm_fdr_ = false; ///< FDR:PSM_scope pooled keeps the all-input Percolator q-values
     std::string reuse_mode_{"per_file"}; ///< rescore_reuse:mode
