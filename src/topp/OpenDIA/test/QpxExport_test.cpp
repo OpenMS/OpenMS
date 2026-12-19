@@ -361,6 +361,39 @@ int main(int argc, char** argv)
     }
 
     // Batches continue one row group: batch boundaries must not change values or drop rows.
+    // Kept and omitted rows interleaved across a chunk boundary retain their separate identities.
+    auto mixed = sample;
+    mixed.windows.clear();
+    mixed.features.clear();
+    constexpr std::uint32_t mixed_rows = 2 * 256 * 4096 + 3;
+    for (std::uint32_t i = 0; i < mixed_rows; ++i)
+    {
+      auto w = sample.windows[0];
+      w.candidate = i;
+      w.score = (i % 3 == 1) ? CrossFitScorer::NOT_KEPT : 10.0f + static_cast<float>(i);
+      mixed.windows.push_back(w);
+      mixed.features.insert(mixed.features.end(), {0.25f, -0.5f});
+    }
+    writeCandidateEvidence((output / "mixed").string(), lib, mixed);
+    writeQpxDataset((output / "mixed").string(), lib, {mixed}, {}, {}, {});
+    auto mixed_candidates = read(output / "mixed/opendia/acquisition.candidates.parquet");
+    auto mixed_features = read(output / "mixed/opendia.feature.parquet");
+    const auto expected_kept = static_cast<std::int64_t>(mixed_rows - ((mixed_rows + 1) / 3));
+    require(mixed_candidates->num_rows() == mixed_rows && mixed_features->num_rows() == expected_kept,
+            "mixed omission preserves diagnostic rows and omits only unkept canonical rows");
+    const auto mixed_candidate_ids = column<arrow::Int64Array>(mixed_candidates, "opendia_candidate_row");
+    const auto mixed_feature_ids = column<arrow::Int64Array>(mixed_features, "feature_id");
+    for (std::int64_t i = 0, kept = 0; i < mixed_rows; ++i)
+    {
+      require(mixed_candidate_ids->Value(i) == i, "diagnostic candidate IDs remain canonical");
+      if (i % 3 != 1)
+      {
+        require(mixed_feature_ids->Value(kept) == outputFeatureId(mixed.run, "original_42", static_cast<std::uint32_t>(i)),
+                "canonical IDs skip only omitted rows");
+        ++kept;
+      }
+    }
+
     auto large = sample;
     large.windows.clear();
     large.features.clear();
