@@ -59,11 +59,13 @@ namespace OpenMS
     defaults_.setValue("reporter_resolution", "nominal", "How the -1/+1 impurities of 'correction_matrix' (mostly one 13C) are "
       "treated. 'resolved': they fall on the unused C/N partner (126 + 13C is 127C, 6.3 mTh from the measured 127N), so they are "
       "only taken from the channel's own intensity; the -2/+2 impurities still fall on the measured channels. The same as "
-      "'tmt10plex' with the rows of the matrix on 126, 127N, 128C, 129N, 130C and 131. For Orbitrap reporter scans at 15k or "
-      "more at m/z 200 (also SPS-MS3, TurboTMT) with centroids of the peak height (PeakPickerHiRes, the instrument's), where "
-      "a partner adds at most its tail to a centroid; needs a reporter_mass_shift of at most 0.003 Th. 'nominal' (the "
-      "default, as in earlier versions): they fall on the neighbouring 6-plex channels. For ion trap reporter scans, "
-      "7.5k or less, or centroiding that sums the merged area.");
+      "'tmt10plex' with the rows of the matrix on 126, 127N, 128C, 129N, 130C and 131 (like it, it ignores the 15N part of "
+      "the -1 impurity of 127N, 129N and 131, which lands on the channel below). For Orbitrap reporter scans from about 10k "
+      "at m/z 200 (7,500 at m/z 400 is 10.6k at m/z 200; nearly exact from about 20k; also SPS-MS3, TurboTMT) with centroids "
+      "of the peak height (PeakPickerHiRes, the instrument's), where a partner adds at most its tail to a centroid; needs a "
+      "reporter_mass_shift of at most 0.003 Th. 'nominal' (the default, as in earlier versions): they fall on the "
+      "neighbouring 6-plex channels. For ion trap reporter scans, below about 8k at m/z 200, or centroiding that sums the "
+      "merged area.");
     defaults_.setValidStrings("reporter_resolution", {"nominal", "resolved"});
 
     defaultsToParam_();

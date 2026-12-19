@@ -695,7 +695,6 @@ START_SECTION(([EXTRA] FAIMS: precursor purity from the MS1 spectra of the same 
 }
 END_SECTION
 
-// extra test for tmt10plex to ensure high-res extraction works
 START_SECTION(([EXTRA] TMT 6plex with resolved reporter ions: reporter_mass_shift <= 0.003))
 {
   // a wider window takes the unmeasured C/N partner (127C is 6.3 mTh from 127N) for an empty channel
@@ -714,8 +713,23 @@ START_SECTION(([EXTRA] TMT 6plex with resolved reporter ions: reporter_mass_shif
   resolved_ice.setParameters(p);
   p.setValue("reporter_mass_shift", 0.01);
   TEST_EXCEPTION(Exception::InvalidParameter, resolved_ice.setParameters(p))
+
+  // the method set to resolved after the extractor's parameters: checked again when extracting (by the
+  // IsobaricSpectrumQuantifier that extractChannels() sets up with the method as it is then)
+  Param nmp = nominal.getParameters();
+  nmp.setValue("reporter_resolution", "resolved");
+  nominal.setParameters(nmp);
+  PeakMap exp;
+  MzMLFile().load(OPENMS_GET_TEST_DATA_PATH("IsobaricChannelExtractor_8.mzML"), exp);
+  ConsensusMap cm_out;
+  TEST_EXCEPTION(Exception::InvalidParameter, nominal_ice.extractChannels(exp, cm_out))
+
+  TEST_EXCEPTION(Exception::InvalidParameter, IsobaricChannelExtractor::checkReporterMassShift(resolved, 0.0031))
+  IsobaricChannelExtractor::checkReporterMassShift(resolved, 0.003);
 }
 END_SECTION
+
+// extra test for tmt10plex to ensure high-res extraction works
 
 START_SECTION(([EXTRA] TMT 10plex support))
 {

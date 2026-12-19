@@ -133,7 +133,7 @@ START_SECTION((virtual Matrix<double> getIsotopeCorrectionMatrix() const =0 with
   // 100 - 0.2 - 0.4 - 99.4 is -1.4e-14 in floating point: accepted (the tolerance), with a diagonal of 0
   quant_method->correction_list = ListUtils::create<std::string>("0.0/1.0/5.9/0.2,0.2/0.4/99.4/0.0,0.0/3.0/4.5/0.1,0.1/4.0/3.5/0.1");
   TEST_EQUAL(quant_method->getIsotopeCorrectionMatrix().rows(), 4)
-  TEST_REAL_SIMILAR(quant_method->getIsotopeCorrectionMatrix()(1, 1), 0.0)
+  TEST_EQUAL(quant_method->getIsotopeCorrectionMatrix()(1, 1), 0.0) // clamped to 0, not -1.4e-16
   delete quant_method;
 }
 END_SECTION

@@ -3704,7 +3704,7 @@ if (NOT MSVC) # currently some minor numeric differences on windows. needs fixin
   add_test("TOPP_OpenNuXL_isobaric_matrix_invalid" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
   ${DATA_DIR_TOPP}/OpenNuXL_isobaric_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_matrix_invalid_output.tmp.idXML -NuXL:decoys "false" -isobaric:type tmt6plex
   -isobaric:correction_matrix 0.0/0.0/8.3/0.3 0.0/0.1/7.8/0.1 0.0/1.3/5.7/0.1 0.0/1.5/5.7/0.1 0.0/3.1/3.6/0.0)
-  set_tests_properties("TOPP_OpenNuXL_isobaric_matrix_invalid" PROPERTIES PASS_REGULAR_EXPRESSION "Invalid isobaric settings for tmt6plex")
+  set_tests_properties("TOPP_OpenNuXL_isobaric_matrix_invalid" PROPERTIES PASS_REGULAR_EXPRESSION "Invalid isobaric settings for tmt6plex: .*Expected 6 entries")
   # isobaric:reporter_resolution (TMT 6-plex): 20 % of 126 at +1 (126 + 13C). Of the 1250 of 126, 1000 are measured at
   # 126; 'nominal' takes the other 250 from 127 (2000 measured: 1750), 'resolved' leaves them at the unmeasured 127C
   foreach(resolution nominal resolved)

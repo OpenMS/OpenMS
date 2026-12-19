@@ -1238,11 +1238,11 @@ protected:
       "TMT 6-plex only: where the -1/+1 impurities of the correction matrix (mostly one 13C) land; the method's "
       "'reporter_resolution' (IsobaricAnalyzer). 'resolved': on the unmeasured C/N partners (126 + 13C is 127C at "
       "127.1311, 6.3 mTh from the measured 127N), so they are only taken from each label's own channel; for Orbitrap "
-      "reporter scans at 15k or more at m/z 200 (also SPS-MS3, TurboTMT) centroided to the peak height (the "
-      "instrument's centroids, PeakPickerHiRes), with 'isobaric:reporter_mass_shift' at most 0.003. The same as "
-      "'tmt10plex' with the matrix rows on 126, 127N, 128C, 129N, 130C and 131. 'nominal': on the next 6-plex "
-      "channels, for ion trap reporter scans, 7.5k or less, or centroiding that sums the merged area. The -2/+2 "
-      "impurities land on measured channels either way.", false, true);
+      "reporter scans from about 10k at m/z 200 (7,500 at m/z 400 is 10.6k at m/z 200; also SPS-MS3, TurboTMT) "
+      "centroided to the peak height (the instrument's centroids, PeakPickerHiRes), with 'isobaric:reporter_mass_shift' "
+      "at most 0.003. The same as 'tmt10plex' with the matrix rows on 126, 127N, 128C, 129N, 130C and 131. 'nominal': on "
+      "the next 6-plex channels, for ion trap reporter scans, below about 8k at m/z 200, or centroiding that sums the "
+      "merged area. The -2/+2 impurities land on measured channels either way.", false, true);
     setValidStrings_("isobaric:reporter_resolution", {"nominal", "resolved"});
     registerDoubleOption_("isobaric:reporter_mass_shift", "<Th>", 0.002,
       "Maximal m/z deviation of a reporter ion from its theoretical m/z (at most 0.003 for TMT 10-plex, 11-plex and "
