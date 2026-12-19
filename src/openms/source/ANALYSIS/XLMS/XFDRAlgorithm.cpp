@@ -10,6 +10,7 @@
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/CONCEPT/Constants.h>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -210,7 +211,8 @@ using namespace OpenMS;
         // Assign FDR value as meta value and also set as score
         bool assigned = false;
         double fdr = 1;
-        const Size idx = std::floor((score - this->min_score_) / arg_binsize_);
+        // the last bin includes max_score_ (as in Math::Histogram::valueToBin)
+        const Size idx = std::min(Size(std::floor((score - this->min_score_) / arg_binsize_)), fdr_interlinks.size() - 1);
         for (const std::string& current_crosslink_type : crosslink_types)
         {
           if (   current_crosslink_type == crosslink_class_fulldecoysinterlinks_
@@ -394,16 +396,19 @@ using namespace OpenMS;
     const Math::Histogram<>* decoy_histogram = find_histogram(decoyclass);
     const Math::Histogram<>* fulldecoy_histogram = find_histogram(fulldecoyclass);
 
-    for (double current_score = this->min_score_ +  (arg_binsize_/2);
-        current_score <= this->max_score_ - (arg_binsize_/2);
-        current_score += arg_binsize_)
+    // One value per histogram bin, counted as Math::Histogram does. Stepping a bin centre up to max_score_ stopped one bin
+    // short whenever (max - min) / binsize is not an integer or the sum drifts, and the hits in the last bin then read
+    // past the end of fdr.
+    const Size n_bins = this->max_score_ > this->min_score_ ? Size(std::ceil((this->max_score_ - this->min_score_) / arg_binsize_)) : 1;
+    fdr.reserve(n_bins);
+    for (Size bin = 0; bin < n_bins; ++bin)
     {
-      double estimated_n_decoys = decoy_histogram ? decoy_histogram->binValue(current_score) : 0;
+      double estimated_n_decoys = decoy_histogram ? (*decoy_histogram)[bin] : 0;
       if ( ! mono)
       {
-        estimated_n_decoys -= 2 * (fulldecoy_histogram ? fulldecoy_histogram->binValue(current_score) : 0);
+        estimated_n_decoys -= 2 * (fulldecoy_histogram ? (*fulldecoy_histogram)[bin] : 0);
       }
-      double n_targets = target_histogram ? target_histogram->binValue(current_score) : 0;
+      double n_targets = target_histogram ? (*target_histogram)[bin] : 0;
       fdr.push_back(n_targets > 0 ? estimated_n_decoys / (n_targets) : 0);
     }
   }
