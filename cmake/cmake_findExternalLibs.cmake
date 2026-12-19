@@ -835,3 +835,16 @@ if (WITH_THERMO_RAW)
   endif()
 endif()
 #------------------------------------------------------------------------------
+
+# yaml-cpp (for tool_description_lib / CWL support when ENABLE_TDL=ON)
+if(ENABLE_TDL)
+  find_package(yaml-cpp 0.9.0 CONFIG QUIET)
+  if(yaml-cpp_FOUND)
+    message(STATUS "yaml-cpp (TDL): ${yaml-cpp_DIR}")
+  elseif(OPENMS_USE_VCPKG)
+    message(STATUS "yaml-cpp not found: add 'tdl' to VCPKG_MANIFEST_FEATURES; falling back to FetchContent")
+  else()
+    message(STATUS "yaml-cpp (TDL): >= 0.9.0 config package not found; falling back to FetchContent")
+  endif()
+endif()
+#------------------------------------------------------------------------------

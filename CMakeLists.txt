@@ -62,6 +62,12 @@ if(WIN32 AND DEFINED ENV{VCToolsVersion} AND "$ENV{VCToolsVersion}" VERSION_LESS
     "Please update Visual Studio.")
 endif()
 
+# Derive the vcpkg manifest feature before project() initializes vcpkg.cmake.
+option(ENABLE_TDL "Load dependency and compile against TDL (required for CWL file support)." OFF)
+if(OPENMS_USE_VCPKG AND ENABLE_TDL AND NOT "tdl" IN_LIST VCPKG_MANIFEST_FEATURES)
+  list(APPEND VCPKG_MANIFEST_FEATURES tdl)
+endif()
+
 project("OpenMS_host" LANGUAGES CXX)
 
 # A toolchain file given by the user (cross compiling, conda, ...) is not
@@ -141,7 +147,7 @@ option(WITH_SCIEX_WIFF "Build with native SCIEX .wiff (TripleTOF SWATH) reading 
 option(ENABLE_THERMO_FAIMS_DIA_TESTS "Download Thermo FAIMS-DIA test data for integration tests" OFF)
 option(ENABLE_THERMO_ASCEND_TESTS "Download Thermo Orbitrap Ascend test data (scan trailers that leave out fields) for integration tests" OFF)
 option(ENABLE_FAIMS_DDA_TESTS "Download FAIMS-DDA test data (mzML) for integration tests" OFF)
-option(ENABLE_TDL "Load dependency and compile against TDL (required for CWL file support)." OFF)
+# ENABLE_TDL is declared before project() above so VCPKG_MANIFEST_FEATURES can derive 'tdl'.
 option(ENABLE_CWL_GENERATION "Build and validate the CWL description files for all TOPP tools (Requires ENABLE_TDL=ON)." OFF)
 
 ## Build only the TOPP tools against an installed OpenMS library of the same version

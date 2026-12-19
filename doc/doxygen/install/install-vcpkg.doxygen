@@ -164,7 +164,7 @@
 
     @subsection install_vcpkg_optional_deps Optional Dependencies
 
-    Optional %OpenMS features that pull in additional dependencies (ONNX Runtime, the Wasserstein network alignment libraries, TDL/CWL support, etc.) need **two** things to be turned on together: the corresponding CMake option (e.g. `-DWITH_ONNX=ON`, `-DWITH_WNETALIGN=ON`, `-DENABLE_TDL=ON`) *and* the matching vcpkg manifest feature via `-DVCPKG_MANIFEST_FEATURES="<feature1>;<feature2>;..."`, so that vcpkg actually installs the extra dependency. In particular, `-DENABLE_TDL=ON` pairs with the `tdl` feature to take `yaml-cpp` from vcpkg instead of fetching it via `FetchContent`. The `*-ci` presets show an example enabling several of these together:
+    Optional %OpenMS features that pull in additional dependencies (ONNX Runtime, the Wasserstein network alignment libraries, etc.) currently need **two** things to be turned on together: the corresponding CMake option (e.g. `-DWITH_ONNX=ON`, `-DWITH_WNETALIGN=ON`) *and* the matching vcpkg manifest feature via `-DVCPKG_MANIFEST_FEATURES="<feature1>;<feature2>;..."`, so that vcpkg actually installs the extra dependency. (As an exception, `-DENABLE_TDL=ON` automatically enables the `tdl` manifest feature when using vcpkg, so `yaml-cpp` is installed without specifying `tdl` manually.) The `*-ci` presets show an example enabling several of these together:
 
     \code
     -DVCPKG_MANIFEST_FEATURES="isospec;wnetalign;onnxruntime" \
