@@ -193,6 +193,7 @@
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/set.h>
 #include <nanobind/stl/shared_ptr.h>
+#include <nanobind/stl/unordered_map.h>
 #include <nanobind/stl/vector.h>
 #include <sstream>
 #include "binding_utils.h"
@@ -557,7 +558,8 @@ Calculates false discovery rates (FDR) from identifications
         .def("applyBasic", [](OpenMS::FalseDiscoveryRate& self, OpenMS::ProteinIdentification& id, bool groups_too) { self.applyBasic(id, groups_too); }, "id"_a, "groups_too"_a = true, "Applies basic FDR calculation on protein level")
         .def("applyBasicPeptideLevel", [](OpenMS::FalseDiscoveryRate& self, OpenMS::PeptideIdentificationList& ids) { self.applyBasicPeptideLevel(ids); }, "ids"_a, "Applies basic peptide-level FDR calculation")
         .def("applyBasicPeptideLevel", [](OpenMS::FalseDiscoveryRate& self, OpenMS::ConsensusMap& cmap, bool use_unassigned_peptides) { self.applyBasicPeptideLevel(cmap, use_unassigned_peptides); }, "cmap"_a, "use_unassigned_peptides"_a = true, "Applies basic peptide-level FDR calculation on ConsensusMap")
-        .def("applyEstimated", [](const OpenMS::FalseDiscoveryRate& self, std::vector<OpenMS::ProteinIdentification> ids) { self.applyEstimated(ids); return ids; }, "ids"_a, "Applies estimated FDR calculation on protein IDs")
+        .def("applyEstimated", [](const OpenMS::FalseDiscoveryRate& self, std::vector<OpenMS::ProteinIdentification> ids) { self.applyEstimated(ids); return ids; }, "ids"_a, "Protein q-values from the posteriors (mean PEP of the accepted targets) on the first run, with groups; returns the runs")
+        .def("applyEstimated", [](const OpenMS::FalseDiscoveryRate& self, OpenMS::ProteinIdentification& id, bool groups_too) { self.applyEstimated(id, groups_too); }, "id"_a, "groups_too"_a = true, "Protein (and group) q-values from the posteriors (mean PEP of the accepted targets), in place; no decoys needed")
         .def("rocN", [](const OpenMS::FalseDiscoveryRate& self, const OpenMS::PeptideIdentificationList& ids, size_t fp_cutoff) { return self.rocN(ids, fp_cutoff); }, "ids"_a, "fp_cutoff"_a, "Calculates the ROC-N value (AUC) for peptide IDs")
         .def("rocN", [](const OpenMS::FalseDiscoveryRate& self, const OpenMS::PeptideIdentificationList& ids, size_t fp_cutoff, const std::string& identifier) { return self.rocN(ids, fp_cutoff, identifier); }, "ids"_a, "fp_cutoff"_a, "identifier"_a, "Calculates the ROC-N value for a specific identifier")
         ;
@@ -2504,6 +2506,66 @@ referring to it. For inference across several runs or files, merge the runs firs
 :param greedy_group_resolution: Keep only the best protein association of each "razor" peptide
 :param exp_des: Experimental design, to build an extended graph with replicate information (experimental)
 )doc")
+        .def("setTheoreticalPeptides", &OpenMS::BayesianProteinInferenceAlgorithm::setTheoreticalPeptides, "peptides_by_accession"_a,
+            R"doc(
+Sets the theoretical peptides of proteins for modelling unobserved peptides
+
+A theoretical peptide of a protein that is not part of the sequence of one of the protein's
+PSMs used in the inference (I/L-insensitive) is unobserved. Each one multiplies the protein's
+weight of being present by (1 - pep_emission * detectability), its probability of not being
+observed in the noisy-OR model. Observed peptides that are theoretical peptides get the emission
+probability pep_emission * detectability, too. Proteins without an entry get no such term, so give
+all proteins (including decoys) theoretical peptides. An empty dict turns the model off.
+
+:param peptides_by_accession: Per protein accession, a list of (peptide sequence, detectability)
+)doc")
+        .def_static("computeTheoreticalPeptides", &OpenMS::BayesianProteinInferenceAlgorithm::computeTheoreticalPeptides,
+            "accessions_and_sequences"_a, "enzyme"_a, "min_length"_a, "max_length"_a, "detectability"_a,
+            "reference_runs"_a = std::vector<std::vector<std::string>>(), "pseudo_count"_a = 3.0,
+            R"doc(
+Computes theoretical peptides for setTheoreticalPeptides
+
+Digests each protein without missed cleavages and keeps the peptides with a length in
+[min_length, max_length] (with I replaced by L). Their detectability is ``detectability``, or it
+is learned from reference runs (the observed peptide sequences of other runs or samples): with the
+number m of reference runs in which another theoretical peptide of the protein was observed (one
+unique to it among the given proteins, if it has another one) and the
+number n of those in which the peptide was observed, too (as a cleavage product of an observed
+sequence), e = (n + pseudo_count * f) / (m + pseudo_count) is shrunk towards the pooled fraction
+f = sum(n) / sum(m), and the detectability (relative to pep_emission) is
+min(1, e * detectability / f).
+
+:param accessions_and_sequences: List of (accession, protein sequence)
+:param enzyme: Name of the enzyme, e.g. "Trypsin"
+:param min_length: Minimal peptide length
+:param max_length: Maximal peptide length
+:param detectability: Detectability (the typical value with reference runs)
+:param reference_runs: Per reference run, the observed peptide sequences
+:param pseudo_count: Weight of the pooled fraction in the estimate, in runs
+:returns: Per accession, a list of (peptide sequence, detectability)
+)doc")
+        .def("setIntensityCalibration", &OpenMS::BayesianProteinInferenceAlgorithm::setIntensityCalibration,
+            "reference_runs"_a, "enzyme"_a, "nr_bins"_a = 10,
+            R"doc(
+Scales the detectabilities of each protein by its abundance, from the MS1 intensities of its PSMs
+
+Learns from reference runs how the fraction of observed theoretical peptides of a present protein
+(at least two of its unique theoretical peptides observed, as cleavage products of a PSM's sequence)
+depends on the log10 of the highest precursor intensity A among its other observed peptides: the
+pairs (A, observed) are split into nr_bins bins of equal size; the observed fraction per bin, made
+non-decreasing by isotonic regression, gives f(A) (linearly interpolated, constant beyond the bins), with the pooled
+fraction f. In the inference, A of a protein is the highest log10 precursor intensity (meta value
+``BayesianProteinInferenceAlgorithm.PRECURSOR_INTENSITY`` of the PeptideIdentification) of its
+PSMs with a posterior probability of at least 0.5; proteins without one get the 10% quantile of the
+calibration's A. Its detectabilities d become min(1, d * f(A) / f). Call setTheoreticalPeptides
+first. An empty list (or one without a present protein) turns the scaling off.
+
+:param reference_runs: Per reference run, a list of (peptide sequence, precursor intensity; 0 if unknown)
+:param enzyme: Name of the enzyme of the theoretical peptides, e.g. "Trypsin"
+:param nr_bins: Number of bins of the calibration
+)doc")
+        .def_ro_static("PRECURSOR_INTENSITY", &OpenMS::BayesianProteinInferenceAlgorithm::PRECURSOR_INTENSITY,
+            "Meta value of a PeptideIdentification with the precursor intensity of its spectrum")
         ;
     def_ProgressLogger<OpenMS::BayesianProteinInferenceAlgorithm>(bayesianproteininferencealgorithm_class);
 
@@ -6047,9 +6109,9 @@ ConsensusMap are needed.
         .def_rw("sn", &OpenMS::IsobaricSpectrumQuantifier::Result::sn,
             "Per channel: the signal-to-noise ratio, isotope-corrected like intensities (by its own NNLS: not proportional to them), zero for channels below min_reporter_intensity; empty if the spectrum has no S/N")
         .def_rw("quant_purity", &OpenMS::IsobaricSpectrumQuantifier::Result::quant_purity,
-            "Precursor purity of the quantification spectrum; -1: unknown")
+            "Precursor purity of the quantification spectrum; -1: unknown (e.g. no survey scan); 0: no precursor signal in the isolation window (only interference, or no signal at all)")
         .def_rw("id_purity", &OpenMS::IsobaricSpectrumQuantifier::Result::id_purity,
-            "MS1 precursor purity of the MS2 spectrum; -1: unknown (for SPS-MS3: only with calculate_id_purity)")
+            "MS1 precursor purity of the MS2 spectrum; -1, 0: as for quant_purity (for SPS-MS3: only with calculate_id_purity)")
         ;
 
     nb::class_<OpenMS::IsobaricSpectrumQuantifier::Summary>(isobaric_spectrum_quantifier_class, "Summary", "Counts and reporter ion statistics of one or more calls of quantify()")
@@ -6107,7 +6169,7 @@ ConsensusMap are needed.
             }, "spec"_a, "mzs"_a,
             "Interpolates the noise sampled by the instrument (the spectrum meta values 'sampled noise m/z array', "
             "'sampled noise intensity array' and 'sampled noise baseline array') at mzs. Returns (ok, noise, baseline): "
-            "linearly interpolated, NaN outside the sampled grid (baseline also without baseline array); ok is False "
+            "linearly interpolated, NaN outside the sampled grid and for a non-finite m/z (baseline also without baseline array); ok is False "
             "(and both lists empty) without usable noise arrays.")
         ;
 

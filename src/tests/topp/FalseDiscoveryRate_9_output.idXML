@@ -26,6 +26,7 @@
 			<UserParam type="string" name="indistinguishable_proteins_0" value="0.5,PH_0"/>
 			<UserParam type="string" name="indistinguishable_proteins_1" value="0.5,PH_1,PH_2"/>
 			<UserParam type="string" name="indistinguishable_proteins_2" value="1.0,PH_3"/>
+			<UserParam type="string" name="protein_group_score_type" value="q-value"/>
 		</ProteinIdentification>
 		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="465.240000000000009" RT="1200.0" >
 			<PeptideHit score="1.0e-03" sequence="PEPTIDEK" charge="2" aa_before="K" aa_after="A" protein_refs="PH_0" >

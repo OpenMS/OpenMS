@@ -26,6 +26,7 @@ FASTAFile.cpp
 FeatureXMLFile.cpp
 FLASHDeconvFeatureFile.cpp
 FLASHDeconvSpectrumFile.cpp
+FLASHTnTFile.cpp
 FileHandler.cpp
 FileInfo.cpp
 FileTypes.cpp
@@ -40,6 +41,7 @@ ZipInputStream.cpp
 IBSpectraFile.cpp
 IdXMLFile.cpp
 ImzMLFile.cpp
+ImzMLImagingReader.cpp
 IndentedStream.cpp
 IndexedMzMLFileLoader.cpp
 InspectInfile.cpp
@@ -141,6 +143,7 @@ list(APPEND sources_list ArrowFileIOHelpers.cpp)
 if (WITH_OPENTIMS)
   list(APPEND sources_list BrukerTimsFile.cpp)
   list(APPEND sources_list BrukerTimsImagingFile.cpp)
+  list(APPEND sources_list BrukerTimsImagingReader.cpp)
   list(APPEND sources_list RationalScan2ImConverter.cpp)
   list(APPEND sources_list MzCalibrationTof2MzConverter.cpp)
 endif()

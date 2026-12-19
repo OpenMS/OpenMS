@@ -509,9 +509,14 @@ function(openms_install_vendored_licenses)
   if(_mimalloc_active)
     _openms_install_vendored_license(mimalloc "${mimalloc_SOURCE_DIR}/LICENSE")
   endif()
+  ## ips4o, header-only in FragmentIndex.cpp where its atomics link (src/openms/CMakeLists.txt).
+  get_property(_ips4o_active GLOBAL PROPERTY OPENMS_IPS4O_ACTIVE)
+  if(_ips4o_active)
+    _openms_install_vendored_license(ips4o "${_openms}/thirdparty/ips4o/LICENSE")
+  endif()
 
   ## <directory in src/openms/extern>/<its license file>
-  set(_extern_licenses evergreen/LICENSE GTE/LICENSE Quadtree/LICENSE)
+  set(_extern_licenses CRoaring/LICENSE evergreen/LICENSE GTE/LICENSE Quadtree/LICENSE)
   if(NOT USE_EXTERNAL_JSON)
     list(APPEND _extern_licenses nlohmann_json/LICENSE.MIT)
   endif()

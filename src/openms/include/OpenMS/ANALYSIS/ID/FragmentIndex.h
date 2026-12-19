@@ -103,6 +103,7 @@ namespace OpenMS
     {
       std::vector<SpectrumMatch> hits_;     ///< The preliminary candidates
 
+      UInt32 match_floor = 0; ///< Safe lower bound from a full global shortlist, inclusive of ties.
       SpectrumMatchesTopN() = default;
 
       /**
@@ -118,6 +119,7 @@ namespace OpenMS
 
       void clear()
       {
+        match_floor = 0;
         hits_.clear();
       }
     };
@@ -200,9 +202,10 @@ namespace OpenMS
      * A kept entry's protein occurrences are its own coordinate plus its removed occurrences, so a caller can map
      * the indexed peptides to proteins without searching the database again. Empty without deduplication (and for
      * peptide-mass indices, which are not deduplicated); released by clear(). In chunked searches every chunk has its own
-     * index, and a peptidoform that occurs in several chunks is listed in each of them.
+     * index, and a peptidoform that occurs in several chunks is listed in each of them. A copy, with the occurrences of
+     * the repeated spans (which generatePeptides() gave no entries).
      */
-    const std::vector<RemovedOccurrence>& getRemovedOccurrences() const noexcept { return removed_occurrences_; }
+    std::vector<RemovedOccurrence> getRemovedOccurrences() const;
 
     /**
      * @brief Whether getProteinOccurrences() lists every span of the digest that has the residues of an index peptide.
@@ -309,6 +312,30 @@ namespace OpenMS
     void build(const std::vector<FASTAFile::FASTAEntry>& fasta_entries,
                const std::function<const MSExperiment*(Size)>& searched_spectra);
 
+  protected:
+    friend class ProSEAlgorithm;
+    /// Temporary, process-local partitions of the closed-search peptide index.
+    struct MassBins
+    {
+      std::string directory;
+      std::vector<Size> counts;
+      float width = 64;
+      bool compact = false;
+      bool scheduled = false;
+      Size bin(float mass) const { return static_cast<Size>(std::max(0.0f, mass) / width); }
+      std::string path(Size i) const { return directory + "/peptides-" + std::to_string(i); }
+    };
+
+    /// Validate mass-routing constraints before reading the spectra.
+    void validatePartition(const std::vector<FASTAFile::FASTAEntry>& db, Size batch, float width);
+    /// Generate globally owned peptide variants and spool them by precursor mass.
+    void partition(const std::vector<FASTAFile::FASTAEntry>& db, Size batch, MassBins& bins);
+    /// Return all mass bins intersected by the configured precursor hypotheses.
+    std::vector<Size> routes(const MSSpectrum& spectrum, const MassBins& bins) const;
+    /// Build a fragment index over a single partition with full database coordinates.
+    void buildBin(const std::vector<FASTAFile::FASTAEntry>& db, const MassBins& bins, Size bin);
+
+  public:
     /** @brief Delete fragment index. Sets is_build=false*/
     void clear();
 
@@ -646,6 +673,11 @@ protected:
      * @param[in] fasta_entries
      */
     void generatePeptides(const std::vector<FASTAFile::FASTAEntry>& fasta_entries);
+    using DigestBatch = std::vector<std::vector<std::pair<size_t, size_t>>>;
+    void enumerate_(const std::vector<FASTAFile::FASTAEntry>& fasta_entries, Size first, Size last, const DigestBatch* owners);
+    void sortGenerated_();
+    void buildImpl_(const std::vector<FASTAFile::FASTAEntry>& db, const std::function<const MSExperiment*(Size)>& spectra,
+                    const MassBins* bins, Size bin);
 
     /**@brief Peptide-mass mode peptide enumeration: emit the mother peptides.
      *
@@ -716,6 +748,40 @@ protected:
                           const PeptidoformRendering_& rendering, std::vector<uint32_t>& tokens_a,
                           std::vector<uint32_t>& tokens_b) const;
 
+  public:
+    /// A fragment-index match that survives destruction of its index. Protein positions refer to the full database.
+    struct RankedPeptide
+    {
+      Peptide peptide;
+      uint32_t matches;
+      uint16_t charge;
+      int16_t isotope;
+    };
+
+    /** Merge the sorted local shortlists of a fragment-index search in FASTA order.
+        The index and database must outlive the merger. All chunks must use identical digestion and modifications.
+        The merger owns no per-spectrum state and can be shared by threads working on different spectra. */
+    class OPENMS_DLLAPI ChunkMerger
+    {
+    public:
+      ChunkMerger(const FragmentIndex& index, const std::vector<FASTAFile::FASTAEntry>& database, size_t offset);
+      /// A strictly lower match count cannot enter an already full global shortlist.
+      UInt32 floor(const std::vector<RankedPeptide>& retained) const
+      {
+        return index_.unique_keys_ && !retained.empty() && retained.size() == index_.max_processed_hits_
+          ? retained.back().matches : 0;
+      }
+      /// Keep at most scoring:max_candidates_per_spectrum distinct hypotheses, in retrieval order.
+      void merge(const SpectrumMatchesTopN& local, std::vector<RankedPeptide>& retained) const;
+
+    private:
+      const FragmentIndex& index_;
+      const std::vector<FASTAFile::FASTAEntry>& database_;
+      size_t offset_;
+      PeptidoformRendering_ rendering_;
+    };
+
+  protected:
     /**@brief Keeps the first entry of fi_peptides_ of every reconstructModifiedSequence(...).toString(), in order.
      *
      * peptide:deduplicate for configurations in which equal peptidoforms need not lie in one run of equal
@@ -969,8 +1035,29 @@ protected:
       bool add_z,
       bool add_zp1) const;
 
+    std::vector<Size> bucket_directory_; ///< First b/y bucket at each integer m/z, plus a sentinel.
+    bool unique_keys_ = false; ///< The digest and per-site options uniquely encode each modified peptide.
     std::vector<Peptide> fi_peptides_;   ///< vector of all (digested) peptides
     std::vector<RemovedOccurrence> removed_occurrences_; ///< occurrences removed by peptide:deduplicate (getRemovedOccurrences())
+    /// peptide:deduplicate: a span that generatePeptides() gave no entries since an earlier span (the kept one, smallest
+    /// protein and start) has the same residues and protein-terminal context, i.e. the same entries
+    struct SpanRepeat_
+    {
+      UInt32 kept_protein;
+      UInt32 protein;
+      uint16_t kept_start;
+      uint16_t start;
+      uint16_t length;
+    };
+    std::vector<SpanRepeat_> span_repeats_; ///< ordered by (kept_protein, kept_start, length, protein, start)
+    size_t span_repeat_entries_{0}; ///< the entries the spans in span_repeats_ would have had (build() reports the peptides to searched_spectra as without span dedup)
+    /// peptide:deduplicate: generatePeptides() collapses the repeated spans with at least this many subsets of
+    /// modification slots. Collapsing a span costs about as much as generating one or two entries and removing them in
+    /// build(); a canonical proteome repeats 6 % of its spans, a redundant database most of them. With 4, the spans that
+    /// are not collapsed have at most 3 entries each. (Tests set it.)
+    size_t span_collapse_min_subsets_{4};
+    /// Appends the spans that repeat the span {@p protein, @p start, @p length} (span_repeats_) to @p occurrences
+    void appendSpanRepeats_(UInt32 protein, uint16_t start, uint16_t length, std::vector<std::pair<UInt32, UInt32>>& occurrences) const;
     std::vector<Fragment> fi_fragments_; ///< vector of all theoretical fragments (b- and y- ions); in peptide-mass mode the prefix entries, unless packed_entries_
     /** Peptide-mass mode, packed prefix entries (design note).
      *

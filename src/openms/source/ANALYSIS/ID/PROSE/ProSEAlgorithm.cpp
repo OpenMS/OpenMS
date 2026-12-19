@@ -36,6 +36,7 @@
 #include <OpenMS/PROCESSING/DEISOTOPING/Deisotoper.h>
 
 #include <algorithm>
+#include <OpenMS/SYSTEM/TempFiles.h>
 #include <cmath>
 #include <fstream>
 #include <functional>
@@ -203,7 +204,7 @@ namespace OpenMS
       "Diagnostic: log the candidate counts of the fragment index per label (target, decoy) and subclass (internal, "
       "protein N-terminal with and without initial M, Met-clipped; and their protein N-terminally acetylated occurrences, "
       "none with a fixed N-terminal modification such as TMT, which leaves no room for a variable one), and a "
-      "checksum of generated decoys. Output unchanged.",
+      "checksum of generated decoys. Chunked searches omit the candidate counts. Output unchanged.",
       {"advanced"});
     defaults_.setValidStrings("decoy_parity_report", {"true", "false"});
 
@@ -367,7 +368,7 @@ namespace OpenMS
                        "the main score (the SVM score and PEP are kept as meta values), Percolator rescores the top "
                        "'rescoring:top_hits' hits of each spectrum and only its best one per spectrum is kept, "
                        "and FDR:PSM and FDR:protein are applied to the rescored PSMs. Needs decoys (see 'decoys') and at least "
-                       "100 PSMs: a run without them, or for which Percolator fails, is not rescored and keeps its search engine "
+                       "100 PSMs. In the default per_file mode, a run without them, or for which Percolator fails, is not rescored and keeps its search engine "
                        "scores, which the FDR filters then use (the ProSE tool warns). If that happens to some files of a "
                        "multi-file search, the files rescored on their own keep their results (unless Percolator's sanity check rejected "
                        "the model learned on the file: then it is treated as these), and the others get the "
@@ -599,7 +600,7 @@ namespace OpenMS
                        {"advanced"});
     defaults_.setValue("rescore_reuse:mode", "per_file",
                        "Which PSMs train the Percolator model of a run ('rescore'). 'per_file': the run itself, with Percolator's "
-                       "three-fold cross-validation. The other modes cross-fit: the spectra are split into two halves at random "
+                       "three-fold cross-validation. The remaining modes cross-fit: the spectra are split into two halves at random "
                        "(by Percolator's seed), one model is trained per half on about 'rescore_reuse:max_train' PSMs, and every PSM is "
                        "scored by the model of the other half, so that no PSM is scored by a model that was trained on it (5 % of the "
                        "spectra of each half are not trained on: their decoys put the scores of their own half's model on one scale; they are scored by the other model). 'joint' (a "
@@ -607,7 +608,7 @@ namespace OpenMS
                        "rescored once all are searched (mokapot's joint model). 'static' (a multi-file search): they are drawn from the first "
                        "'rescore_reuse:static_files' files, and every later file is rescored with these models after its search, unless "
                        "the features of its PSMs differ from those of the training PSMs by more than 'rescore_reuse:max_shift': "
-                       "then it is rescored as with 'per_file'. 'own': every file trains its two models on its own PSMs. In every mode the "
+                       "then it is rescored as with 'per_file'. 'own': every file trains its two models on its own PSMs. By default, the "
                        "q-values and PEPs of a file come from its own target-decoy competition (Percolator's, as with 'per_file'). 'joint' and "
                        "'static' need an unchunked closed search of several files and keep all files' PSMs in memory until they are "
                        "rescored; otherwise 'per_file' applies.",
@@ -647,6 +648,14 @@ namespace OpenMS
                        "0.01), a loose evidence threshold of the intermediates with FDR:protein 0 (e.g. 0.1; see there).");
     defaults_.setMinFloat("FDR:PSM", 0.0);
     defaults_.setMaxFloat("FDR:PSM", 1.0);
+    defaults_.setValue("FDR:PSM_scope", "auto",
+                       "Scope of PSM and peptide q-values. 'auto' keeps per-file FDR unless all files need the shared "
+                       "Percolator fallback and at least 10 inputs (a majority) each have 1-99 target winners, too few "
+                       "to reach FDR:PSM even without decoys. Then it pools with a warning. 'per_file' disables pooling. 'pooled' runs "
+                       "Percolator once over comparable fractions before filtering. The FDR applies across all inputs, "
+                       "with no guarantee for any one fraction. Requires the default rescore_reuse:mode, a closed search "
+                       "and decoys. All candidates must fit in memory.", {"advanced"});
+    defaults_.setValidStrings("FDR:PSM_scope", {"auto", "per_file", "pooled"});
     defaults_.setValue("FDR:PSM_groups", "scored_charges",
                        "Target-decoy competitions of FDR:PSM. 'pooled' ranks all PSMs together. 'scored_charges' computes q-values "
                        "separately for PSMs scored with different numbers of fragment charges (scoring:fragment_charges): HyperScore "
@@ -823,15 +832,30 @@ namespace OpenMS
       "Split the protein database into chunks of at most this many proteins for fragment index "
       "building. 0 = disabled (load entire database at once). Enable for very large databases "
       "(e.g. MHC-II immunopeptidomics with variants) that exceed available memory. Each chunk "
-      "builds its own fragment index; results are merged across chunks before post-processing. "
+      "builds its own fragment index. Fragment-index searches merge candidates across chunks "
+      "before detailed scoring, applying scoring:max_candidates_per_spectrum once per spectrum. "
+      "Nonspecific peptide-mass searches retain per-chunk scoring. "
       "Calibration (when enabled) runs on a strided, size-bounded sample of the full "
       "decoy-augmented database — sample size is tied to chunk_size so calibration memory "
       "respects the same budget as main-search chunks. In multi-file mode (-in a.mzML b.mzML), "
-      "the chunk-major path builds each chunk's fragment index once and scores all files "
+      "the chunk-major path builds each chunk's fragment index once and queries all files "
       "against it before moving to the next chunk. Note that chunk_size bounds only the "
       "fragment-index memory: the chunk-major schedule holds ALL input files' preprocessed "
-      "MS2 spectra in memory for the whole search, so budget for their sum as well, or split "
+      "MS2 spectra and retained candidates in memory. Allow about 24 bytes per retained candidate "
+      "(up to scoring:max_candidates_per_spectrum per spectrum), plus container overhead, or split "
       "very large cohorts across separate ProSE invocations.");
+    defaults_.setValue("database:partition_strategy", "protein",
+      "Experimental multi-file closed-search partitioning. Mass strategies spool peptide records to temporary disk "
+      "and use chunk_size for digest batches only. Requires simple specific digestion, deduplication, calibration off "
+      "and no active protein-terminal variable modifications. compact adds evidence spill, exact peptide keys and "
+      "a match-count bound. scheduled adds a bucket directory and smaller scheduling blocks.",
+      {"advanced"});
+    defaults_.setValidStrings("database:partition_strategy", {"protein", "mass", "compact", "scheduled"});
+    defaults_.setValue("database:mass_bin_width", 64,
+      "Precursor mass interval per disk-backed partition in Da. Smaller intervals reduce the largest "
+      "fragment index at the expense of additional boundary queries and more temporary files.", {"advanced"});
+    defaults_.setMinInt("database:mass_bin_width", 16);
+    defaults_.setMaxInt("database:mass_bin_width", 512);
     defaults_.setMinInt("database:chunk_size", 0);
 
     defaults_.setValue("chimeric:enabled", "false",
@@ -1112,6 +1136,12 @@ namespace OpenMS
     reuse_max_train_ = static_cast<Size>(static_cast<int>(param_.getValue("rescore_reuse:max_train")));
     reuse_static_files_ = static_cast<Size>(static_cast<int>(param_.getValue("rescore_reuse:static_files")));
     reuse_max_shift_ = param_.getValue("rescore_reuse:max_shift");
+    pooled_psm_fdr_ = param_.getValue("FDR:PSM_scope").toString() == "pooled";
+    if (pooled_psm_fdr_ && (reuse_mode_ != "per_file" || !rescore_ || percolator_extra_.exists("algorithm") || decoy_mode_ == DecoyMode_::IGNORE || isOpenSearchMode_()))
+    {
+      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "FDR:PSM_scope pooled requires a closed search with rescore_reuse:mode per_file, rescore true, rescore_method percolator and decoys auto or generate.");
+    }
     if (percolator_extra_.exists("algorithm") && reuse_mode_ != "per_file")
     {
       OPENMS_LOG_WARN << "[ProSE] rescore_reuse:mode '" << reuse_mode_ << "' does not apply with rescore_method 'reset' (the "
@@ -1167,6 +1197,8 @@ namespace OpenMS
       vector<ProteinIdentification>& protein_ids,
       PeptideIdentificationList& peptide_ids) const
   {
+    if (param_.getValue("database:partition_strategy").toString() != "protein")
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Mass routing requires the multi-file search interface");
     // Reset per-run stats here so the chunked single-file path (searchChunked_,
     // which does not route through search(spectra, ctx, ...)) starts clean too.
     last_run_stats_ = RunStatistics{};
@@ -1329,6 +1361,7 @@ namespace OpenMS
     // shared SearchContext and the algorithm instance are both clean for subsequent per-file searches in the
     // multi-file wrapper: on the return paths below, and when an exception leaves this function (e.g. a worker
     // exception that the scoring or calibration loop rethrows) for a caller that catches it.
+    bool index_restored = false; // front_done_: the index parameters are restored before the next search may change them
     auto restore_fi_params = [&]()
     {
       if (fi_params_modified)
@@ -1336,7 +1369,7 @@ namespace OpenMS
         fi_params_modified = false;
         precursor_mass_tolerance_lower_ = orig_precursor_mass_tolerance_lower;
         precursor_mass_tolerance_upper_ = orig_precursor_mass_tolerance_upper;
-        fragment_index_.setParameters(fi_params_original);
+        if (!index_restored) { fragment_index_.setParameters(fi_params_original); }
       }
     };
     const OnScopeExit restore_on_exit([&restore_fi_params]() noexcept
@@ -1491,6 +1524,15 @@ namespace OpenMS
     if (ctx.release_fragment_index_after_scoring)
     {
       fragment_index_.clear();
+    }
+    // The index is not used from here on: the search of the next file may start (see the multi-file search)
+    if (front_done_)
+    {
+      if (fi_params_modified) { fragment_index_.setParameters(fi_params_original); }
+      index_restored = true;
+      sw_search.stop(); // (the wait in front_done_() is not search time)
+      front_done_();
+      sw_search.resume();
     }
 
     takeBackThreadsOfEndedRead();
@@ -2094,15 +2136,28 @@ namespace OpenMS
       return in_db == nullptr ? buildDecoyAugmentedDB_(fasta_db, strategy) : buildDecoyAugmentedDB_(std::move(fasta_db_read), strategy);
     };
     std::vector<FASTAFile::FASTAEntry> full_db;
+    const std::string partition = param_.getValue("database:partition_strategy").toString();
+    const bool routed = partition != "protein";
+    if (routed)
+    {
+      if (calibration_enabled_) throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Mass routing requires calibration to be disabled");
+      if (isOpenSearchMode_()) throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Mass routing requires a closed search");
+      if (!database_chunk_size_) throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Mass routing requires positive database:chunk_size");
+    }
     bool use_chunked = false;
     if (database_chunk_size_ > 0)
     {
       full_db = augment_db();
-      use_chunked = (full_db.size() > database_chunk_size_);
+      use_chunked = routed || (full_db.size() > database_chunk_size_);
     }
 
     if (use_chunked)
     {
+      if (decoy_parity_report_)
+      {
+        OPENMS_LOG_WARN << "[ProSE] decoy_parity_report omits per-label candidate counts for chunked searches. "
+                        << "Use database:partition_strategy=protein and database:chunk_size=0 for full counts." << std::endl;
+      }
       // ================================================================
       // Chunk-major multi-file path (MSFragger-style): build each chunk's
       // FragmentIndex ONCE and score ALL files against it before moving
@@ -2133,7 +2188,17 @@ namespace OpenMS
                       << ", +" << precursor_mass_tolerance_upper_ << "] "
                       << precursor_mass_tolerance_unit_ << ")" << std::endl;
 
+      if (routed)
+      {
+        FragmentIndex preflight;
+        preflight.setParameters(fragmentIndexParameters_(false));
+        preflight.validatePartition(full_db, database_chunk_size_, static_cast<int>(param_.getValue("database:mass_bin_width")));
+      }
       // Phase 1: Load + preprocess all files.
+      std::unique_ptr<TempDir> temporary;
+      const bool compact = partition == "compact" || partition == "scheduled";
+      if (routed) temporary = std::make_unique<TempDir>();
+      const auto evidence_path = [&](Size i) { return temporary->getPath() + "/ions-" + std::to_string(i); };
       std::vector<PeakMap> all_spectra(in_spectra_files.size());
       // annotate:self_trained_ion_priors: the compact peak lists of every file, until its PSMs are annotated
       std::vector<FragmentIonLikelihoodModel::PeakLists> all_ion_evidence(in_spectra_files.size());
@@ -2148,6 +2213,11 @@ namespace OpenMS
         preprocessSearchedSpectra_(all_spectra[i], in_spectra_files[i], all_ion_evidence[i],
                                    retain_evidence ? &all_evidence_spectra[i] : nullptr,
                                    query_raw_spectrum_ ? &all_query_spectra[i] : nullptr, &all_peak_charges[i]);
+        if (compact)
+        {
+          for (auto& scan : all_spectra[i]) scan.shrink_to_fit();
+          if (self_trained_ion_priors_) all_ion_evidence[i].spill(evidence_path(i));
+        }
       }
 
       // ions:by_activation: the chunk indices, shared by all files, hold c and z+1 ions if any file has
@@ -2271,19 +2341,60 @@ namespace OpenMS
                       << " proteins, " << n_chunks << " chunks, "
                       << in_spectra_files.size() << " files." << std::endl;
 
-      Size chunk_idx = 0;
-      for (Size start = 0; start < full_db.size(); start += chunk_size)
+      FragmentIndex::MassBins bins;
+      std::vector<std::vector<ScanRoute_>> routes;
+      if (routed)
       {
-        ++chunk_idx;
-        const Size end = std::min(start + chunk_size, full_db.size());
-        OPENMS_LOG_INFO << "[ProSE] Chunk " << chunk_idx << "/" << n_chunks
-                        << " (" << (end - start) << " proteins)" << std::endl;
+        StopWatch prep;
+        prep.start();
+        bins.width = static_cast<float>(static_cast<int>(param_.getValue("database:mass_bin_width")));
+        bins.compact = compact;
+        bins.scheduled = partition == "scheduled";
+        bins.directory = temporary->getPath();
+        FragmentIndex planner;
+        planner.setParameters(fragmentIndexParameters_(electron_ions));
+        planner.partition(full_db, chunk_size, bins);
+        routes.resize(bins.counts.size(), std::vector<ScanRoute_>(all_spectra.size()));
+        for (Size i = 0; i < all_spectra.size(); ++i)
+        {
+          const auto* raw = query_raw_spectrum_ ? &all_query_spectra[i] : nullptr;
+          for (auto scan : scoringOrder_(all_spectra[i], raw))
+          {
+            const auto visits = planner.routes(raw ? (*raw)[scan] : all_spectra[i][scan], bins);
+            for (Size b : visits)
+            {
+              routes[b][i].scheduled = bins.scheduled;
+              routes[b][i].order.push_back(scan);
+              routes[b][i].final_visit.push_back(b == visits.back());
+            }
+          }
+        }
+        prep.stop();
+        mfres.shared.seconds_index_build += prep.getClockTime();
+        OPENMS_LOG_INFO << "[ProSE] Mass partitioning seconds " << prep.getClockTime() << std::endl;
+      }
 
-        std::vector<FASTAFile::FASTAEntry> chunk_db(full_db.begin() + start, full_db.begin() + end);
+      const Size iterations = routed ? bins.counts.size() : n_chunks;
+      for (Size part = 0; part < iterations; ++part)
+      {
+        const Size chunk_idx = part + 1;
+        const Size start = routed ? 0 : part * chunk_size;
+        std::vector<FASTAFile::FASTAEntry> subset;
+        if (routed)
+        {
+          if (std::none_of(routes[part].begin(), routes[part].end(), [](const auto& r){ return !r.order.empty(); })) continue;
+        }
+        else
+        {
+          subset.assign(full_db.begin() + start, full_db.begin() + std::min(start + chunk_size, full_db.size()));
+        }
+        const auto& chunk_db = routed ? full_db : subset;
+        OPENMS_LOG_INFO << "[ProSE] Chunk " << chunk_idx << "/" << iterations << std::endl;
         FragmentIndex chunk_fi;
         chunk_fi.setParameters(fragmentIndexParameters_(electron_ions));
         StopWatch sw_chunk; sw_chunk.start();
-        chunk_fi.build(chunk_db);
+        if (routed) chunk_fi.buildBin(full_db, bins, part);
+        else chunk_fi.build(chunk_db);
         sw_chunk.stop();
         mfres.shared.seconds_index_build += sw_chunk.getClockTime();
         mfres.shared.indexed_peptides += chunk_fi.getPeptides().size();
@@ -2308,34 +2419,18 @@ namespace OpenMS
             fi_params.setValue("precursor:mass_tolerance_upper", per_file_cal[i].effective_precursor_tol_upper);
             chunk_fi.setParameters(fi_params);
           }
+          if (routed && routes[part][i].order.empty()) continue;
           scoreSpectraAgainstIndex_(all_spectra[i], chunk_fi, chunk_db,
                                     generators, per_file_cal[i].effective_fragment_tol,
                                     fragment_mass_tolerance_unit_ppm, open_search_mode,
                                     per_file_hits[i], per_file_pool_stats[i],
                                     "  file " + StringUtils::toStr(i + 1) + " chunk " + StringUtils::toStr(chunk_idx),
-                                    query_raw_spectrum_ ? &all_query_spectra[i] : nullptr);
+                                    query_raw_spectrum_ ? &all_query_spectra[i] : nullptr, &full_db, start, routed ? &routes[part][i] : nullptr);
         }
         // Restore base FI params for next chunk (in case calibration modified them).
         if (calibration_enabled_ && !open_search_mode)
           chunk_fi.setParameters(base_fi_params);
 
-        // Per-chunk pruning for each file.
-        const Size keep = std::max(searchTopHits_(), Size(2));
-        for (Size i = 0; i < in_spectra_files.size(); ++i)
-        {
-#pragma omp parallel for default(none) shared(per_file_hits, i, keep)
-          for (SignedSize si = 0; si < (SignedSize)per_file_hits[i].size(); ++si)
-          {
-            if (per_file_hits[i][si].size() > keep)
-            {
-              std::partial_sort(per_file_hits[i][si].begin(),
-                                per_file_hits[i][si].begin() + keep,
-                                per_file_hits[i][si].end(),
-                                AnnotatedHit_::hasBetterScore);
-              per_file_hits[i][si].resize(keep);
-            }
-          }
-        }
       } // end chunk loop
 
       // Phase 3: Per-file postprocess with per-file calibrated tolerances.
@@ -2417,6 +2512,7 @@ namespace OpenMS
         // Optional per-run ion priors, after PeptideIndexing and before FDR (see search()); each file learns its own.
         if (self_trained_ion_priors_)
         {
+          if (compact) all_ion_evidence[i].restore(evidence_path(i));
           annotateIonPriors_(all_spectra[i], all_ion_evidence[i], result.protein_ids, result.peptide_ids);
           all_ion_evidence[i].clear();
         }
@@ -2576,10 +2672,148 @@ namespace OpenMS
         }
       };
 
-      for (Size i = 0; i < in_spectra_files.size(); ++i)
+      // The rest of a file's search (in the loop, or after the next file's search started): its result
+      const auto finish_file = [&](const Size i, SearchResult& result, PeakMap& spectra, const ProSEAlgorithm& algo)
       {
         const std::string& in_spectra = in_spectra_files[i];
         const std::string per_file_base = (i < output_base_names.size()) ? output_base_names[i] : std::string("");
+
+        if (result.exit_code != ExitCodes::EXECUTION_OK)
+        {
+          OPENMS_LOG_WARN << "[ProSE] Search failed for " << in_spectra
+                          << " (exit code " << static_cast<int>(result.exit_code) << "). Continuing." << std::endl;
+          result.stats = algo.last_run_stats_;
+          result.percolator = algo.last_percolator_;
+          result.stats.input_file = File::basename(in_spectra);
+          mfres.per_file.push_back(std::move(result));
+          return;
+        }
+
+        result.stats = algo.last_run_stats_;
+        result.percolator = algo.last_percolator_;
+        result.stats.input_file = File::basename(in_spectra);
+        if (keepPreRescoringPsms_()) { result.pre_fdr_peptide_ids = std::move(algo.pre_fdr_peptide_ids_); }
+        algo.pre_fdr_peptide_ids_ = PeptideIdentificationList();
+        result.inference_only_peptide_ids = std::move(algo.inference_only_peptide_ids_);
+        algo.inference_only_peptide_ids_ = PeptideIdentificationList();
+
+        if (!result.protein_ids.empty())
+          result.protein_ids[0].setPrimaryMSRunPath({in_spectra}, spectra);
+
+        if (result.is_open_search)
+        {
+          OPENMS_LOG_INFO << "[ProSE] Running detailed modification analysis for " << in_spectra << std::endl;
+          OpenSearchModificationAnalysis mod_analyzer;
+          std::string output_file = per_file_base.empty() ? "" : per_file_base + "_ModificationAnalysis.idXML";
+          result.modification_analysis = mod_analyzer.analyzeModificationsWithStatistics(
+            result.peptide_ids, algo.last_mod_match_tolerance_used_,
+            precursor_mass_tolerance_unit_ == "ppm", false, output_file);
+          mod_analysis_of_file[mfres.per_file.size()] = {algo.last_mod_match_tolerance_used_, output_file};
+        }
+        else
+        {
+          OPENMS_LOG_INFO << "[ProSE] Closed search mode - per-file modification analysis skipped" << std::endl;
+        }
+        // After the last file, its spectra are released by a helper thread, which the caller then writes the results
+        // next to (0.5 s for the 250,000 spectra of a timsTOF run at 64 threads, most of it in the kernel returning their
+        // memory); the holder joins it like the hits that the rescoring dropped (see released_hits_). Otherwise here.
+        bool released_later = false;
+#if !defined(OPENMS_WINDOWSPLATFORM) && defined(_OPENMP) // Windows: the holder may go under the loader lock (a static object of a DLL), where joining deadlocks
+        if (i + 1 == in_spectra_files.size() && spectra.size() >= 1024 && omp_get_max_threads() > 1 && !helpersOversubscribe())
+        {
+          try
+          {
+            auto release = std::make_shared<SpectraRelease>();
+            release->before = released_hits_;
+            // with a quarter of the threads of this thread, as the dropped hits (the release of the database and the
+            // output after this use parallel regions of their own)
+            release->thread = std::thread([to_release = std::move(spectra), threads = std::max(1, omp_get_max_threads() / 4)]() mutable
+            {
+              omp_set_num_threads(threads);
+              freeInParallel(to_release);
+            });
+            released_hits_ = std::move(release);
+            released_later = true;
+          }
+          catch (...) {} // the spectra (if not moved into the thread's function, and released with it) are released here
+        }
+#endif
+        if (!released_later) { freeInParallel(spectra); }
+        // after the last file, the database the index was built from
+        if (i + 1 == in_spectra_files.size()) { freeInParallel(ctx.db); }
+
+        if (algo.reuse_defer_) { reuse_deferred.push_back(mfres.per_file.size()); }
+        mfres.per_file.push_back(std::move(result));
+        // (per_file holds all files' places, reserved above: the consumer's result stays where it is)
+        // (with pool_rescoring_, a file that Percolator did not rescore on its own, or whose own model it rejected, may
+        // still change: rescoreFilesTogether_())
+        if (file_result_consumer_ && !algo.reuse_defer_ && i + 1 < in_spectra_files.size()
+            && mfres.per_file.back().exit_code == ExitCodes::EXECUTION_OK
+            && (!pool_rescoring_ || !needsFallbackRescoring_(mfres.per_file.back().percolator)))
+        {
+          file_results.start(file_result_consumer_, i, mfres.per_file.back());
+        }
+      };
+
+      // The search of file i + 1 starts once that of file i no longer needs the index (front_done_), while file i is
+      // post-processed (protein mapping, Percolator, FDR) on its own thread with a quarter of the threads (at least the 9
+      // Percolator trains on), which come on top of those of the search; one post-processing at a time. Each search runs
+      // on a copy of this instance, which holds the members a search writes (a logger set with setLogger() gets the
+      // progress of the files, not that of their searches). A deferred read of the next file (read_next()) starts when
+      // its spectra are taken then, next to the post-processing. From 12 threads on (below, the post-processing would
+      // take most of them), not with low_memory (two files in memory), and only where each thread has its own OpenMP
+      // thread count.
+#ifdef _OPENMP
+      const int search_threads = static_cast<int>(threads_started); // (the first file's read may have borrowed threads of this thread)
+      const int back_threads = std::max(9, search_threads / 4);
+#if _OPENMP >= 201307
+      const bool unbound = omp_get_proc_bind() == omp_proc_bind_false;
+#else
+      const bool unbound = true;
+#endif
+      const bool overlap_files = unbound // (not limited to spare CPUs: pinned to as many CPUs as threads, the overlap measured 1-9 % faster)
+                                 && !reuse_across_files && !chimericSearch_() && !peptdeep_enable_ && in_spectra_files.size() > 1
+                                 && threads_started >= 12 && !SysInfo::ompThreadCountIsGlobal() && !param_.getValue("low_memory").toBool();
+      struct InFlight
+      {
+        Size i = 0;
+        SearchResult result;
+        PeakMap spectra;
+        std::unique_ptr<ProSEAlgorithm> algo;
+        std::promise<void> front;
+        std::promise<bool> go; // the post-processing of the file before has ended (Percolator keeps global state)
+        bool reached_point = false; // the search reached front_done_ (written before front is set)
+        std::exception_ptr error;
+        std::thread thread;
+        void letGo(bool proceed = true) { try { go.set_value(proceed); } catch (const std::future_error&) {} }
+        ~InFlight() { letGo(false); if (thread.joinable()) { thread.join(); } }
+      };
+      mfres.shared.files_overlapped = overlap_files;
+      if (overlap_files) { OPENMS_LOG_INFO << "[ProSE] The post-processing of a file runs next to the search of the next one, with " << back_threads << " threads." << std::endl; }
+      std::unique_ptr<InFlight> pending;
+      // (next: the file whose post-processing may start once that of the pending one has ended)
+      const auto finish_pending = [&](InFlight* next)
+      {
+        pending->thread.join();
+        if (pending->error) { std::rethrow_exception(pending->error); }
+        finish_file(pending->i, pending->result, pending->spectra, *pending->algo);
+        if (next) { next->letGo(); }
+        if (pending->algo->released_hits_) { released_hits_ = std::move(pending->algo->released_hits_); } // (joins the one before)
+        pending.reset();
+      };
+      // An exception on this thread (e.g. an unreadable next file) after the pending file was let go: finish that file
+      // first, as the sequential search would have, instead of dropping its finished result with it.
+      const OnScopeExit finish_pending_on_error([&finish_pending, &pending, exceptions = std::uncaught_exceptions()]()
+      {
+        if (std::uncaught_exceptions() > exceptions && pending && pending->thread.joinable())
+        {
+          try { finish_pending(nullptr); } catch (...) {} // (the exception in flight is the one reported)
+        }
+      });
+#endif
+      for (Size i = 0; i < in_spectra_files.size(); ++i)
+      {
+        const std::string& in_spectra = in_spectra_files[i];
 
         // One progress step per input file, identified by its label, so that a progress display can tell which file
         // is searched. It ends with this iteration, whichever way it is left: the end, the continue of a failed
@@ -2616,84 +2850,47 @@ namespace OpenMS
         // before the post-processing allocates) instead of the context's destructor at the end.
         ctx.release_fragment_index_after_scoring = i + 1 == in_spectra_files.size();
         reset_run_name_ = in_spectra_files[i]; // names the RESET stem table of the run (reset:stem_table a directory)
-        result.exit_code = search(spectra, ctx, result.protein_ids, result.peptide_ids);
-
-        if (result.exit_code != ExitCodes::EXECUTION_OK)
+#ifdef _OPENMP
+        if (overlap_files)
         {
-          OPENMS_LOG_WARN << "[ProSE] Search failed for " << in_spectra
-                          << " (exit code " << static_cast<int>(result.exit_code) << "). Continuing." << std::endl;
-          result.stats = last_run_stats_;
-          result.percolator = last_percolator_;
-          result.stats.input_file = File::basename(in_spectra);
-          mfres.per_file.push_back(std::move(result));
+          // the search on a copy of this instance, on a thread of its own; this file's progress step ends where the next starts
+          auto job = std::make_unique<InFlight>();
+          job->i = i;
+          job->result = std::move(result);
+          job->spectra = std::move(spectra);
+          job->algo = std::make_unique<ProSEAlgorithm>(*this);
+          job->algo->released_hits_.reset(); // (this instance's, kept here)
+          const bool last = i + 1 == in_spectra_files.size();
+          InFlight* j = job.get();
+          j->algo->front_done_ = [j, last, back_threads, go = j->go.get_future().share()]()
+          {
+            if (!last) { omp_set_num_threads(back_threads); }
+            j->reached_point = true;
+            j->front.set_value();
+            if (!go.get()) throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Previous file failed, cancelling post-processing");
+          };
+          std::future<void> front_done = j->front.get_future();
+          j->thread = std::thread([j, &ctx, search_threads]()
+          {
+            omp_set_num_threads(search_threads);
+            try { j->result.exit_code = j->algo->search(j->spectra, ctx, j->result.protein_ids, j->result.peptide_ids); }
+            catch (...) { j->error = std::current_exception(); }
+            try { j->front.set_value(); } catch (const std::future_error&) {} // a search that ended before the point
+          });
+          front_done.wait();
+          if (pending) { finish_pending(j); } // file i - 1, post-processed meanwhile
+          job->letGo();
+          pending = std::move(job);
+          if (!pending->reached_point) { finish_pending(nullptr); } // ended or failed before the point: reported before the next file
           continue;
         }
-
-        result.stats = last_run_stats_;
-        result.percolator = last_percolator_;
-        result.stats.input_file = File::basename(in_spectra);
-        if (keepPreRescoringPsms_()) { result.pre_fdr_peptide_ids = std::move(pre_fdr_peptide_ids_); }
-        pre_fdr_peptide_ids_ = PeptideIdentificationList();
-        result.inference_only_peptide_ids = std::move(inference_only_peptide_ids_);
-        inference_only_peptide_ids_ = PeptideIdentificationList();
-
-        if (!result.protein_ids.empty())
-          result.protein_ids[0].setPrimaryMSRunPath({in_spectra}, spectra);
-
-        if (result.is_open_search)
-        {
-          OPENMS_LOG_INFO << "[ProSE] Running detailed modification analysis for " << in_spectra << std::endl;
-          OpenSearchModificationAnalysis mod_analyzer;
-          std::string output_file = per_file_base.empty() ? "" : per_file_base + "_ModificationAnalysis.idXML";
-          result.modification_analysis = mod_analyzer.analyzeModificationsWithStatistics(
-            result.peptide_ids, last_mod_match_tolerance_used_,
-            precursor_mass_tolerance_unit_ == "ppm", false, output_file);
-          mod_analysis_of_file[mfres.per_file.size()] = {last_mod_match_tolerance_used_, output_file};
-        }
-        else
-        {
-          OPENMS_LOG_INFO << "[ProSE] Closed search mode - per-file modification analysis skipped" << std::endl;
-        }
-        // After the last file, its spectra are released by a helper thread, which the caller then writes the results
-        // next to (0.5 s for the 250,000 spectra of a timsTOF run at 64 threads, most of it in the kernel returning their
-        // memory); the holder joins it like the hits that the rescoring dropped (see released_hits_). Otherwise here.
-        bool released_later = false;
-#if !defined(OPENMS_WINDOWSPLATFORM) && defined(_OPENMP) // Windows: the holder may go under the loader lock (a static object of a DLL), where joining deadlocks
-        if (i + 1 == in_spectra_files.size() && spectra.size() >= 1024 && omp_get_max_threads() > 1 && !helpersOversubscribe())
-        {
-          try
-          {
-            auto release = std::make_shared<SpectraRelease>();
-            release->before = released_hits_;
-            // with a quarter of the threads of this thread, as the dropped hits (the release of the database and the
-            // output after this use parallel regions of their own)
-            release->thread = std::thread([to_release = std::move(spectra), threads = std::max(1, omp_get_max_threads() / 4)]() mutable
-            {
-              omp_set_num_threads(threads);
-              freeInParallel(to_release);
-            });
-            released_hits_ = std::move(release);
-            released_later = true;
-          }
-          catch (...) {} // the spectra (if not moved into the thread's function, and released with it) are released here
-        }
 #endif
-        if (!released_later) { freeInParallel(spectra); }
-        // after the last file, the database the index was built from
-        if (i + 1 == in_spectra_files.size()) { freeInParallel(ctx.db); }
-
-        if (reuse_defer_) { reuse_deferred.push_back(mfres.per_file.size()); }
-        mfres.per_file.push_back(std::move(result));
-        // (per_file holds all files' places, reserved above: the consumer's result stays where it is)
-        // (with pool_rescoring_, a file that Percolator did not rescore on its own, or whose own model it rejected, may
-        // still change: rescoreFilesTogether_())
-        if (file_result_consumer_ && !reuse_defer_ && i + 1 < in_spectra_files.size()
-            && mfres.per_file.back().exit_code == ExitCodes::EXECUTION_OK
-            && (!pool_rescoring_ || !needsFallbackRescoring_(mfres.per_file.back().percolator)))
-        {
-          file_results.start(file_result_consumer_, i, mfres.per_file.back());
-        }
+        result.exit_code = search(spectra, ctx, result.protein_ids, result.peptide_ids);
+        finish_file(i, result, spectra, *this);
       }
+#ifdef _OPENMP
+      if (pending) { finish_pending(nullptr); }
+#endif
       file_results.finish();
       finishDeferredRescoring_(mfres, reuse_deferred); // 'joint': all files (nothing without rescore_reuse)
     }

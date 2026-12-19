@@ -153,7 +153,7 @@
   - @subpage TOPP_MRMMapper - MRMMapper maps measured chromatograms (mzML) and the transitions used (TraML).
   - @subpage TOPP_MRMPairFinder - Evaluates labeled pair ratios on MRM features.
   - @subpage TOPP_MRMTransitionGroupPicker - Picks peaks in MRM chromatograms.
-  - @subpage TOPP_OpenDIA - Complete DIA analysis: raw spectra to precursor q-values.
+  - @subpage TOPP_OpenDIA - End-to-end DIA analysis: raw spectra to precursors, peptides and proteins.
   - @subpage TOPP_OpenSwathAnalyzer - Picks peaks and finds features in an SRM experiment.
   - @subpage TOPP_OpenSwathAssayGenerator - Generates filtered and optimized assays using TraML files.
   - @subpage TOPP_OpenSwathChromatogramExtractor - Extract chromatograms (XIC) from a MS2 map file.
@@ -179,6 +179,8 @@
 
   <b>Top down</b>
   - @subpage TOPP_FLASHDeconv - Computes a feature deconvolution from Top down MS data.
+  - @subpage TOPP_FLASHTnT - Identifies proteoforms in Top down MS data from sequence tags matched against a protein database.
+  - @subpage TOPP_FLASHAnnotator - Annotates the proteoform-spectrum matches of FLASHTnT on the raw MS2 spectra.
 
   <b>Quality Control</b>
   - @subpage TOPP_QualityControl - A one-in-all QC tool to generate an augmented mzTab

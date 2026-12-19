@@ -8,6 +8,8 @@ directory of this repository.
 
 #pragma once
 
+#include <cstdint>
+
 #include "mzpeak/data/array_index.h"
 #include "mzpeak/util/decoders.h"
 #include "mzpeak/util/types.h"

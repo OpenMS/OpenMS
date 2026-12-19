@@ -78,6 +78,7 @@ set(OPENMS_DEP_LIBRARIES)
 ## setup the arguments to 'target_link_libraries(OpenMS PRIVATE ${OPENMS_DEP_PRIVATE_LIBRARIES})'
 ## Note: Eigen3::Eigen is PRIVATE because Eigen types are not exposed in the public API
 ## Note: Evergreen is PRIVATE because it's only used internally by BayesianProteinInferenceAlgorithm
+## Note: CRoaring is PRIVATE because it's only used internally by FLASHGappedTaggerAlgorithm
 ## Note: LibSVM::LibSVM is PRIVATE because LIBSVM types are not exposed in the public API;
 ##       they are fully encapsulated by the SimpleSVM wrapper (Pimpl) (see #8547).
 set(OPENMS_DEP_PRIVATE_LIBRARIES
@@ -88,6 +89,7 @@ set(OPENMS_DEP_PRIVATE_LIBRARIES
   BZip2::BZip2
   Eigen3::Eigen
   Evergreen
+  CRoaring
   GTE
   LibSVM::LibSVM
   Quadtree
@@ -481,6 +483,40 @@ endif()
 
 if (OPENMS_ARROW_DATASET_TARGET)
   target_compile_definitions(OpenMS PRIVATE WITH_ARROW_DATASET)
+endif()
+
+# The vendored header-only ips4o (thirdparty/ips4o/README.OpenMS.md) sorts the peptides of the fragment index. Only
+# FragmentIndex.cpp sees its include directories (compat/ holds a stand-in for the one TBB class ips4o includes) and
+# _REENTRANT, which enables its threads (GCC defines it with -fopenmp, Clang only with -pthread). Its bucket pointers use
+# 16-byte atomics, which GCC on x86-64 leaves to libatomic; where these do not link, and with MSVC, the peptides are
+# sorted as before.
+if (NOT MSVC)
+  include(CheckCXXSourceCompiles)
+  include(CMakePushCheckState)
+  # Static-library try-compiles cannot diagnose unresolved 16-byte atomics.
+  function(_openms_probe_atomic16)
+    set(CMAKE_TRY_COMPILE_TARGET_TYPE EXECUTABLE)
+    set(_atomic16_source "int main() { static __uint128_t v = 0; return int(__atomic_fetch_add(&v, 1, __ATOMIC_ACQ_REL)); }")
+    check_cxx_source_compiles("${_atomic16_source}" OPENMS_LINKS_INLINE_ATOMIC16)
+    if (NOT OPENMS_LINKS_INLINE_ATOMIC16)
+      cmake_push_check_state()
+      list(APPEND CMAKE_REQUIRED_LIBRARIES atomic)
+      check_cxx_source_compiles("${_atomic16_source}" OPENMS_LINKS_LIBATOMIC16)
+      cmake_pop_check_state()
+    endif()
+  endfunction()
+  _openms_probe_atomic16()
+  if (OPENMS_LINKS_INLINE_ATOMIC16 OR OPENMS_LINKS_LIBATOMIC16)
+    set(_fragment_index_cpp ${CMAKE_CURRENT_SOURCE_DIR}/source/ANALYSIS/ID/FragmentIndex.cpp)
+    set_property(SOURCE ${_fragment_index_cpp} APPEND PROPERTY INCLUDE_DIRECTORIES
+                 ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/ips4o/include ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/ips4o/compat)
+    set_property(SOURCE ${_fragment_index_cpp} APPEND PROPERTY COMPILE_DEFINITIONS OPENMS_WITH_IPS4O _REENTRANT)
+    if (NOT OPENMS_LINKS_INLINE_ATOMIC16)
+      target_link_libraries(OpenMS PRIVATE atomic)
+    endif()
+    set_property(GLOBAL PROPERTY OPENMS_IPS4O_ACTIVE TRUE) # its license (cmake/third_party_licenses.cmake)
+    message(STATUS "FragmentIndex: peptides sorted with ips4o")
+  endif()
 endif()
 
 if(OPENMS_PYTHON_WHEEL)

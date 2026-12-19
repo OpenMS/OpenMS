@@ -32,7 +32,8 @@ namespace OpenMS
     directory with the same members; isMzPeak() tells the two from other files and directories.
 
     Reading: spectra (m/z, intensity, per-peak ion mobility arrays), their retention time (in seconds, converted from the
-    minutes the format stores), MS level, native ID, polarity, centroid/profile representation, scan windows, ion
+    minutes the format stores), MS level, native ID, polarity, centroid/profile representation, spectrum type (as the
+    scan mode, e.g. SRM; a type without one is kept as the meta value "spectrum type"), scan windows, ion
     mobility (drift time with its unit), precursors (isolation window, selected ion m/z, charge, intensity, ion mobility,
     activation methods and energy) and chromatograms; run-level metadata (run start time, source files, instrument
     model). The scan-level PeakFileOptions (MS levels, RT range, precursor m/z range) are applied before the peaks are
@@ -46,11 +47,13 @@ namespace OpenMS
     the readers of the decoding threads, the chromatograms): if the file was replaced or written to by then, the read
     fails with Exception::ParseError rather than combine two files.
 
-    Writing: m/z, intensity, representation, MS level, retention time, polarity, native ID, precursors (isolation window,
-    selected ion, charge, intensity) and the spectrum's ion mobility; run-level metadata (run start time, source files
-    with their checksum, file format and native ID format, the file content as spectrum type CV terms, and OpenMS as
-    the software with its CV term). Not written (yet), with a warning: other data arrays,
-    activation methods and energies, and chromatograms; without one: scan windows and instrument metadata. An
+    Writing: m/z, intensity, representation, MS level, retention time, polarity, native ID, spectrum type (from the
+    scan mode, else the meta value "spectrum type"), precursors (isolation window, selected ion, charge, intensity) and
+    the spectrum's ion mobility; run-level metadata (run start time, source files with their checksum, file format and
+    native ID format, the file content as spectrum type CV terms, and OpenMS as the software with its CV term). Not
+    written (yet), with a warning: other data arrays, activation methods and energies, and chromatograms; without one:
+    scan windows and instrument metadata. (FileHandler::storeExperiment() writes SRM chromatograms as SRM spectra,
+    which FileHandler::loadExperiment() turns back into chromatograms.) An
     experiment with a per-peak ion mobility array is refused (Exception::IllegalArgument), as storing it without one
     would change what its peaks are.
 

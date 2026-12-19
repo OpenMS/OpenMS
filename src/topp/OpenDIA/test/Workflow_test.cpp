@@ -370,14 +370,11 @@ void searchLibraryTests()
   const auto b = searchRows(by_library, [&](std::uint32_t p) { return std::string(lib.precursors[by_library.precursorKey(p)].id); });
   require(!a.empty() && a == b, "SearchLibrary from makeSearchLibrary and the former query list give other candidates");
 
-  // max_fragments takes the first library fragments. fixed_rt keeps library order and skips NaN.
-  const SearchLibrary first_two = makeSearchLibrary(lib, cal, {}, 2);
-  for (std::size_t k = 0; k < first_two.precursors.size(); ++k)
-    require(first_two.fragment_offsets[k + 1] - first_two.fragment_offsets[k] == 2, "max_fragments");
+  // fixed_rt keeps library order and skips NaN.
   std::vector<double> fixed(lib.precursors.size(), std::nan(""));
   fixed[3] = 40.0;
   fixed[1] = 30.0;
-  const SearchLibrary stage2 = makeSearchLibrary(lib, cal, {}, SIZE_MAX, &fixed);
+  const SearchLibrary stage2 = makeSearchLibrary(lib, cal, {}, &fixed);
   require(stage2.precursors.size() == 2 && stage2.precursors[0].key == 1 && stage2.precursors[1].key == 3 &&
           stage2.precursors[0].library_rt == 30.0 && stage2.precursors[1].has_library_rt, "fixed_rt");
 }
@@ -936,6 +933,33 @@ void runPoolTests()
 }
 } // namespace
 
+// adaptiveMaxPeaks: a fast-falling rank tail keeps k; a slow tail grows to the expected-loss bound or the cap.
+void adaptivePeakTests()
+{
+  using OpenMS::OpenDIA::adaptiveMaxPeaks;
+  // Steep tail (rho 0.5): the true winners past rank 9 are far below 1 % of the IDs.
+  std::vector<std::size_t> steep(10);
+  for (std::size_t r = 0; r < 10; ++r) steep[r] = static_cast<std::size_t>(100000.0 * std::pow(0.5, r));
+  require(adaptiveMaxPeaks(steep, 10, 0.01, 50) == 10, "steep rank tail keeps k");
+  // Slow tail (rho 0.9 over a 1 % false floor): more peaks, within the cap.
+  std::vector<std::size_t> slow(10);
+  double n = 0.0;
+  for (std::size_t r = 0; r < 10; ++r) n += (r == 0 ? 50000.0 : 2000.0 * std::pow(0.9, r));
+  for (std::size_t r = 0; r < 10; ++r) slow[r] = static_cast<std::size_t>((r == 0 ? 50000.0 : 2000.0 * std::pow(0.9, r)) + 0.01 * n / 10.0);
+  const std::size_t grown = adaptiveMaxPeaks(slow, 10, 0.01, 100);
+  require(grown > 10 && grown < 100, "slow rank tail grows k below the cap");
+  // The expected true winners past the result are at most 1 % of the IDs; one rank fewer, above it.
+  const auto past = [](std::size_t k) { return 2000.0 * std::pow(0.9, static_cast<double>(k)) / (1.0 - 0.9); };
+  require(past(grown) <= 0.01 * n * 1.05 && past(grown - 1) > 0.01 * n * 0.95, "grown k is the smallest within the expected-loss bound");
+  require(adaptiveMaxPeaks(slow, 10, 0.01, 12) == 12, "cap bounds the growth");
+  // A rising tail (no decay) gives the cap; no winners or under two positive ranks give k.
+  std::vector<std::size_t> rising = {1000, 10, 10, 10, 10, 20, 30, 40, 50, 60};
+  require(adaptiveMaxPeaks(rising, 10, 0.01, 25) == 25, "rising tail gives the cap");
+  require(adaptiveMaxPeaks(std::vector<std::size_t>(10, 0), 10, 0.01, 25) == 10, "no winners keeps k");
+  std::vector<std::size_t> sparse = {1000, 5, 0, 0, 0, 0, 0, 0, 0, 3};
+  require(adaptiveMaxPeaks(sparse, 10, 0.01, 25) == 10, "one positive tail rank keeps k");
+}
+
 void runLogTests()
 {
   const auto count = [](const std::string& text, const std::string& part)
@@ -998,6 +1022,7 @@ int main(int argc, char** argv)
   crossRunTests();
   runPoolTests();
   runLogTests();
+  adaptivePeakTests();
   const fs::path dir = fs::path(argv[1]) / "OpenDIAWorkflow_test";
   fs::remove_all(dir);
   fs::create_directories(dir);

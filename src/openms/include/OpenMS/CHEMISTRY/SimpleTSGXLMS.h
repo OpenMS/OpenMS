@@ -15,6 +15,9 @@
 #include <OpenMS/METADATA/DataArrays.h>
 #include <OpenMS/ANALYSIS/XLMS/OPXLDataStructs.h>
 
+#include <array>
+#include <utility>
+
 
 namespace OpenMS
 {
@@ -198,7 +201,7 @@ namespace OpenMS
        * @param[in] precursor_mass The mass of the whole cross-link candidate or the precursor mass of the experimental MS2 spectrum.
        * @param[in] charge The charge of the ion
        */
-      virtual void addKLinkedIonPeaks_(std::vector< SimplePeak >& spectrum, AASequence & peptide, Size link_pos, double precursor_mass, int charge) const;
+      virtual void addKLinkedIonPeaks_(std::vector< SimplePeak >& spectrum, const AASequence & peptide, Size link_pos, double precursor_mass, int charge) const;
 
       /**
        * @brief Adds cross-linked ions of a specific ion type and charge to a spectrum
@@ -240,7 +243,7 @@ namespace OpenMS
 
        * @param[in] peptide The peptide or ion for which to collect possible losses
        */
-      std::vector< LossIndex > getForwardLosses_(AASequence & peptide) const;
+      std::vector< LossIndex > getForwardLosses_(const AASequence & peptide) const;
 
       /**
        * @brief Calculates sets of possible neutral losses for each position in the given peptide
@@ -249,7 +252,14 @@ namespace OpenMS
 
        * @param[in] peptide The peptide or ion for which to collect possible losses
        */
-      std::vector< LossIndex > getBackwardLosses_(AASequence & peptide) const;
+      std::vector< LossIndex > getBackwardLosses_(const AASequence & peptide) const;
+
+      /// The ion types in the order in which they are generated, each paired with whether it is enabled by the parameters
+      std::array<std::pair<bool, Residue::ResidueType>, 6> ionTypes_() const
+      {
+        return {{{add_b_ions_, Residue::BIon}, {add_y_ions_, Residue::YIon}, {add_a_ions_, Residue::AIon},
+                 {add_x_ions_, Residue::XIon}, {add_c_ions_, Residue::CIon}, {add_z_ions_, Residue::ZIon}}};
+      }
 
       bool add_b_ions_;
       bool add_y_ions_;

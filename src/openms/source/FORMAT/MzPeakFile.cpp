@@ -1391,6 +1391,14 @@ namespace OpenMS
         out.ion_mobility_type = ionMobilityType(in.getDriftTimeUnit());
       }
       if (in.metaValueExists("filter string")) { out.filter_string = in.getMetaValue("filter string").toString(); } // scans facet filter_string
+      // The spectrum type (MS:1000559) of the scan mode, which the reader maps back (an SRM spectrum must stay one so
+      // that FileHandler turns it into a chromatogram); else a type the reader kept as the meta value "spectrum type"
+      const InstrumentSettings::ScanMode mode = in.getInstrumentSettings().getScanMode();
+      for (const auto& [term, m] : scanModeTerms())
+      {
+        if (m == mode) { out.spectrum_type = term; break; }
+      }
+      if (!out.spectrum_type && in.metaValueExists("spectrum type")) { out.spectrum_type = in.getMetaValue("spectrum type").toString(); }
       return out;
     }
 

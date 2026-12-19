@@ -152,6 +152,7 @@ using namespace std;
 class ProSEAlgorithm_test : public ProSEAlgorithm
 {
 public:
+  using ProSEAlgorithm::AnnotatedHit_;
   using ProSEAlgorithm::precursor_mass_tolerance_lower_;
   using ProSEAlgorithm::precursor_mass_tolerance_upper_;
   using ProSEAlgorithm::precursor_mass_tolerance_unit_;
@@ -3560,7 +3561,40 @@ START_SECTION((MultiFileSearchResult searchWithModificationAnalysis(const std::v
   }
   ProSEAlgorithm::MultiFileSearchResult res = algo.searchWithModificationAnalysis(files, fasta_file, vector<std::string>{}, "", false);
 #ifdef _OPENMP
+  omp_set_num_threads(12); // from 12 threads on, the first file is post-processed next to the search of the second one
+  const ProSEAlgorithm::MultiFileSearchResult overlapped = algo.searchWithModificationAnalysis(files, fasta_file, vector<std::string>{}, "", false);
   omp_set_num_threads(threads);
+#if _OPENMP >= 201307
+  const bool unbound = omp_get_proc_bind() == omp_proc_bind_false;
+#else
+  const bool unbound = true;
+#endif
+  // the overlap ran wherever each thread has its own OpenMP thread count and threads are not bound
+  TEST_EQUAL(overlapped.shared.files_overlapped, unbound && !SysInfo::ompThreadCountIsGlobal())
+
+  // An unreadable third file fails on the main thread while the second one is post-processed next to it: the second
+  // file still reaches the consumer, as without the overlap.
+  {
+    std::string corrupt;
+    NEW_TMP_FILE(corrupt)
+    corrupt += "_corrupt.mzML";
+    {
+      std::ifstream in(files[1], std::ios::binary);
+      const std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      std::ofstream(corrupt, std::ios::binary) << content.substr(0, content.size() / 2) << "<garbage";
+    }
+    std::vector<Size> consumed;
+    algo.setFileResultConsumer([&consumed](Size index, const ProSEAlgorithm::SearchResult&) { consumed.push_back(index); });
+    omp_set_num_threads(12);
+    bool threw = false;
+    try { algo.searchWithModificationAnalysis(vector<std::string>{files[0], files[1], corrupt}, fasta_file, vector<std::string>{}, "", false); }
+    catch (...) { threw = true; }
+    omp_set_num_threads(threads);
+    algo.setFileResultConsumer({});
+    TEST_TRUE(threw)
+    TEST_EQUAL(consumed.size(), 2)
+  }
+  for (Size f = 0; f < files.size(); ++f) { TEST_TRUE(f < overlapped.per_file.size() && same_psms(overlapped.per_file[f].peptide_ids, expected_analysed[f])) }
 #endif
   ABORT_IF(res.per_file.size() != files.size())
   for (Size f = 0; f < files.size(); ++f)
@@ -5260,6 +5294,36 @@ START_SECTION(([EXTRA] peptidoform deduplication preserves protein evidence and 
     {
       ABORT_IF(file.peptide_ids.size() != 1)
       TEST_TRUE(file.peptide_ids[0].getHits() == reference)
+    }
+  }
+  // More distinct matches than the cap. Put the best peptide in a later partition.
+  // Local scoring would inflate the pool (and its z-score and delta-score features).
+  std::rotate(db.begin(), db.begin() + 9, db.end());
+  p.setValue("scoring:max_candidates_per_spectrum", 2);
+  for (const auto& dedup : {"true", "false"})
+  {
+    p.setValue("peptide:deduplicate", dedup);
+    for (Int chunk_size : {0, 1, 3})
+    {
+      p.setValue("database:chunk_size", chunk_size);
+      algo.setParameters(p);
+      spectra = input;
+      PeptideIdentificationList ids;
+      algo.search(spectra, db, proteins, ids);
+      ABORT_IF(ids.size() != 1)
+      const auto& hits = ids[0].getHits();
+      ABORT_IF(hits.size() != 2)
+      TEST_EQUAL(hits[0].getSequence(), peptide)
+      TEST_REAL_SIMILAR(static_cast<double>(hits[0].getMetaValue(Constants::UserParam::LN_NUM_CANDIDATES)), std::log1p(2.0))
+      if (chunk_size == 0) reference = hits;
+      else TEST_TRUE(hits == reference)
+      const auto multi = algo.searchWithModificationAnalysis(vector<string> {input_file, input_file}, db, vector<string> {}, "", false);
+      TEST_EQUAL(multi.per_file.size(), 2)
+      for (const auto& file : multi.per_file)
+      {
+        ABORT_IF(file.peptide_ids.size() != 1)
+        TEST_TRUE(file.peptide_ids[0].getHits() == reference)
+      }
     }
   }
 }
@@ -8335,6 +8399,90 @@ START_SECTION(([EXTRA] files all too small for their own Percolator model are re
     TEST_EQUAL(peptide_q_values(file.peptide_ids, q_of_peptide), has_hits)
   }
   TEST_TRUE(with_psms > 0)
+
+  // Keep the joint model's PSM q-values. With at most 80 spectra per file, the per-file
+  // (decoys + 1) / targets estimate above cannot reach 1%, even with no decoys ahead.
+  Param params = algo.getParameters();
+  TEST_EQUAL(params.getValue("FDR:PSM_scope").toString(), "auto")
+  TEST_FALSE(result.pooled_psm_fdr)
+  params.setValue("FDR:PSM", 0.01);
+  params.setValue("FDR:protein", 0.0);
+  algo.setParameters(params);
+  auto few = algo.searchWithModificationAnalysis(files, merge_database_file);
+  TEST_FALSE(few.pooled_psm_fdr)
+  StringList many = files;
+  many.insert(many.end(), files.begin(), files.end());
+  auto automatic = algo.searchWithModificationAnalysis(many, merge_database_file);
+  TEST_TRUE(automatic.pooled_psm_fdr)
+  ABORT_IF(automatic.per_file.empty())
+  TEST_TRUE(automatic.per_file.front().percolator.warning.starts_with("Automatic pooled"))
+  params.setValue("FDR:PSM_scope", "per_file");
+  algo.setParameters(params);
+  auto forced = algo.searchWithModificationAnalysis(many, merge_database_file);
+  TEST_FALSE(forced.pooled_psm_fdr)
+  for (const auto& file : forced.per_file)
+  {
+    for (const auto& id : file.peptide_ids) { TEST_TRUE(id.getHits().empty()) }
+  }
+
+  params.setValue("FDR:PSM_scope", "pooled");
+  algo.setParameters(params);
+  auto joint = algo.searchWithModificationAnalysis(files, merge_database_file);
+  ABORT_IF(joint.per_file.size() != files.size())
+  Size accepted = 0;
+  for (const auto& file : joint.per_file)
+  {
+    TEST_TRUE(file.percolator.applied)
+    ABORT_IF(file.protein_ids.empty())
+    TEST_EQUAL(file.protein_ids.front().getSearchParameters().getMetaValue("FDR:PSM_scope").toString(), "pooled")
+    for (const auto& id : file.peptide_ids)
+    {
+      TEST_FALSE(id.metaValueExists(Constants::UserParam::ID_MERGE_INDEX))
+      for (const auto& hit : id.getHits())
+      {
+        TEST_TRUE(hit.getScore() <= 0.01)
+        TEST_REAL_SIMILAR(hit.getScore(), static_cast<double>(hit.getMetaValue("percolator_q_value")))
+        if (!hit.isDecoy()) ++accepted;
+      }
+    }
+  }
+  TEST_TRUE(accepted > 0)
+
+  std::map<std::string, double> before, after;
+  PeptideIdentificationList combined;
+  for (const auto& file : joint.per_file)
+  {
+    combined.insert(combined.end(), file.peptide_ids.begin(), file.peptide_ids.end());
+  }
+  TEST_TRUE(peptide_q_values(combined, before))
+  auto merged_pool = algo.mergeFileResults(joint, files, false);
+  TEST_TRUE(peptide_q_values(merged_pool.peptide_ids, after))
+  TEST_TRUE(before == after)
+  ABORT_IF(merged_pool.protein_ids.empty())
+  TEST_EQUAL(merged_pool.protein_ids.front().getSearchParameters().getMetaValue("FDR:PSM_scope").toString(), "pooled")
+
+  // With no PSM filter, independently recompute peptide q-values over the complete competition.
+  params.setValue("FDR:PSM", 0.0);
+  algo.setParameters(params);
+  auto unfiltered = algo.searchWithModificationAnalysis(files, merge_database_file);
+  combined.clear();
+  for (const auto& file : unfiltered.per_file)
+  {
+    combined.insert(combined.end(), file.peptide_ids.begin(), file.peptide_ids.end());
+  }
+  TEST_TRUE(run_peptide_q_values(combined))
+  for (const std::string mode : {"joint", "static", "own"})
+  {
+    params.setValue("rescore_reuse:mode", mode);
+    TEST_EXCEPTION(Exception::IllegalArgument, algo.setParameters(params))
+  }
+  params.setValue("rescore_reuse:mode", "per_file");
+  // A requested pooled analysis must not silently return unfiltered search scores.
+  params.setValue("rescore", "false");
+  TEST_EXCEPTION(Exception::IllegalArgument, algo.setParameters(params))
+  params.setValue("rescore", "true");
+  params.setValue("decoys", "ignore");
+  TEST_EXCEPTION(Exception::IllegalArgument, algo.setParameters(params))
 }
 END_SECTION
 
@@ -10120,6 +10268,45 @@ START_SECTION(([EXTRA] self-trained ion priors are cross-fitted: the features of
 }
 END_SECTION
 
+START_SECTION(([EXTRA] closed multi-file mass partitions reproduce unpartitioned peptides with duplicate proteins))
+{
+  std::vector<FASTAFile::FASTAEntry> db;
+  PeakMap spectra;
+  buildSyntheticProteinFDRData(db, spectra);
+  auto copy = db.front();
+  copy.identifier += "_copy";
+  db.push_back(copy);
+  std::string file;
+  NEW_TMP_FILE(file)
+  file += ".mzML";
+  FileHandler().storeExperiment(file, spectra, {FileTypes::MZML});
+  std::vector<std::string> expected;
+  for (const std::string strategy : {"protein", "mass", "compact", "scheduled"})
+  {
+    ProSEAlgorithm engine;
+    configure_ion_prior_params_(engine, 5, 0.5);
+    Param p = engine.getParameters();
+    p.setValue("precursor:mass_tolerance_unit", "ppm");
+    p.setValue("precursor:mass_tolerance_lower", 20.0);
+    p.setValue("precursor:mass_tolerance_upper", 20.0);
+    p.setValue("modifications:variable", std::vector<std::string>{"Oxidation (M)"});
+    p.setValue("calibration:enabled", "false");
+    p.setValue("database:chunk_size", strategy == "protein" ? 0 : 2);
+    p.setValue("database:partition_strategy", strategy);
+    engine.setParameters(p);
+    auto result = engine.searchWithModificationAnalysis(std::vector<std::string>{file, file}, db, std::vector<std::string>{}, "", false);
+    ABORT_IF(result.per_file.size() != 2)
+    for (const auto& per_file : result.per_file)
+    {
+      const auto rows = ion_prior_rows_(per_file.peptide_ids);
+      TEST_TRUE(!rows.empty())
+      if (expected.empty()) expected = rows;
+      TEST_TRUE(expected == rows)
+    }
+  }
+}
+END_SECTION
+
 START_SECTION(([EXTRA] self-trained ion priors are learned per file and agree between the single-file, chunked and multi-file searches))
 {
   std::vector<FASTAFile::FASTAEntry> fasta_db;
@@ -10286,7 +10473,8 @@ START_SECTION(([EXTRA] protein mapping from the fragment index leaves PeptideInd
     TEST_TRUE(peptides == c.peptides) // unchanged
     TEST_TRUE(proteins == c.proteins)
   }
-  // more spans over ambiguous residues than the lookup budget (2^22): decided before any lookup, from an exact count.
+  // more spans over ambiguous residues than the lookup budget (2^22): decided before any lookup, from an exact count; beyond
+  // it the proteins with ambiguous residues are searched for the sequences (Aho-Corasick), with the same result.
   // Proteins without cleavage sites (no peptides of their own) with B, Z, J and isolated X around them, added up to the
   // budget and one more.
   {
@@ -10314,7 +10502,6 @@ START_SECTION(([EXTRA] protein mapping from the fragment index leaves PeptideInd
       vector<ProteinIdentification> proteins = c.proteins;
       PeptideIdentificationList peptides = c.peptides;
       string reason;
-      if (copies == under)
       {
         TEST_STRING_EQUAL(mapping.fallback_reason, "")
         TEST_TRUE(ProSEAlgorithm_test::applyProteinMapping_(mapping, c.db, c.indexer_parameters, proteins, peptides, reason))
@@ -10322,14 +10509,6 @@ START_SECTION(([EXTRA] protein mapping from the fragment index leaves PeptideInd
         indexer.setParameters(c.indexer_parameters);
         vector<FASTAFile::FASTAEntry> db_copy = c.db;
         TEST_EQUAL(indexer.run(db_copy, c.proteins, c.peptides) == PeptideIndexing::ExitCodes::EXECUTION_OK, true)
-        TEST_TRUE(peptides == c.peptides)
-        TEST_TRUE(proteins == c.proteins)
-      }
-      else
-      {
-        TEST_STRING_EQUAL(mapping.fallback_reason, "too many spans over ambiguous residues in the database")
-        TEST_TRUE(mapping.sequences.empty()) // nothing built
-        TEST_FALSE(ProSEAlgorithm_test::applyProteinMapping_(mapping, c.db, c.indexer_parameters, proteins, peptides, reason))
         TEST_TRUE(peptides == c.peptides)
         TEST_TRUE(proteins == c.proteins)
       }
@@ -10931,6 +11110,36 @@ START_SECTION(([EXTRA] decoy_method keep_termini with Chymotrypsin: F, Y, W, L b
   // segments MSTY | EAKF | GW | L | DR: the first and last residue of each stay; K is reversed like the residues other
   // than F, Y, W, L, J, X and P (K, R, P kept it in place: MTSYEAKFGWLDR)
   TEST_STRING_EQUAL(seq["DECOY_P3"], "MTSYEKAFGWLDR")
+}
+END_SECTION
+
+START_SECTION(([EXTRA] AnnotatedHit_::hasBetterScore orders equal scores as develop, with modifications by id))
+{
+  using Hit = ProSEAlgorithm_test::AnnotatedHit_;
+  const auto hit = [](const std::string& sequence)
+  {
+    Hit h;
+    h.sequence = AASequence::fromString(sequence);
+    h.score = 10.0;
+    h.applied_charge = 2;
+    return h;
+  };
+  // positional isomers: no modification comes first, so the later site wins (AASequence::operator< on develop)
+  const Hit early = hit("PEPS(Phospho)TSIDEK"), late = hit("PEPSTS(Phospho)IDEK");
+  TEST_TRUE(Hit::hasBetterScore(late, early))
+  TEST_FALSE(Hit::hasBetterScore(early, late))
+  TEST_EQUAL(Hit::hasBetterScore(late, early), late.sequence < early.sequence)
+  TEST_TRUE(Hit::hasBetterScore(hit("PEPSTSIDEK"), hit(".(Acetyl)PEPSTSIDEK")))
+  // two modifications of one residue: by full id, not by address
+  TEST_TRUE(Hit::hasBetterScore(hit("PEPM(Dioxidation)IDEK"), hit("PEPM(Oxidation)IDEK")))
+  TEST_FALSE(Hit::hasBetterScore(hit("PEPM(Oxidation)IDEK"), hit("PEPM(Dioxidation)IDEK")))
+  // a higher score still wins, and identical sequences fall back to the charge
+  Hit better = early;
+  better.score = 11.0;
+  TEST_TRUE(Hit::hasBetterScore(better, late))
+  Hit charge3 = late;
+  charge3.applied_charge = 3;
+  TEST_TRUE(Hit::hasBetterScore(late, charge3))
 }
 END_SECTION
 

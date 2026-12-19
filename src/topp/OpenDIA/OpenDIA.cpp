@@ -68,12 +68,12 @@ namespace
   For each input run, OpenDIA performs the following steps:
   <ol>
     <li><b>Read the run and library.</b> Input spectra are read from supported DIA formats, and the library is loaded
-        from PQP or OpenDIA Parquet. With @p -fasta, one fixed target-decoy library is prepared once and reused for
+        from PQP, OpenSWATH TSV or OpenDIA Parquet. With @p -fasta, one fixed target-decoy library is prepared once and reused for
         every input run.</li>
     <li><b>Calibrate the coordinates.</b> Identification-free calibration uses a panel of target-decoy pairs (with @p -fasta: the pairs with the
         best survey evidence) to
         estimate the retention-time mapping, fragment and precursor m/z offsets and tolerances, ion-mobility mapping when available,
-        and peak-boundary limits. The fitted values are written to a per-run calibration JSON sidecar.</li>
+        and peak-boundary limits. The fitted values are written to a per-run calibration Parquet sidecar.</li>
     <li><b>Search candidate peaks.</b> The calibrated library is searched in the DIA data. Native-scan chromatograms
         are used to find candidate peaks, retaining the strongest candidate windows for each precursor and its decoy.
         Candidate selection is performed using the calibrated RT, m/z and mobility coordinates.</li>
@@ -107,7 +107,7 @@ namespace
 
   Provide one or more DIA files through @p -in and exactly one library source:
   <ul>
-    <li>@p -lib: an empirical PQP or OpenDIA Parquet library containing target and decoy assays.</li>
+    <li>@p -lib: an empirical PQP, OpenSWATH TSV or OpenDIA Parquet library containing target and decoy assays.</li>
     <li>@p -fasta: a FASTA file from which OpenDIA digests peptides, creates paired pseudo-reversed decoys and predicts
         RT, ion mobility and fragment intensities. This mode requires an OpenMS build with ONNX support. The survey
         prefilter retains a fixed number of target-decoy pairs before the final fragment prediction.</li>
@@ -121,6 +121,8 @@ namespace
   `precursor_matrix`, `peptides`, `peptide_matrix`, `protein_groups` and `protein_group_matrix` (TSV, Parquet or both,
   see @p -report:output_format), and `parameters.ini` with the effective settings. OpenDIA writes no per-run precursor
   table. The long `precursors` report has one row per run winner of a precursor. Each run has a `<run>.calibration.parquet` sidecar.
+  With @p -ipf:enable, the `peptidoforms` and `peptidoform_matrix` reports are written as well. `failed_runs.tsv` has one
+  line per run that was skipped (only the header when every run was analysed).
   The QPX Parquet views preserve candidate-level features, scores,
   q-values, quantities and provenance. The high-level reports apply @p -report:q, @p -report:peptide_q and
   @p -report:protein_q, while the underlying candidate evidence remains available for downstream inspection. Optional
@@ -163,8 +165,9 @@ protected:
     setValidFormats_("lib", {"pqp", "tsv", "parquet"});
     registerInputFile_("fasta", "<file>", "", "Instead of -lib: build one fixed library from this FASTA for all runs. "
                        "In silico digestion with one pseudo-reversed decoy per target peptidoform, PeptDeep RT (and CCS), a "
-                       "two-stage survey of every run (the top 6 predicted fragments of every pair, then all survey fragments and the MS1 "
-                       "isotopes around the best peak of the top 2 x -fasta_library:prefilter_pairs pairs) that keeps the "
+                       "two-stage survey of every run (a calibrated spectrum-centric search of every pair on its predicted fragments, then "
+                       "all survey fragments and the MS1 isotopes around the best spectrum of the top 2 x -fasta_library:prefilter_pairs "
+                       "pairs) that keeps the "
                        "-fasta_library:prefilter_pairs best target-decoy pairs (by the larger learned survey score of target and decoy, "
                        "so both are treated alike, pooled over charge siblings plus "
                        "0.5 x the protein's top-3 mean), then the -fasta_library:fragments best PeptDeep fragments for the kept pairs. Cached in -fasta_library:library_cache. Needs a "
@@ -216,7 +219,6 @@ protected:
                           "directory; 'none': no store", false, true);
     registerFlag_("fasta_library:survey_only", "Advanced: stop after the survey and write <fasta stem>.survey.<key hash>.tsv "
                   "(the log gives the full path)", true);
-    registerFlag_("fasta_library:survey_normalized", "Advanced: survey co-elution on fragments scaled to their own maximum", true);
     registerFlag_("fasta_library:survey_features", "Advanced: also write <fasta stem>.survey.features.<key hash>.tsv (best survey candidate per "
                   "precursor and run)", true);
     registerInputFile_("library:scoring_lib", "<file>", "", "Optional library (PQP or OpenDIA .parquet) with up to 12 scoring fragments per precursor "
@@ -245,7 +247,7 @@ protected:
     setMinFloat_("report:protein_q", 0.0);
     setMaxFloat_("report:protein_q", 1.0);
     registerStringOption_("report:inference_context", "<context>", "run-specific", "Peptide/protein reporting context, combined with their global q-value cuts; all contexts are exported", false);
-    setValidStrings_("report:inference_context", {"run-specific", "experiment-wide"});
+    setValidStrings_("report:inference_context", {"run-specific", "experiment-wide", "global"});
     registerStringOption_("report:output_format", "<format>", "tsv", "High-level tables and matrix format (canonical QPX is always Parquet)", false);
     setValidStrings_("report:output_format", {"tsv", "parquet", "both"});
     registerFlag_("report:peakmaps_out", "Also export measured MS1/MS2 peak maps as <run>.xipm (additional spectrum replay)");
@@ -285,8 +287,14 @@ protected:
     registerIntOption_("scoring:seed", "<n>", 0, "Scorer seed", false);
     setMinInt_("scoring:seed", 0);
     registerFlag_("calibration:im_array_as_vssc", "Interpret a spectrum ion-mobility array whose unit is not CCS as 1/K0");
-    registerIntOption_("extraction:max_peaks", "<n>", 5, "Advanced: candidate peaks kept per precursor by the search, best fragment co-elution first", false, true);
-    setMinInt_("extraction:max_peaks", 1);
+    registerStringOption_("calibration:panel", "<mode>", "library", "Advanced: first calibration panel: 'library' (target-decoy pairs "
+                          "at an even library RT stride; a spectrum search panel if it fails) or 'search' (the pairs with the best "
+                          "spectrum-centric fragment search scores of the run, when the search pool is larger than the panel; the library "
+                          "panel if it fails)", false, true);
+    setValidStrings_("calibration:panel", {"library", "search"});
+    registerIntOption_("extraction:max_peaks", "<n>", 0, "Advanced: candidate peaks kept per precursor by the search, best fragment co-elution first "
+                       "(0: 10 in the first pass, then from the co-elution ranks of its identifications)", false, true);
+    setMinInt_("extraction:max_peaks", 0);
     registerDoubleOption_("extraction:valley_fraction", "<fraction>", 0.5, "Advanced: in the search, two maxima stay separate candidate peaks only if the valley "
                           "between them is at most this fraction of the lower one (1 keeps every smoothed maximum)", false, true);
     setMinFloat_("extraction:valley_fraction", 0.0);
@@ -301,7 +309,7 @@ protected:
     registerIntOption_("scoring:gbm_rounds", "<n>", 5, "Advanced, experimental: hard-negative GBM rescore rounds (fixed, not "
                        "chosen by the target count; a degenerate round stops early)", false, true);
     setMinInt_("scoring:gbm_rounds", 1);
-    registerDoubleOption_("scoring:gbm_positive_q", "<q>", 0.01, "Advanced, experimental: GBM positives are target winners at this q (paired competition inside each fold; the q of a fold is at least 1 / its targets, so q 0.01 needs about 100 confident targets per fold)", false, true);
+    registerDoubleOption_("scoring:gbm_positive_q", "<q>", 0.01, "Advanced, experimental: GBM positives are target winners at this q (paired competition inside each fold; the q of a fold is at least 1 / its targets, so q 0.01 needs about 100 confident targets per fold). The seed positives of the sibling rescoring use the same q", false, true);
     setMinFloat_("scoring:gbm_positive_q", 0.0001);
     setMaxFloat_("scoring:gbm_positive_q", 1.0);
     registerIntOption_("scoring:trace_tensor_gb", "<GiB>", 64, "Advanced: hard cap on the 6-fragment trace tensor in GiB (about 6.1 KiB per candidate window with ion mobility); "
@@ -516,6 +524,7 @@ protected:
     options.threads = std::max(1, getIntOption_("threads"));
     options.seed = static_cast<std::uint64_t>(getIntOption_("scoring:seed"));
     options.im_array_as_vssc = getFlag_("calibration:im_array_as_vssc");
+    options.panel_search_first = getStringOption_("calibration:panel") == "search";
     options.max_peaks = static_cast<std::size_t>(getIntOption_("extraction:max_peaks"));
     options.search_valley_fraction = getDoubleOption_("extraction:valley_fraction");
     options.im_tolerance_scale = getDoubleOption_("extraction:im_tolerance_scale");
@@ -580,6 +589,12 @@ protected:
     {
       const std::string cache_dir = getStringOption_("extraction:spectrum_cache_dir");
       options.spectrum_cache_dir = cache_dir.empty() ? out_dir : cache_dir;
+      // A stage that reads a run again (run stage after the FASTA survey, cross-run pass) replays its kept cache. The
+      // disk keeps room for the caches of the runs at the same time.
+      const int parallel = getIntOption_("parallel_runs") > 0 ? getIntOption_("parallel_runs")
+                                                              : std::max(1, options.threads / OpenDIA::RunPool::THREADS_PER_RUN);
+      options.cache_store = std::make_shared<OpenDIA::SpectrumCacheStore>(
+        static_cast<std::size_t>(std::max<std::size_t>(1, std::min<std::size_t>(static_cast<std::size_t>(parallel), inputs.size()))));
     }
     options.extraction_groups = static_cast<std::size_t>(getIntOption_("extraction:groups"));
     options.extraction_parallel = static_cast<std::size_t>(getIntOption_("extraction:parallel"));
@@ -674,7 +689,6 @@ protected:
       {
         logInfo_("WARNING: -fasta_library:prefilter_pairs 0 runs no survey. -fasta_library:survey_features has no effect.");
       }
-      options.survey_normalized_coelution = getFlag_("fasta_library:survey_normalized");
       logInfo_("FASTA library: " + fasta + " instrument=" + p.instrument + " nce=" + std::to_string(p.nce) + " im=" +
                (p.predict_im ? "on" : "off") + " prefilter_pairs=" + std::to_string(fo.prefilter_pairs));
       const auto library_start = std::chrono::steady_clock::now();
@@ -904,6 +918,7 @@ protected:
         // The final steps (IPF, peak maps) run on the final result: after the cross-run RT pass when there is one.
         run_options.ipf.enabled = options.ipf.enabled && !cross_pass;
         run_options.peakmaps_run_id = r;
+        run_options.keep_cache = cross_pass;
         const auto run_start = std::chrono::steady_clock::now();
         OpenDIA::RunAnalysis analysis(library, run_options, say);
         OpenDIA::RunResult result = analysis.run(inputs[r]);
@@ -1041,13 +1056,14 @@ protected:
     for (const auto& result : results)
       for (const auto& window : result.windows)
         if (competes(window)) competed[window.precursor] = true;
-    auto countRunPrecursors = [&](const OpenDIA::RunResult& result)
+    auto countRunPrecursors = [&](std::size_t run, const OpenDIA::RunResult& result)
     {
       std::vector<bool> seen(library.precursors.size(), false);
       std::size_t count = 0;
       for (const auto& window : result.windows)
       {
-        if (!competes(window) || seen[window.precursor] || window.q_value > q_cut) continue;
+        if (!competes(window) || seen[window.precursor] || quantification.runQ(run, window.precursor, window.q_value) > q_cut ||
+            (window.precursor >= global_q.size() || global_q[window.precursor] > q_cut)) continue;
         seen[window.precursor] = true;
         ++count;
       }
@@ -1082,7 +1098,7 @@ protected:
     for (std::size_t r = 0; r < results.size(); ++r)
     {
       run_total_seconds += run_seconds[r];
-      logInfo_("Run " + from_path(to_path(analyzed[r]).filename()) + " precursors=" + std::to_string(countRunPrecursors(results[r])) +
+      logInfo_("Run " + from_path(to_path(analyzed[r]).filename()) + " precursors=" + std::to_string(countRunPrecursors(r, results[r])) +
                " peptides=" + std::to_string(countEntities(quantification.peptides, r, reporting.peptide_fdr, false)) +
                " proteins=" + std::to_string(countEntities(quantification.protein_groups, r, reporting.protein_fdr, false)) +
                " seconds=" + std::to_string(run_seconds[r]));
