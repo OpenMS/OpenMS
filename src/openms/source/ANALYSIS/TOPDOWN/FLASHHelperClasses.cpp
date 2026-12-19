@@ -340,7 +340,7 @@ namespace OpenMS
   } // namespace
 
   void FLASHHelperClasses::loadExperiment(const std::string& file, PeakMap& map, const PeakFileOptions& options, ProgressLogger::LogType log,
-                                          bool thermo_profile)
+                                          [[maybe_unused]] bool thermo_profile)
   {
     if (FileHandler::getTypeByFileName(file) == FileTypes::RAW)
     {
