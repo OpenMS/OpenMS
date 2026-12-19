@@ -31,7 +31,9 @@ profile/centroid representation; compare with TRFP's no-peak-picking mode or
 set `centroid = true` on both conversion paths. `FileHandler::loadExperiment()`,
 through which most TOPP tools read `.raw` input, sets `centroid = true`, as
 FileConverter does unless `-RawToMzML:no_peak_picking` is given. Optional
-charge/noise/detector exports are disabled by default. Trailer preservation,
+charge/noise/detector exports are disabled by default; `FileHandler` reads the
+sampled noise when `PeakFileOptions::setSampledNoise(PeakFileOptions::SampledNoise::LOAD)`
+is set. Trailer preservation,
 methods and SHA-1 are on in `Options`; each can be disabled separately to control
 output size or hashing cost. The SHA-1 reads the whole file once more (5-15% of the
 load time), so FileConverter computes it only with `-raw_checksum`; otherwise the
@@ -102,11 +104,12 @@ FileConverter -in input.raw -out output.mzML \
 The output contains `MS:1002743` (sampled noise m/z array), `MS:1002744`
 (sampled noise intensity array), and `MS:1002745` (sampled noise baseline array)
 when the vendor provides them. `MzMLFile::load()` restores each array as a
-double-list spectrum meta value with the corresponding name from the table above;
-storing the experiment again retains these CV-annotated binary arrays.
-They are not per-peak S/N values. Associating the noise grid with reporter ions
-and using S/N instead of intensity for TMT quantification is a separate algorithmic
-feature; exporting these arrays does not change existing quantification.
+double-list spectrum meta value with the corresponding name from the table above
+(unless `PeakFileOptions::setSampledNoise(PeakFileOptions::SampledNoise::SKIP)` is
+set); storing the experiment again retains these CV-annotated binary arrays.
+They are not per-peak S/N values. `IsobaricSpectrumQuantifier` interpolates the
+noise grid at the reporter ions to report their S/N; the reporter intensities do
+not depend on these arrays.
 
 The target is comparable mzML content, not identical XML bytes: OpenMS writes
 retention times in seconds, has its own software/data-processing records and
