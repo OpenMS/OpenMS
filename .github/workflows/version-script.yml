@@ -1,0 +1,65 @@
+name: Version script
+
+# tools/update_version_numbers.sh edits files with sed, and a sed whose pattern no longer matches
+# changes nothing and reports no error. Bump a disposable checkout to a dummy version and check
+# that every file followed, that a second run changes nothing, and that the tree is never moved
+# backwards.
+on:
+  pull_request:
+    branches:
+      - develop
+    paths:
+      - tools/update_version_numbers.sh
+      - .github/workflows/version-script.yml
+      - .github/workflows/update_version_numbers.yml
+      - .github/workflows/weekly_patch_workflow.yml
+      - CMakeLists.txt
+      - vcpkg.json
+      - CHANGELOG
+      - doc/openms/docs/conf.py
+      - doc/pyopenms/docs/source/conf.py
+      - doc/pyopenms/docs/source/_static/switcher.json
+      - src/pyOpenMS/pyproject.toml
+      - src/tests/package_layers/CMakeLists.txt
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Bump to a dummy version and check every file
+        shell: bash
+        run: |
+          set -euo pipefail
+          old=$(sed -nE 's/^set\(OPENMS_PACKAGE_VERSION_(MAJOR|MINOR|PATCH) "([0-9]+)"\)$/\2/p' CMakeLists.txt | paste -sd. -)
+          bash tools/update_version_numbers.sh 99 98 97 >/dev/null
+          grep -q 'set(OPENMS_PACKAGE_VERSION_MINOR "98")' CMakeLists.txt
+          # Each file holds the version only where the script sets it: the new version must be
+          # there, and the old one gone (e.g. both 'version' and 'release' of a conf.py).
+          for f in vcpkg.json doc/openms/docs/conf.py doc/pyopenms/docs/source/conf.py \
+                   src/pyOpenMS/pyproject.toml src/tests/package_layers/CMakeLists.txt; do
+            if ! grep -q '99\.98\.97' "$f" || grep -qF "$old" "$f"; then
+              echo "::error file=$f::$f was not bumped from $old to 99.98.97"; exit 1
+            fi
+          done
+          grep -q '"version": "99.98.97dev"' doc/pyopenms/docs/source/_static/switcher.json \
+            || { echo "::error::the nightly entry of switcher.json was not bumped"; exit 1; }
+          [[ $(grep -cE '^-{4} +OpenMS 99\.98\.97 ' CHANGELOG) -eq 1 ]] \
+            || { echo "::error::CHANGELOG does not have exactly one 99.98.97 heading"; exit 1; }
+          git add -A
+          git -c user.name=ci -c user.email=ci@localhost commit -qm "bump to 99.98.97"
+
+      - name: A second run and an older version change nothing
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/update_version_numbers.sh 99 98 97 >/dev/null
+          git diff --exit-code --stat || { echo "::error::a second run of the same version changed files"; exit 1; }
+          bash tools/update_version_numbers.sh 3 0 0
+          git diff --exit-code --stat || { echo "::error::an older version moved the tree backwards"; exit 1; }
+          echo "version script smoke test passed"
