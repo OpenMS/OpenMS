@@ -66,6 +66,18 @@ namespace OpenMS::OpenDIA
       const double x = (std::log(std::clamp(p, P_MIN, P_MAX)) - std::log(P_MIN)) / (std::log(P_MAX) - std::log(P_MIN)) * (P_BINS - 1);
       return static_cast<int>(std::lround(x));
     }
+
+    std::uint32_t orderedFloat(float value)
+    {
+      const auto bits = std::bit_cast<std::uint32_t>(value);
+      return bits & 0x80000000u ? ~bits : bits ^ 0x80000000u;
+    }
+
+    float unorderedFloat(std::uint32_t value)
+    {
+      const auto bits = value & 0x80000000u ? value ^ 0x80000000u : ~value;
+      return std::bit_cast<float>(bits);
+    }
   }
 
   float PanelSearch::binomialScore(std::size_t n, std::size_t k, double p)
@@ -77,9 +89,9 @@ namespace OpenMS::OpenDIA
   }
 
   PanelSearch::PanelSearch(Pairs pairs, const Fragments& fragments, double search_ppm, double im_slice, double im_tolerance,
-                           int threads, std::size_t max_clusters) :
+                           int threads, std::size_t max_clusters, bool im_array_as_vssc) :
     pairs_(std::move(pairs)), search_ppm_(search_ppm), im_slice_(im_slice), im_tolerance_(im_tolerance),
-    threads_(threads < 1 ? 1 : threads), max_clusters_(max_clusters)
+    threads_(threads < 1 ? 1 : threads), max_clusters_(max_clusters), im_array_as_vssc_(im_array_as_vssc)
   {
     if (!(search_ppm > 0.0)) throw std::invalid_argument("PanelSearch: search_ppm must be positive");
     if (!(im_slice >= 0.0)) throw std::invalid_argument("PanelSearch: im_slice must not be negative");
@@ -184,7 +196,7 @@ namespace OpenMS::OpenDIA
   float PanelSearch::bestRT(std::size_t pair, std::size_t side) const
   {
     if (best_at_.empty() || best_at_[2 * pair + side] == 0) return std::numeric_limits<float>::quiet_NaN();
-    return std::bit_cast<float>(static_cast<std::uint32_t>(best_at_[2 * pair + side] & 0xffffffffu));
+    return unorderedFloat(static_cast<std::uint32_t>(best_at_[2 * pair + side] & 0xffffffffu));
   }
 
   void PanelSearch::consumeSpectrum(MSSpectrum& spectrum)
@@ -196,7 +208,7 @@ namespace OpenMS::OpenDIA
       const auto [index, unit] = spectrum.getIMData();
       // 1/K0 only (as the extraction without its opt-in): other units are searched without mobility.
       if (index < spectrum.getFloatDataArrays().size() && spectrum.getFloatDataArrays()[index].size() == spectrum.size() &&
-          unit == DriftTimeUnit::VSSC)
+          (unit == DriftTimeUnit::VSSC || (im_array_as_vssc_ && unit != DriftTimeUnit::CCS)))
       {
         mobility = &spectrum.getFloatDataArrays()[index];
       }
@@ -204,6 +216,7 @@ namespace OpenMS::OpenDIA
     // Only the windows and the usable peaks are kept here: slices and clusters are made in parallel in finish().
     Raw raw;
     raw.rt = spectrum.getRT();
+    raw.profile = spectrum.getType() == SpectrumSettings::SpectrumType::PROFILE;
     for (const auto& precursor : spectrum.getPrecursors())
     {
       Region region;
@@ -265,7 +278,7 @@ namespace OpenMS::OpenDIA
         const double half = m * search_ppm_ * 1e-6;
         if (count == 0 || m - half > reach)
         {
-          if (mobility && count == 1) clusters.pop_back();
+          if (mobility && raw.profile && count == 1) clusters.pop_back();
           clusters.push_back({m - half, m + half, intensity});
           reach = m + half;
           count = 1;
@@ -277,7 +290,7 @@ namespace OpenMS::OpenDIA
           ++count;
         }
       }
-      if (mobility && count == 1) clusters.pop_back();
+      if (mobility && raw.profile && count == 1) clusters.pop_back();
       // The most intense clusters only (they are the likely fragment ions; the others add matches by chance).
       if (max_clusters_ > 0 && clusters.size() > max_clusters_)
       {
@@ -491,8 +504,8 @@ namespace OpenMS::OpenDIA
               raise(best_[member], score);
               if (timed && score > 0.0f)
               {
-                // Score and RT as one value: the larger score wins, then the larger RT bits (positive RT).
-                const std::uint64_t packed = std::uint64_t{std::bit_cast<std::uint32_t>(score)} << 32 | std::bit_cast<std::uint32_t>(rt);
+                // Score and RT as one value: the larger score wins, then the numerically larger RT.
+                const std::uint64_t packed = std::uint64_t{std::bit_cast<std::uint32_t>(score)} << 32 | orderedFloat(rt);
                 std::atomic_ref<std::uint64_t> at(best_at_[member]);
                 std::uint64_t current = at.load(std::memory_order_relaxed);
                 while (packed > current && !at.compare_exchange_weak(current, packed, std::memory_order_relaxed)) {}

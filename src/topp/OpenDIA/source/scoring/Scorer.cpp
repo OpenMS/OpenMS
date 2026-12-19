@@ -945,7 +945,6 @@ namespace OpenMS::OpenDIA
           line += " | r" + std::to_string(r + 1) + " pos " + std::to_string(positives) + ": converged";
           break;
         }
-        last_positives = positives;
         // The first round also keeps the seed positives of the training folds. A weak round-0 model (few seeds, a sparse
         // feature it over-weights) can rank almost no target at q <= self_q[0] in its training folds; its positives alone
         // would then teach the next model little or nothing, and that fold collapses.
@@ -955,6 +954,7 @@ namespace OpenMS::OpenDIA
           for (const auto& s : in.seeds)
             if (s.positive && in.fold[s.row] != k && have.insert(s.row).second) { rows.push_back(s.row); ++positives; }
         }
+        last_positives = positives;
         for (std::uint32_t w : comp.winners)
           if (in.decoy[w]) rows.push_back(w);
         label.assign(rows.size(), 0);

@@ -75,7 +75,7 @@ namespace OpenMS::OpenDIA
       are too many pairs.
     */
     PanelSearch(Pairs pairs, const Fragments& fragments, double search_ppm, double im_slice = 0.0, double im_tolerance = 0.0,
-                int threads = 1, std::size_t max_clusters = 0);
+                int threads = 1, std::size_t max_clusters = 0, bool im_array_as_vssc = false);
 
     void consumeSpectrum(MSSpectrum& spectrum) override;
     void consumeChromatogram(MSChromatogram&) override {}
@@ -162,6 +162,7 @@ namespace OpenMS::OpenDIA
     std::vector<float> member_im_;  ///< Per member: library 1/K0, negative if none
     int threads_ = 1;
     std::size_t max_clusters_ = 0;
+    bool im_array_as_vssc_ = false;
     /// A pseudo-spectrum waiting in the batch: its isolation window, peak clusters and match chance.
     struct Pending
     {
@@ -188,13 +189,14 @@ namespace OpenMS::OpenDIA
       std::vector<double> mz;
       std::vector<float> intensity;
       std::vector<float> im;
+      bool profile = false;
     };
     std::vector<Raw> raw_;
     /// The pseudo-spectra of @p raw (per window and mobility slice) into @p out.
     void split_(const Raw& raw, std::vector<Pending>& out) const;
     std::vector<float> best_;      ///< Per member: best score, -inf if none
     std::vector<float> best_top_;  ///< Per member: best score where it is the top member, -inf if none
-    /// Calibrated: per member the best score (high 32 bits, a non-negative float orders as its bits) and its spectrum
+    /// Calibrated: per member the best score (high 32 bits, an order-preserving float key) and its spectrum
     /// RT (low 32 bits), 0 if none.
     std::vector<std::uint64_t> best_at_;
     Stats stats_;

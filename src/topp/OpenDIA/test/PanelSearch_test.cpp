@@ -62,6 +62,7 @@ namespace
   {
     MSSpectrum s;
     s.setMSLevel(2);
+    s.setType(SpectrumSettings::SpectrumType::PROFILE);
     s.setRT(100.0);
     Precursor p;
     p.setMZ(527.5);
@@ -208,6 +209,18 @@ int main()
     const auto panel = sliced.panel(10);
     require(panel.size() == 3 && panel[0] == pairs[1] && panel[1] == pairs[3] && panel[2] == pairs[4], "slices not searched alone");
     require(whole.panel(10).size() == 1, "a spectrum without slices has more than one top member");
+
+    PanelSearch centroid(pairs, SyntheticLibrary{n}, 15.0, 0.015);
+    MSSpectrum centroid_spectrum = spectrumWithIM([&]
+    {
+      std::vector<std::pair<double, float>> single_scan;
+      for (const auto& [mz, intensity] : fragments(10, 6, 1.0)) single_scan.emplace_back(mz, 0.99f);
+      return single_scan;
+    }());
+    centroid_spectrum.setType(SpectrumSettings::SpectrumType::CENTROID);
+    centroid.consumeSpectrum(centroid_spectrum);
+    centroid.finish();
+    require(std::isfinite(centroid.score(5, 0)), "centroided singleton mobility clusters retained");
 
     // Library 1/K0 with a tolerance of 0.02: precursor 6 (ions at 0.96) has library 1.04 and precursor 8 (ions at 1.04)
     // has library 0.96, so the slices of their ions miss them. Precursor 2 (ions and library at 1.0) is found. With a

@@ -42,8 +42,9 @@ namespace OpenMS::OpenDIA
       std::uint16_t precursors;
       std::uint8_t level;
       std::uint8_t drift_unit;
+      std::uint8_t peak_type;
     };
-    static_assert(sizeof(Header) == 32, "packed cache record header");
+    static_assert(sizeof(Header) == 40, "cache record header");
 
     template <class T>
     void put(std::vector<char>& out, const T* data, std::size_t count)
@@ -88,6 +89,7 @@ namespace OpenMS::OpenDIA
     h.peaks = static_cast<std::uint32_t>(spectrum.size());
     h.level = static_cast<std::uint8_t>(level);
     h.drift_unit = static_cast<std::uint8_t>(spectrum.getDriftTimeUnit());
+    h.peak_type = static_cast<std::uint8_t>(spectrum.getType());
     h.precursors = static_cast<std::uint16_t>(spectrum.getPrecursors().size());
     h.im_name = NO_IM;
     h.im_values = 0;
@@ -216,6 +218,7 @@ namespace OpenMS::OpenDIA
     out.setMSLevel(h.level);
     out.setDriftTime(h.drift_time);
     out.setDriftTimeUnit(static_cast<DriftTimeUnit>(h.drift_unit));
+    out.setType(static_cast<SpectrumSettings::SpectrumType>(h.peak_type));
     out.setPrecursors(std::move(precursors));
     out.resize(h.peaks);
     for (std::size_t i = 0; i < h.peaks; ++i)

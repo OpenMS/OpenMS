@@ -57,7 +57,7 @@ struct Quantification
   /// Run q-values over the confident library: the pairs whose target passes the global precursor cut (as the second,
   /// match-between-runs pass of DIA-NN). library_target[p] is the dense index of such a target p, UINT32_MAX otherwise.
   std::vector<std::uint32_t> library_target;
-  std::vector<std::vector<float>> library_run_q; ///< [run][library_target]; 1 for a target without a window or whose decoy won.
+  std::vector<std::vector<double>> library_run_q; ///< [run][library_target]; 1 for a target without a window or whose decoy won.
   /// Run q of the precursor cut: library_run_q for a target of the confident library, else @p fallback (the window q).
   double runQ(std::size_t run, std::uint32_t precursor, double fallback) const
   {

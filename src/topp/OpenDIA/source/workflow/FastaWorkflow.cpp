@@ -348,6 +348,8 @@ namespace OpenMS::OpenDIA
       const std::size_t stage2_pairs = 2 * options.prefilter_pairs;
       survey_key = candidates_key + "survey=3\nstage2_pairs=" + std::to_string(stage2_pairs) + "\nmax_peaks=" + std::to_string(run_options.max_peaks) + "\nvalley_fraction=" +
                    number(run_options.search_valley_fraction) + "\nim_tolerance_scale=" + number(run_options.im_tolerance_scale) +
+                   "\nsearch_peaks=" + std::to_string(run_options.calibration.search_peaks) + "\nsearch_im_slice=" + number(run_options.calibration.search_im_slice) +
+                   "\nsearch_ppm=" + number(run_options.calibration.search_ppm) + "\nsearch_im=" + number(run_options.calibration.search_im) +
                    "\nmin_transitions=" + std::to_string(run_options.min_transitions) + "\nim_array_as_vssc=" +
                    (run_options.im_array_as_vssc ? "1" : "0") + "\npanel_targets=" + std::to_string(run_options.calibration.panel_targets) +
                    "\nwindow_panel_targets=" + std::to_string(run_options.window_panel_targets) +
@@ -411,7 +413,7 @@ namespace OpenMS::OpenDIA
           features.open(to_path(features_path));
           if (!features) throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, features_path);
           features.precision(9);
-          features << "run\tprecursor_id\tdecoy\tcharge\tcoelution\tsupport\tmatched_scans\tapex_rt_error_s\tfwhm_s\tapex_intensity\tarea\tpeaks_in_window\n";
+          features << "run\tprecursor_id\tdecoy\tcharge\tstage\tcoelution\tsupport\tmatched_scans\tapex_rt_error_s\tfwhm_s\tapex_intensity\tarea\tpeaks_in_window\n";
         }
         std::vector<std::pair<std::string, std::string>> skipped_runs;
         const std::size_t wanted = options.survey_runs == 0 ? runs.size() : std::min(options.survey_runs, runs.size());
@@ -440,9 +442,17 @@ namespace OpenMS::OpenDIA
               learn_s1.push_back(static_cast<float>(c.coelution));
             }
             if (features.is_open())
-              features << r << '\t' << lib.precursors[i].id << '\t' << lib.precursors[i].decoy << '\t' << lib.precursors[i].charge << '\t'
-                       << c.coelution << '\t' << c.transition_support << '\t' << c.matched_scans << '\t' << c.apex_rt_error_seconds << '\t'
-                       << c.fwhm_seconds << '\t' << c.apex_intensity << '\t' << c.area << '\t' << c.peaks_in_window << '\n';
+            {
+              const auto* measured = s.secondPeak(i);
+              features << r << '\t' << lib.precursors[i].id << '\t' << lib.precursors[i].decoy << '\t' << lib.precursors[i].charge << "\tstage2\t"
+                       << (measured ? measured->coelution : std::numeric_limits<double>::quiet_NaN()) << '\t'
+                       << (measured ? measured->transition_support : 0) << '\t' << (measured ? measured->matched_scans : 0) << '\t'
+                       << (measured ? measured->apex_rt_error_seconds : std::numeric_limits<double>::quiet_NaN()) << '\t'
+                       << (measured ? measured->fwhm_seconds : std::numeric_limits<double>::quiet_NaN()) << '\t'
+                       << (measured ? measured->apex_intensity : std::numeric_limits<double>::quiet_NaN()) << '\t'
+                       << (measured ? measured->area : std::numeric_limits<double>::quiet_NaN()) << '\t'
+                       << (measured ? measured->peaks_in_window : 0) << '\n';
+            }
           }
         };
         std::size_t surveyed = surveyRuns(runs, options.survey_runs, survey_one,

@@ -370,7 +370,8 @@ namespace OpenMS::OpenDIA
     /// spectra while @p inner works. Order is kept. Call finish() after the read; it rethrows an error of @p inner.
     struct AsyncConsumer final : Interfaces::IMSDataConsumer
     {
-      AsyncConsumer(Interfaces::IMSDataConsumer& c, std::size_t capacity) : inner(c), capacity(capacity), worker([this] { run(); }) {}
+      AsyncConsumer(Interfaces::IMSDataConsumer& c, std::size_t capacity, int threads) :
+        inner(c), capacity(capacity), threads(threads), worker([this] { run(); }) {}
       ~AsyncConsumer() override { stop(); }
       void consumeSpectrum(MSSpectrum& s) override
       {
@@ -409,6 +410,7 @@ namespace OpenMS::OpenDIA
       }
       void run()
       {
+        if (threads > 0) SysInfo::setOmpThreadsOfThisThread(threads);
         for (;;)
         {
           MSSpectrum s;
@@ -439,6 +441,7 @@ namespace OpenMS::OpenDIA
       }
       Interfaces::IMSDataConsumer& inner;
       std::size_t capacity;
+      int threads;
       std::mutex mutex;
       std::condition_variable ready, space;
       std::deque<MSSpectrum> queue;
@@ -452,7 +455,7 @@ namespace OpenMS::OpenDIA
     /// of the other levels are not passed on); later calls replay the cache. Both deliver the same spectra in the same
     /// order as a direct read of @p levels.
     std::string readSpectra(const std::string& path, Interfaces::IMSDataConsumer& consumer, std::vector<Int> levels,
-                            SpectrumCache* cache = nullptr, std::function<void(const std::string&)> log = {})
+                            SpectrumCache* cache = nullptr, std::function<void(const std::string&)> log = {}, int threads = 0)
     {
       const auto t = std::chrono::steady_clock::now();
       TimedConsumer timed(consumer);
@@ -469,7 +472,7 @@ namespace OpenMS::OpenDIA
         // The consumer runs on its own thread, so that the reader decodes the next spectra meanwhile (as the cache
         // replay does). timsTOF D1 and D8a: calibration read 166 s and 182 s, 248-1868 s without (same input, other
         // nodes: the consume time depends on the node load).
-        AsyncConsumer async(timed, 64);
+        AsyncConsumer async(timed, 64, threads);
         Interfaces::IMSDataConsumer& sink = async;
         if (cache != nullptr && cache->usable())
         {
@@ -900,8 +903,13 @@ namespace OpenMS::OpenDIA
     const auto& lib = library_;
     const auto& pool = lib.search_pairs.empty() ? lib.calibration_pairs : lib.search_pairs;
     PanelSearch::Pairs eligible;
+    const auto eligible_member = [&](std::uint32_t pi)
+    {
+      if (cal == nullptr) return lib.calibrates(pi, options);
+      return pi < lib.precursors.size() && lib.fragment_offset[pi + 1] - lib.fragment_offset[pi] >= PanelSearch::MIN_MATCHES;
+    };
     for (const auto& [target, decoy] : pool)
-      if (lib.calibrates(target, options) && lib.calibrates(decoy, options)) eligible.emplace_back(target, decoy);
+      if (eligible_member(target) && eligible_member(decoy)) eligible.emplace_back(target, decoy);
     // An even sample of search_pool pairs (in pool order).
     std::size_t search_pool = sample ? options.search_pool : 0;
     if (search_pool > 0 && eligible.size() > search_pool)
@@ -945,7 +953,7 @@ namespace OpenMS::OpenDIA
     };
     const double ppm = cal != nullptr && cal->has_ms2 ? cal->ms2_tolerance_ppm : options.search_ppm;
     PanelSearch search(std::move(eligible), fragments, ppm, options.search_im_slice, im ? cal->im_tolerance : options.search_im,
-                       options_.threads, options.search_peaks);
+                       options_.threads, options.search_peaks, options_.im_array_as_vssc);
     if (cal != nullptr)
     {
       // Each member in its calibrated RT window; a member without a library RT in every spectrum.
@@ -963,7 +971,7 @@ namespace OpenMS::OpenDIA
         }
       search.calibrate(std::move(lower), std::move(upper), cal->has_ms2 ? cal->ms2_offset_ppm : 0.0);
     }
-    const std::string io = readSpectra(path, search, {2}, cache_.get(), [&](const std::string& line) { say(line); });
+    const std::string io = readSpectra(path, search, {2}, cache_.get(), [&](const std::string& line) { say(line); }, options_.threads);
     search.finish();
     const auto& w = search.stats();
     say("Spectrum search: scored " + std::to_string(search.scoredPairs()) + " of " + std::to_string(search.pairs().size()) +
@@ -1010,7 +1018,7 @@ namespace OpenMS::OpenDIA
         CalibrationCollector collector(*panel, describe, copt, window);
         collector.setThreads(options_.threads);
         collector.setIonMobilityArrayAsVSSC(options_.im_array_as_vssc);
-        const std::string io = readSpectra(path, collector, {1, 2}, cache_.get(), [&](const std::string& line) { say(line); });
+        const std::string io = readSpectra(path, collector, {1, 2}, cache_.get(), [&](const std::string& line) { say(line); }, options_.threads);
         ++passes;
         say("Calibration: pass " + std::to_string(passes) + " collected panel=" + std::to_string(collector.panelSize()) + io);
         std::optional<CalibrationWindow> retry_window;
@@ -1043,17 +1051,21 @@ namespace OpenMS::OpenDIA
               continue;
             }
           }
-          // The search panel came first and failed: the whole pool if it was a sample, then the library panel, once.
-          if (panel == &searched && sampled && dynamic_cast<const RunDataError*>(&error) != nullptr)
+          // A sampled search panel can be too small to calibrate, which leaves the library panel selected. Search the
+          // whole pool before retrying the library panel in that case.
+          if (sampled && dynamic_cast<const RunDataError*>(&error) != nullptr)
           {
-            say(std::string("Calibration: spectrum search panel of the pool sample failed (") + error.what() +
-                "); spectrum search of the whole pool.");
+            say(std::string("Calibration: spectrum search panel of the pool sample failed (") + error.what() + "); spectrum search of the whole pool.");
             window.reset();
             copt = options_.calibration;
             sampled = false;
             searched = panelSearch_(path, copt, say).panel(copt.panel_targets);
             say("Calibration: spectrum search panel=" + std::to_string(searched.size()) + " pairs");
-            if (searched.size() >= CalibrationCollector::MIN_PAIRS) continue;
+            if (searched.size() >= CalibrationCollector::MIN_PAIRS)
+            {
+              panel = &searched;
+              continue;
+            }
           }
           if (panel == &searched && dynamic_cast<const RunDataError*>(&error) != nullptr)
           {
@@ -1146,7 +1158,7 @@ namespace OpenMS::OpenDIA
         consume(pi, peaks);
       });
       search_io = " queries=" + std::to_string(query_count) + " queries_s=" + std::to_string(queries_s) + " construct_s=" + std::to_string(seconds(t_c));
-      search_io += readSpectra(path, search, so.ms1_evidence ? std::vector<Int>{1, 2} : std::vector<Int>{2}, cache_.get());
+      search_io += readSpectra(path, search, so.ms1_evidence ? std::vector<Int>{1, 2} : std::vector<Int>{2}, cache_.get(), {}, options_.threads);
       const auto t_finish = std::chrono::steady_clock::now();
       search.finish();
       search_io += " finish_s=" + std::to_string(seconds(t_finish)) + search.timing();
@@ -1275,14 +1287,8 @@ namespace OpenMS::OpenDIA
     searchAndScore_(path, result, anchors, {}, cal.tolerance_s, say, t_run, nullptr, "initial");
     result.rt_correction.clear();
     result.rt_tolerance_s = cal.tolerance_s;
-    if (!options_.rt_refine)
-    {
-      finishRun_(path, result, say);
-      return result;
-    }
-
-    // Per-run ridge RT correction from the first pass's own q <= 0.01 target IDs, then a
-    // second search, extraction and scoring pass with corrected RTs and a narrower RT window.
+    // Candidate peaks of the later passes from the co-elution ranks of the first pass's q <= 0.01 target winners
+    // (adaptiveMaxPeaks), at most the 90th percentile of the peaks their RT windows held.
     std::vector<std::uint32_t> best(lib.precursors.size(), UINT32_MAX);
     for (std::uint32_t i = 0; i < result.windows.size(); ++i)
     {
@@ -1301,11 +1307,8 @@ namespace OpenMS::OpenDIA
       y.push_back(result.windows[best[pi]].peak.rt_apex - cal.map(p.library_rt));
       folds.push_back(p.rt_fold);
     }
-    const auto refined = refineRT_(train, y, folds, cal.tolerance_s, "RT refine", say);
     if (options_.max_peaks == 0)
     {
-      // Candidate peaks of the later passes from the co-elution ranks of the first pass's q <= 0.01 target winners
-      // (adaptiveMaxPeaks), at most the 90th percentile of the peaks their RT windows held.
       std::vector<std::size_t> counts(AUTO_INITIAL_PEAKS, 0), found;
       for (const auto pi : train)
       {
@@ -1325,6 +1328,14 @@ namespace OpenMS::OpenDIA
       say("Candidate peaks: automatic, " + std::to_string(AUTO_INITIAL_PEAKS) + " in the first pass, " + std::to_string(result.max_peaks) +
           " after it (" + std::to_string(train.size()) + " first-pass IDs, at most " + std::to_string(cap) + ")");
     }
+    if (!options_.rt_refine)
+    {
+      finishRun_(path, result, say);
+      return result;
+    }
+    // Per-run ridge RT correction from the first pass's own q <= 0.01 target IDs, then a
+    // second search, extraction and scoring pass with corrected RTs and a narrower RT window.
+    const auto refined = refineRT_(train, y, folds, cal.tolerance_s, "RT refine", say);
     if (refined.first.empty())
     {
       finishRun_(path, result, say);
@@ -1351,7 +1362,7 @@ namespace OpenMS::OpenDIA
       ipf_options.im_array_as_vssc = options_.im_array_as_vssc;
       result.ipf = IPF::inferRun(library_, result, enumerator, ipf_options,
                                  [&](Interfaces::IMSDataConsumer& consumer, const std::vector<int>& levels)
-                                 { readSpectra(path, consumer, levels, cache_.get()); }, say);
+                                 { readSpectra(path, consumer, levels, cache_.get(), {}, options_.threads); }, say);
     }
     exportMaps_(path, result, say);
   }
@@ -1373,7 +1384,7 @@ namespace OpenMS::OpenDIA
     {
       exportPeakMaps(library_, result, export_options, [&](Interfaces::IMSDataConsumer& consumer, const std::vector<int>& levels)
       {
-        readSpectra(path, consumer, levels, cache_.get());
+        readSpectra(path, consumer, levels, cache_.get(), {}, options_.threads);
       });
     }
     catch (const std::exception& e)
@@ -1949,7 +1960,7 @@ namespace OpenMS::OpenDIA
         }
         else
         {
-          st.io = readSpectra(path, both, {1, 2}, cache_.get());
+          st.io = readSpectra(path, both, {1, 2}, cache_.get(), {}, options_.threads);
         }
       }
       traces.finish();
@@ -2284,11 +2295,30 @@ namespace OpenMS::OpenDIA
       // positive q (out-of-fold scores, as the GBM positives), not the anchors. On a weak run (few anchors) a model that
       // starts again from the anchors can stay in a low state with the sibling features.
       std::erase_if(input.seeds, [](const CrossFitScorer::Seed& s) { return s.positive; });
+      std::vector<float> best_decoy(lib.pairs, CrossFitScorer::NOT_KEPT);
       for (std::uint32_t i = 0; i < n; ++i)
-        if (!lib.precursors[prec[i]].decoy && scored.q_value[i] <= options_.gbm_positive_q)
+      {
+        const auto& p = lib.precursors[prec[i]];
+        if (p.decoy) best_decoy[p.pair] = std::max(best_decoy[p.pair], scored.score[i]);
+      }
+      for (std::uint32_t i = 0; i < n; ++i)
+        if (!lib.precursors[prec[i]].decoy && !lib.precursors[prec[i]].unpaired && scored.score[i] > best_decoy[lib.precursors[prec[i]].pair] &&
+            scored.q_value[i] <= options_.gbm_positive_q)
           input.seeds.push_back({i, true, lib.precursors[prec[i]].family_seed});
-      scored = CrossFitScorer::run(input, so, [&](const std::string& l) { say("Scorer " + l); });
-      say("Sibling features: windows with a co-eluting sibling target=" + std::to_string(co_t) + " decoy=" + std::to_string(co_d) + "; rescored");
+      auto previous = std::move(scored);
+      bool rescored = false;
+      try
+      {
+        scored = CrossFitScorer::run(input, so, [&](const std::string& l) { say("Scorer " + l); });
+        rescored = true;
+      }
+      catch (const RunDataError& error)
+      {
+        scored = std::move(previous);
+        say(std::string("Sibling rescoring skipped: ") + error.what());
+      }
+      say("Sibling features: windows with a co-eluting sibling target=" + std::to_string(co_t) + " decoy=" + std::to_string(co_d) +
+          (rescored ? "; rescored" : "; first scores kept"));
     }
     {
       // Hard-negative GBM rescoring on the hardest 2 % of decoy precursors.

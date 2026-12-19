@@ -230,7 +230,11 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
     out.library_target[p] = static_cast<std::uint32_t>(confident.size());
     confident.push_back(p);
   }
-  out.library_run_q.assign(runs.size(), std::vector<float>(confident.size(), 1.0f));
+  std::vector<std::vector<std::uint32_t>> decoys_of_pair(library.pairs);
+  for (std::uint32_t p = 0; p < n; ++p)
+    if (library.precursors[p].decoy && library.precursors[p].pair < decoys_of_pair.size())
+      decoys_of_pair[library.precursors[p].pair].push_back(p);
+  out.library_run_q.assign(runs.size(), std::vector<double>(confident.size(), 1.0));
   for (std::size_t r = 0; r < runs.size(); ++r)
   {
     const auto score = [&](std::uint32_t p) {
@@ -241,7 +245,9 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
     std::vector<Winner> ranked;
     for (std::uint32_t i = 0; i < confident.size(); ++i)
     {
-      const double t = score(confident[i]), d = score(library.precursors[confident[i]].decoy_partner);
+      const double t = score(confident[i]);
+      double d = absent;
+      for (const auto decoy : decoys_of_pair[library.precursors[confident[i]].pair]) d = std::max(d, score(decoy));
       if (std::isfinite(t) || std::isfinite(d)) ranked.push_back({std::max(t, d), i, d >= t});
     }
     std::sort(ranked.begin(), ranked.end(), [](const Winner& a, const Winner& b) {
@@ -259,7 +265,7 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
     for (std::size_t i = q.size(); i-- > 1;)
       q[i - 1] = std::min(q[i - 1], q[i]);
     for (std::size_t i = 0; i < ranked.size(); ++i)
-      if (! ranked[i].decoy) out.library_run_q[r][ranked[i].target] = static_cast<float>(q[i]);
+      if (! ranked[i].decoy) out.library_run_q[r][ranked[i].target] = q[i];
   }
   for (std::size_t r = 0; r < runs.size(); ++r)
     for (const auto& [p, w] : winners[r])

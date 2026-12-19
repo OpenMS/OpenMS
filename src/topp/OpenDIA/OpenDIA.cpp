@@ -1056,13 +1056,14 @@ protected:
     for (const auto& result : results)
       for (const auto& window : result.windows)
         if (competes(window)) competed[window.precursor] = true;
-    auto countRunPrecursors = [&](const OpenDIA::RunResult& result)
+    auto countRunPrecursors = [&](std::size_t run, const OpenDIA::RunResult& result)
     {
       std::vector<bool> seen(library.precursors.size(), false);
       std::size_t count = 0;
       for (const auto& window : result.windows)
       {
-        if (!competes(window) || seen[window.precursor] || window.q_value > q_cut) continue;
+        if (!competes(window) || seen[window.precursor] || quantification.runQ(run, window.precursor, window.q_value) > q_cut ||
+            (window.precursor >= global_q.size() || global_q[window.precursor] > q_cut)) continue;
         seen[window.precursor] = true;
         ++count;
       }
@@ -1097,7 +1098,7 @@ protected:
     for (std::size_t r = 0; r < results.size(); ++r)
     {
       run_total_seconds += run_seconds[r];
-      logInfo_("Run " + from_path(to_path(analyzed[r]).filename()) + " precursors=" + std::to_string(countRunPrecursors(results[r])) +
+      logInfo_("Run " + from_path(to_path(analyzed[r]).filename()) + " precursors=" + std::to_string(countRunPrecursors(r, results[r])) +
                " peptides=" + std::to_string(countEntities(quantification.peptides, r, reporting.peptide_fdr, false)) +
                " proteins=" + std::to_string(countEntities(quantification.protein_groups, r, reporting.protein_fdr, false)) +
                " seconds=" + std::to_string(run_seconds[r]));
