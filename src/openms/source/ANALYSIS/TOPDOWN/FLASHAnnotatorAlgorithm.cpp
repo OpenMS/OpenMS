@@ -2157,7 +2157,7 @@ namespace
 } // namespace
 
 Size FLASHAnnotatorAlgorithm::loadSpectra(const std::string& mzml_file, const std::set<int>& scans, std::map<int, MSSpectrum>& spectra,
-                                          bool thermo_profile)
+                                          [[maybe_unused]] bool thermo_profile)
 {
   if (FileHandler::getTypeByFileName(mzml_file) == FileTypes::RAW)
   {
