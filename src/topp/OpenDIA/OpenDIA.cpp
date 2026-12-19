@@ -73,7 +73,8 @@ namespace
     <li><b>Calibrate the coordinates.</b> Identification-free calibration uses a panel of target-decoy pairs (with @p -fasta: the pairs with the
         best survey evidence) to
         estimate the retention-time mapping, fragment and precursor m/z offsets and tolerances, ion-mobility mapping when available,
-        and peak-boundary limits. The fitted values are written to a per-run calibration Parquet sidecar.</li>
+        and peak-boundary limits. If that panel fails, a spectrum-centric search of the run chooses a new panel
+        (@p -calibration:panel search uses it first). The fitted values are written to a per-run calibration Parquet sidecar.</li>
     <li><b>Search candidate peaks.</b> The calibrated library is searched in the DIA data. Native-scan chromatograms
         are used to find candidate peaks, retaining the strongest candidate windows for each precursor and its decoy.
         Candidate selection is performed using the calibrated RT, m/z and mobility coordinates.</li>
@@ -328,7 +329,8 @@ protected:
     registerFlag_("extraction:no_spectrum_cache", "Advanced: read the run file on every pass instead of caching its MS1/MS2 spectra once in a temporary "
                   "directory (outputs are identical either way; the cache needs about 12 bytes per peak of free disk space)", true);
     registerStringOption_("extraction:spectrum_cache_dir", "<dir>", "", "Advanced: parent directory of the temporary spectrum cache (default: out_dir); "
-                          "a fast local disk is best. The cache is removed after each run", false, true);
+                          "a fast local disk is best. The cache is removed after each run, unless a later stage reads the same run again "
+                          "(FASTA survey to run stage, first pass to cross-run pass) and the disk has room to keep it", false, true);
     registerIntOption_("extraction:groups", "<n>", 0, "Advanced: with the spectrum cache, extract features in this many precursor m/z groups, "
                        "each replaying only the spectra that can isolate its precursors (outputs are identical; fewer windows are held at "
                        "once). 0 = auto (16)", false, true);

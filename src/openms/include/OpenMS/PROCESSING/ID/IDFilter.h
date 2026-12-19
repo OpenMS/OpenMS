@@ -733,7 +733,7 @@ namespace OpenMS
     static std::map<std::string, std::vector<ProteinHit>> extractUnassignedProteins(ConsensusMap& cmap);
 
     /**
-       @brief remove peptide evidences based on a filter
+       @brief Keeps only the peptide evidences for which @p filter returns true (the filter is copied for each hit)
        @param[in] filter filter function that overloads ()(PeptideEvidence&) operator
        @param[in] peptides a collection of peptide evidences
      */

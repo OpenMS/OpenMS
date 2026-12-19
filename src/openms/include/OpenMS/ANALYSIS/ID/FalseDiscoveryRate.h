@@ -73,6 +73,9 @@ public:
 
     @param[in,out] id peptide identifications, containing target and decoy hits
     @param[in] annotate_peptide_fdr adds the peptide q-value or peptide fdr meta value to each PSM. Calculation uses best PSM per peptide.
+
+    @throw Exception::InvalidValue (Exception::InvalidMetaValueName) if "<score type>_score", the meta value that keeps
+    the search score, is not a valid meta value name; thrown before any identification is changed
     */
     void apply(PeptideIdentificationList& id, bool annotate_peptide_fdr = false) const;
 
