@@ -8,6 +8,7 @@
 
 #include <OpenMS/FORMAT/HANDLERS/MzMLHandler.h>
 
+#include <locale>
 #include <sstream>
 #include <exception>
 #include <memory>
@@ -4882,82 +4883,131 @@ namespace OpenMS::Internal
 
         // write actual data
         // Serialising one spectrum is independent of every other; only the concatenation is ordered. Chunks of
-        // spectra are encoded in parallel into their own buffers and appended in index order, which gives the bytes
-        // of the serial loop. (Serial writing is CPU-bound: about 400 MB/s on a filesystem that takes 4 GB/s.)
+        // spectra are encoded in parallel into their own buffers and appended in index order by an ordered loop
+        // (writing overlaps encoding), which gives the bytes of the serial loop. (Serial writing is CPU-bound:
+        // about 400 MB/s on a filesystem that takes 4 GB/s.)
         //
-        // writeSpectrum_() is not reentrant on one handler (it memoises CV-term checks in cached_terms_, and the
-        // validator has state of its own), so each thread gets its own handler and validator with the same options
-        // and shares only the read-only experiment and dps. Waves of chunk size x threads spectra keep the
-        // buffered text bounded.
+        // writeSpectrum_() is not reentrant on one handler (it memoises CV-term checks in cached_terms_ and records
+        // offsets), so each worker gets its own handler with the same options; the workers share the read-only
+        // experiment, dps and validator (locateTerm() only reads). Chunks are cut by an estimate of their text size
+        // (4 MB or 256 spectra, whichever comes first; independent of the thread count), and a worker holds one
+        // chunk at a time, so the buffered text is about workers x 4 MB, or one spectrum per worker where a single
+        // spectrum is larger. (The estimate counts peaks and data arrays; other metadata is taken as 1 kB.)
         {
           const Size n_spec = exp.size();
-          const Size CHUNK = 256;
+          std::vector<Size> cut{0};
+          {
+            const Size max_bytes = Size(4) << 20, max_spectra = 256;
+            Size bytes = 0;
+            for (Size s_idx = 0; s_idx < n_spec; ++s_idx)
+            {
+              const SpectrumType& s = exp[s_idx];
+              // base64 of a 64-bit value takes < 11 characters, of a string < 2 per character
+              Size est = 1024 + 22 * s.size();
+              for (const auto& a : s.getFloatDataArrays()) { est += 11 * a.size(); }
+              for (const auto& a : s.getIntegerDataArrays()) { est += 11 * a.size(); }
+              for (const auto& a : s.getStringDataArrays()) { for (const auto& str : a) { est += 2 * (str.size() + 1); } }
+              if (s_idx > cut.back() && (bytes + est > max_bytes || s_idx - cut.back() >= max_spectra))
+              {
+                cut.push_back(s_idx);   // a large spectrum starts a chunk of its own instead of growing a full one
+                bytes = 0;
+              }
+              bytes += est;
+            }
+            if (n_spec > cut.back()) { cut.push_back(n_spec); }
+          }
+          const Size n_chunk = cut.size() - 1;
 #ifdef _OPENMP
-          const Size n_thr = (Size)std::max(1, omp_get_max_threads());
+          const Size n_thr = omp_in_parallel() ? 1 : (Size)std::max(1, omp_get_max_threads());
 #else
           const Size n_thr = 1;
 #endif
-          std::vector<std::unique_ptr<MzMLHandler>> hs(n_thr);
-          std::vector<std::unique_ptr<Internal::MzMLValidator>> vs(n_thr);
-          for (Size t = 0; t < n_thr; ++t)
+          const Size n_workers = std::min(n_thr, n_chunk);
+          if (n_workers <= 1)
           {
-            hs[t].reset(new MzMLHandler(exp, file_, version_, logger_));
-            hs[t]->options_ = options_;   // the options decide output; they must match exactly
-            vs[t].reset(new Internal::MzMLValidator(mapping_, cv_));
+            // one thread or one chunk: nothing to overlap, so no buffering
+            for (Size s_idx = 0; s_idx < n_spec; ++s_idx)
+            {
+              logger_.setProgress(progress++);
+              writeSpectrum_(os, exp[s_idx], s_idx, validator, renew_native_ids, dps);
+              ++stored_spectra;
+            }
           }
-          const Size wave = CHUNK * n_thr;
-          std::vector<std::string> enc;
-          std::exception_ptr wr_err;
-          for (Size w0 = 0; w0 < n_spec; w0 += wave)
+          else
           {
-            const Size w1 = std::min(w0 + wave, n_spec);
-            const Size n_chunk = (w1 - w0 + CHUNK - 1) / CHUNK;
-            enc.assign(n_chunk, std::string());
-            // Each thread's handler records the <spectrum> offsets relative to its chunk buffer in its own
-            // spectra_offsets_; they are collected per chunk and rebased to the file position when the chunk is
-            // appended, so that the <indexList> is the one the serial loop writes.
-            std::vector<std::vector<std::pair<std::string, Int64>>> offs(n_chunk);
-#pragma omp parallel for schedule(dynamic, 1)
+            std::vector<std::unique_ptr<MzMLHandler>> hs(n_workers);
+            for (Size t = 0; t < n_workers; ++t)
+            {
+              hs[t].reset(new MzMLHandler(exp, file_, version_, logger_));
+              hs[t]->options_ = options_;   // the options decide output; they must match exactly
+            }
+            // The formatting of os, read once: a worker must not read os while another one writes to it.
+            const std::locale loc = os.getloc();
+            const std::streamsize precision = os.precision();
+            const std::ios::fmtflags flags = os.flags();
+            const char fill = os.fill();
+            std::exception_ptr wr_err;
+            std::atomic<bool> failed{false};
+            const auto keep_error = [&]()
+            {
+#pragma omp critical (OPENMS_MzMLHandler_write_error)
+              if (!wr_err) { wr_err = std::current_exception(); }
+              failed = true;
+            };
+#pragma omp parallel for ordered schedule(dynamic, 1) num_threads((int)n_workers)
             for (SignedSize c = 0; c < (SignedSize)n_chunk; ++c)
             {
-              try
-              {
-#ifdef _OPENMP
-                const Size tid = (Size)omp_get_thread_num();
-#else
-                const Size tid = 0;
-#endif
-                std::ostringstream buf;
-                buf.copyfmt(os);   // identical formatting state, or the numbers differ
-                const Size lo = w0 + (Size)c * CHUNK, hi = std::min(lo + CHUNK, w1);
-                const Size o0 = hs[tid]->spectra_offsets_.size();
-                for (Size s_idx = lo; s_idx < hi; ++s_idx)
-                {
-                  hs[tid]->writeSpectrum_(buf, exp[s_idx], s_idx, *vs[tid], renew_native_ids, dps);
-                }
-                enc[(Size)c] = buf.str();
-                // buffer-relative offsets of this chunk's spectra (writeSpectrum_ took buf.tellp())
-                offs[(Size)c].assign(hs[tid]->spectra_offsets_.begin() + o0, hs[tid]->spectra_offsets_.end());
-                hs[tid]->spectra_offsets_.resize(o0);
-              }
-              catch (...)
+              std::string text;
+              std::vector<std::pair<std::string, Int64>> offs;
+              bool encoded = false;
+              if (!failed)
               {
                 // An exception must never escape an OpenMP region: that calls std::terminate.
-#pragma omp critical (OPENMS_MzMLHandler_write_error)
-                if (!wr_err) { wr_err = std::current_exception(); }
+                try
+                {
+#ifdef _OPENMP
+                  const Size tid = (Size)omp_get_thread_num();
+#else
+                  const Size tid = 0;
+#endif
+                  std::ostringstream buf;
+                  buf.imbue(loc);   // the formatting of os, or the numbers differ
+                  buf.precision(precision);
+                  buf.flags(flags);
+                  buf.fill(fill);
+                  // a failed write to the buffer (out of memory) must throw, not publish a truncated chunk
+                  buf.exceptions(std::ios::badbit | std::ios::failbit);
+                  for (Size s_idx = cut[c]; s_idx < cut[c + 1]; ++s_idx)
+                  {
+                    hs[tid]->writeSpectrum_(buf, exp[s_idx], s_idx, validator, renew_native_ids, dps);
+                  }
+                  text = std::move(buf).str();
+                  offs.swap(hs[tid]->spectra_offsets_);   // relative to buf (writeSpectrum_ took buf.tellp())
+                  encoded = true;
+                }
+                catch (...) { keep_error(); }
+              }
+#pragma omp ordered
+              {
+                if (encoded && !failed)
+                {
+                  try
+                  {
+                    // Rebase to where the chunk lands in the file. A stream without a position (tellp() == -1,
+                    // e.g. gzip/bzip2 output) gets the serial loop's value: -1 + 3 for every spectrum.
+                    const Int64 base = (Int64)os.tellp();
+                    os.write(text.data(), (std::streamsize)text.size());
+                    for (const auto& p : offs) { spectra_offsets_.emplace_back(p.first, base < 0 ? base + 3 : base + p.second); }
+                    const Size n = cut[c + 1] - cut[c];
+                    progress += (int)n;
+                    logger_.setProgress(progress);
+                    stored_spectra += (UInt)n;
+                  }
+                  catch (...) { keep_error(); }
+                }
               }
             }
             if (wr_err) { std::rethrow_exception(wr_err); }
-            for (Size c = 0; c < n_chunk; ++c)
-            {
-              const Int64 base = (Int64)os.tellp();   // where this chunk lands in the file
-              os << enc[c];
-              for (const auto& p : offs[c]) { spectra_offsets_.emplace_back(p.first, base + p.second); }
-              std::string().swap(enc[c]);
-            }
-            progress += (int)(w1 - w0);
-            logger_.setProgress(progress);
-            stored_spectra += (UInt)(w1 - w0);
           }
         }
         os << "\t\t</spectrumList>\n";
