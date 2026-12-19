@@ -113,11 +113,11 @@ START_SECTION((virtual Matrix<double> getIsotopeCorrectionMatrix() const)){
   ABORT_IF(m.rows() != 35)
   ABORT_IF(m.cols() != 35)
 
-  // Channel "126" loses 9.74% to isotope impurities (0.31 + 9.09 + 0.02 + 0.32), so its
-  // self-contribution (diagonal) is 1 - 0.0974 = 0.9026 and the +13C share (9.09%) leaks
+  // Channel "126" has 9.74% isotope impurities (0.31 + 9.09 + 0.02 + 0.32) relative to its main peak (100%, as on the
+  // data sheet), so its self-contribution (diagonal) is 100 / 109.74 and the +13C share (9.09 / 109.74) leaks
   // into its neighbour 127C (channel index 2).
-  TEST_REAL_SIMILAR(m(0,0), 0.9026)
-  TEST_REAL_SIMILAR(m(2,0), 0.0909)
+  TEST_REAL_SIMILAR(m(0,0), 100.0 / 109.74)
+  TEST_REAL_SIMILAR(m(2,0), 9.09 / 109.74)
 
   // each channel column conserves intensity (self-contribution + leakages = 100%);
   // for "126" all impurity shares map to valid in-range neighbours
@@ -126,10 +126,10 @@ START_SECTION((virtual Matrix<double> getIsotopeCorrectionMatrix() const)){
   TEST_REAL_SIMILAR(col0, 1.0)
 
   // a deuterated channel (127D, index 3) uses its 14-column row directly: it loses
-  // 0.82 + 0.30 + 8.71 + 0.33 + 0.26 = 10.42% to impurities (self = 0.8958) and its
+  // 0.82 + 0.30 + 8.71 + 0.33 + 0.26 = 10.42% to impurities (self = 100 / 110.42) and its
   // +13C share (8.71%) leaks into 128CD (channel index 7).
-  TEST_REAL_SIMILAR(m(3,3), 0.8958)
-  TEST_REAL_SIMILAR(m(7,3), 0.0871)
+  TEST_REAL_SIMILAR(m(3,3), 100.0 / 110.42)
+  TEST_REAL_SIMILAR(m(7,3), 8.71 / 110.42)
 
   // the default is no longer an identity matrix
   Size off_diagonal_nonzero = 0;

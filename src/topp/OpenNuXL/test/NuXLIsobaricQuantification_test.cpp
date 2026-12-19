@@ -258,11 +258,12 @@ START_SECTION((static Quantifications quantify(const MSExperiment& exp, const Se
   pure.correction_matrix = StringList(6, "0.0/0.0/0.0/0.0");
   const auto unchanged = NuXLIsobaricQuantification::quantify(exp, pure).at("scan=2").intensities;
   for (Size c = 0; c < 6; ++c) { TEST_REAL_SIMILAR(unchanged[c], 100.0 * (c + 1)) }
-  // 10 % of 126 at +1 Th (127), nothing else: 126 measured 100 is 90 % of 111.1, 127 measured 200 holds 11.1 of it
+  // 10 % of 126 at +1 Th (127), nothing else, relative to the main peak as on the data sheet: 126 measured 100 is the
+  // main peak of a label of 110, whose other 10 are in 127 (measured 200)
   pure.correction_matrix[0] = "0.0/0.0/10.0/0.0";
   const auto one = NuXLIsobaricQuantification::quantify(exp, pure).at("scan=2").intensities;
-  TEST_REAL_SIMILAR(one[0], 1000.0 / 9.0)
-  TEST_REAL_SIMILAR(one[1], 200.0 - 100.0 / 9.0)
+  TEST_REAL_SIMILAR(one[0], 110.0)
+  TEST_REAL_SIMILAR(one[1], 190.0)
   for (Size c = 2; c < 6; ++c) { TEST_REAL_SIMILAR(one[c], 100.0 * (c + 1)) }
   // the matrix is used only with isotope correction
   NuXLIsobaricQuantification::Settings unused = no_correction;
@@ -273,11 +274,17 @@ START_SECTION((static Quantifications quantify(const MSExperiment& exp, const Se
   TEST_EXCEPTION(Exception::InvalidParameter, NuXLIsobaricQuantification::quantify(exp, pure))
 
   // TMT 6-plex reporter ions resolved from their 13C partners, labels of 200, 100, 200, 100, 200 and 100 of the lot
-  // XH351170: each label loses all its impurities, but only those of two 13C (-2, +2) land on a measured channel, e.g.
-  // 126: 91.4 % of 200 (8.3 % at 127C, 0.3 % at 128C); 128C: 92.9 % of 200 and 0.3 % of 126 (and 0.0 % of 130C)
+  // XH351170: each label loses all its impurities, but only those of two 13C (-2, +2) land on a measured channel. The
+  // data sheet gives them relative to the main peak (100 %), e.g. 126 (impurities 8.6 %): 100 of 108.6 ions in 126,
+  // 8.3 at 127C, 0.3 at 128C; 128C (7.1 %): 100 of 107.1 of 200, and 0.3 of 108.6 of 126 (and 0.0 of 130C)
   const StringList lot{"0.0/0.0/8.3/0.3", "0.0/0.1/7.8/0.1", "0.0/1.3/5.7/0.1", "0.0/1.5/5.7/0.1", "0.0/3.1/3.6/0.0", "0.1/2.9/3.8/0.0"};
   const vector<double> labels{200.0, 100.0, 200.0, 100.0, 200.0, 100.0};
-  const vector<double> measured{182.8, 92.0, 186.4, 92.9, 186.8, 93.3};
+  const vector<double> measured{200.0 * 100.0 / 108.6,
+                                100.0 * 100.0 / 108.0,
+                                200.0 * 100.0 / 107.1 + 200.0 * 0.3 / 108.6,
+                                100.0 * 100.0 / 107.3 + 100.0 * 0.1 / 108.0 + 100.0 * 0.1 / 106.8,
+                                200.0 * 100.0 / 106.7 + 200.0 * 0.1 / 107.1,
+                                100.0 * 100.0 / 106.8 + 100.0 * 0.1 / 107.3};
   MSExperiment resolved_exp;
   resolved_exp.addSpectrum(ms1(1.0, "scan=1"));
   MSSpectrum resolved_ms2 = spectrum(2, 2.0, "scan=2");
@@ -289,8 +296,8 @@ START_SECTION((static Quantifications quantify(const MSExperiment& exp, const Se
   resolved.reporter_resolution = "resolved";
   const auto recovered = NuXLIsobaricQuantification::quantify(resolved_exp, resolved).at("scan=2").intensities;
   for (Size c = 0; c < 6; ++c) { TEST_REAL_SIMILAR(recovered[c], labels[c]) }
-  // the -1/+1 impurities set to zero instead: they no longer reduce the label's own channel either (126: 182.8 is
-  // taken as 99.7 % of the label), all channels come out 6.7 to 8.3 % low
+  // the -1/+1 impurities set to zero instead: they no longer reduce the label's own channel either (126: 184.2 is
+  // taken as 100 of 100.3 ions of the label), all channels come out 6.3 to 7.6 % low
   NuXLIsobaricQuantification::Settings zeroed = correction;
   zeroed.correction_matrix = {"0.0/0.0/0.0/0.3", "0.0/0.0/0.0/0.1", "0.0/0.0/0.0/0.1", "0.0/0.0/0.0/0.1", "0.0/0.0/0.0/0.0", "0.1/0.0/0.0/0.0"};
   const auto low = NuXLIsobaricQuantification::quantify(resolved_exp, zeroed).at("scan=2").intensities;

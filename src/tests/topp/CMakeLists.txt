@@ -3779,13 +3779,14 @@ if (NOT MSVC) # currently some minor numeric differences on windows. needs fixin
   ${DATA_DIR_TOPP}/OpenNuXL_isobaric_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_matrix_invalid_output.tmp.idXML -NuXL:decoys "false" -isobaric:type tmt6plex
   -isobaric:correction_matrix 0.0/0.0/8.3/0.3 0.0/0.1/7.8/0.1 0.0/1.3/5.7/0.1 0.0/1.5/5.7/0.1 0.0/3.1/3.6/0.0)
   set_tests_properties("TOPP_OpenNuXL_isobaric_matrix_invalid" PROPERTIES PASS_REGULAR_EXPRESSION "Invalid isobaric settings for tmt6plex: .*Expected 6 entries")
-  # isobaric:reporter_resolution (TMT 6-plex): 20 % of 126 at +1 (126 + 13C). Of the 1250 of 126, 1000 are measured at
-  # 126; 'nominal' takes the other 250 from 127 (2000 measured: 1750), 'resolved' leaves them at the unmeasured 127C
+  # isobaric:reporter_resolution (TMT 6-plex): 20 % of 126 at +1 (126 + 13C), relative to the main peak as on the data
+  # sheet. The 1000 measured at 126 are the main peak of 1200; 'nominal' takes the other 200 from 127 (2000 measured:
+  # 1800), 'resolved' leaves them at the unmeasured 127C
   foreach(resolution nominal resolved)
     if (resolution STREQUAL "nominal")
-      set(expected_intensities 1250 1750 3000 4000 5000 6000)
+      set(expected_intensities 1200 1800 3000 4000 5000 6000)
     else()
-      set(expected_intensities 1250 2000 3000 4000 5000 6000)
+      set(expected_intensities 1200 2000 3000 4000 5000 6000)
     endif()
     add_test("TOPP_OpenNuXL_isobaric_${resolution}" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
     ${DATA_DIR_TOPP}/OpenNuXL_isobaric_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_${resolution}_output.tmp.idXML -out_tsv ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_${resolution}_output.tmp.tsv -NuXL:decoys "false" -isobaric:type tmt6plex -isobaric:isotope_correction true

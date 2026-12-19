@@ -52,7 +52,8 @@ public:
     Size getNumberOfChannels() const override;
 
     /// The matrix of 'correction_matrix'; with 'reporter_resolution' "resolved" without the -1/+1 impurities off
-    /// the diagonal (the diagonal is the same in both modes: 100 % minus all impurities of the channel)
+    /// the diagonal (the diagonal, the label's share in its own channel, is the same in both modes: 100 / (100 + all
+    /// impurities of the channel), as the data sheet gives them relative to the main peak)
     Matrix<double> getIsotopeCorrectionMatrix() const override;
 
     Size getReferenceChannel() const override;

@@ -155,24 +155,27 @@ START_SECTION([EXTRA] getIsotopeCorrectionMatrix() with reporter_resolution)
   const Matrix<double> r = resolved.getIsotopeCorrectionMatrix();
   ABORT_IF(n.rows() != 6 || r.rows() != 6)
 
-  // nominal: 126 sends its +1 (8.3 %) to 127N and its +2 (0.3 %) to 128C
-  TEST_REAL_SIMILAR(n(1, 0), 0.083)
-  TEST_REAL_SIMILAR(n(2, 0), 0.003)
+  // the data sheet gives the impurities relative to the main peak (100 %): of 100 + 8.6 ions of 126, 100 are in its own
+  // channel; nominal: 126 sends its +1 (8.3 %) to 127N and its +2 (0.3 %) to 128C
+  TEST_REAL_SIMILAR(n(1, 0), 8.3 / 108.6)
+  TEST_REAL_SIMILAR(n(2, 0), 0.3 / 108.6)
   // resolved: the +1 is on the unmeasured 127C, the +2 still on 128C
   TEST_REAL_SIMILAR(r(1, 0), 0.0)
-  TEST_REAL_SIMILAR(r(2, 0), 0.003)
-  // 128C: -1 (1.3 %) and +1 (5.7 %) gone, the +2 on 130C kept
-  TEST_REAL_SIMILAR(n(1, 2), 0.013)
+  TEST_REAL_SIMILAR(r(2, 0), 0.3 / 108.6)
+  // 128C (impurities 7.1 %): -1 (1.3 %) and +1 (5.7 %) gone, the +2 on 130C kept
+  TEST_REAL_SIMILAR(n(1, 2), 1.3 / 107.1)
   TEST_REAL_SIMILAR(r(1, 2), 0.0)
   TEST_REAL_SIMILAR(r(3, 2), 0.0)
-  TEST_REAL_SIMILAR(r(4, 2), 0.001)
+  TEST_REAL_SIMILAR(r(4, 2), 0.1 / 107.1)
   // the diagonal is the same: every impurity leaves the channel in both modes
   for (Size c = 0; c < 6; ++c)
   {
     TEST_REAL_SIMILAR(r(c, c), n(c, c))
   }
-  TEST_REAL_SIMILAR(r(0, 0), 0.914)
-  TEST_REAL_SIMILAR(r(2, 2), 0.929)
+  TEST_REAL_SIMILAR(r(0, 0), 100.0 / 108.6) // 0.921, not 100 % - 8.6 % = 0.914
+  TEST_REAL_SIMILAR(r(2, 2), 100.0 / 107.1)
+  // a column of the label's ions sums to 1 when all its impurities land on 6-plex channels (nominal 128C)
+  TEST_REAL_SIMILAR(n(0, 2) + n(1, 2) + n(2, 2) + n(3, 2) + n(4, 2) + n(5, 2), 1.0)
 
   // the same as tmt10plex with the rows on 126, 127N, 128C, 129N, 130C, 131
   const Size ten_index[6] = {0, 1, 4, 5, 8, 9};
