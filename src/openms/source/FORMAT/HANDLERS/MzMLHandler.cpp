@@ -181,6 +181,22 @@ namespace OpenMS::Internal
              && spec_.getInstrumentSettings().getScanMode() != InstrumentSettings::ScanMode::SRM;
     }
 
+    namespace
+    {
+      /// Whether @p name is that of a sampled noise array (PSI-MS MS:1002743 to MS:1002745), loaded as a spectrum meta value
+      bool isSampledNoiseArray(const std::string& name)
+      {
+        return name == "sampled noise m/z array" || name == "sampled noise intensity array" || name == "sampled noise baseline array";
+      }
+    }
+
+    bool MzMLHandler::skipBinaryDataArray_() const
+    {
+      // (the cvParam naming a binary data array precedes its <binary> element)
+      return in_spectrum_list_ && options_.getSampledNoise() == PeakFileOptions::SampledNoise::SKIP && !bin_data_.empty()
+             && isSampledNoiseArray(bin_data_.back().meta.getName());
+    }
+
     void MzMLHandler::populateSpectraWithData_()
     {
 
@@ -346,13 +362,21 @@ namespace OpenMS::Internal
     {
       typedef SpectrumType::PeakType PeakType;
 
+      // the sampled noise is not loaded with SampledNoise::SKIP (its base64 content was not kept, see skipBinaryDataArray_())
+      if (options_.getSampledNoise() == PeakFileOptions::SampledNoise::SKIP)
+      {
+        input_data.erase(std::remove_if(input_data.begin(), input_data.end(),
+                                        [](const MzMLHandlerHelper::BinaryData& data) { return isSampledNoiseArray(data.meta.getName()); }),
+                         input_data.end());
+      }
+
       // decode all base64 arrays
       MzMLHandlerHelper::decodeBase64Arrays(input_data, options_.getSkipXMLChecks());
 
       for (auto it = input_data.begin(); it != input_data.end();)
       {
         const std::string name = it->meta.getName();
-        if (name == "sampled noise m/z array" || name == "sampled noise intensity array" || name == "sampled noise baseline array")
+        if (isSampledNoiseArray(name))
         {
           std::vector<double> values = it->precision == MzMLHandlerHelper::BinaryData::PRE_64 ? it->floats_64 :
             std::vector<double>(it->floats_32.begin(), it->floats_32.end());
@@ -798,7 +822,8 @@ namespace OpenMS::Internal
       if (typeid(*this) != typeid(MzMLHandler)) { return false; }
       // onCharacters only keeps <binary> content of spectra and chromatograms
       // that are loaded. Drop everything else without inspecting it.
-      if (skip_spectrum_ || skip_chromatogram_ || !options_.getFillData() || skipSpectrumPeaks_() || open_tags_.empty() || open_tags_.back() != "binary"sv)
+      if (skip_spectrum_ || skip_chromatogram_ || !options_.getFillData() || skipSpectrumPeaks_() || open_tags_.empty() || open_tags_.back() != "binary"sv
+          || skipBinaryDataArray_())
       {
         return true;
       }
@@ -825,6 +850,7 @@ namespace OpenMS::Internal
 
       if (current_tag == "binary"sv)
       {
+        if (skipBinaryDataArray_()) { return; }
         // Since we convert a Base64 string here, it can only contain plain ASCII
         sm_.appendASCII(chars, length, bin_data_.back().base64);
       }
