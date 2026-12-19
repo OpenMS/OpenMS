@@ -13,6 +13,8 @@
 #include <OpenMS/ANALYSIS/QUANTITATION/TMTSixPlexQuantitationMethod.h>
 ///////////////////////////
 
+#include <OpenMS/ANALYSIS/QUANTITATION/TMTTenPlexQuantitationMethod.h>
+
 #include <OpenMS/DATASTRUCTURES/Matrix.h>
 
 using namespace OpenMS;
@@ -132,6 +134,67 @@ START_SECTION((virtual Matrix<double> getIsotopeCorrectionMatrix() const ))
       else { TEST_TRUE(m(i,j) < 0.5) }
     }
   }
+}
+END_SECTION
+
+START_SECTION([EXTRA] getIsotopeCorrectionMatrix() with reporter_resolution)
+{
+  // lot XH351170: 126, 127N, 128C, 129N, 130C, 131
+  const std::vector<std::string> lot{"0.0/0.0/8.3/0.3", "0.0/0.1/7.8/0.1", "0.0/1.3/5.7/0.1",
+                                     "0.0/1.5/5.7/0.1", "0.0/3.1/3.6/0.0", "0.1/2.9/3.8/0.0"};
+  TMTSixPlexQuantitationMethod nominal;
+  TEST_STRING_EQUAL(nominal.getParameters().getValue("reporter_resolution").toString(), "nominal")
+  Param p = nominal.getParameters();
+  p.setValue("correction_matrix", lot);
+  nominal.setParameters(p);
+  p.setValue("reporter_resolution", "resolved");
+  TMTSixPlexQuantitationMethod resolved;
+  resolved.setParameters(p);
+
+  const Matrix<double> n = nominal.getIsotopeCorrectionMatrix();
+  const Matrix<double> r = resolved.getIsotopeCorrectionMatrix();
+  ABORT_IF(n.rows() != 6 || r.rows() != 6)
+
+  // nominal: 126 sends its +1 (8.3 %) to 127N and its +2 (0.3 %) to 128C
+  TEST_REAL_SIMILAR(n(1, 0), 0.083)
+  TEST_REAL_SIMILAR(n(2, 0), 0.003)
+  // resolved: the +1 is on the unmeasured 127C, the +2 still on 128C
+  TEST_REAL_SIMILAR(r(1, 0), 0.0)
+  TEST_REAL_SIMILAR(r(2, 0), 0.003)
+  // 128C: -1 (1.3 %) and +1 (5.7 %) gone, the +2 on 130C kept
+  TEST_REAL_SIMILAR(n(1, 2), 0.013)
+  TEST_REAL_SIMILAR(r(1, 2), 0.0)
+  TEST_REAL_SIMILAR(r(3, 2), 0.0)
+  TEST_REAL_SIMILAR(r(4, 2), 0.001)
+  // the diagonal is the same: every impurity leaves the channel in both modes
+  for (Size c = 0; c < 6; ++c)
+  {
+    TEST_REAL_SIMILAR(r(c, c), n(c, c))
+  }
+  TEST_REAL_SIMILAR(r(0, 0), 0.914)
+  TEST_REAL_SIMILAR(r(2, 2), 0.929)
+
+  // the same as tmt10plex with the rows on 126, 127N, 128C, 129N, 130C, 131
+  const Size ten_index[6] = {0, 1, 4, 5, 8, 9};
+  std::vector<std::string> ten_rows(10, "0.0/0.0/0.0/0.0");
+  for (Size c = 0; c < 6; ++c) ten_rows[ten_index[c]] = lot[c];
+  TMTTenPlexQuantitationMethod ten;
+  Param tp = ten.getParameters();
+  tp.setValue("correction_matrix", ten_rows);
+  ten.setParameters(tp);
+  const Matrix<double> t = ten.getIsotopeCorrectionMatrix();
+  for (Size i = 0; i < 6; ++i)
+  {
+    for (Size j = 0; j < 6; ++j)
+    {
+      TEST_REAL_SIMILAR(r(i, j), t(ten_index[i], ten_index[j]))
+    }
+  }
+
+  // invalid values are refused
+  p.setValue("reporter_resolution", "high");
+  TMTSixPlexQuantitationMethod invalid;
+  TEST_EXCEPTION(Exception::InvalidParameter, invalid.setParameters(p))
 }
 END_SECTION
 

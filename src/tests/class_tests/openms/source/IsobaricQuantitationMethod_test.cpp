@@ -118,6 +118,22 @@ START_SECTION((virtual Matrix<double> getIsotopeCorrectionMatrix() const =0 with
   // missing entry
   quant_method->correction_list = ListUtils::create<std::string>("0.0/1.0/5.9/0.2,0.0/2.0/    0.1,0.0/3.0/4.5/0.1,0.1/4.0/3.5/0.1");
   TEST_EXCEPTION(Exception::InvalidValue, quant_method->getIsotopeCorrectionMatrix())
+  // entries that are no percentage: out of range, infinite or not a number (which parses)
+  for (const std::string entry : {"100.1", "-0.1", "inf", "-inf", "nan", "NaN"})
+  {
+    quant_method->correction_list = ListUtils::create<std::string>("0.0/1.0/5.9/0.2,0.0/2.0/" + entry + "/0.1,0.0/3.0/4.5/0.1,0.1/4.0/3.5/0.1");
+    TEST_EXCEPTION(Exception::InvalidValue, quant_method->getIsotopeCorrectionMatrix())
+  }
+  // a row whose impurities sum to more than 100 % (no share left for the channel itself)
+  quant_method->correction_list = ListUtils::create<std::string>("0.0/1.0/5.9/0.2,60.0/60.0/0.0/0.0,0.0/3.0/4.5/0.1,0.1/4.0/3.5/0.1");
+  TEST_EXCEPTION(Exception::InvalidValue, quant_method->getIsotopeCorrectionMatrix())
+  // exactly 100 % is still a matrix (33.3 + 33.3 + 33.4: 100 - the three is +7.1e-15)
+  quant_method->correction_list = ListUtils::create<std::string>("0.0/1.0/5.9/0.2,33.3/33.3/33.4/0.0,0.0/3.0/4.5/0.1,0.1/4.0/3.5/0.1");
+  TEST_EQUAL(quant_method->getIsotopeCorrectionMatrix().rows(), 4)
+  // 100 - 0.2 - 0.4 - 99.4 is -1.4e-14 in floating point: accepted (the tolerance), with a diagonal of 0
+  quant_method->correction_list = ListUtils::create<std::string>("0.0/1.0/5.9/0.2,0.2/0.4/99.4/0.0,0.0/3.0/4.5/0.1,0.1/4.0/3.5/0.1");
+  TEST_EQUAL(quant_method->getIsotopeCorrectionMatrix().rows(), 4)
+  TEST_EQUAL(quant_method->getIsotopeCorrectionMatrix()(1, 1), 0.0) // clamped to 0, not -1.4e-16
   delete quant_method;
 }
 END_SECTION

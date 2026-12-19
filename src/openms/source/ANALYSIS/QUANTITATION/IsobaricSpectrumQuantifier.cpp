@@ -89,7 +89,8 @@ namespace OpenMS
 
   void IsobaricSpectrumQuantifier::updateMembers_()
   {
-    // pass the extraction parameters on (IsobaricChannelExtractor checks reporter_mass_shift for TMT 10/11-plex)
+    // pass the extraction parameters on (IsobaricChannelExtractor checks reporter_mass_shift for TMT 10/11-plex and
+    // resolved TMT 6-plex)
     Param extractor_param = extractor_.getParameters();
     for (const std::string& name : EXTRACTOR_PARAMETERS)
     {
@@ -352,6 +353,9 @@ namespace OpenMS
 
   void IsobaricSpectrumQuantifier::quantify_(const MSExperiment& exp, std::vector<Result>& results, Summary* summary)
   {
+    // the method may have changed since the parameters were set (e.g. TMT 6-plex 'reporter_resolution'); checked
+    // here, not in the parallel extraction
+    IsobaricChannelExtractor::checkReporterMassShift(*method_, reporter_mass_shift_);
     if (isotope_correction_ && correction_matrix_.rows() == 0)
     {
       correction_matrix_ = method_->getIsotopeCorrectionMatrix();
