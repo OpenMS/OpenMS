@@ -25,7 +25,10 @@
 #include <OpenMS/SYSTEM/File.h>
 
 #include <cmath>
+#include <fstream>
+#include <iterator>
 #include <limits>
+#include <set>
 
 using namespace OpenMS;
 using namespace std;
@@ -64,6 +67,25 @@ void compareSpectra(const PeakMap& expected, const PeakMap& got)
     TEST_EQUAL(g.getDriftTime(), e.getDriftTime())
     if (e.getDriftTime() != IMTypes::DRIFTTIME_NOT_SET) { TEST_EQUAL(static_cast<int>(g.getDriftTimeUnit()), static_cast<int>(e.getDriftTimeUnit())) }
   }
+}
+
+/// The bytes of the mzPeak archive @p path as text (its members are stored uncompressed, so the index JSON is in it as written)
+std::string archiveText(const std::string& path)
+{
+  std::ifstream in(path, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+/// The part of @p text from the last @p from to the next @p to after it (empty if either is missing). The index is the
+/// last member of an archive, so the last occurrence of one of its keys is in the index (the Parquet members before it
+/// may carry a copy of the run metadata).
+std::string between(const std::string& text, const std::string& from, const std::string& to)
+{
+  const std::string::size_type begin = text.rfind(from);
+  if (begin == std::string::npos) { return ""; }
+  const std::string::size_type end = text.find(to, begin + from.size());
+  if (end == std::string::npos) { return ""; }
+  return text.substr(begin, end - begin);
 }
 
 START_TEST(MzPeakFile, "$Id$")
@@ -147,6 +169,28 @@ START_SECTION((void load(const std::string& filename, PeakMap& exp)))
   TEST_EQUAL(exp.getNrSpectra(), reference.getNrSpectra())
   TEST_EQUAL(exp[0].size(), 0)
   TEST_EQUAL(exp[0].getRT(), reference[0].getRT())
+  // ... and the peaks of chosen MS levels: those spectra as with fill data off, the others as in a full load, all
+  // in file order
+  PeakMap full, no_peaks;
+  file.getOptions() = PeakFileOptions();
+  file.load(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_1.mzpeak"), full);
+  file.getOptions().setFillData(false);
+  file.load(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_1.mzpeak"), no_peaks);
+  Size ms1_with_peaks = 0;
+  for (const MSSpectrum& s : full) { ms1_with_peaks += s.getMSLevel() == 1 && !s.empty(); }
+  TEST_EQUAL(ms1_with_peaks > 0 && ms2 > 0, true)
+  for (const Int skipped : {1, 2})
+  {
+    file.getOptions() = PeakFileOptions();
+    file.getOptions().setSkipPeaksMSLevels({skipped});
+    file.load(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_1.mzpeak"), exp);
+    TEST_EQUAL(exp.getNrSpectra(), full.getNrSpectra())
+    ABORT_IF(exp.getNrSpectra() != full.getNrSpectra())
+    for (Size i = 0; i < full.size(); ++i)
+    {
+      TEST_EQUAL(exp[i] == (Int(full[i].getMSLevel()) == skipped ? no_peaks[i] : full[i]), true)
+    }
+  }
 
   // errors
   TEST_EXCEPTION(Exception::FileNotFound, file.load(OPENMS_GET_TEST_DATA_PATH("does_not_exist.mzpeak"), exp))
@@ -166,6 +210,7 @@ START_SECTION((void store(const std::string& filename, const PeakMap& exp) const
   with_im[0].setDriftTimeUnit(DriftTimeUnit::VSSC);
   with_im[1].setDriftTime(-35.0);
   with_im[1].setDriftTimeUnit(DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE);
+  with_im[1].setMetaValue("filter string", "ITMS + c NSI d Full ms2 445.12@cid35.00 [110.00-2000.00]");
   file.store(tmp, with_im);
   TEST_EQUAL(File::exists(tmp), true)
   TEST_EQUAL(MzPeakFile::isMzPeak(tmp), true)
@@ -177,6 +222,9 @@ START_SECTION((void store(const std::string& filename, const PeakMap& exp) const
   TEST_EQUAL(exp[1].getDriftTime(), -35.0)
   TEST_EQUAL(static_cast<int>(exp[1].getDriftTimeUnit()), static_cast<int>(DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE))
   TEST_EQUAL(exp[2].getDriftTime(), IMTypes::DRIFTTIME_NOT_SET)
+  // the filter string (MS:1000512), which names the analyzer, goes through the scans facet's filter_string
+  TEST_STRING_EQUAL(exp[1].getMetaValue("filter string").toString(), "ITMS + c NSI d Full ms2 445.12@cid35.00 [110.00-2000.00]")
+  TEST_STRING_EQUAL(exp[2].getMetaValue("filter string").toString(), with_im[2].getMetaValue("filter string").toString())
   // retention times come back exactly wherever a stored minutes value exists whose * 60 is the seconds (for about 4 % of
   // values none does, the format storing minutes: those differ by one ulp, far below the 15 digits OpenMS writes)
   PeakMap rts;
@@ -339,6 +387,183 @@ START_SECTION((void store(const std::string& filename, const PeakMap& exp) const
 }
 END_SECTION
 
+START_SECTION([EXTRA] store(): the file content and the software as CV terms)
+{
+  // file_description/contents holds the data file content (MS:1000524) terms and each software_list entry a software
+  // (MS:1000531) term, as the CV mapping of mzPeak requires
+  std::string tmp;
+  NEW_TMP_FILE_EXT(tmp, ".mzpeak");
+  MzPeakFile file;
+  file.store(tmp, reference); // MS1 and MSn spectra (the scan modes of MzMLFile_1.mzML)
+  std::string text = archiveText(tmp);
+  std::string contents = between(text, "\"contents\"", "\"source_files\"");
+  TEST_TRUE(contents.find("\"accession\":\"MS:1000579\"") != std::string::npos) // MS1 spectrum
+  TEST_TRUE(contents.find("\"accession\":\"MS:1000580\"") != std::string::npos) // MSn spectrum
+  TEST_EQUAL(contents.find("\"MS:1000294\""), std::string::npos)
+  TEST_EQUAL(contents.find("\"MS:1000524\""), std::string::npos) // (a child is required, not the term itself)
+  TEST_TRUE(between(text, "\"software_list\"", "]").find("\"accession\":\"MS:1003430\"") != std::string::npos) // OpenMS
+  // the terms are not read back as meta values of the run (as MzMLHandler ignores fileContent)
+  PeakMap exp;
+  file.load(tmp, exp);
+  TEST_FALSE(exp.metaValueExists("MS1 spectrum"))
+  TEST_FALSE(exp.metaValueExists("MSn spectrum"))
+  // a SIM spectrum and one of unknown scan mode ("mass spectrum", as MzMLHandler writes it); a run without source
+  // files has a file description too
+  PeakMap modes;
+  {
+    MSSpectrum s;
+    s.setRT(1.0);
+    s.setNativeID("scan=1");
+    s.emplace_back(100.0, 1.0f);
+    TEST_EQUAL(static_cast<int>(s.getInstrumentSettings().getScanMode()), static_cast<int>(InstrumentSettings::ScanMode::UNKNOWN))
+    modes.addSpectrum(s);
+    s.setNativeID("scan=2");
+    s.getInstrumentSettings().setScanMode(InstrumentSettings::ScanMode::SIM);
+    modes.addSpectrum(s);
+  }
+  file.store(tmp, modes);
+  text = archiveText(tmp);
+  contents = between(text, "\"contents\"", "\"source_files\"");
+  TEST_TRUE(contents.find("\"accession\":\"MS:1000294\"") != std::string::npos) // mass spectrum
+  TEST_TRUE(contents.find("\"accession\":\"MS:1000582\"") != std::string::npos) // SIM spectrum
+  TEST_EQUAL(contents.find("\"MS:1000579\""), std::string::npos)
+}
+END_SECTION
+
+START_SECTION([EXTRA] FileHandler preserves independent SRM traces and unique spectrum IDs in mzPeak)
+{
+  PeakMap input;
+  MSSpectrum ordinary;
+  ordinary.setRT(1.0);
+  ordinary.setNativeID("index=1"); // the old fallback ID of the first synthesized scan
+  ordinary.emplace_back(500.0, 3.0f);
+  input.addSpectrum(ordinary);
+
+  // Also reserve an existing ID in the generated namespace. Its scan mode is not SRM.
+  ordinary.setRT(4.0);
+  ordinary.setNativeID("OpenMS_SRM_v1=0:0:transition=1:light");
+  input.addSpectrum(ordinary);
+
+  const vector<string> ids{"transition=1:light", "transition=2 heavy", "", ""};
+  for (Size i = 0; i < ids.size(); ++i)
+  {
+    MSChromatogram trace;
+    trace.setChromatogramType(ChromatogramSettings::ChromatogramType::SELECTED_REACTION_MONITORING_CHROMATOGRAM);
+    trace.setNativeID(ids[i]);
+    trace.getPrecursor().setMZ(300.0);
+    trace.getProduct().setMZ(100.0);
+    trace.emplace_back(2.0, 10.0f + i);
+    trace.emplace_back(3.0, 20.0f + i);
+    input.addChromatogram(trace);
+  }
+
+  string path;
+  NEW_TMP_FILE_EXT(path, ".mzpeak");
+  FileHandler().storeExperiment(path, input, {FileTypes::MZPEAK});
+  PeakMap raw;
+  MzPeakFile().load(path, raw);
+  ABORT_IF(raw.size() != 2 + 2 * ids.size())
+  TEST_STRING_EQUAL(raw[0].getNativeID(), "index=1")
+  set<string> names;
+  for (const auto& scan : raw) { names.insert(scan.getNativeID()); }
+  TEST_EQUAL(names.size(), raw.size())
+
+  PeakMap result;
+  FileHandler().loadExperiment(path, result, {FileTypes::MZPEAK});
+  ABORT_IF(result.size() != 2)
+  TEST_STRING_EQUAL(result[0].getNativeID(), "index=1")
+  TEST_STRING_EQUAL(result[1].getNativeID(), ordinary.getNativeID())
+  TEST_EQUAL(result.getChromatograms().size(), ids.size())
+  ABORT_IF(result.getChromatograms().size() != ids.size())
+  for (Size i = 0; i < ids.size(); ++i)
+  {
+    const auto& trace = result.getChromatograms()[i];
+    TEST_STRING_EQUAL(trace.getNativeID(), ids[i])
+    ABORT_IF(trace.size() != 2)
+    TEST_REAL_SIMILAR(trace.getPrecursor().getMZ(), 300.0)
+    TEST_REAL_SIMILAR(trace.getProduct().getMZ(), 100.0)
+    TEST_REAL_SIMILAR(trace[0].getRT(), 2.0)
+    TEST_REAL_SIMILAR(trace[1].getRT(), 3.0)
+    TEST_REAL_SIMILAR(trace[0].getIntensity(), 10.0 + i)
+    TEST_REAL_SIMILAR(trace[1].getIntensity(), 20.0 + i)
+  }
+}
+END_SECTION
+
+START_SECTION([EXTRA] store(): the spectrum type of each spectrum round-trips)
+{
+  // Regression: store() wrote no spectrum type (MS:1000559), so the scan modes were lost and an SRM spectrum was
+  // read back as a plain one (FileHandler then did not turn it into a chromatogram)
+  using SM = InstrumentSettings::ScanMode;
+  PeakMap typed;
+  const std::vector<SM> scan_modes = {SM::UNKNOWN, SM::MS1SPECTRUM, SM::SIM, SM::SRM, SM::SRM};
+  for (Size i = 0; i < scan_modes.size(); ++i)
+  {
+    MSSpectrum s;
+    s.setRT(1.0 + static_cast<double>(i));
+    s.setMSLevel(scan_modes[i] == SM::SRM ? 2 : 1);
+    s.setNativeID("scan=" + std::to_string(i + 1));
+    s.getInstrumentSettings().setScanMode(scan_modes[i]);
+    if (scan_modes[i] == SM::SRM)
+    {
+      Precursor precursor;
+      precursor.setMZ(300.0);
+      s.setPrecursors({precursor});
+    }
+    s.emplace_back(scan_modes[i] == SM::SRM ? 100.0 : 500.0, 5.0f);
+    typed.addSpectrum(s);
+  }
+  // a spectrum type the reader has no scan mode for comes back as the meta value "spectrum type"; it is written again
+  MSSpectrum other;
+  other.setRT(10.0);
+  other.setNativeID("scan=10");
+  other.setMetaValue("spectrum type", "MS:1000620"); // PDA spectrum
+  other.emplace_back(600.0, 1.0f);
+  typed.addSpectrum(other);
+
+  std::string tmp;
+  NEW_TMP_FILE_EXT(tmp, ".mzpeak");
+  MzPeakFile file;
+  file.store(tmp, typed);
+  PeakMap exp;
+  file.load(tmp, exp);
+  TEST_EQUAL(exp.size(), typed.size())
+  ABORT_IF(exp.size() != typed.size())
+  for (Size i = 0; i < scan_modes.size(); ++i)
+  {
+    TEST_EQUAL(static_cast<int>(exp[i].getInstrumentSettings().getScanMode()), static_cast<int>(scan_modes[i]))
+  }
+  TEST_EQUAL(static_cast<int>(exp[5].getInstrumentSettings().getScanMode()), static_cast<int>(SM::UNKNOWN))
+  TEST_STRING_EQUAL(exp[5].getMetaValue("spectrum type").toString(), "MS:1000620")
+
+  // loaded through FileHandler, the two SRM spectra (one transition) become a chromatogram, as from mzML
+  PeakMap handled;
+  FileHandler().loadExperiment(tmp, handled, {FileTypes::MZPEAK});
+  TEST_EQUAL(handled.size(), 4)
+  TEST_EQUAL(handled.getChromatograms().size(), 1)
+  ABORT_IF(handled.getChromatograms().size() != 1)
+  TEST_EQUAL(handled.getChromatograms()[0].size(), 2)
+
+  // stored again through FileHandler, the SRM chromatogram is written as SRM spectra (the writer has no chromatograms),
+  // so loading the second file rebuilds it instead of losing the transition
+  std::string tmp2;
+  NEW_TMP_FILE_EXT(tmp2, ".mzpeak");
+  FileHandler().storeExperiment(tmp2, handled, {FileTypes::MZPEAK});
+  PeakMap reloaded;
+  FileHandler().loadExperiment(tmp2, reloaded, {FileTypes::MZPEAK});
+  TEST_EQUAL(reloaded.size(), 4)
+  TEST_EQUAL(reloaded.getChromatograms().size(), 1)
+  ABORT_IF(reloaded.getChromatograms().size() != 1)
+  TEST_EQUAL(reloaded.getChromatograms()[0].size(), 2)
+  TEST_REAL_SIMILAR(reloaded.getChromatograms()[0][0].getRT(), 4.0)
+  TEST_REAL_SIMILAR(reloaded.getChromatograms()[0][1].getRT(), 5.0)
+  TEST_REAL_SIMILAR(reloaded.getChromatograms()[0][0].getIntensity(), 5.0)
+  TEST_REAL_SIMILAR(reloaded.getChromatograms()[0].getPrecursor().getMZ(), 300.0)
+  TEST_REAL_SIMILAR(reloaded.getChromatograms()[0].getProduct().getMZ(), 100.0)
+  for (Size i = 1; i < reloaded.size(); ++i) { TEST_TRUE(reloaded[i - 1].getRT() <= reloaded[i].getRT()) }
+}
+END_SECTION
+
 START_SECTION((void transform(const std::string& filename, Interfaces::IMSDataConsumer* consumer)))
 {
   PeakMap exp;
@@ -355,6 +580,29 @@ START_SECTION((void transform(const std::string& filename, Interfaces::IMSDataCo
   Size ms1 = 0;
   for (const MSSpectrum& s : reference) { ms1 += s.getMSLevel() == 1; }
   TEST_EQUAL(exp.getNrSpectra(), ms1)
+  // the peaks of a skipped MS level are not read, the spectra stay
+  exp.clear(true);
+  fh.getOptions() = PeakFileOptions();
+  fh.getOptions().setSkipPeaksMSLevels({2});
+  fh.transformExperiment(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_1.mzpeak"), &consumer, {FileTypes::MZPEAK});
+  TEST_EQUAL(exp.getNrSpectra(), reference.getNrSpectra())
+  ABORT_IF(exp.getNrSpectra() != reference.getNrSpectra())
+  for (Size i = 0; i < exp.size(); ++i)
+  {
+    TEST_EQUAL(exp[i].getMSLevel(), reference[i].getMSLevel())
+    TEST_EQUAL(exp[i].size(), reference[i].getMSLevel() == 2 ? 0 : reference[i].size())
+  }
+  // ... and by MzPeakFile itself (FileHandler would clear them as well)
+  exp.clear(true);
+  file.getOptions().setSkipPeaksMSLevels({2});
+  file.transform(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_1.mzpeak"), &consumer);
+  file.getOptions() = PeakFileOptions();
+  TEST_EQUAL(exp.getNrSpectra(), reference.getNrSpectra())
+  ABORT_IF(exp.getNrSpectra() != reference.getNrSpectra())
+  for (Size i = 0; i < exp.size(); ++i)
+  {
+    TEST_EQUAL(exp[i].size(), reference[i].getMSLevel() == 2 ? 0 : reference[i].size())
+  }
   TEST_EXCEPTION(Exception::NullPointer, file.transform(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_1.mzpeak"), nullptr))
 }
 END_SECTION
@@ -403,6 +651,9 @@ START_SECTION([EXTRA] a file of the reference implementation)
   TEST_EQUAL(exp[2].getMSLevel(), 2)
   TEST_STRING_EQUAL(exp[2].getNativeID(), "controllerType=0 controllerNumber=1 scan=3")
   TEST_REAL_SIMILAR(exp[2].getRT(), 0.011218333333 * 60.0)
+  // the scans facet's filter_string, as MzMLHandler keeps MS:1000512
+  TEST_STRING_EQUAL(exp[0].getMetaValue("filter string").toString(), "FTMS + p ESI Full ms [200.00-2000.00]")
+  TEST_STRING_EQUAL(exp[2].getMetaValue("filter string").toString(), "ITMS + c ESI d Full ms2 810.79@cid35.00 [210.00-1635.00]")
   TEST_EQUAL(exp[2].getPrecursors().size(), 1)
   ABORT_IF(exp[2].getPrecursors().empty())
   TEST_REAL_SIMILAR(exp[2].getPrecursors()[0].getMZ(), 810.79)

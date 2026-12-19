@@ -9,6 +9,7 @@
 #include <OpenMS/KERNEL/OnDiscMSExperiment.h>
 
 #include <OpenMS/FORMAT/FileHandler.h>
+#include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 
 namespace OpenMS
@@ -45,6 +46,29 @@ namespace OpenMS
       container.updateRanges();
     }
 
+    /// Index of the spectrum/chromatogram with native id @p id in @p items. @p index is a lazily built cache
+    /// of native id -> index.
+    /// @throw Exception::IllegalArgument if no item has native id @p id
+    template <typename ContainerT>
+    Size indexOfNativeID(std::unordered_map<std::string, Size>& index, const ContainerT& items, const std::string& id, const char* kind)
+    {
+      if (index.empty())
+      {
+        for (Size k = 0; k < items.size(); ++k)
+        {
+          index.emplace(items[k].getNativeID(), k);
+        }
+      }
+
+      const auto it = index.find(id);
+      if (it == index.end())
+      {
+        throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+            std::string("Could not find ") + kind + " with id '" + id + "'.");
+      }
+      return it->second;
+    }
+
     /// Throws unless spectrum @p id exists and its meta data was loaded. Without meta data (openFile() with
     /// skipMetaData), reading a spectrum only decodes its peaks and native id, so RT, MS level and precursors
     /// would silently come back as defaults (RT -1, MS level 1).
@@ -58,6 +82,18 @@ namespace OpenMS
       {
         throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
             "Spectrum meta data (RT, MS level, precursors) is not available: the file was opened with skipMetaData.");
+      }
+    }
+
+    /// Sets the IM peak type of a spectrum whose meta data and binary arrays are both read, as a full load does
+    /// (MzMLHandler): the meta data load decodes no arrays, so it cannot see an ion mobility array. A spectrum
+    /// with one is IM_PROFILE, unless the file declares its type (MS:1003441, ion mobility centroid frame),
+    /// which the meta data carries.
+    void setDefaultIMPeakType(MSSpectrum& spectrum)
+    {
+      if (spectrum.containsIMData() && spectrum.getIMPeakType() == IMPeakType::UNKNOWN)
+      {
+        spectrum.setIMPeakType(IMPeakType::IM_PROFILE);
       }
     }
   } // namespace
@@ -100,7 +136,7 @@ namespace OpenMS
 
   void OnDiscMSExperiment::loadMetaData_(const std::string& filename)
   {
-    meta_ms_experiment_ = std::shared_ptr< PeakMap >(new PeakMap);
+    meta_ms_experiment_ = std::make_shared<PeakMap>();
 
     FileHandler f;
     // Always load ALL metadata without RT/MS level filters to maintain proper index correspondence
@@ -109,57 +145,26 @@ namespace OpenMS
     PeakFileOptions options;
     options.setFillData(false);
     f.setOptions(options);
-    f.loadExperiment(filename, *meta_ms_experiment_.get(), {FileTypes::MZML});
+    f.loadExperiment(filename, *meta_ms_experiment_, {FileTypes::MZML});
   }
 
   MSChromatogram OnDiscMSExperiment::getMetaChromatogramById_(const std::string& id)
   {
-    if (chromatograms_native_ids_.empty())
-    {
-      for (Size k = 0; k < meta_ms_experiment_->getChromatograms().size(); k++)
-      {
-        chromatograms_native_ids_.emplace(meta_ms_experiment_->getChromatograms()[k].getNativeID(), k);
-      }
-    }
-
-    if (!chromatograms_native_ids_.contains(id))
-    {
-      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-          std::string("Could not find chromatogram with id '") + id + "'.");
-    }
-    return meta_ms_experiment_->getChromatogram(chromatograms_native_ids_[id]);
+    return meta_ms_experiment_->getChromatogram(
+        indexOfNativeID(chromatograms_native_ids_, meta_ms_experiment_->getChromatograms(), id, "chromatogram"));
   }
 
   MSChromatogram OnDiscMSExperiment::getChromatogramByNativeId(const std::string& id)
   {
-    if (!meta_ms_experiment_)
-    {
-      MSChromatogram chromatogram;
-      indexed_mzml_file_.getMSChromatogramByNativeId(id, chromatogram);
-      return chromatogram;
-    }
-
-    MSChromatogram chromatogram = getMetaChromatogramById_(id);
+    MSChromatogram chromatogram = meta_ms_experiment_ ? getMetaChromatogramById_(id) : MSChromatogram();
     indexed_mzml_file_.getMSChromatogramByNativeId(id, chromatogram);
     return chromatogram;
   }
 
   MSSpectrum OnDiscMSExperiment::getMetaSpectrumById_(const std::string& id)
   {
-    if (spectra_native_ids_.empty())
-    {
-      for (Size k = 0; k < meta_ms_experiment_->getSpectra().size(); k++)
-      {
-        spectra_native_ids_.emplace(meta_ms_experiment_->getSpectra()[k].getNativeID(), k);
-      }
-    }
-
-    if (!spectra_native_ids_.contains(id))
-    {
-      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-          std::string("Could not find spectrum with id '") + id + "'.");
-    }
-    return meta_ms_experiment_->getSpectrum(spectra_native_ids_[id]);
+    return meta_ms_experiment_->getSpectrum(
+        indexOfNativeID(spectra_native_ids_, meta_ms_experiment_->getSpectra(), id, "spectrum"));
   }
 
   MSSpectrum OnDiscMSExperiment::getSpectrumByNativeId(const std::string& id)
@@ -173,6 +178,7 @@ namespace OpenMS
 
     MSSpectrum spec = getMetaSpectrumById_(id);
     indexed_mzml_file_.getMSSpectrumByNativeId(id, spec);
+    setDefaultIMPeakType(spec);
     return spec;
   }
 
@@ -184,36 +190,23 @@ namespace OpenMS
     // This allows skipping expensive I/O for spectra that will be filtered out anyway
     if (meta_ms_experiment_)
     {
-      spectrum = meta_ms_experiment_->operator[](id);
+      spectrum = (*meta_ms_experiment_)[id];
 
-      // Check RT range filter - skip loading peaks if outside range
-      if (options_.hasRTRange() && !options_.getRTRange().encloses(DPosition<1>(spectrum.getRT())))
+      // RT range, MS level and precursor m/z range (for spectra with a precursor) filters:
+      // a spectrum that fails one is returned with its meta data but without peaks
+      const bool filtered_out =
+          (options_.hasRTRange() && !options_.getRTRange().encloses(DPosition<1>(spectrum.getRT())))
+          || (options_.hasMSLevels() && !options_.containsMSLevel(spectrum.getMSLevel()))
+          || (options_.hasPrecursorMZRange() && !spectrum.getPrecursors().empty()
+              && !options_.getPrecursorMZRange().encloses(DPosition<1>(spectrum.getPrecursors()[0].getMZ())));
+      if (filtered_out)
       {
-        // Return spectrum with metadata but no peaks (filtered out)
         return spectrum;
-      }
-
-      // Check MS level filter - skip loading peaks if MS level doesn't match
-      if (options_.hasMSLevels() && !options_.containsMSLevel(spectrum.getMSLevel()))
-      {
-        // Return spectrum with metadata but no peaks (filtered out)
-        return spectrum;
-      }
-
-      // Check precursor m/z range filter - skip loading peaks if precursor m/z is outside range
-      // This applies to any spectrum that has precursor information
-      if (options_.hasPrecursorMZRange() && !spectrum.getPrecursors().empty())
-      {
-        double precursor_mz = spectrum.getPrecursors()[0].getMZ();
-        if (!options_.getPrecursorMZRange().encloses(DPosition<1>(precursor_mz)))
-        {
-          // Return spectrum with metadata but no peaks (filtered out)
-          return spectrum;
-        }
       }
 
       // Spectrum passes metadata filters, load peak data
       indexed_mzml_file_.getMSSpectrumById(int(id), spectrum);
+      setDefaultIMPeakType(spectrum);
     }
     else
     {
@@ -237,24 +230,21 @@ namespace OpenMS
   MSSpectrum OnDiscMSExperiment::getSpectrumMetadata(Size id)
   {
     checkSpectrumMetaData(id, getNrSpectra(), meta_ms_experiment_.get());
-    MSSpectrum spectrum = meta_ms_experiment_->operator[](id);
-    spectrum.clear(false);
-    spectrum.getFloatDataArrays().clear();
-    spectrum.getStringDataArrays().clear();
-    spectrum.getIntegerDataArrays().clear();
+    MSSpectrum spectrum = (*meta_ms_experiment_)[id];
+    spectrum.clear(false); // removes the peaks and data arrays, keeps the meta data
     return spectrum;
   }
 
   double OnDiscMSExperiment::getSpectrumRT(Size id) const
   {
     checkSpectrumMetaData(id, getNrSpectra(), meta_ms_experiment_.get());
-    return meta_ms_experiment_->operator[](id).getRT();
+    return (*meta_ms_experiment_)[id].getRT();
   }
 
   UInt OnDiscMSExperiment::getSpectrumMSLevel(Size id) const
   {
     checkSpectrumMetaData(id, getNrSpectra(), meta_ms_experiment_.get());
-    return meta_ms_experiment_->operator[](id).getMSLevel();
+    return (*meta_ms_experiment_)[id].getMSLevel();
   }
 
   std::unique_ptr<IMSExperimentRandomAccess> OnDiscMSExperiment::clone() const

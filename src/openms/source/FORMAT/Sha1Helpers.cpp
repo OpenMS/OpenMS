@@ -8,6 +8,8 @@
 
 #include "Sha1Helpers.h"
 
+#include <OpenMS/SYSTEM/PathUtils.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -111,7 +113,7 @@ namespace OpenMS::Internal
 
     bool appendFileToSha1_(SHA1& sha, const std::string& filename)
     {
-      std::ifstream file{std::filesystem::path{std::string(filename)}, std::ios::binary};
+      std::ifstream file{to_path(filename), std::ios::binary};
       if (!file.is_open())
       {
         return false;

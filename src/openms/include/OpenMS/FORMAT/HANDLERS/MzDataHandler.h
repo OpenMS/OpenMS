@@ -113,6 +113,12 @@ protected:
       /// Progress logger
       const ProgressLogger & logger_;
 
+      /// Text of the current element read so far (the parser may report it in several chunks)
+      std::string char_buffer_;
+
+      /// Processes the collected text (char_buffer_) of the current element and clears it
+      void flushCharacters_();
+
       /// fills the current spectrum with peaks and meta data
       void fillData_();
 

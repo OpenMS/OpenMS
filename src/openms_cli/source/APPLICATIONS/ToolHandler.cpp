@@ -11,6 +11,7 @@
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/FORMAT/CsvFile.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/openms_data_path.h>
 #include <OpenMS/config.h>
 
@@ -174,9 +175,9 @@ namespace OpenMS
     // still read so a site-local setup pointing at it keeps working.
     for (const char* var : {"OPENMS_TOOL_REGISTRY_PATH", "OPENMS_TTD_INTERNAL_PATH"})
     {
-      if (const char* value = getenv(var); value != nullptr)
+      if (const auto value = PathUtils::getEnv(var))
       {
-        paths.push_back(std::string(value));
+        paths.push_back(*value);
       }
     }
 
@@ -193,10 +194,10 @@ namespace OpenMS
       for (const std::string& file : files)
       {
         std::error_code ec;
-        std::filesystem::path key = std::filesystem::weakly_canonical(std::filesystem::path(file), ec);
+        std::filesystem::path key = std::filesystem::weakly_canonical(to_path(file), ec);
         if (ec)
         {
-          key = std::filesystem::path(file);
+          key = to_path(file);
         }
         if (!seen.insert(key).second)
         {

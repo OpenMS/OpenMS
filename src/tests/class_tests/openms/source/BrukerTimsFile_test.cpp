@@ -10,6 +10,7 @@
 #include <OpenMS/ANALYSIS/ID/PROSE/ProSEAlgorithm.h>
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/FORMAT/BrukerTimsFile.h>
+#include <OpenMS/FORMAT/BrukerTimsImagingFile.h>
 #include <OpenMS/FORMAT/RationalScan2ImConverter.h>
 #include <OpenMS/FORMAT/MzCalibrationTof2MzConverter.h>
 #include <OpenMS/FORMAT/SqliteConnector.h>
@@ -29,18 +30,28 @@
 #include <OpenMS/FORMAT/DATAACCESS/MSDataStoringConsumer.h>
 #include <OpenMS/FORMAT/DATAACCESS/SwathFileConsumer.h>
 
+#include "BrukerTimsTestData.h"
+
+#include <sqlite3.h>
+
 #include <algorithm>
+#include <clocale>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <optional>
 #include <map>
+#include <memory>
 #include <set>
 #include <sstream>
+#include <thread>
 #include <tuple>
 
 using namespace OpenMS;
 using namespace std;
+using namespace BrukerTimsTestData;
 
 namespace
 {
@@ -355,104 +366,8 @@ namespace
   // A fake TSF run (timsTOF without ion mobility), SDK-free and small enough to build in a test
   // ---------------------------------------------------------------------------------------------
 
-  // Three peaks of the line spectrum of a MALDI spot run (MassIVE MSV000088438, rs17e_1mgml_no_tims_1_0_C2_MS.d, frame 1):
-  // the fractional TOF index stored in analysis.tsf_bin and the m/z of the Bruker SDK (TIMSCONVERT 2.0.0)
-  const double TSF_INDEX[3] = {75182.82477446218, 119863.65367102693, 437635.2683363148};
+  // The m/z of the Bruker SDK (TIMSCONVERT 2.0.0) of the three peaks of TSF_INDEX (BrukerTimsTestData.h)
   const double TSF_SDK_MZ[3] = {254.08942900289034, 379.09864007179004, 1987.23938706468};
-
-  struct FakeTsfFrame
-  {
-    double time = 0.0;
-    int msms_type = 0;              ///< 0: MS1, else MS/MS with the precursor below
-    std::vector<int> peaks;         ///< indices into TSF_INDEX
-    std::vector<float> intensities; ///< one per peak
-    double trigger_mass = 0.0;      ///< MS/MS frames
-    std::string spot{};             ///< MaldiFrameInfo.SpotName, if @p application_type is given to writeFakeTsf()
-  };
-
-  // Writes the .d directory @p d with analysis.tsf (the tables of a real run that the reader uses, with the calibration and
-  // frame temperatures of the spot run above) and analysis.tsf_bin (one block per frame: its size, the size of the line
-  // spectrum, the zstd-compressed line spectrum, and a profile part). @p application_type: MaldiApplicationType ("" none).
-  [[maybe_unused]] std::string writeFakeTsf(const std::string& d, const std::vector<FakeTsfFrame>& frames,
-                                            const std::string& application_type = "", const std::string& compression = "3")
-  {
-    std::filesystem::create_directories(d);
-    const auto num = [](double value)
-    {
-      std::ostringstream os;
-      os.precision(17);
-      os << value;
-      return os.str();
-    };
-    SqliteConnector conn(d + "/analysis.tsf", SqliteConnector::SqlOpenMode::READWRITE_OR_CREATE);
-    conn.executeStatement("CREATE TABLE GlobalMetadata (Key TEXT PRIMARY KEY, Value TEXT);");
-    conn.executeStatement("INSERT INTO GlobalMetadata VALUES ('SchemaType', 'TSF'), ('TimsCompressionType', '" + compression + "'), "
-                          "('MzAcqRangeLower', '100.000000'), ('MzAcqRangeUpper', '2000.000000'), ('DigitizerNumSamples', '439445'), "
-                          "('AcquisitionSoftware', 'timsTOF'), ('InstrumentVendor', 'Bruker'), ('InstrumentName', 'timsTOF fleX'), "
-                          "('InstrumentFamily', '9'), ('AcquisitionDateTime', '2021-10-08T16:01:31.867-07:00');");
-    if (!application_type.empty())
-    {
-      conn.executeStatement("INSERT INTO GlobalMetadata VALUES ('MaldiApplicationType', '" + application_type + "');");
-    }
-    conn.executeStatement("CREATE TABLE MzCalibration (Id INTEGER PRIMARY KEY, ModelType INTEGER, DigitizerTimebase REAL, "
-                          "DigitizerDelay REAL, T1 REAL, T2 REAL, dC1 REAL, dC2 REAL, C0 REAL, C1 REAL, C2 REAL, C3 REAL, C4 REAL);");
-    conn.executeStatement("INSERT INTO MzCalibration VALUES (1, 1, 0.19999999999999998, 25627.6, 25.661657387366994, "
-                          "27.37440317917224, 20.0, 0.0, 314.2024623155012, 156059.18973537948, -0.0020587980315838962, 0.0, 0.0);");
-    conn.executeStatement("CREATE TABLE Frames (Id INTEGER PRIMARY KEY, Time REAL, Polarity CHAR(1), ScanMode INTEGER, MsMsType INTEGER, "
-                          "TimsId INTEGER, MaxIntensity INTEGER, SummedIntensities INTEGER, NumPeaks INTEGER, MzCalibration INTEGER, "
-                          "T1 REAL, T2 REAL, PropertyGroup INTEGER);");
-    conn.executeStatement("CREATE TABLE FrameMsMsInfo (Frame INTEGER PRIMARY KEY, Parent INTEGER, TriggerMass REAL, IsolationWidth REAL, "
-                          "PrecursorCharge INTEGER, CollisionEnergy REAL);");
-    if (!application_type.empty())
-    {
-      conn.executeStatement("CREATE TABLE MaldiFrameInfo (Frame INTEGER PRIMARY KEY, Chip INTEGER, SpotName TEXT, RegionNumber INTEGER, "
-                            "XIndexPos INTEGER, YIndexPos INTEGER);");
-    }
-
-    std::ofstream bin((d + "/analysis.tsf_bin").c_str(), std::ios::binary);
-    uint64_t offset = 0;
-    int parent = 0;
-    for (size_t i = 0; i < frames.size(); ++i)
-    {
-      const FakeTsfFrame& frame = frames[i];
-      const int id = static_cast<int>(i) + 1;
-      const size_t n = frame.peaks.size();
-      std::string line(n * (sizeof(double) + sizeof(float)), '\0');
-      for (size_t k = 0; k < n; ++k)
-      {
-        std::memcpy(&line[k * sizeof(double)], &TSF_INDEX[frame.peaks[k]], sizeof(double));
-        std::memcpy(&line[n * sizeof(double) + k * sizeof(float)], &frame.intensities[k], sizeof(float));
-      }
-      std::string line_zstd, profile_zstd;
-      ZstdCompression::compressData(line.data(), line.size(), line_zstd);
-      const std::string profile(64, '\0');
-      ZstdCompression::compressData(profile.data(), profile.size(), profile_zstd);
-      const uint32_t header[2] = {static_cast<uint32_t>(8 + line_zstd.size() + profile_zstd.size()), static_cast<uint32_t>(line_zstd.size())};
-      bin.write(reinterpret_cast<const char*>(header), sizeof(header));
-      bin.write(line_zstd.data(), line_zstd.size());
-      bin.write(profile_zstd.data(), profile_zstd.size());
-
-      conn.executeStatement("INSERT INTO Frames VALUES (" + std::to_string(id) + ", " + num(frame.time) + ", '+', 20, " +
-                            std::to_string(frame.msms_type) + ", " + std::to_string(offset) + ", 0, 0, " + std::to_string(n) +
-                            ", 1, 25.69411772046709, 27.491792202523506, 1);");
-      offset += header[0];
-      if (frame.msms_type == 0)
-      {
-        parent = id;
-      }
-      else
-      {
-        conn.executeStatement("INSERT INTO FrameMsMsInfo VALUES (" + std::to_string(id) + ", " + std::to_string(parent) + ", " +
-                              num(frame.trigger_mass) + ", 4.0, 2, 20.0);");
-      }
-      if (!application_type.empty())
-      {
-        conn.executeStatement("INSERT INTO MaldiFrameInfo VALUES (" + std::to_string(id) + ", 0, '" + frame.spot + "', -1, " +
-                              std::to_string(i % 2) + ", " + std::to_string(i / 2) + ");");
-      }
-    }
-    return d;
-  }
 
   // The m/z of TSF_INDEX[@p peak] in a spectrum, relative to the Bruker SDK's (ppm)
   [[maybe_unused]] double tsfPpm(const Peak1D& p, int peak)
@@ -465,6 +380,7 @@ namespace
   {
     SpectraCounts loaded;    // the spectra load() returned
     Size expected_size = 0;  // the number of spectra transform() announced with setExpectedSize()
+    std::string loaded_mz_calibration, given_mz_calibration; // bruker_mz_calibration of load() and of transform()'s settings
   };
 
   // Calls load() and transform() for @p path with the same @p config and tests that the consumer of
@@ -491,10 +407,17 @@ namespace
     TEST_EQUAL(loaded.with_ranges, loaded.spectra - loaded.without_peaks)
     TEST_EQUAL(consumer.received.with_ranges, 0)
 
-    // The experimental settings arrive once, before the first spectrum, and are those of load().
+    // The experimental settings arrive once, before the first spectrum, and are those of load(). With the OLS
+    // recalibration (Config::calibrate), load() records the m/z calibration it applied, transform() the one requested.
     TEST_EQUAL(consumer.settings_calls, 1)
     TEST_EQUAL(consumer.settings_known_at_first_spectrum, true)
-    TEST_TRUE(consumer.settings == exp.getExperimentalSettings())
+    ExperimentalSettings given = consumer.settings, loaded_settings = exp.getExperimentalSettings();
+    if (config.calibrate)
+    {
+      given.removeMetaValue("bruker_mz_calibration");
+      loaded_settings.removeMetaValue("bruker_mz_calibration");
+    }
+    TEST_TRUE(given == loaded_settings)
     TEST_EQUAL(consumer.settings.getSourceFiles().size(), 1)
 
     // The expected size arrives once, before the first spectrum. A .d directory has no chromatograms.
@@ -510,7 +433,8 @@ namespace
     // for the number of consumeSpectrum() calls. The sections state where it is reached.
     TEST_EQUAL(consumer.expected_spectra >= consumer.received.spectra, true)
 
-    return {loaded, consumer.expected_spectra};
+    return {loaded, consumer.expected_spectra, exp.getMetaValue("bruker_mz_calibration", "").toString(),
+            consumer.settings.getMetaValue("bruker_mz_calibration", "").toString()};
   }
 
   // RegularSwathFileConsumer whose maps can be read as MSExperiment. retrieveSwathMaps() hands them out
@@ -811,7 +735,6 @@ namespace
     // C5..C14: calibrant range and correction polynomial
     c.correction.low = 225.951491;
     c.correction.high = 1519.712539;
-    c.correction.n = 7;
     c.correction.coefficients = {0.058519441907584555, -0.0005411344569873044, 1.8634987450927556e-06,
                                  -3.1297916646308927e-09, 2.7471965457754794e-12, -1.207997933655641e-15,
                                  2.095848318930801e-19};
@@ -819,94 +742,6 @@ namespace
   }
   const double MT2_FRAME_T1 = 25.67976562246388;
   const double MT2_FRAME_T2 = 25.350275695575547;
-
-  // One frame of makeSyntheticTdf()
-  struct SyntheticFrame
-  {
-    uint32_t id = 1;
-    int msms_type = 0;      // 0: MS1, 8: DDA-PASEF, 9: DIA-PASEF
-    char polarity = '+';
-    uint32_t num_peaks = 0; // the reader decodes only frames with peaks
-  };
-
-  // A peak of a frame of makeSyntheticTdf() that has valid frame data
-  struct SyntheticPeak
-  {
-    uint32_t scan;
-    uint32_t tof;
-    uint32_t intensity;
-  };
-
-  // The frame data of TimsCompressionType 2 for @p peaks (ordered by scan and TOF index), as opentims decodes it:
-  // num_scans + 2 * peaks little-endian uint32 values, byte-shuffled and compressed with zstd. Value s + 1 is twice
-  // the number of peaks of scan s (the last scan has the rest), then the peaks follow scan by scan as (TOF index
-  // increment, intensity), the first increment of a scan counted from -1.
-  std::string syntheticFrameData(uint32_t num_scans, const std::vector<SyntheticPeak>& peaks)
-  {
-    std::vector<uint32_t> values(num_scans, 0);
-    for (const SyntheticPeak& peak : peaks)
-    {
-      if (peak.scan + 1 < num_scans) values[peak.scan + 1] += 2;
-    }
-    for (size_t i = 0; i < peaks.size(); ++i)
-    {
-      const bool first_of_scan = i == 0 || peaks[i].scan != peaks[i - 1].scan;
-      values.push_back(first_of_scan ? peaks[i].tof + 1 : peaks[i].tof - peaks[i - 1].tof);
-      values.push_back(peaks[i].intensity);
-    }
-    std::string bytes;
-    for (const uint32_t value : values)
-    {
-      for (int shift = 0; shift < 32; shift += 8) bytes += char((value >> shift) & 0xFF);
-    }
-    std::string shuffled, compressed;
-    ZstdCompression::byteShuffle(bytes.data(), bytes.size(), 4, shuffled);
-    ZstdCompression::compressData(shuffled.data(), shuffled.size(), compressed);
-    return compressed;
-  }
-
-  // A .d directory @p d with the tables and keys opentims and the reader need (no calibration tables: m/z and 1/K0
-  // come from the linear models). In analysis.tdf_bin the frames follow each other as the acquisition software writes
-  // them: a header of two little-endian uint32 (the size of the frame in bytes, header included, and the number of
-  // scans), for a frame with peaks followed by its data. A frame with @p peaks gets valid data (and their number as
-  // its number of peaks); the data of any other frame with peaks is 16 bytes that are not zstd data, so it can only
-  // give a spectrum without peaks.
-  std::string makeSyntheticTdf(const std::string& d, const std::vector<SyntheticFrame>& frames,
-                               const std::map<uint32_t, std::vector<SyntheticPeak>>& peaks = {})
-  {
-    const uint32_t num_scans = 1000; // as real frames (about 900 to 1000)
-    File::makeDir(d);
-    SqliteConnector conn(d + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE_OR_CREATE);
-    conn.executeStatement("CREATE TABLE GlobalMetadata (Key TEXT PRIMARY KEY, Value TEXT);");
-    conn.executeStatement("INSERT INTO GlobalMetadata VALUES ('TimsCompressionType', '2'), ('MzAcqRangeLower', '100'), "
-                          "('MzAcqRangeUpper', '1700'), ('DigitizerNumSamples', '400000'), "
-                          "('OneOverK0AcqRangeLower', '0.6'), ('OneOverK0AcqRangeUpper', '1.6');");
-    conn.executeStatement("CREATE TABLE Frames (Id INTEGER PRIMARY KEY, Time REAL, Polarity CHAR(1), MsMsType INTEGER, "
-                          "TimsId INTEGER, NumScans INTEGER, NumPeaks INTEGER, AccumulationTime REAL);");
-    std::ofstream bin((d + "/analysis.tdf_bin").c_str(), std::ios::binary);
-    uint32_t offset = 0;
-    for (const SyntheticFrame& frame : frames)
-    {
-      const auto frame_peaks = peaks.find(frame.id);
-      const uint32_t num_peaks = frame_peaks != peaks.end() ? static_cast<uint32_t>(frame_peaks->second.size()) : frame.num_peaks;
-      std::string data;
-      if (frame_peaks != peaks.end()) data = syntheticFrameData(num_scans, frame_peaks->second);
-      else if (num_peaks > 0) data = "not zstd data...";
-      const uint32_t size = 8 + static_cast<uint32_t>(data.size());
-      for (const uint32_t value : {size, num_scans})
-      {
-        const char bytes[4] = {char(value & 0xFF), char((value >> 8) & 0xFF), char((value >> 16) & 0xFF), char(value >> 24)};
-        bin.write(bytes, 4);
-      }
-      bin << data;
-      conn.executeStatement("INSERT INTO Frames VALUES (" + std::to_string(frame.id) + ", " + std::to_string(frame.id) + ".0, '"
-                            + std::string(1, frame.polarity) + "', " + std::to_string(frame.msms_type) + ", "
-                            + std::to_string(offset) + ", " + std::to_string(num_scans) + ", " + std::to_string(num_peaks)
-                            + ", 100.0);");
-      offset += size;
-    }
-    return d;
-  }
 
   // Adds DIA-PASEF tables to a run of makeSyntheticTdf(): one window group, assigned to the frames @p dia_frames (which
   // may name frames the run does not have), with an isolation window per scan range of @p windows (by default two
@@ -929,6 +764,160 @@ namespace
     {
       conn.executeStatement("INSERT INTO DiaFrameMsMsInfo VALUES (" + std::to_string(frame) + ", 1);");
     }
+  }
+
+  // The calibration of frame 1 of a public LC-TIMS run with a calibration state (state 1 of its calibration.sqlite):
+  // the rows of analysis.tdf and calibration.sqlite as SQL values, and the m/z and 1/K0 of the Bruker SDK
+  // (libtimsdata, tims_index_to_mz and tims_scannum_to_oneoverk0) with and without the state (use_recalibrated_state)
+  struct CalibrationStateRun
+  {
+    std::string name;
+    std::string mz_calibration;       // MzCalibration row: Id, ModelType, DigitizerTimebase, DigitizerDelay, T1, T2, dC1, dC2, C0..C14
+    std::string frame_temperatures;   // Frames.T1, Frames.T2
+    std::string frame_mz_calibration; // FrameMzCalibration row of state 1: ModelType, C0..C17
+    std::string tims_calibration;     // TimsCalibration row: ModelType, C0..C9 (analysis.tdf)
+    std::string state_tims_calibration; // the same in state 1
+    std::vector<uint32_t> tofs;
+    std::vector<double> sdk_mz, sdk_mz_acquisition;
+    std::vector<uint32_t> scans;
+    std::vector<double> sdk_im, sdk_im_acquisition;
+  };
+
+  const std::vector<CalibrationStateRun>& calibrationStateRuns()
+  {
+    static const std::vector<CalibrationStateRun> runs = {
+      // MassIVE MSV000095216, 3OH_RT_3_1_6292.d (MetaboScape 4.4): ModelType 1 with a cubic term and a mass offset
+      {"MSV000095216",
+       "1, 1, 0.2, 25781.6, 25.73792924060944, 29.765948045138835, 20.0, 0.0, 313.254342500295, 154168.15788943868, "
+       "-0.0004955603456459195, 0.0, 0.0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL",
+       "25.761681588150072, 30.166127278643827",
+       "1, 285.77038229472964, 153883.90654799718, -0.08884030591188846, 0.0012191711555917448, 0.09327111522068574, "
+       "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL",
+       "2, 1, 1190, 200.55998304285063, 4.719576147395983, 42.857142857142854, 1, 0.08479439851615878, 116.70029223337089, "
+       "6.384804507873733, 311.40698923374464",
+       "2, 1, 1190, 200.55998304285063, 4.719576147395983, 42.857142857142854, 1, 0.11284202082172978, 114.55273118683127, "
+       "6.276940510515656, 317.5599294920587",
+       {20000, 60000, 120000, 200000, 280000, 360000},
+       {133.8772359499468, 216.435041194368, 377.27188608800765, 660.7892916596547, 1023.2171196152309, 1464.4948473969598},
+       {133.87760768970017, 216.43425593392965, 377.2702267370413, 660.7870981599065, 1023.2403978385452, 1464.6307047365813},
+       {0, 100, 300, 600, 1190},
+       {1.505648327648784, 1.4053036551406006, 1.1961713784839367, 0.8595116831740648, 0.1029961119610586},
+       {1.5469005793779997, 1.4393308376892477, 1.217270193044061, 0.8657260285235648, 0.10140999128577578}},
+      // MassIVE MSV000094038, tims-1ug_RA7_1_5022.d (DataAnalysis 6.0): ModelType 2, 7 correction coefficients
+      {"MSV000094038",
+       "1, 2, 0.2, 11545.0, 25.724459870835897, 25.486595990807533, -5.99, 0.0, 314.58502149526703, 158573.64140132244, "
+       "0.0007325710963670532, 314.58502149526703, 0.0007325710963670532, 89.976644, 975.81315, 7, -0.0031311487947937046, "
+       "6.293189181333379e-05, -4.652351813119822e-07, 1.6587468835304625e-09, -2.9773821880784933e-12, 2.56098355002399e-15, "
+       "-8.358984019515328e-19",
+       "25.720537542743525, 25.229783888817067",
+       "2, 314.388995990121, 158571.6507110406, 0.00036056804632444967, 314.388995990121, 0.0003605680465521812, 89.976644, "
+       "1247.762845, 7, 0.0010313922796927849, -2.1626193840136602e-05, 1.470078824565e-07, -4.256671013838221e-10, "
+       "5.918711771650283e-13, -3.925861074539241e-16, 9.992721118670247e-20, NULL, NULL, NULL",
+       "2, 1, 1064, 180.77836766146217, 45.50327768639144, 38.297872340425535, 1, 0.008021749425339545, 111.53632102151171, "
+       "8.21768345002778, 1479.1041013250795",
+       "2, 1, 1064, 180.77836766146217, 45.50327768639144, 38.297872340425535, 1, 0.001803584129082103, 112.6917465578957, "
+       "8.21768345002778, 1479.1041013250795",
+       {20000, 120000, 200000, 280000, 360000},
+       {36.78404144050253, 196.81769570512276, 416.1806485614779, 716.7314171313502, 1098.4685471091452},
+       {36.783489400146244, 196.81703629581745, 416.179988183253, 716.7312689207948, 1098.4662327274957},
+       {0, 100, 300, 600, 1064},
+       {1.6436333596786008, 1.5314590218794055, 1.306973718089466, 0.9699037756397868, 0.4477591276404071},
+       {1.64363696869542, 1.532534537245129, 1.309726536154877, 0.9739984811742833, 0.4511247227137603}},
+      // MassIVE MSV000100513, 00000000instrumentblank_1_1_1382.d (MetaboScape 3.8, negative mode): ModelType 2, 10 correction
+      // coefficients in the state (7 in analysis.tdf)
+      {"MSV000100513",
+       "1, 2, 0.125, 25738.0, 20.836427616968663, 23.743179097191504, 20.0, 0.0, 279.3871821317587, 154286.70668106465, "
+       "-7.30934054486931e-05, 279.3871821317587, -7.30934054486931e-05, 179.97305, 1473.734097, 7, -0.007823215839201822, "
+       "9.29382603584214e-05, -4.054566155746164e-07, 8.467190211881067e-10, -9.088771491772259e-13, 4.828046133552218e-16, "
+       "-1.0038268254584701e-19",
+       "20.86080905241482, 23.828115717154407",
+       "2, 279.34257982457854, 154286.43912999926, -0.0001542215262326737, 279.34257982457854, -0.00015422153533786297, "
+       "179.97305, 1473.734097, 10, 0.014681650848653971, -0.0002806561390871395, 2.179664738433179e-06, "
+       "-8.991179229312216e-09, 2.185565783899354e-11, -3.2852413956987146e-14, 3.0900082670490244e-17, "
+       "-1.771014498280321e-20, 5.6559038144743545e-24, -7.714173272416829e-28",
+       "2, 1, 4717, -331.2419379642198, -104.58916925323933, 33.9622641509434, 1, 0.04046208344709035, 159.11910375461363, "
+       "16.03393115294392, 7890.1953459529595",
+       "2, 1, 4717, -331.2419379642198, -104.58916925323933, 33.9622641509434, 1, 0.040424751189366954, 158.97229284217383, "
+       "16.03393115294392, 7890.1953459529595",
+       {20000, 60000, 120000, 200000, 280000, 360000},
+       {120.6037908827851, 167.59747122755104, 252.5523153879278, 392.8260608613916, 563.9571967252305, 765.9454371955611},
+       {120.60347200436718, 167.5970882409369, 252.55171809066502, 392.82530918206714, 563.9561484118719, 765.9440953871284},
+       {0, 100, 300, 600, 4717},
+       {1.9307589594797656, 1.9050385705009132, 1.8534233601325765, 1.7755614960447321, 0.6508867980527206},
+       {1.9289775487135281, 1.9032808905984449, 1.85171330289735, 1.773923277897593, 0.6502862586928175}}};
+    return runs;
+  }
+
+  // Adds the calibration of @p run to a run of makeSyntheticTdf() (MzCalibration and TimsCalibration rows used by all
+  // frames), and a calibration.sqlite in WAL mode, as Bruker software writes it, with calibration state 1 of @p run
+  // for all frames, followed by the states @p more_states (Id, FrameMzCalibration row, TimsCalibration row).
+  // For a TSF run of writeFakeTsf() (analysis.tsf; no ion mobility), only the m/z calibration: the MzCalibration row of
+  // @p run replaces that of the run, and there are no TimsCalibration tables (the TimsCalibration rows are not used).
+  void addCalibrationState(const std::string& d, const CalibrationStateRun& run,
+                           const std::vector<std::tuple<int, std::string, std::string>>& more_states = {})
+  {
+    const bool tsf = File::exists(d + "/analysis.tsf");
+    const std::string analysis = d + (tsf ? "/analysis.tsf" : "/analysis.tdf");
+    {
+      SqliteConnector conn(analysis, SqliteConnector::SqlOpenMode::READWRITE);
+      if (tsf) conn.executeStatement("DROP TABLE MzCalibration;");
+      conn.executeStatement("CREATE TABLE MzCalibration (Id INTEGER PRIMARY KEY, ModelType INTEGER, DigitizerTimebase REAL, "
+                            "DigitizerDelay REAL, T1 REAL, T2 REAL, dC1 REAL, dC2 REAL, C0, C1, C2, C3, C4, C5, C6, C7, C8, C9, "
+                            "C10, C11, C12, C13, C14);");
+      conn.executeStatement("INSERT INTO MzCalibration VALUES (" + run.mz_calibration + ");");
+      if (tsf)
+      {
+        conn.executeStatement("UPDATE Frames SET MzCalibration = 1, (T1, T2) = (" + run.frame_temperatures + ");");
+      }
+      else
+      {
+        conn.executeStatement("CREATE TABLE TimsCalibration (Id INTEGER PRIMARY KEY, ModelType INTEGER, C0, C1, C2, C3, C4, C5, "
+                              "C6, C7, C8, C9);");
+        conn.executeStatement("INSERT INTO TimsCalibration VALUES (1, " + run.tims_calibration + ");");
+        for (const char* column : {"MzCalibration INTEGER", "T1 REAL", "T2 REAL", "TimsCalibration INTEGER"})
+        {
+          conn.executeStatement(std::string("ALTER TABLE Frames ADD COLUMN ") + column + ";");
+        }
+        conn.executeStatement("UPDATE Frames SET MzCalibration = 1, TimsCalibration = 1, (T1, T2) = (" + run.frame_temperatures + ");");
+      }
+    }
+    SqliteConnector conn(d + "/calibration.sqlite", SqliteConnector::SqlOpenMode::READWRITE_OR_CREATE);
+    conn.executeStatement("PRAGMA journal_mode = WAL;");
+    conn.executeBindStatement("ATTACH DATABASE ?1 AS tdf;", {analysis}); // bound: the path may hold an apostrophe
+    conn.executeStatement("CREATE TABLE CalibrationState (Id INTEGER PRIMARY KEY, Key TEXT, DateTime TEXT, Source TEXT, "
+                          "PositiveReferenceCalibratorId INTEGER, NegativeReferenceCalibratorId INTEGER, HasFrameCalibrators INTEGER);");
+    conn.executeStatement("CREATE TABLE FrameMzCalibration (CalibrationState INTEGER NOT NULL, Id INTEGER NOT NULL, "
+                          "ModelType INTEGER NOT NULL, C0, C1, C2, C3, C4, C5, C6, C7, C8, C9, C10, C11, C12, C13, C14, C15, C16, "
+                          "C17, PRIMARY KEY(CalibrationState, Id));");
+    conn.executeStatement("CREATE TABLE FrameMzCalibrationMapping (CalibrationState INTEGER, FrameId INTEGER, FrameMzCalibrationId INTEGER);");
+    if (!tsf)
+    {
+      conn.executeStatement("CREATE TABLE TimsCalibration (CalibrationState INTEGER NOT NULL, Id INTEGER NOT NULL, "
+                            "ModelType INTEGER NOT NULL, C0, C1, C2, C3, C4, C5, C6, C7, C8, C9, PRIMARY KEY(CalibrationState, Id));");
+      conn.executeStatement("CREATE TABLE TimsCalibrationMapping (CalibrationState INTEGER, FrameId INTEGER, TimsCalibrationId INTEGER);");
+    }
+    std::vector<std::tuple<int, std::string, std::string>> states = {{1, run.frame_mz_calibration, run.state_tims_calibration}};
+    states.insert(states.end(), more_states.begin(), more_states.end());
+    for (const auto& [id, mz_row, im_row] : states)
+    {
+      const std::string state = std::to_string(id);
+      conn.executeStatement("INSERT INTO CalibrationState VALUES (" + state + ", 'key', '2026-01-0" + state
+                            + "T12:00:00.000+01:00', 'DataAnalysis', NULL, NULL, 1);");
+      conn.executeStatement("INSERT INTO FrameMzCalibration VALUES (" + state + ", 1, " + mz_row + ");");
+      conn.executeStatement("INSERT INTO FrameMzCalibrationMapping SELECT " + state + ", Id, 1 FROM tdf.Frames;");
+      if (tsf) continue;
+      conn.executeStatement("INSERT INTO TimsCalibration VALUES (" + state + ", 1, " + im_row + ");");
+      conn.executeStatement("INSERT INTO TimsCalibrationMapping SELECT " + state + ", Id, 1 FROM tdf.Frames;");
+    }
+    conn.executeStatement("DETACH DATABASE tdf;");
+  }
+
+  // The names of the files in the directory @p d
+  std::set<std::string> filesIn(const std::string& d)
+  {
+    std::set<std::string> names;
+    for (const auto& entry : std::filesystem::directory_iterator(to_path(d))) names.insert(entry.path().filename().string());
+    return names;
   }
 
   // The message of the ParseError @p call throws
@@ -958,27 +947,40 @@ namespace
     return text.find(part) != std::string::npos;
   }
 
-  // The warnings that @p call logs
-  std::string warningsOf(const std::function<void()>& call)
+  // The lines that @p call logs to @p stream
+  std::string logOf(Logger::LogStream& stream, const std::function<void()>& call)
   {
     // Flush what earlier calls left in the buffer, and forget the lines already logged: a line repeating one of them
     // would not be passed on
-    OPENMS_LOG_WARN.flush();
-    OPENMS_LOG_WARN.rdbuf()->clearCache();
+    stream.flush();
+    stream.rdbuf()->clearCache();
     std::ostringstream captured;
-    OPENMS_LOG_WARN.insert(captured);
+    stream.insert(captured);
     try
     {
       call();
     }
     catch (...)
     {
-      OPENMS_LOG_WARN.remove(captured);
+      stream.remove(captured);
       throw;
     }
-    OPENMS_LOG_WARN.remove(captured);
+    stream.remove(captured);
     return captured.str();
   }
+
+  // The warnings that @p call logs
+  std::string warningsOf(const std::function<void()>& call)
+  {
+    return logOf(OPENMS_LOG_WARN, call);
+  }
+
+  // The info lines that @p call logs
+  std::string infoOf(const std::function<void()>& call)
+  {
+    return logOf(OPENMS_LOG_INFO, call);
+  }
+
 }
 
 START_TEST(BrukerTimsFile, "$Id$")
@@ -1027,7 +1029,7 @@ START_SECTION([EXTRA] load() of a zipped .d directory (.d.zip))
   {
     message = e.what();
   }
-  TEST_EQUAL(message.find("run.d (opentims") != std::string::npos, true)
+  TEST_EQUAL(message.find("run.d/analysis.tdf_bin (opentims") != std::string::npos, true)
 }
 END_SECTION
 
@@ -1069,7 +1071,7 @@ START_SECTION([EXTRA] load() reads the shallowest .d directory with analysis.tdf
   {
     message = e.what();
   }
-  TEST_EQUAL(message.find("run.d (opentims") != std::string::npos, true)
+  TEST_EQUAL(message.find("run.d/analysis.tdf_bin (opentims") != std::string::npos, true)
   TEST_EQUAL(message.find("__MACOSX") == std::string::npos, true)
 }
 END_SECTION
@@ -1736,7 +1738,7 @@ START_SECTION([EXTRA] frames that cannot be decoded are reported as ParseError)
   frame_mode.export_mode = BrukerTimsFile::Config::FRAME;
   const std::string d = makeSyntheticTdf(tmp.getPath() + "/corrupt.d", {{1, 0, '+', 0}, {2, 0, '+', 5}, {3, 0, '+', 0}});
 
-  const std::string expected = "Cannot read the Bruker TDF data: Error uncompressing frame";
+  const std::string expected = "Cannot read the Bruker TDF data: Frame 2: error uncompressing frame";
   TEST_EQUAL(hasText(parseErrorOf([&] { f.load(d, exp, frame_mode); }), expected), true)
   TEST_EQUAL(hasText(parseErrorOf([&] { f.load(d, exp); }), expected), true)
   TEST_EQUAL(hasText(parseErrorOf([&] { MSDataStoringConsumer consumer; f.transform(d, &consumer, frame_mode); }), expected), true)
@@ -1747,6 +1749,168 @@ START_SECTION([EXTRA] frames that cannot be decoded are reported as ParseError)
   first_frame.frame_id_max = 1;
   f.load(d, exp, first_frame);
   TEST_EQUAL(exp.size(), 1)
+}
+END_SECTION
+
+START_SECTION([EXTRA] a Frames table with a duplicate id is reported as ParseError)
+{
+  // CREATE TABLE ... AS SELECT drops Bruker's "Id INTEGER PRIMARY KEY", so frame 1 can be added a second time
+  const auto duplicateFrame1 = [](const std::string& database)
+  {
+    SqliteConnector(database, SqliteConnector::SqlOpenMode::READWRITE)
+      .executeStatement("CREATE TABLE t_ AS SELECT * FROM Frames; DROP TABLE Frames; ALTER TABLE t_ RENAME TO Frames; "
+                        "INSERT INTO Frames SELECT * FROM Frames WHERE Id = 1;");
+  };
+  TempDir tmp;
+  MSExperiment exp;
+  const std::string expected = "Frames.Id has duplicate values (number of rows beyond the distinct ids: 1)";
+  const std::string tdf = makeSyntheticTdf(tmp.getPath() + "/tdf.d", {{1, 0, '+', 0}, {2, 0, '+', 0}});
+  duplicateFrame1(tdf + "/analysis.tdf");
+  TEST_EXCEPTION(Exception::ParseError, BrukerTimsFile().load(tdf, exp))
+  TEST_EQUAL(hasText(parseErrorOf([&] { BrukerTimsFile().load(tdf, exp); }), expected), true)
+  const std::string tsf = writeFakeTsf(tmp.getPath() + "/tsf.d", {{1.0, 0, {0, 1}, {1206.0f, 1197486.0f}}});
+  duplicateFrame1(tsf + "/analysis.tsf");
+  TEST_EXCEPTION(Exception::ParseError, BrukerTimsFile().load(tsf, exp))
+  TEST_EQUAL(hasText(parseErrorOf([&] { BrukerTimsFile().load(tsf, exp); }), expected), true)
+}
+END_SECTION
+
+START_SECTION([EXTRA] a Frames.Id not stored as an integer is reported as ParseError by both loaders)
+{
+  struct IdCase
+  {
+    std::string name;
+    std::string id;      ///< the declaration of Id that replaces Bruker's "INTEGER PRIMARY KEY"
+    std::string options; ///< appended to CREATE TABLE
+    std::string change;  ///< applied to the rebuilt table
+  };
+  // ids '1' and '01' (a copy of frame 1), which the loaders read as frame 1 twice; a text id in a table without rowid,
+  // whose INTEGER PRIMARY KEY accepts text; a real-valued id in a table without primary key
+  const std::vector<IdCase> cases = {
+    {"text_key", "TEXT PRIMARY KEY", "",
+     "CREATE TEMP TABLE x AS SELECT * FROM Frames WHERE Id = '1'; UPDATE x SET Id = '01'; INSERT INTO Frames SELECT * FROM x;"},
+    {"without_rowid", "INTEGER PRIMARY KEY", " WITHOUT ROWID", "UPDATE Frames SET Id = 'two' WHERE Id = 2;"},
+    {"real", "INTEGER", "", "UPDATE Frames SET Id = 2.5 WHERE Id = 2;"}};
+  const auto rebuildFrames = [](const std::string& database, const IdCase& c)
+  {
+    SqliteConnector conn(database, SqliteConnector::SqlOpenMode::READWRITE);
+    std::string create;
+    {
+      SqliteQuery query(conn, "SELECT sql FROM sqlite_master WHERE name = 'Frames'");
+      query.next();
+      create = std::string(query.getText(0));
+    }
+    create.replace(create.find("Id INTEGER PRIMARY KEY"), 22, "Id " + c.id);
+    create.replace(create.find("Frames"), 6, "t_");
+    conn.executeStatement(create + c.options + "; INSERT INTO t_ SELECT * FROM Frames; DROP TABLE Frames; "
+                          "ALTER TABLE t_ RENAME TO Frames; " + c.change);
+  };
+  TempDir tmp;
+  MSExperiment exp;
+  MSImagingExperiment imaging;
+  for (const IdCase& c : cases)
+  {
+    const std::string prefix = tmp.getPath() + "/" + c.name;
+    // rows not stored as an integer: all rows of a TEXT key, else the one changed row
+    const auto expected = [&c](int frames)
+    {
+      return "a Frames.Id is not stored as an integer (number of such rows: "
+             + std::to_string(c.name == "text_key" ? frames + 1 : 1) + ")";
+    };
+    const std::string tdf = makeSyntheticTdf(prefix + "_tdf.d", {{1, 0, '+', 0}, {2, 0, '+', 0}});
+    rebuildFrames(tdf + "/analysis.tdf", c);
+    TEST_EXCEPTION(Exception::ParseError, BrukerTimsFile().load(tdf, exp))
+    TEST_EQUAL(hasText(parseErrorOf([&] { BrukerTimsFile().load(tdf, exp); }), expected(2)), true)
+    const std::string tsf = writeFakeTsf(prefix + "_tsf.d", {{1.0, 0, {0}, {1206.0f}}, {2.0, 0, {1}, {1197486.0f}}});
+    rebuildFrames(tsf + "/analysis.tsf", c);
+    TEST_EXCEPTION(Exception::ParseError, BrukerTimsFile().load(tsf, exp))
+    TEST_EQUAL(hasText(parseErrorOf([&] { BrukerTimsFile().load(tsf, exp); }), expected(2)), true)
+    const std::string tdf_imaging = makeTdfImagingRun(prefix + "_tdf_imaging.d");
+    rebuildFrames(tdf_imaging + "/analysis.tdf", c);
+    TEST_EXCEPTION(Exception::ParseError, BrukerTimsImagingFile().load(tdf_imaging, imaging))
+    TEST_EQUAL(hasText(parseErrorOf([&] { BrukerTimsImagingFile().load(tdf_imaging, imaging); }), expected(6)), true)
+    const std::string tsf_imaging = makeTsfImagingRun(prefix + "_tsf_imaging.d");
+    rebuildFrames(tsf_imaging + "/analysis.tsf", c);
+    TEST_EXCEPTION(Exception::ParseError, BrukerTimsImagingFile().load(tsf_imaging, imaging))
+    TEST_EQUAL(hasText(parseErrorOf([&] { BrukerTimsImagingFile().load(tsf_imaging, imaging); }), expected(6)), true)
+  }
+}
+END_SECTION
+
+START_SECTION([EXTRA] a Frames.Id outside 0 to INT_MAX is reported as ParseError by every loader)
+{
+  // frame 1 gets id -1 (the smallest id) or 2^32 (the largest id); the frame loops run over unsigned 32-bit ids from the
+  // smallest to the largest, so -1 would not end
+  TempDir tmp;
+  MSExperiment exp;
+  MSImagingExperiment imaging;
+  for (const std::string id : {"-1", "4294967296"})
+  {
+    const auto setId = [&id](const std::string& database)
+    {
+      SqliteConnector conn(database, SqliteConnector::SqlOpenMode::READWRITE);
+      conn.executeStatement("UPDATE Frames SET Id = " + id + " WHERE Id = 1");
+    };
+    const auto expected = [&id](int frames)
+    {
+      return "Frames.Id ranges from " + (id == "-1" ? id + " to " + std::to_string(frames) : "2 to " + id)
+             + ", outside the supported range 0 to 2147483647";
+    };
+    // BrukerTimsImagingFile::load checks each row of the Frames table itself, before the inner loader runs
+    const std::string expected_imaging = "Frames.Id of frame " + id + " is " + id + ", outside the supported range 0 to 2147483647";
+    const std::string prefix = tmp.getPath() + "/id" + id;
+    const std::string tdf = makeSyntheticTdf(prefix + "_tdf.d", {{1, 0, '+', 0}, {2, 0, '+', 0}});
+    setId(tdf + "/analysis.tdf");
+    MSDataStoringConsumer tdf_consumer;
+    TEST_EXCEPTION(Exception::ParseError, BrukerTimsFile().load(tdf, exp))
+    TEST_EXCEPTION(Exception::ParseError, BrukerTimsFile().transform(tdf, &tdf_consumer))
+    TEST_EQUAL(hasText(parseErrorOf([&] { BrukerTimsFile().load(tdf, exp); }), expected(2)), true)
+    const std::string tsf = writeFakeTsf(prefix + "_tsf.d", {{1.0, 0, {0}, {1206.0f}}, {2.0, 0, {1}, {1197486.0f}}});
+    setId(tsf + "/analysis.tsf");
+    MSDataStoringConsumer tsf_consumer;
+    TEST_EXCEPTION(Exception::ParseError, BrukerTimsFile().load(tsf, exp))
+    TEST_EXCEPTION(Exception::ParseError, BrukerTimsFile().transform(tsf, &tsf_consumer))
+    TEST_EQUAL(hasText(parseErrorOf([&] { BrukerTimsFile().load(tsf, exp); }), expected(2)), true)
+    const std::string tdf_imaging = makeTdfImagingRun(prefix + "_tdf_imaging.d");
+    setId(tdf_imaging + "/analysis.tdf");
+    TEST_EXCEPTION(Exception::ParseError, BrukerTimsImagingFile().load(tdf_imaging, imaging))
+    TEST_EQUAL(hasText(parseErrorOf([&] { BrukerTimsImagingFile().load(tdf_imaging, imaging); }), expected_imaging), true)
+    const std::string tsf_imaging = makeTsfImagingRun(prefix + "_tsf_imaging.d");
+    setId(tsf_imaging + "/analysis.tsf");
+    TEST_EXCEPTION(Exception::ParseError, BrukerTimsImagingFile().load(tsf_imaging, imaging))
+    TEST_EQUAL(hasText(parseErrorOf([&] { BrukerTimsImagingFile().load(tsf_imaging, imaging); }), expected_imaging), true)
+  }
+}
+END_SECTION
+
+START_SECTION([EXTRA] reading a TDF leaves the C locale of the process as it is)
+{
+  // opentims before 1.2.1 set the global locale to "C" while it read the Frames table, and with it the C locale of the
+  // whole process. Every C locale other than "C" shows that, so no decimal-comma locale is needed.
+  const std::string initial = std::setlocale(LC_ALL, nullptr);
+  std::string before;
+  for (const char* name : {"C.UTF-8", "C.utf8", "en_US.UTF-8", ".UTF-8"})
+  {
+    const char* set = std::setlocale(LC_ALL, name);
+    if (set != nullptr && std::string(set) != "C")
+    {
+      before = set;
+      break;
+    }
+  }
+  if (before.empty())
+  {
+    STATUS("no C locale other than \"C\" available: skipped")
+  }
+  else
+  {
+    TempDir tmp;
+    BrukerTimsFile f;
+    MSExperiment exp;
+    f.load(makeSyntheticTdf(tmp.getPath() + "/locale.d", {{1, 0, '+', 0}}), exp);
+    TEST_STRING_EQUAL(std::setlocale(LC_ALL, nullptr), before)
+  }
+  std::setlocale(LC_ALL, initial.c_str());
 }
 END_SECTION
 
@@ -1862,6 +2026,151 @@ START_SECTION([EXTRA] DIA-PASEF frames that the Frames table lacks are skipped)
   TEST_EQUAL(consumer.ms1Map() != nullptr, true)
   ABORT_IF(consumer.ms1Map() == nullptr)
   TEST_EQUAL(consumer.ms1Map()->size(), 2)
+}
+END_SECTION
+
+START_SECTION([EXTRA] loadDIAStreaming() gives the same MS2 spectra in the same order with any number of decoding threads)
+{
+  // The MS2 frames of loadDIAStreaming() are decoded in batches of 256 frames, by a team of its own
+  // (dia_ms2_decode_threads) or by the threads of the caller (dia_ms2_parallel_for). The spectra and their order are
+  // those of decoding one frame after the other, over several batches and with frames that give no spectrum. Errors
+  // in the data and errors of the caller's loop leave the parallel work as exceptions.
+  TempDir tmp;
+  BrukerTimsFile f;
+  std::vector<SyntheticFrame> frames{{1, 0, '+', 0}};
+  std::map<uint32_t, std::vector<SyntheticPeak>> peaks{{1, {{100, 1000, 10}}}};
+  std::vector<uint32_t> dia;
+  for (uint32_t id = 2; id <= 600; ++id) // one window group of 599 frames: three batches
+  {
+    frames.push_back({id, 9, '+', 0});
+    dia.push_back(id);
+    if (id % 7 == 0) continue; // no peaks: no spectra
+    peaks[id] = {{100, 1000 + id, 10 + id}, {200, 900 + id, 5}};
+    if (id % 5 != 0) peaks[id].push_back({700, 2000 + 2 * id, 20 + id}); // the second window only sometimes
+  }
+  const std::string d = makeSyntheticTdf(tmp.getPath() + "/many.d", frames, peaks);
+  addSyntheticDIAWindows(d, dia);
+  // frame 300, in the second batch, cannot be decoded
+  std::vector<SyntheticFrame> corrupt_frames = frames;
+  corrupt_frames[299] = {300, 9, '+', 5};
+  std::map<uint32_t, std::vector<SyntheticPeak>> corrupt_peaks = peaks;
+  corrupt_peaks.erase(300);
+  const std::string corrupt = makeSyntheticTdf(tmp.getPath() + "/corrupt.d", corrupt_frames, corrupt_peaks);
+  addSyntheticDIAWindows(corrupt, dia);
+
+  const auto stream = [&f](const std::string& path, const BrukerTimsFile::Config& config)
+  {
+    ExperimentalSettings settings;
+    auto consumer = std::make_unique<InspectableSwathConsumer>(f.readDIAMetadata(path, settings, config).boundaries);
+    consumer->setExperimentalSettings(settings);
+    f.loadDIAStreaming(path, *consumer, config);
+    return consumer;
+  };
+  const auto difference = [](const InspectableSwathConsumer& expected, const InspectableSwathConsumer& actual)
+  {
+    std::string result;
+    for (Size window = 0; window < 2; ++window)
+    {
+      if (expected.swathMap(window) == nullptr || actual.swathMap(window) == nullptr)
+      {
+        result += "no map of window " + std::to_string(window) + "; ";
+        continue;
+      }
+      result += spectraDifference(spectrumPointers(*expected.swathMap(window)), spectrumPointers(*actual.swathMap(window)));
+    }
+    return result;
+  };
+  // a loop of the caller: thread t runs the indices t, t + threads, ... with slot t
+  const auto threadLoop = [](int threads)
+  {
+    return [threads](long n, const std::function<void(long, int)>& body)
+    {
+      std::vector<std::thread> team;
+      for (int t = 0; t < threads; ++t)
+      {
+        team.emplace_back([&body, n, threads, t] { for (long i = t; i < n; i += threads) body(i, t); });
+      }
+      for (std::thread& thread : team) thread.join();
+    };
+  };
+
+  BrukerTimsFile::Config serial;
+  serial.dia_ms2_decode_threads = 1;
+  const auto expected = stream(d, serial);
+  TEST_EQUAL(expected->swathMap(0) != nullptr && expected->swathMap(1) != nullptr, true)
+  ABORT_IF(expected->swathMap(0) == nullptr || expected->swathMap(1) == nullptr)
+  TEST_EQUAL(expected->swathMap(0)->size(), 514) // the 599 frames less the 85 without peaks
+  TEST_EQUAL(expected->swathMap(1)->size(), 411) // less those without a peak in the second window as well
+  for (const int threads : {2, 4, 7})
+  {
+    BrukerTimsFile::Config config;
+    config.dia_ms2_decode_threads = threads;
+    TEST_STRING_EQUAL(difference(*expected, *stream(d, config)), "")
+  }
+  for (const int threads : {1, 3})
+  {
+    BrukerTimsFile::Config config;
+    config.dia_ms2_parallel_for = threadLoop(threads);
+    config.dia_ms2_parallel_for_slots = threads;
+    TEST_STRING_EQUAL(difference(*expected, *stream(d, config)), "")
+  }
+
+  // a frame that cannot be decoded is a ParseError, with a team of its own and with the caller's loop
+  const std::string expected_error = "Cannot read the Bruker TDF data: Frame 300: error uncompressing frame";
+  for (const int threads : {1, 4})
+  {
+    BrukerTimsFile::Config config;
+    config.dia_ms2_decode_threads = threads;
+    TEST_EQUAL(hasText(parseErrorOf([&] { stream(corrupt, config); }), expected_error), true)
+  }
+  BrukerTimsFile::Config caller;
+  caller.dia_ms2_parallel_for = threadLoop(3);
+  caller.dia_ms2_parallel_for_slots = 3;
+  TEST_EQUAL(hasText(parseErrorOf([&] { stream(corrupt, caller); }), expected_error), true)
+
+  // a slot out of range and an index that the loop leaves out are errors of the caller
+  BrukerTimsFile::Config bad_slot;
+  bad_slot.dia_ms2_parallel_for = threadLoop(3);
+  bad_slot.dia_ms2_parallel_for_slots = 2;
+  TEST_EXCEPTION(Exception::InvalidParameter, stream(d, bad_slot))
+  BrukerTimsFile::Config skipping;
+  skipping.dia_ms2_parallel_for = [](long n, const std::function<void(long, int)>& body) { for (long i = 1; i < n; ++i) body(i, 0); };
+  TEST_EXCEPTION(Exception::InvalidParameter, stream(d, skipping))
+  BrukerTimsFile::Config twice;
+  twice.dia_ms2_parallel_for = [](long n, const std::function<void(long, int)>& body) { for (long i = 0; i < n; ++i) body(i, 0); body(0, 0); };
+  TEST_EXCEPTION(Exception::InvalidParameter, stream(d, twice))
+}
+END_SECTION
+
+START_SECTION([EXTRA] the calibration in use is logged at debug level; fallbacks name their axis)
+{
+  // The usual calibration (MzCalibration for m/z, TimsCalibration for 1/K0) is not news: it is logged only with -debug.
+  // A fallback to the linear model is a warning that names the axis.
+  const ScopedEnvironmentVariable no_sdk("OPENMS_BRUKER_SDK_PATH"); // with a Bruker SDK, AUTO does not fall back
+  TempDir tmp;
+  MSExperiment exp;
+
+  // TSF run with a usable MzCalibration table
+  const std::string tsf = writeFakeTsf(tmp.getPath() + "/tsf.d", {{1.0, 0, {0, 1}, {1206.0f, 1197486.0f}}});
+  const std::string tsf_info = infoOf([&] { BrukerTimsFile().load(tsf, exp); });
+  TEST_EQUAL(exp.size(), 1)
+  TEST_FALSE(hasText(tsf_info, "MzCalibration table"))
+
+  // TDF run without calibration tables: m/z and 1/K0 fall back to the linear models, each with its own warning
+  const std::string tdf = makeSyntheticTdf(tmp.getPath() + "/tdf.d", {{1, 0, '+', 0}});
+  std::string tdf_info;
+  const std::string tdf_warnings = warningsOf([&] { tdf_info = infoOf([&] { BrukerTimsFile().load(tdf, exp); }); });
+  TEST_TRUE(hasText(tdf_warnings, "TIMS m/z calibration: MzCalibration table not usable"))
+  TEST_TRUE(hasText(tdf_warnings, "TIMS 1/K0 calibration: TimsCalibration table not usable"))
+  TEST_FALSE(hasText(tdf_info, "TIMS calibration:"))
+
+  // the linear strategy is a choice: one info line for both axes, no warning about the 1/K0 axis
+  BrukerTimsFile::Config linear;
+  linear.tims_calibration_strategy = BrukerTimsFile::Config::TimsCalibrationStrategy::LINEAR;
+  std::string linear_info;
+  const std::string linear_warnings = warningsOf([&] { linear_info = infoOf([&] { BrukerTimsFile().load(tdf, exp, linear); }); });
+  TEST_TRUE(hasText(linear_info, "TIMS calibration: linear m/z and 1/K0 (GlobalMetadata)"))
+  TEST_FALSE(hasText(linear_warnings, "TIMS 1/K0 calibration"))
 }
 END_SECTION
 
@@ -2136,6 +2445,185 @@ START_SECTION([EXTRA] spectra have the polarity of their frames)
 }
 END_SECTION
 
+START_SECTION([EXTRA] spectra have the scan window of the acquisition)
+{
+  // The m/z range of the acquisition (GlobalMetadata MzAcqRangeLower and MzAcqRangeUpper) was only used for the m/z
+  // calibration, so the spectra had no scan window and mzML had no scanWindowList, which some tools need (MSBooster
+  // filters the predicted fragments by it).
+  TempDir tmp;
+  BrukerTimsFile f;
+  BrukerTimsFile::Config frame_mode;
+  frame_mode.export_mode = BrukerTimsFile::Config::FRAME;
+  // the scan windows of the spectra, "[<begin>,<end>]" each, nothing for a spectrum without one
+  const auto windows = [](const MSExperiment& exp)
+  {
+    std::ostringstream os;
+    for (const MSSpectrum& s : exp)
+    {
+      os << '(';
+      for (const ScanWindow& w : s.getInstrumentSettings().getScanWindows()) os << '[' << w.begin << ',' << w.end << ']';
+      os << ')';
+    }
+    return os.str();
+  };
+
+  // MS1 frames (makeSyntheticTdf(): MzAcqRangeLower 100, MzAcqRangeUpper 1700) in every export mode and read function
+  const std::string ms1 = makeSyntheticTdf(tmp.getPath() + "/ms1.d", {{1, 0, '+', 0}, {2, 0, '+', 0}});
+  MSExperiment exp;
+  f.load(ms1, exp, frame_mode);
+  TEST_STRING_EQUAL(windows(exp), "([100,1700])([100,1700])")
+  f.load(ms1, exp); // AUTO: the MS1 frames of a run without DDA-PASEF precursors
+  TEST_STRING_EQUAL(windows(exp), "([100,1700])([100,1700])")
+  MSDataStoringConsumer streamed;
+  f.transform(ms1, &streamed);
+  TEST_STRING_EQUAL(windows(streamed.getData()), "([100,1700])([100,1700])")
+  // mzML has it as the scanWindowList of the scan, and the mzML reader reads it back
+  std::string mzml;
+  MzMLFile().storeBuffer(mzml, exp);
+  TEST_TRUE(hasText(mzml, "<scanWindowList count=\"1\">"))
+  TEST_TRUE(hasText(mzml, "accession=\"MS:1000501\" name=\"scan window lower limit\" value=\"100\" unitAccession=\"MS:1000040\" "
+                          "unitName=\"m/z\" unitCvRef=\"MS\""))
+  TEST_TRUE(hasText(mzml, "accession=\"MS:1000500\" name=\"scan window upper limit\" value=\"1700\" unitAccession=\"MS:1000040\" "
+                          "unitName=\"m/z\" unitCvRef=\"MS\""))
+  MSExperiment reread;
+  MzMLFile().loadBuffer(mzml, reread);
+  TEST_STRING_EQUAL(windows(reread), "([100,1700])([100,1700])")
+
+  // DDA-PASEF: the MS2 spectrum of a precursor
+  const std::string dda = makeSyntheticTdf(tmp.getPath() + "/dda.d", {{1, 8, '+', 0}, {2, 8, '+', 0}},
+    {{1, {{150, 20000, 100}}}, {2, {{150, 20000, 100}}}});
+  {
+    SqliteConnector conn(dda + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE);
+    conn.executeStatement("CREATE TABLE Precursors (Id INTEGER PRIMARY KEY, LargestPeakMz REAL, AverageMz REAL, MonoisotopicMz REAL, "
+                          "Charge INTEGER, ScanNumber REAL, Intensity REAL, Parent INTEGER);");
+    conn.executeStatement("INSERT INTO Precursors VALUES (1, 500.25, 500.3, 500.25, 2, 150.0, 1000.0, NULL);");
+    conn.executeStatement("CREATE TABLE PasefFrameMsMsInfo (Frame INTEGER NOT NULL, ScanNumBegin INTEGER NOT NULL, "
+                          "ScanNumEnd INTEGER NOT NULL, IsolationMz REAL NOT NULL, IsolationWidth REAL NOT NULL, "
+                          "CollisionEnergy REAL NOT NULL, Precursor INTEGER, PRIMARY KEY(Frame, ScanNumBegin)) WITHOUT ROWID;");
+    conn.executeStatement("INSERT INTO PasefFrameMsMsInfo VALUES (1, 100, 201, 500.25, 2.0, 30.0, 1), "
+                          "(2, 100, 201, 500.25, 2.0, 30.0, 1);");
+  }
+  f.load(dda, exp);
+  TEST_EQUAL(exp.size(), 1)
+  ABORT_IF(exp.size() != 1)
+  TEST_EQUAL(exp[0].getMSLevel(), 2)
+  TEST_STRING_EQUAL(windows(exp), "([100,1700])")
+
+  // DIA-PASEF: MS1 and MS2 spectra, also streamed into SWATH maps
+  const std::string dia = makeSyntheticTdf(tmp.getPath() + "/dia.d", {{1, 0, '+', 0}, {2, 9, '+', 0}, {3, 0, '+', 0}},
+                                           {{2, {{150, 20000, 100}}}});
+  addSyntheticDIAWindows(dia, {2});
+  f.load(dia, exp);
+  Size ms2 = 0;
+  for (const MSSpectrum& s : exp) ms2 += s.getMSLevel() == 2;
+  TEST_EQUAL(ms2, 1)
+  TEST_STRING_EQUAL(windows(exp), "([100,1700])([100,1700])([100,1700])")
+  ExperimentalSettings settings;
+  InspectableSwathConsumer consumer(f.readDIAMetadata(dia, settings).boundaries);
+  consumer.setExperimentalSettings(settings);
+  f.loadDIAStreaming(dia, consumer);
+  TEST_TRUE(consumer.ms1Map() != nullptr)
+  TEST_TRUE(consumer.swathMap(0) != nullptr)
+  ABORT_IF(consumer.ms1Map() == nullptr || consumer.swathMap(0) == nullptr)
+  TEST_STRING_EQUAL(windows(*consumer.ms1Map()), "([100,1700])([100,1700])")
+  TEST_STRING_EQUAL(windows(*consumer.swathMap(0)), "([100,1700])")
+
+  // TSF data (writeFakeTsf(): MzAcqRangeLower 100.000000, MzAcqRangeUpper 2000.000000): MS1 and MS/MS frames
+  const std::vector<FakeTsfFrame> lc{{1.0, 0, {0, 1}, {1206.0f, 1197486.0f}}, {1.5, 2, {2}, {1256.0f}, 516.4264787230516}};
+  f.load(writeFakeTsf(tmp.getPath() + "/tsf.d", lc), exp);
+  TEST_STRING_EQUAL(windows(exp), "([100,2000])([100,2000])")
+
+  // no scan window without the keys, or with values that are not a range of m/z (m/z from the MzCalibration table)
+  int no_window = 0;
+  for (const std::string& change : {std::string("DELETE FROM GlobalMetadata WHERE Key IN ('MzAcqRangeLower', 'MzAcqRangeUpper')"),
+                                    std::string("DELETE FROM GlobalMetadata WHERE Key = 'MzAcqRangeUpper'"),
+                                    std::string("UPDATE GlobalMetadata SET Value = 'n/a' WHERE Key = 'MzAcqRangeLower'"),
+                                    std::string("UPDATE GlobalMetadata SET Value = '-1' WHERE Key = 'MzAcqRangeLower'"),
+                                    std::string("UPDATE GlobalMetadata SET Value = '100' WHERE Key = 'MzAcqRangeUpper'")})
+  {
+    const std::string d = writeFakeTsf(tmp.getPath() + "/no_window_" + std::to_string(++no_window) + ".d", lc);
+    {
+      SqliteConnector conn(d + "/analysis.tsf", SqliteConnector::SqlOpenMode::READWRITE);
+      conn.executeStatement(change + ";");
+    }
+    f.load(d, exp);
+    TEST_STRING_EQUAL(windows(exp), "()()")
+    MzMLFile().storeBuffer(mzml, exp);
+    TEST_FALSE(hasText(mzml, "scanWindowList"))
+  }
+}
+END_SECTION
+
+START_SECTION([EXTRA] spectra of MALDI runs have the spot of their frames)
+{
+  // MaldiFrameInfo.SpotName was read for TSF data only, so the spectra of TDF MALDI runs had no spot name
+  TempDir tmp;
+  BrukerTimsFile f;
+  BrukerTimsFile::Config frame_mode;
+  frame_mode.export_mode = BrukerTimsFile::Config::FRAME;
+  // the spot names of the spectra, '-' for none
+  const auto spots = [](const MSExperiment& exp)
+  {
+    std::string result;
+    for (const MSSpectrum& s : exp)
+    {
+      result += (result.empty() ? "" : ",") + (s.metaValueExists("maldi_spot_id") ? s.getMetaValue("maldi_spot_id").toString() : "-");
+    }
+    return result;
+  };
+  const auto addSpots = [](const std::string& d, const std::string& rows)
+  {
+    SqliteConnector conn(d + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE);
+    conn.executeStatement("CREATE TABLE MaldiFrameInfo (Frame INTEGER PRIMARY KEY, Chip INTEGER, SpotName TEXT, "
+                          "RegionNumber INTEGER, XIndexPos INTEGER, YIndexPos INTEGER);");
+    conn.executeStatement("INSERT INTO MaldiFrameInfo VALUES " + rows + ";");
+  };
+
+  // a MALDI spot run of MS1 frames: frame 3 has no spot name (NULL), frame 4 no row
+  const std::string ms1 = makeSyntheticTdf(tmp.getPath() + "/ms1.d", {{1, 0, '+', 0}, {2, 0, '+', 0}, {3, 0, '+', 0}, {4, 0, '+', 0}});
+  addSpots(ms1, "(1, 0, 'A1', 0, 1, 1), (2, 0, 'A2', 0, 2, 1), (3, 0, NULL, 0, 3, 1)");
+  MSExperiment exp;
+  f.load(ms1, exp, frame_mode);
+  TEST_STRING_EQUAL(spots(exp), "A1,A2,-,-")
+  f.load(ms1, exp); // AUTO: the MS1 frames of a run without DDA-PASEF precursors
+  TEST_STRING_EQUAL(spots(exp), "A1,A2,-,-")
+  MSDataStoringConsumer streamed;
+  f.transform(ms1, &streamed);
+  TEST_STRING_EQUAL(spots(streamed.getData()), "A1,A2,-,-")
+  // the mzML writer writes it as the spotID attribute
+  std::string mzml;
+  MzMLFile().storeBuffer(mzml, exp);
+  TEST_TRUE(hasText(mzml, "spotID=\"A1\""))
+  TEST_TRUE(hasText(mzml, "spotID=\"A2\""))
+
+  // a run without MaldiFrameInfo (LC-MS) gives no spot names
+  const std::string lc = makeSyntheticTdf(tmp.getPath() + "/lc.d", {{1, 0, '+', 0}, {2, 0, '+', 0}});
+  f.load(lc, exp, frame_mode);
+  TEST_STRING_EQUAL(spots(exp), "-,-")
+
+  // a DDA-PASEF MS2 spectrum has the spot of the first frame of its precursor
+  const std::string dda = makeSyntheticTdf(tmp.getPath() + "/dda.d", {{1, 8, '+', 0}, {2, 8, '+', 0}},
+    {{1, {{150, 20000, 100}}}, {2, {{150, 20000, 100}}}});
+  {
+    SqliteConnector conn(dda + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE);
+    conn.executeStatement("CREATE TABLE Precursors (Id INTEGER PRIMARY KEY, LargestPeakMz REAL, AverageMz REAL, MonoisotopicMz REAL, "
+                          "Charge INTEGER, ScanNumber REAL, Intensity REAL, Parent INTEGER);");
+    conn.executeStatement("INSERT INTO Precursors VALUES (1, 500.25, 500.3, 500.25, 2, 150.0, 1000.0, NULL);");
+    conn.executeStatement("CREATE TABLE PasefFrameMsMsInfo (Frame INTEGER NOT NULL, ScanNumBegin INTEGER NOT NULL, "
+                          "ScanNumEnd INTEGER NOT NULL, IsolationMz REAL NOT NULL, IsolationWidth REAL NOT NULL, "
+                          "CollisionEnergy REAL NOT NULL, Precursor INTEGER, PRIMARY KEY(Frame, ScanNumBegin)) WITHOUT ROWID;");
+    conn.executeStatement("INSERT INTO PasefFrameMsMsInfo VALUES (1, 100, 201, 500.25, 2.0, 30.0, 1), "
+                          "(2, 100, 201, 500.25, 2.0, 30.0, 1);");
+  }
+  addSpots(dda, "(1, 0, 'B1', 0, 1, 1), (2, 0, 'B2', 0, 2, 1)");
+  f.load(dda, exp);
+  TEST_EQUAL(exp.size(), 1)
+  ABORT_IF(exp.size() != 1)
+  TEST_STRING_EQUAL(exp[0].getNativeID(), "frame=1 scan=100 precursor=1")
+  TEST_STRING_EQUAL(spots(exp), "B1")
+}
+END_SECTION
+
 START_SECTION([EXTRA] the source file has the file format term of Bruker TDF data)
 {
   // The file type was "Bruker TDF", which is not the name of the PSI-MS term (MS:1002817 "Bruker TDF format"), so the
@@ -2363,7 +2851,7 @@ START_SECTION(MzCalibrationTof2MzConverter ModelType 2 matches the Bruker SDK in
   // C3/C4 repeat C0/C2 in ModelType 2: no cubic term, no mass offset
   TEST_EQUAL(m.c3, 0.0)
   TEST_EQUAL(m.c4, 0.0)
-  TEST_EQUAL(m.correction.n, 7)
+  TEST_EQUAL(m.correction.coefficients.size(), 7)
   MzCalibrationTof2MzConverter conv({m});
 
   // Below, inside (150000, 250000) and above the calibrant range [225.95, 1519.71]
@@ -2415,13 +2903,12 @@ START_SECTION(MzCalibrationTof2MzConverter round-trip via inverse_convert)
   // below the limit after a positive correction; the inverse must still find the original TOF
   {
     MzCal cal = mzCalModelType2();
-    cal.correction.n = 1;
-    cal.correction.coefficients = {0.05, 0, 0, 0, 0, 0, 0}; // constant 50 mDa correction
+    cal.correction.coefficients = {0.05}; // constant 50 mDa correction
     auto m_edge = MzCalibrationTof2MzConverter::makeFrameModel(cal, MT2_FRAME_T1, MT2_FRAME_T2);
     const uint32_t tof_edge = 64000;
-    m_edge.correction.n = 0;
+    m_edge.correction.coefficients.clear();
     const double base_edge = MzCalibrationTof2MzConverter::tofToMz(m_edge, tof_edge);
-    m_edge.correction.n = 1;
+    m_edge.correction.coefficients = {0.05};
     m_edge.correction.low = base_edge - 0.01; // base just inside the range
     const double mz_edge = MzCalibrationTof2MzConverter::tofToMz(m_edge, tof_edge); // base - 0.05
     TEST_EQUAL(mz_edge < m_edge.correction.low, true)
@@ -2611,6 +3098,41 @@ START_SECTION(std::unique_ptr<Tof2MzConverter> tryCreateMzCalibrationConverter(c
     }
   }
 
+  // ModelType 2 with 10 correction coefficients (C7 = 10, columns up to C17): the calibration of frame 1 in calibration
+  // state 1 of MassIVE MSV000100513 (00000000instrumentblank_1_1_1382.d, MetaboScape 3.8), with dC1 = 0 (no temperature
+  // correction, as for a calibration state), and the m/z of the Bruker SDK in that state
+  {
+    const std::string d = tmp_dir.getPath() + "/c7_10.d";
+    std::filesystem::create_directories(d);
+    {
+      SqliteConnector conn(d + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE_OR_CREATE);
+      conn.executeStatement("CREATE TABLE MzCalibration (Id INTEGER PRIMARY KEY, ModelType INTEGER, DigitizerTimebase REAL, "
+                            "DigitizerDelay REAL, T1 REAL, T2 REAL, dC1 REAL, dC2 REAL, C0, C1, C2, C3, C4, C5, C6, C7, C8, C9, "
+                            "C10, C11, C12, C13, C14, C15, C16, C17);");
+      conn.executeStatement("INSERT INTO MzCalibration VALUES (1, 2, 0.125, 25738.0, 20.836427616968663, 23.743179097191504, 0.0, 0.0, "
+                            "279.34257982457854, 154286.43912999926, -0.0001542215262326737, 279.34257982457854, -0.00015422153533786297, "
+                            "179.97305, 1473.734097, 10, 0.014681650848653971, -0.0002806561390871395, 2.179664738433179e-06, "
+                            "-8.991179229312216e-09, 2.185565783899354e-11, -3.2852413956987146e-14, 3.0900082670490244e-17, "
+                            "-1.771014498280321e-20, 5.6559038144743545e-24, -7.714173272416829e-28);");
+      conn.executeStatement("CREATE TABLE Frames (Id INTEGER PRIMARY KEY, MzCalibration INTEGER, T1 REAL, T2 REAL);");
+      conn.executeStatement("INSERT INTO Frames VALUES (1, 1, 20.86080905241482, 23.828115717154407);");
+    }
+    auto conv_c7 = tryCreateMzCalibrationConverter(d);
+    TEST_NOT_EQUAL(conv_c7.get(), nullptr)
+    if (conv_c7)
+    {
+      const std::vector<uint32_t> tofs = {20000, 60000, 120000, 200000, 280000, 360000};
+      const std::vector<double> sdk = {120.6037908827851, 167.59747122755104, 252.5523153879278, 392.8260608613916,
+                                       563.9571967252305, 765.9454371955611};
+      std::vector<double> mz(tofs.size());
+      conv_c7->convert(1, mz.data(), tofs.data(), static_cast<uint32_t>(tofs.size()));
+      for (size_t i = 0; i < tofs.size(); ++i)
+      {
+        TEST_TRUE(std::abs(mz[i] - sdk[i]) / sdk[i] * 1e6 < 1e-4) // ppm
+      }
+    }
+  }
+
   // a frame using an unsupported ModelType, a missing table or a missing file: no converter
   TEST_EQUAL(tryCreateMzCalibrationConverter(make_d("model9", 9, true)).get(), nullptr)
   const std::string empty_d = tmp_dir.getPath() + "/empty.d";
@@ -2624,21 +3146,915 @@ START_SECTION(std::unique_ptr<Tof2MzConverter> tryCreateMzCalibrationConverter(c
 }
 END_SECTION
 
+START_SECTION([EXTRA] calibration states of calibration.sqlite: tryCreateMzCalibrationConverter() and tryCreateRationalConverter() with a state)
+{
+  TempDir tmp;
+  const auto ppm = [](double mz, double expected) { return std::abs(mz - expected) / expected * 1e6; };
+  // one MS1 and one MS2 frame (the states map all frames)
+  const auto make_run = [&tmp](const std::string& name, const CalibrationStateRun& run,
+                               const std::vector<std::tuple<int, std::string, std::string>>& more_states = {})
+  {
+    const std::string d = makeSyntheticTdf(tmp.getPath() + "/" + name + ".d", {{1, 0, '+', 0}, {2, 8, '+', 0}});
+    addCalibrationState(d, run, more_states);
+    return d;
+  };
+
+  // the calibrant ranges (C5, C6) of the ModelType 2 rows of the runs, in analysis.tdf and in the state
+  const std::map<std::string, std::vector<double>> calibrant_limits = {
+    {"MSV000094038", {89.976644, 975.81315, 1247.762845}}, {"MSV000100513", {179.97305, 1473.734097}}};
+
+  // the state and the acquisition calibration give the m/z and 1/K0 of the Bruker SDK with and without it
+  for (const CalibrationStateRun& run : calibrationStateRuns())
+  {
+    const std::string d = make_run(run.name, run);
+    const auto files = filesIn(d);
+    TEST_EQUAL(files.count("calibration.sqlite-wal") + files.count("calibration.sqlite-shm"), 0)
+    const auto mz_state = tryCreateMzCalibrationConverter(d, 1);
+    const auto mz_acquisition = tryCreateMzCalibrationConverter(d);
+    const auto im_state = tryCreateRationalConverter(d, 1);
+    const auto im_acquisition = tryCreateRationalConverter(d);
+    TEST_NOT_EQUAL(mz_state.get(), nullptr)
+    TEST_NOT_EQUAL(mz_acquisition.get(), nullptr)
+    TEST_NOT_EQUAL(im_state.get(), nullptr)
+    TEST_NOT_EQUAL(im_acquisition.get(), nullptr)
+    if (!mz_state || !mz_acquisition || !im_state || !im_acquisition) continue;
+    for (const uint32_t frame : {1u, 2u})
+    {
+      std::vector<double> mz(run.tofs.size()), mz_acq(run.tofs.size());
+      mz_state->convert(frame, mz.data(), run.tofs.data(), static_cast<uint32_t>(run.tofs.size()));
+      mz_acquisition->convert(frame, mz_acq.data(), run.tofs.data(), static_cast<uint32_t>(run.tofs.size()));
+      for (size_t i = 0; i < run.tofs.size(); ++i)
+      {
+        TEST_TRUE(ppm(mz[i], run.sdk_mz[i]) < 1e-4)
+        TEST_TRUE(ppm(mz_acq[i], run.sdk_mz_acquisition[i]) < 1e-3)
+      }
+      std::vector<double> im(run.scans.size()), im_acq(run.scans.size());
+      im_state->convert(frame, im.data(), run.scans.data(), static_cast<uint32_t>(run.scans.size()));
+      im_acquisition->convert(frame, im_acq.data(), run.scans.data(), static_cast<uint32_t>(run.scans.size()));
+      for (size_t i = 0; i < run.scans.size(); ++i)
+      {
+        TEST_TRUE(std::abs(im[i] - run.sdk_im[i]) < 1e-12)
+        TEST_TRUE(std::abs(im_acq[i] - run.sdk_im_acquisition[i]) < 1e-12)
+      }
+    }
+    // TOF -> m/z -> TOF with the state and the acquisition calibration (ModelType 1 with a cubic term; ModelType 2 with 7
+    // and 10 correction coefficients), also just inside and outside the calibrant ranges (C5, C6) of the ModelType 2 rows
+    const auto limits = calibrant_limits.find(run.name);
+    for (Tof2MzConverter* conv : {mz_state.get(), mz_acquisition.get()})
+    {
+      std::vector<uint32_t> tofs(run.tofs.begin(), run.tofs.end());
+      for (double limit : limits != calibrant_limits.end() ? limits->second : std::vector<double>())
+      {
+        uint32_t at_limit = 0;
+        conv->inverse_convert(1, &at_limit, &limit, 1);
+        TEST_TRUE(at_limit > 2)
+        for (uint32_t tof = std::max<uint32_t>(at_limit, 2) - 2; tof <= at_limit + 2; ++tof) tofs.push_back(tof);
+      }
+      for (uint32_t tof : tofs)
+      {
+        double mz = 0.0;
+        conv->convert(1, &mz, &tof, 1);
+        uint32_t back = 0;
+        conv->inverse_convert(1, &back, &mz, 1);
+        TEST_EQUAL(back, tof)
+      }
+    }
+    // reading calibration.sqlite (WAL mode) writes nothing next to it
+    TEST_TRUE(filesIn(d) == files)
+  }
+
+  // a state that cannot be used for an axis: no converter for it (the caller uses the acquisition calibration)
+  const CalibrationStateRun& run = calibrationStateRuns()[0];
+  const std::string nulls = "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL";
+  const std::string d = make_run("unusable", run, {
+    {2, "3, 285.8, 153883.9, -0.09, 0.0, 0.0, " + nulls, "1, 1, 1190, 200.6, 4.7, 42.9, 1, 0.11, 114.6, 6.3, 317.6"},
+    // ModelType 2 with C7 = 11 coefficients, more than the columns (up to C17) hold
+    {3, "2, 279.3, 154286.4, -0.0002, 279.3, -0.0002, 179.9, 1473.7, 11, 0.01, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0",
+     run.state_tims_calibration}});
+  TEST_EQUAL(tryCreateMzCalibrationConverter(d, 2).get(), nullptr) // ModelType 3
+  TEST_EQUAL(tryCreateRationalConverter(d, 2).get(), nullptr)      // TimsCalibration ModelType 1
+  TEST_EQUAL(tryCreateMzCalibrationConverter(d, 3).get(), nullptr) // C7 beyond the columns
+  TEST_NOT_EQUAL(tryCreateRationalConverter(d, 3).get(), nullptr)
+  TEST_EQUAL(tryCreateMzCalibrationConverter(d, 7).get(), nullptr) // no such state
+  TEST_EQUAL(tryCreateRationalConverter(d, 7).get(), nullptr)
+  // a TimsCalibration row of another ModelType that no frame uses is not checked: 1/K0 from the state
+  {
+    const std::string unused = make_run("unused_row", run);
+    {
+      SqliteConnector conn(unused + "/calibration.sqlite", SqliteConnector::SqlOpenMode::READWRITE);
+      conn.executeStatement("INSERT INTO TimsCalibration VALUES (1, 2, 1, 1, 1190, 200.6, 4.7, 42.9, 1, 0.11, 114.6, 6.3, 317.6);");
+    }
+    const auto im_state = tryCreateRationalConverter(unused, 1);
+    TEST_NOT_EQUAL(im_state.get(), nullptr)
+    if (im_state)
+    {
+      std::vector<double> im(run.scans.size());
+      im_state->convert(1, im.data(), run.scans.data(), static_cast<uint32_t>(run.scans.size()));
+      for (size_t i = 0; i < run.scans.size(); ++i) TEST_TRUE(std::abs(im[i] - run.sdk_im[i]) < 1e-12)
+    }
+  }
+  // changes in calibration.sqlite-wal, which cannot be read without writing: no converter for a state (with a warning)
+  {
+    const std::string wal = make_run("wal", run);
+    std::ofstream((wal + "/calibration.sqlite-wal").c_str(), std::ios::binary) << "uncheckpointed frames";
+    decltype(tryCreateMzCalibrationConverter(wal, 1)) mz_state;
+    decltype(tryCreateRationalConverter(wal, 1)) im_state;
+    const std::string warnings = warningsOf([&] { mz_state = tryCreateMzCalibrationConverter(wal, 1); im_state = tryCreateRationalConverter(wal, 1); });
+    TEST_EQUAL(mz_state.get(), nullptr)
+    TEST_EQUAL(im_state.get(), nullptr)
+    TEST_TRUE(hasText(warnings, "is not usable for m/z (calibration.sqlite-wal holds unmerged changes)"))
+    TEST_TRUE(hasText(warnings, "is not usable for 1/K0 (calibration.sqlite-wal holds unmerged changes)"))
+    TEST_NOT_EQUAL(tryCreateMzCalibrationConverter(wal).get(), nullptr) // the acquisition calibration
+    TEST_NOT_EQUAL(tryCreateRationalConverter(wal).get(), nullptr)
+  }
+  // frames mapped to different rows of the state (as in imaging runs, where each frame has its own row), with the mapping
+  // tables written out of frame order: each frame gets the m/z and 1/K0 of its own row
+  {
+    const std::string nulls = "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL";
+    CalibrationStateRun other = run; // state rows with another C0 (m/z) and C6 (1/K0)
+    other.frame_mz_calibration = "1, 290.0, 153883.90654799718, -0.08884030591188846, 0.0012191711555917448, "
+                                 "0.09327111522068574, " + nulls;
+    other.state_tims_calibration = "2, 1, 1190, 200.55998304285063, 4.719576147395983, 42.857142857142854, 1, 0.12, "
+                                   "114.55273118683127, 6.276940510515656, 317.5599294920587";
+    const std::string per_frame = make_run("per_frame_rows", run);
+    {
+      SqliteConnector conn(per_frame + "/calibration.sqlite", SqliteConnector::SqlOpenMode::READWRITE);
+      conn.executeStatement("INSERT INTO FrameMzCalibration VALUES (1, 2, " + other.frame_mz_calibration + ");");
+      conn.executeStatement("INSERT INTO TimsCalibration VALUES (1, 2, " + other.state_tims_calibration + ");");
+      conn.executeStatement("DELETE FROM FrameMzCalibrationMapping;");
+      conn.executeStatement("DELETE FROM TimsCalibrationMapping;");
+      conn.executeStatement("INSERT INTO FrameMzCalibrationMapping VALUES (1, 2, 2), (1, 1, 1);");
+      conn.executeStatement("INSERT INTO TimsCalibrationMapping VALUES (1, 2, 2), (1, 1, 1);");
+    }
+    const std::string uniform = make_run("other_rows", other); // all frames with the other rows
+    const auto mz_mixed = tryCreateMzCalibrationConverter(per_frame, 1), mz_other = tryCreateMzCalibrationConverter(uniform, 1);
+    const auto im_mixed = tryCreateRationalConverter(per_frame, 1), im_other = tryCreateRationalConverter(uniform, 1);
+    TEST_TRUE(mz_mixed && mz_other && im_mixed && im_other)
+    if (mz_mixed && mz_other && im_mixed && im_other)
+    {
+      const uint32_t tof = run.tofs[3], scan = run.scans[2];
+      double mz1 = 0.0, mz2 = 0.0, mz_other2 = 0.0, im1 = 0.0, im2 = 0.0, im_other2 = 0.0;
+      mz_mixed->convert(1, &mz1, &tof, 1);
+      mz_mixed->convert(2, &mz2, &tof, 1);
+      mz_other->convert(2, &mz_other2, &tof, 1);
+      im_mixed->convert(1, &im1, &scan, 1);
+      im_mixed->convert(2, &im2, &scan, 1);
+      im_other->convert(2, &im_other2, &scan, 1);
+      TEST_TRUE(ppm(mz1, run.sdk_mz[3]) < 1e-4)          // frame 1: row 1
+      TEST_TRUE(std::abs(im1 - run.sdk_im[2]) < 1e-12)
+      TEST_TRUE(ppm(mz2, mz_other2) < 1e-9)              // frame 2: row 2
+      TEST_TRUE(std::abs(im2 - im_other2) < 1e-12)
+      TEST_TRUE(ppm(mz2, mz1) > 50.0)                    // the rows differ
+      TEST_TRUE(std::abs(im2 - im1) > 1e-3)
+    }
+  }
+  // a frame without a row in the state
+  {
+    SqliteConnector conn(d + "/calibration.sqlite", SqliteConnector::SqlOpenMode::READWRITE);
+    conn.executeStatement("DELETE FROM FrameMzCalibrationMapping WHERE CalibrationState = 1 AND FrameId = 2;");
+    conn.executeStatement("DELETE FROM TimsCalibrationMapping WHERE CalibrationState = 1 AND FrameId = 2;");
+  }
+  TEST_EQUAL(tryCreateMzCalibrationConverter(d, 1).get(), nullptr)
+  TEST_EQUAL(tryCreateRationalConverter(d, 1).get(), nullptr)
+  // without calibration.sqlite
+  std::filesystem::remove(to_path(d + "/calibration.sqlite"));
+  TEST_EQUAL(tryCreateMzCalibrationConverter(d, 1).get(), nullptr)
+  TEST_EQUAL(tryCreateRationalConverter(d, 1).get(), nullptr)
+  TEST_NOT_EQUAL(tryCreateMzCalibrationConverter(d).get(), nullptr)
+
+  // calibrationSqliteUri(): '#' and '%' in the path are percent-encoded (a '?' too, which no Windows path has)
+  const std::string odd = make_run("odd #1 %2 '3", run);
+  const std::string uri = calibrationSqliteUri(odd);
+  TEST_TRUE(StringUtils::hasPrefix(uri, "file://"))
+  TEST_TRUE(StringUtils::hasSuffix(uri, "/odd %231 %252 '3.d/calibration.sqlite?immutable=1"))
+  TEST_NOT_EQUAL(tryCreateMzCalibrationConverter(odd, 1).get(), nullptr)
+}
+END_SECTION
+
+START_SECTION([EXTRA] Config::calibration_state selects the calibration state of calibration.sqlite)
+{
+  TempDir tmp;
+  const CalibrationStateRun& run = calibrationStateRuns()[0]; // ModelType 1 (MSV000095216)
+  // a frame with one peak at TOF index 200000 (run.tofs[3]) and scan 300 (run.scans[2])
+  const auto make_run = [&tmp, &run](const std::string& name, const std::vector<std::tuple<int, std::string, std::string>>& more_states = {})
+  {
+    const std::string d = makeSyntheticTdf(tmp.getPath() + "/" + name + ".d", {{1, 0, '+', 0}}, {{1, {{300, 200000, 1000}}}});
+    addCalibrationState(d, run, more_states);
+    return d;
+  };
+  // m/z and 1/K0 of the peak, read in frame mode. An SDK path that cannot be loaded keeps an SDK given by
+  // OPENMS_BRUKER_SDK_PATH out of the results (AUTO then continues without one)
+  const std::string no_sdk = tmp.getPath() + "/no_such_sdk.so";
+  const auto peak = [&no_sdk](const std::string& d, BrukerTimsFile::Config cfg)
+  {
+    cfg.export_mode = BrukerTimsFile::Config::FRAME;
+    if (cfg.bruker_sdk_path.empty()) cfg.bruker_sdk_path = no_sdk;
+    MSExperiment exp;
+    BrukerTimsFile().load(d, exp, cfg);
+    // one spectrum with the peak and its 1/K0 (else the checks of the caller fail with m/z and 1/K0 0)
+    const bool one_peak = exp.size() == 1 && exp[0].size() == 1 && !exp[0].getFloatDataArrays().empty()
+                          && exp[0].getFloatDataArrays()[0].size() == 1;
+    TEST_TRUE(one_peak)
+    if (!one_peak) return std::make_pair(0.0, 0.0);
+    return std::make_pair(exp[0][0].getMZ(), static_cast<double>(exp[0].getFloatDataArrays()[0][0]));
+  };
+  const auto with_state = [](int state)
+  {
+    BrukerTimsFile::Config cfg;
+    cfg.calibration_state = state;
+    return cfg;
+  };
+  const auto ppm = [](double mz, double expected) { return std::abs(mz - expected) / expected * 1e6; };
+  const double state_mz = run.sdk_mz[3], acquisition_mz = run.sdk_mz_acquisition[3];
+  const double state_im = run.sdk_im[2], acquisition_im = run.sdk_im_acquisition[2];
+  TOLERANCE_RELATIVE(1.0 + 1e-6) // 1/K0 is stored as float
+
+  const std::string d = make_run("state");
+  const auto files = filesIn(d);
+  // default (-1): the latest state, here state 1
+  TEST_EQUAL(BrukerTimsFile::Config().calibration_state, -1)
+  // plain variables, not a structured binding: lambdas below capture them, which clang does not support for bindings yet
+  double mz = 0.0, im = 0.0;
+  std::tie(mz, im) = peak(d, BrukerTimsFile::Config());
+  TEST_TRUE(ppm(mz, state_mz) < 1e-4)
+  TEST_REAL_SIMILAR(im, state_im)
+  std::tie(mz, im) = peak(d, with_state(1));
+  TEST_TRUE(ppm(mz, state_mz) < 1e-4)
+  TEST_REAL_SIMILAR(im, state_im)
+  // 0: the acquisition calibration
+  std::tie(mz, im) = peak(d, with_state(0));
+  TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
+  TEST_REAL_SIMILAR(im, acquisition_im)
+  // an Id the run does not have, or a value below -1
+  TEST_EXCEPTION(Exception::InvalidParameter, peak(d, with_state(2)))
+  TEST_EXCEPTION(Exception::InvalidParameter, peak(d, with_state(-2)))
+  // LINEAR reads no calibration state: -1 and 0 give the linear model, an explicit Id throws
+  {
+    BrukerTimsFile::Config linear = with_state(-1);
+    linear.tims_calibration_strategy = BrukerTimsFile::Config::TimsCalibrationStrategy::LINEAR;
+    std::tie(mz, im) = peak(d, linear);
+    TEST_TRUE(ppm(mz, state_mz) > 1.0)
+    linear.calibration_state = 0;
+    double linear_mz = 0.0;
+    std::tie(linear_mz, im) = peak(d, linear);
+    TEST_REAL_SIMILAR(linear_mz, mz)
+    linear.calibration_state = 1;
+    TEST_EXCEPTION(Exception::InvalidParameter, peak(d, linear))
+    linear.calibration_state = -2;
+    TEST_EXCEPTION(Exception::InvalidParameter, peak(d, linear))
+  }
+  // the Bruker SDK applies the latest state: not used by AUTO for another one, refused by BRUKER_SDK
+  {
+    BrukerTimsFile::Config sdk = with_state(0);
+    sdk.bruker_sdk_path = tmp.getPath() + "/no_such_sdk.so";
+    const std::string warnings = warningsOf([&] { std::tie(mz, im) = peak(d, sdk); });
+    TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
+    TEST_TRUE(hasText(warnings, "Bruker SDK not used: calibration_state requests the acquisition calibration"))
+    sdk.tims_calibration_strategy = BrukerTimsFile::Config::TimsCalibrationStrategy::BRUKER_SDK;
+    TEST_EXCEPTION(Exception::InvalidParameter, peak(d, sdk))
+    // the latest state: AUTO tries the SDK (which cannot be loaded here), then uses the state
+    sdk = with_state(-1);
+    sdk.bruker_sdk_path = tmp.getPath() + "/no_such_sdk.so";
+    std::tie(mz, im) = peak(d, sdk);
+    TEST_TRUE(ppm(mz, state_mz) < 1e-4)
+  }
+  // reading calibration.sqlite (WAL mode) writes nothing to the .d directory
+  TEST_TRUE(filesIn(d) == files)
+
+  // m/z and 1/K0 fall back on their own: state 2 has an m/z calibration of ModelType 3, and the 1/K0 calibration of state 1
+  {
+    const std::string nulls = "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL";
+    const std::string per_axis = make_run("per_axis", {{2, "3, 285.8, 153883.9, -0.09, 0.0, 0.0, " + nulls, run.state_tims_calibration}});
+    const std::string warnings = warningsOf([&] { std::tie(mz, im) = peak(per_axis, BrukerTimsFile::Config()); });
+    TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
+    TEST_REAL_SIMILAR(im, state_im)
+    TEST_TRUE(hasText(warnings, "Calibration state 2 cannot be used for m/z"))
+    TEST_TRUE(hasText(warnings, "m/z uses the acquisition calibration"))
+    TEST_FALSE(hasText(warnings, "1/K0 uses the acquisition calibration"))
+    std::tie(mz, im) = peak(per_axis, with_state(1));
+    TEST_TRUE(ppm(mz, state_mz) < 1e-4)
+    TEST_REAL_SIMILAR(im, state_im)
+    // requested explicitly, state 2 cannot be used for m/z: an error, not the acquisition calibration
+    TEST_EXCEPTION(Exception::InvalidParameter, peak(per_axis, with_state(2)))
+  }
+  // the same for 1/K0: state 2 has the m/z calibration of state 1, and a TimsCalibration row of ModelType 1
+  {
+    const std::string per_axis_im = make_run("per_axis_im", {{2, run.frame_mz_calibration,
+                                                              "1, 1, 1190, 200.6, 4.7, 42.9, 1, 0.11, 114.6, 6.3, 317.6"}});
+    const std::string warnings = warningsOf([&] { std::tie(mz, im) = peak(per_axis_im, BrukerTimsFile::Config()); });
+    TEST_TRUE(ppm(mz, state_mz) < 1e-4)
+    TEST_REAL_SIMILAR(im, acquisition_im)
+    TEST_TRUE(hasText(warnings, "Calibration state 2 cannot be used for 1/K0"))
+    TEST_TRUE(hasText(warnings, "1/K0 uses the acquisition calibration"))
+    TEST_FALSE(hasText(warnings, "m/z uses the acquisition calibration"))
+    TEST_EXCEPTION(Exception::InvalidParameter, peak(per_axis_im, with_state(2)))
+  }
+  // and for a TimsCalibration row of ModelType 2 with NULL or degenerate coefficients (here C3 = C2, a 1/K0 that does
+  // not depend on the scan), which would give NaN or one 1/K0 for every scan
+  for (const auto& [name, row, reason] : std::vector<std::tuple<std::string, std::string, std::string>>{
+         {"im_null", "2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL", "NULL or non-finite coefficients"},
+         {"im_flat", "2, 1, 1190, 200.6, 200.6, 42.9, 1, 0.11, 114.6, 6.3, 317.6", "degenerate coefficients"}})
+  {
+    const std::string bad_im = make_run(name, {{2, run.frame_mz_calibration, row}});
+    const std::string warnings = warningsOf([&] { std::tie(mz, im) = peak(bad_im, BrukerTimsFile::Config()); });
+    TEST_TRUE(ppm(mz, state_mz) < 1e-4)
+    TEST_REAL_SIMILAR(im, acquisition_im)
+    TEST_TRUE(hasText(warnings, reason))
+    TEST_TRUE(hasText(warnings, "1/K0 uses the acquisition calibration"))
+    TEST_EXCEPTION(Exception::InvalidParameter, peak(bad_im, with_state(2)))
+  }
+  // and for m/z: a FrameMzCalibration row with a non-finite coefficient (here C0), which would give NaN m/z
+  {
+    const std::string nulls = "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL";
+    const std::string mz_inf = make_run("mz_inf", {{2, "1, 9e999, 153883.9, -0.09, 0.0, 0.0, " + nulls, run.state_tims_calibration}});
+    const std::string warnings = warningsOf([&] { std::tie(mz, im) = peak(mz_inf, BrukerTimsFile::Config()); });
+    TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
+    TEST_TRUE(hasText(warnings, "non-finite coefficients"))
+    TEST_TRUE(hasText(warnings, "m/z uses the acquisition calibration"))
+    TEST_EXCEPTION(Exception::InvalidParameter, peak(mz_inf, with_state(2)))
+  }
+  // the digitizer timebase and delay of a state (DigitizerConstants), which the Bruker SDK uses: OpenMS applies the state
+  // with those of the MzCalibration row, so it uses the state only if they are the same
+  {
+    const std::string digitizer = make_run("digitizer");
+    {
+      SqliteConnector conn(digitizer + "/calibration.sqlite", SqliteConnector::SqlOpenMode::READWRITE);
+      conn.executeBindStatement("ATTACH DATABASE ?1 AS tdf;", {digitizer + "/analysis.tdf"});
+      conn.executeStatement("CREATE TABLE DigitizerConstants (CalibrationState INTEGER PRIMARY KEY, DigitizerTimebase REAL NOT NULL, "
+                            "DigitizerDelay REAL NOT NULL);");
+      conn.executeStatement("INSERT INTO DigitizerConstants SELECT 1, DigitizerTimebase, DigitizerDelay FROM tdf.MzCalibration;");
+      conn.executeStatement("DETACH DATABASE tdf;");
+    }
+    std::tie(mz, im) = peak(digitizer, BrukerTimsFile::Config());
+    TEST_TRUE(ppm(mz, state_mz) < 1e-4)
+    {
+      // a difference by rounding only still counts as the same
+      SqliteConnector conn(digitizer + "/calibration.sqlite", SqliteConnector::SqlOpenMode::READWRITE);
+      conn.executeStatement("UPDATE DigitizerConstants SET DigitizerDelay = DigitizerDelay * (1 + 1e-12);");
+    }
+    std::tie(mz, im) = peak(digitizer, BrukerTimsFile::Config());
+    TEST_TRUE(ppm(mz, state_mz) < 1e-4)
+    {
+      SqliteConnector conn(digitizer + "/calibration.sqlite", SqliteConnector::SqlOpenMode::READWRITE);
+      conn.executeStatement("UPDATE DigitizerConstants SET DigitizerDelay = DigitizerDelay + 10;");
+    }
+    const std::string warnings = warningsOf([&] { std::tie(mz, im) = peak(digitizer, BrukerTimsFile::Config()); });
+    TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
+    TEST_REAL_SIMILAR(im, state_im)
+    TEST_TRUE(hasText(warnings, "its digitizer timebase and delay (DigitizerConstants"))
+    TEST_TRUE(hasText(warnings, "m/z uses the acquisition calibration"))
+    TEST_EXCEPTION(Exception::InvalidParameter, peak(digitizer, with_state(1)))
+  }
+
+  // DIA windows take their scans by scan index. Their 1/K0 limits are converted with frame 1's TimsCalibration row, so with
+  // a state that maps another frame to another row, comparing that frame's 1/K0 with them drops or adds scans at the
+  // window edges. Here frame 2 has the other row, and its window 1 (scans 100 to 200) has a peak in each of its scans
+  // 100, 150, 199 and 200; window 2 (scans 201 to 300) has the peak of scan 201.
+  {
+    const std::string dia = makeSyntheticTdf(tmp.getPath() + "/dia_rows.d", {{1, 0, '+', 0}, {2, 9, '+', 0}},
+      {{1, {{300, 200000, 1000}}},
+       {2, {{100, 200000, 1000}, {150, 200400, 1000}, {199, 200800, 1000}, {200, 201200, 1000}, {201, 201600, 1000}}}});
+    addSyntheticDIAWindows(dia, {2}, {{100, 200}, {201, 300}});
+    addCalibrationState(dia, run);
+    {
+      SqliteConnector conn(dia + "/calibration.sqlite", SqliteConnector::SqlOpenMode::READWRITE);
+      conn.executeStatement("INSERT INTO TimsCalibration VALUES (1, 2, 2, 1, 1190, 200.55998304285063, 4.719576147395983, "
+                            "42.857142857142854, 1, 0.12, 114.55273118683127, 6.276940510515656, 317.5599294920587);");
+      conn.executeStatement("UPDATE TimsCalibrationMapping SET TimsCalibrationId = 2 WHERE FrameId = 2;");
+    }
+    BrukerTimsFile::Config cfg;
+    cfg.bruker_sdk_path = no_sdk;
+    MSExperiment exp;
+    BrukerTimsFile().load(dia, exp, cfg);
+    const auto ms2 = spectrumPointers(exp, 2);
+    TEST_EQUAL(ms2.size(), 2)
+    ABORT_IF(ms2.size() != 2)
+    TEST_EQUAL(ms2[0]->size(), 4)
+    TEST_EQUAL(ms2[1]->size(), 1)
+  }
+
+  // pressure compensation, which only the SDK applies, is not applied when the SDK is not used (with a warning); only an
+  // online lock mass state (Source timsTOF) is said to contain it
+  {
+    const std::string online = make_run("online", {{2, run.frame_mz_calibration, run.state_tims_calibration}});
+    {
+      SqliteConnector conn(online + "/calibration.sqlite", SqliteConnector::SqlOpenMode::READWRITE);
+      conn.executeStatement("UPDATE CalibrationState SET Source = 'timsTOF' WHERE Id = 1;");
+    }
+    BrukerTimsFile::Config pressure = with_state(1);
+    pressure.pressure_compensation = BrukerTimsFile::Config::PressureCompensation::PER_FRAME;
+    std::string warnings = warningsOf([&] { peak(online, pressure); });
+    TEST_TRUE(hasText(warnings, "pressure compensation, which only the SDK applies, is not applied"))
+    TEST_TRUE(hasText(warnings, "the Bruker SDK applies only the latest calibration state or, opened without it, the "
+                                "acquisition calibration, never an older state"))
+    TEST_TRUE(hasText(warnings, "calibration state 1, an online lock mass state of timsControl, already contains"))
+    pressure.calibration_state = 0;
+    warnings = warningsOf([&] { peak(online, pressure); });
+    TEST_TRUE(hasText(warnings, "pressure compensation, which only the SDK applies, is not applied"))
+    TEST_FALSE(hasText(warnings, "already contains"))
+  }
+
+  // changes in calibration.sqlite-wal, which cannot be read without writing: the acquisition calibration
+  {
+    const std::string wal = make_run("wal");
+    std::ofstream((wal + "/calibration.sqlite-wal").c_str(), std::ios::binary) << "uncheckpointed frames";
+    std::tie(mz, im) = peak(wal, BrukerTimsFile::Config());
+    TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
+    TEST_REAL_SIMILAR(im, acquisition_im)
+    // an explicitly requested state cannot be applied: an error, not the acquisition calibration
+    TEST_EXCEPTION(Exception::InvalidParameter, peak(wal, with_state(1)))
+    std::tie(mz, im) = peak(wal, with_state(0));
+    TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
+  }
+
+  // a state without frame calibrations (HasFrameCalibrators = 0): -1 uses the acquisition calibration, N throws
+  {
+    const std::string global = make_run("global");
+    {
+      SqliteConnector conn(global + "/calibration.sqlite", SqliteConnector::SqlOpenMode::READWRITE);
+      conn.executeStatement("UPDATE CalibrationState SET HasFrameCalibrators = 0;");
+    }
+    std::tie(mz, im) = peak(global, BrukerTimsFile::Config());
+    TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
+    TEST_REAL_SIMILAR(im, acquisition_im)
+    TEST_EXCEPTION(Exception::InvalidParameter, peak(global, with_state(1)))
+  }
+
+  // the latest state without frame calibrations: the warning says that the Bruker SDK, if used, applies it
+  {
+    const std::string global = make_run("global_warning");
+    {
+      SqliteConnector conn(global + "/calibration.sqlite", SqliteConnector::SqlOpenMode::READWRITE);
+      conn.executeStatement("UPDATE CalibrationState SET HasFrameCalibrators = 0;");
+    }
+    const std::string warnings = warningsOf([&] { std::tie(mz, im) = peak(global, BrukerTimsFile::Config()); });
+    TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
+    TEST_REAL_SIMILAR(im, acquisition_im)
+    TEST_TRUE(hasText(warnings, "Calibration state 1 has no frame calibrations (HasFrameCalibrators = 0)"))
+    TEST_TRUE(hasText(warnings, "the Bruker SDK, if used, applies this state"))
+  }
+
+  // a real uncheckpointed transaction in calibration.sqlite-wal: state 2, written through a connection that does not
+  // checkpoint, with the .d directory copied while it is open. The reader (immutable=1) does not see state 2, so -1
+  // uses the acquisition calibration (with a warning), and an explicit Id throws.
+  {
+    const auto states_seen = [](const std::string& uri)
+    {
+      sqlite3* db = nullptr;
+      int n = -1;
+      if (sqlite3_open_v2(uri.c_str(), &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nullptr) == SQLITE_OK)
+      {
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM CalibrationState", -1, &stmt, nullptr) == SQLITE_OK
+            && sqlite3_step(stmt) == SQLITE_ROW)
+        {
+          n = sqlite3_column_int(stmt, 0);
+        }
+        sqlite3_finalize(stmt);
+      }
+      sqlite3_close(db);
+      return n;
+    };
+    const std::string source = make_run("wal_source");
+    const std::string copy = tmp.getPath() + "/wal_copy.d";
+    {
+      SqliteConnector conn(source + "/calibration.sqlite", SqliteConnector::SqlOpenMode::READWRITE);
+      conn.executeStatement("PRAGMA wal_autocheckpoint = 0;");
+      conn.executeStatement("INSERT INTO CalibrationState VALUES (2, 'key', '2026-01-02T12:00:00.000+01:00', 'DataAnalysis', "
+                            "NULL, NULL, 1);");
+      conn.executeStatement("INSERT INTO FrameMzCalibration VALUES (2, 1, " + run.frame_mz_calibration + ");");
+      conn.executeStatement("INSERT INTO FrameMzCalibrationMapping VALUES (2, 1, 1);");
+      std::filesystem::create_directories(to_path(copy));
+      for (const char* name : {"analysis.tdf", "analysis.tdf_bin", "calibration.sqlite", "calibration.sqlite-wal"})
+      {
+        std::filesystem::copy_file(to_path(source + "/" + name), to_path(copy + "/" + name));
+      }
+    } // the last connection closes: the source is checkpointed, the copy keeps its WAL
+    TEST_TRUE(std::filesystem::file_size(to_path(copy + "/calibration.sqlite-wal")) > 0)
+    TEST_EQUAL(states_seen(calibrationSqliteUri(copy)), 1) // immutable=1: without the WAL
+    const std::string warnings = warningsOf([&] { std::tie(mz, im) = peak(copy, BrukerTimsFile::Config()); });
+    TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
+    TEST_REAL_SIMILAR(im, acquisition_im)
+    TEST_TRUE(hasText(warnings, "calibration.sqlite-wal of '" + copy + "' holds changes that are not merged"))
+    TEST_TRUE(hasText(warnings, "unless the Bruker SDK is used, which applies the latest calibration state itself"))
+    TEST_EXCEPTION(Exception::InvalidParameter, peak(copy, with_state(2)))
+    TEST_EXCEPTION(Exception::InvalidParameter, peak(copy, with_state(1)))
+    // an ordinary read-only open (which writes calibration.sqlite-shm) reads the WAL: state 2 is there
+    std::string read_only = calibrationSqliteUri(copy);
+    read_only.replace(read_only.rfind("?immutable=1"), std::string::npos, "?mode=ro");
+    TEST_EQUAL(states_seen(read_only), 2)
+  }
+
+  // a calibration.sqlite that cannot be read: -1 uses the acquisition calibration, N throws
+  {
+    const std::string broken = make_run("broken");
+    std::ofstream(to_path(broken + "/calibration.sqlite"), std::ios::binary | std::ios::trunc) << "not an SQLite database";
+    std::tie(mz, im) = peak(broken, BrukerTimsFile::Config());
+    TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
+    TEST_REAL_SIMILAR(im, acquisition_im)
+    TEST_EXCEPTION(Exception::InvalidParameter, peak(broken, with_state(1)))
+    std::tie(mz, im) = peak(broken, with_state(0));
+    TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
+  }
+
+  // a calibration.sqlite without states: the SDK gives the acquisition calibration as well, so 0 keeps it
+  // (BRUKER_SDK fails on the SDK that cannot be loaded here, not on the calibration state)
+  {
+    const std::string empty = make_run("empty");
+    {
+      SqliteConnector conn(empty + "/calibration.sqlite", SqliteConnector::SqlOpenMode::READWRITE);
+      conn.executeStatement("DELETE FROM CalibrationState;");
+    }
+    std::tie(mz, im) = peak(empty, with_state(0));
+    TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
+    TEST_REAL_SIMILAR(im, acquisition_im)
+    BrukerTimsFile::Config sdk = with_state(0);
+    sdk.tims_calibration_strategy = BrukerTimsFile::Config::TimsCalibrationStrategy::BRUKER_SDK;
+    TEST_EXCEPTION(Exception::FileNotReadable, peak(empty, sdk))
+    TEST_EXCEPTION(Exception::InvalidParameter, peak(empty, with_state(1)))
+  }
+
+  // without calibration.sqlite: the acquisition calibration; an Id cannot be found
+  {
+    const std::string none = make_run("none");
+    std::filesystem::remove(to_path(none + "/calibration.sqlite"));
+    std::tie(mz, im) = peak(none, BrukerTimsFile::Config());
+    TEST_TRUE(ppm(mz, acquisition_mz) < 1e-3)
+    TEST_REAL_SIMILAR(im, acquisition_im)
+    TEST_EXCEPTION(Exception::InvalidParameter, peak(none, with_state(1)))
+  }
+  TOLERANCE_RELATIVE(1.0 + 1e-5)
+}
+END_SECTION
+
+START_SECTION([EXTRA] Config::calibration_state_precursors: the DDA precursor m/z follow the calibration state)
+{
+  TempDir tmp;
+  const CalibrationStateRun& run = calibrationStateRuns()[0]; // ModelType 1 (MSV000095216)
+  // MS1 frame 1 and PASEF frame 2, with calibration state 1 of run. Precursor 1 has the m/z of TOF index run.tofs[3] in
+  // the acquisition calibration, 2 ppm higher (a third of a TOF step off the TOF grid: the ratio of the state and the
+  // acquisition calibration keeps the offset, converting the rounded TOF index back would lose it), as MonoisotopicMz,
+  // precursor 2 that of run.tofs[4] as LargestPeakMz only (no charge), both selected in frame 1 (Parent); the third
+  // PASEF row is a window without a precursor.
+  const std::string d = makeSyntheticTdf(tmp.getPath() + "/dda.d", {{1, 0, '+', 0}, {2, 8, '+', 0}},
+    {{1, {{300, run.tofs[3], 1000}}}, {2, {{150, 20000, 100}, {450, 40000, 80}, {650, 60000, 90}}}});
+  addCalibrationState(d, run);
+  const auto num = [](double x)
+  {
+    std::ostringstream out;
+    out.precision(17);
+    out << x;
+    return out.str();
+  };
+  const double mono = run.sdk_mz_acquisition[3] * (1.0 + 2e-6), largest = run.sdk_mz_acquisition[4];
+  {
+    SqliteConnector conn(d + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE);
+    conn.executeStatement("CREATE TABLE Precursors (Id INTEGER PRIMARY KEY, LargestPeakMz REAL, AverageMz REAL, MonoisotopicMz REAL, "
+                          "Charge INTEGER, ScanNumber REAL, Intensity REAL, Parent INTEGER);");
+    conn.executeStatement("INSERT INTO Precursors VALUES (1, " + num(mono) + ", " + num(mono) + ", " + num(mono) + ", 2, 150.0, "
+                          "1000.0, 1), (2, " + num(largest) + ", " + num(largest) + ", NULL, NULL, 450.0, 1000.0, 1);");
+    conn.executeStatement("CREATE TABLE PasefFrameMsMsInfo (Frame INTEGER NOT NULL, ScanNumBegin INTEGER NOT NULL, "
+                          "ScanNumEnd INTEGER NOT NULL, IsolationMz REAL NOT NULL, IsolationWidth REAL NOT NULL, "
+                          "CollisionEnergy REAL NOT NULL, Precursor INTEGER, PRIMARY KEY(Frame, ScanNumBegin)) WITHOUT ROWID;");
+    conn.executeStatement("INSERT INTO PasefFrameMsMsInfo VALUES (2, 100, 201, 661.0, 3.0, 30.0, 1), "
+                          "(2, 400, 501, 1023.5, 3.0, 35.0, 2), (2, 600, 701, 800.0, 2.0, 40.0, NULL);");
+  }
+  // An SDK path that cannot be loaded keeps an SDK given by OPENMS_BRUKER_SDK_PATH out of the results
+  const auto config = [&tmp](int state, bool precursors)
+  {
+    BrukerTimsFile::Config cfg;
+    cfg.bruker_sdk_path = tmp.getPath() + "/no_such_sdk.so";
+    cfg.calibration_state = state;
+    cfg.calibration_state_precursors = precursors;
+    return cfg;
+  };
+  // the precursors of the MS2 spectra by native ID (precursor m/z, absolute isolation window), and the precursor m/z
+  // calibration recorded
+  struct Loaded
+  {
+    std::map<std::string, Precursor> precursors;
+    std::string precursor_calibration, mz_calibration;
+  };
+  const auto load = [&d](const BrukerTimsFile::Config& cfg)
+  {
+    MSExperiment exp;
+    BrukerTimsFile().load(d, exp, cfg);
+    Loaded loaded;
+    for (const MSSpectrum& spec : exp)
+    {
+      if (spec.getMSLevel() == 2 && spec.getPrecursors().size() == 1) loaded.precursors[spec.getNativeID()] = spec.getPrecursors()[0];
+    }
+    loaded.precursor_calibration = exp.getMetaValue("bruker_precursor_mz_calibration", "").toString();
+    loaded.mz_calibration = exp.getMetaValue("bruker_mz_calibration", "").toString();
+    return loaded;
+  };
+  const std::string first = "frame=2 scan=100 precursor=1", second = "frame=2 scan=400 precursor=2", window = "frame=2 scan=600";
+  TOLERANCE_RELATIVE(1.0 + 1e-9) // 1e-3 ppm: the model of OpenMS gives the SDK's m/z within 1e-4 ppm
+
+  // default: the precursor m/z of the state (the SDK's m/z of the same TOF indices with the state)
+  TEST_EQUAL(BrukerTimsFile::Config().calibration_state_precursors, true)
+  Loaded loaded = load(config(-1, true));
+  TEST_EQUAL(loaded.precursors.size(), 3)
+  ABORT_IF(loaded.precursors.size() != 3)
+  TEST_STRING_EQUAL(loaded.mz_calibration, "calibration state 1 (DataAnalysis)")
+  TEST_STRING_EQUAL(loaded.precursor_calibration, "calibration state 1 (DataAnalysis)")
+  TEST_REAL_SIMILAR(loaded.precursors.at(first).getMZ(), run.sdk_mz[3] * (1.0 + 2e-6))
+  TEST_REAL_SIMILAR(loaded.precursors.at(second).getMZ(), run.sdk_mz[4])
+  // the isolation windows keep their stored limits, as does the window without a precursor
+  const Precursor& p = loaded.precursors.at(first);
+  TEST_REAL_SIMILAR(p.getMZ() - p.getIsolationWindowLowerOffset(), 659.5)
+  TEST_REAL_SIMILAR(p.getMZ() + p.getIsolationWindowUpperOffset(), 662.5)
+  TEST_REAL_SIMILAR(loaded.precursors.at(window).getMZ(), 800.0)
+  // transform() gives the same spectra and settings
+  testTransformAgainstLoad(d, config(-1, true));
+
+  // calibration_state_precursors false, and the acquisition calibration: the stored m/z
+  for (const BrukerTimsFile::Config& cfg : {config(-1, false), config(0, true)})
+  {
+    loaded = load(cfg);
+    TEST_EQUAL(loaded.precursors.size(), 3)
+    ABORT_IF(loaded.precursors.size() != 3)
+    TEST_STRING_EQUAL(loaded.precursor_calibration, "acquisition (Precursors table)")
+    TEST_REAL_SIMILAR(loaded.precursors.at(first).getMZ(), mono)
+    TEST_REAL_SIMILAR(loaded.precursors.at(second).getMZ(), largest)
+    testTransformAgainstLoad(d, cfg);
+  }
+  // without MS2 spectra, the record of the precursor calibration stays (it describes the run, whatever MS levels are
+  // read); in FRAME mode, which has no precursors, there is none
+  BrukerTimsFile::Config ms1_only = config(-1, true);
+  ms1_only.load_ms2 = false;
+  loaded = load(ms1_only);
+  TEST_EQUAL(loaded.precursors.size(), 0)
+  TEST_STRING_EQUAL(loaded.precursor_calibration, "calibration state 1 (DataAnalysis)")
+  BrukerTimsFile::Config frames = config(-1, true);
+  frames.export_mode = BrukerTimsFile::Config::FRAME;
+  TEST_STRING_EQUAL(load(frames).precursor_calibration, "")
+  testTransformAgainstLoad(d, ms1_only);
+
+  // without Parent, the first PASEF frame of the precursor that the run has: here frame 3 (precursor 1 also names frame 2,
+  // which the Frames table lacks)
+  {
+    const std::string gap = makeSyntheticTdf(tmp.getPath() + "/gap.d", {{1, 0, '+', 0}, {3, 8, '+', 0}},
+      {{1, {{300, run.tofs[3], 1000}}}, {3, {{150, 20000, 100}}}});
+    addCalibrationState(gap, run);
+    SqliteConnector conn(gap + "/analysis.tdf", SqliteConnector::SqlOpenMode::READWRITE);
+    conn.executeStatement("CREATE TABLE Precursors (Id INTEGER PRIMARY KEY, LargestPeakMz REAL, AverageMz REAL, MonoisotopicMz REAL, "
+                          "Charge INTEGER, ScanNumber REAL, Intensity REAL, Parent INTEGER);");
+    conn.executeStatement("INSERT INTO Precursors VALUES (1, " + num(mono) + ", " + num(mono) + ", " + num(mono) + ", 2, 150.0, "
+                          "1000.0, NULL);");
+    conn.executeStatement("CREATE TABLE PasefFrameMsMsInfo (Frame INTEGER NOT NULL, ScanNumBegin INTEGER NOT NULL, "
+                          "ScanNumEnd INTEGER NOT NULL, IsolationMz REAL NOT NULL, IsolationWidth REAL NOT NULL, "
+                          "CollisionEnergy REAL NOT NULL, Precursor INTEGER, PRIMARY KEY(Frame, ScanNumBegin)) WITHOUT ROWID;");
+    conn.executeStatement("INSERT INTO PasefFrameMsMsInfo VALUES (2, 100, 201, 661.0, 3.0, 30.0, 1), (3, 100, 201, 661.0, 3.0, 30.0, 1);");
+  }
+  {
+    MSExperiment exp;
+    BrukerTimsFile().load(tmp.getPath() + "/gap.d", exp, config(-1, true));
+    std::vector<Precursor> gap_precursors;
+    for (const MSSpectrum& spec : exp)
+    {
+      if (spec.getMSLevel() == 2 && spec.getPrecursors().size() == 1) gap_precursors.push_back(spec.getPrecursors()[0]);
+    }
+    TEST_EQUAL(gap_precursors.size(), 1)
+    ABORT_IF(gap_precursors.size() != 1)
+    TEST_REAL_SIMILAR(gap_precursors[0].getMZ(), run.sdk_mz[3] * (1.0 + 2e-6))
+  }
+
+  // an online lock mass state of timsControl (Source timsTOF): the peaks follow it, the precursor m/z keep their stored
+  // values (whether timsControl stored them in the state is not known)
+  {
+    SqliteConnector conn(d + "/calibration.sqlite", SqliteConnector::SqlOpenMode::READWRITE);
+    conn.executeStatement("UPDATE CalibrationState SET Source = 'timsTOF';");
+  }
+  loaded = load(config(-1, true));
+  TEST_EQUAL(loaded.precursors.size(), 3)
+  ABORT_IF(loaded.precursors.size() != 3)
+  TEST_STRING_EQUAL(loaded.mz_calibration, "calibration state 1 (timsTOF)")
+  TEST_STRING_EQUAL(loaded.precursor_calibration, "acquisition (Precursors table)")
+  TEST_REAL_SIMILAR(loaded.precursors.at(first).getMZ(), mono)
+  TEST_REAL_SIMILAR(loaded.precursors.at(second).getMZ(), largest)
+  TOLERANCE_RELATIVE(1.0 + 1e-5)
+}
+END_SECTION
+
+START_SECTION([EXTRA] the calibration of each axis is recorded in the experiment and kept by mzML)
+{
+  TempDir tmp;
+  const CalibrationStateRun& run = calibrationStateRuns()[0];
+  const auto make_run = [&tmp, &run](const std::string& name, const std::vector<std::tuple<int, std::string, std::string>>& more_states = {})
+  {
+    const std::string d = makeSyntheticTdf(tmp.getPath() + "/" + name + ".d", {{1, 0, '+', 0}}, {{1, {{300, 200000, 1000}}}});
+    addCalibrationState(d, run, more_states);
+    return d;
+  };
+  const std::string no_sdk = tmp.getPath() + "/no_such_sdk.so";
+  const auto config = [&no_sdk](int state, BrukerTimsFile::Config::TimsCalibrationStrategy strategy =
+                                             BrukerTimsFile::Config::TimsCalibrationStrategy::AUTO)
+  {
+    BrukerTimsFile::Config cfg;
+    cfg.calibration_state = state;
+    cfg.tims_calibration_strategy = strategy;
+    cfg.bruker_sdk_path = no_sdk;
+    return cfg;
+  };
+  // bruker_mz_calibration and bruker_im_calibration of the experiment ("-" if missing)
+  const auto recorded = [](const ExperimentalSettings& settings)
+  {
+    return settings.getMetaValue("bruker_mz_calibration", "-").toString() + " | "
+           + settings.getMetaValue("bruker_im_calibration", "-").toString();
+  };
+  const auto loaded = [&recorded](const std::string& d, const BrukerTimsFile::Config& cfg)
+  {
+    MSExperiment exp;
+    BrukerTimsFile().load(d, exp, cfg);
+    return recorded(exp);
+  };
+
+  const std::string d = make_run("state");
+  const std::string state1 = "calibration state 1 (DataAnalysis)";
+  const std::string acquisition = "acquisition (MzCalibration table) | acquisition (TimsCalibration table)";
+  const std::string linear = "acquisition (linear, GlobalMetadata) | acquisition (linear, GlobalMetadata)";
+  TEST_STRING_EQUAL(loaded(d, config(-1)), state1 + " | " + state1)
+  TEST_STRING_EQUAL(loaded(d, config(1)), state1 + " | " + state1)
+  TEST_STRING_EQUAL(loaded(d, config(0)), acquisition)
+  TEST_STRING_EQUAL(loaded(d, config(-1, BrukerTimsFile::Config::TimsCalibrationStrategy::LINEAR)), linear)
+  // per axis: state 2 has an m/z calibration of ModelType 3, and the 1/K0 calibration of state 1
+  {
+    const std::string nulls = "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL";
+    const std::string per_axis = make_run("per_axis", {{2, "3, 285.8, 153883.9, -0.09, 0.0, 0.0, " + nulls, run.state_tims_calibration}});
+    TEST_STRING_EQUAL(loaded(per_axis, config(-1)), "acquisition (MzCalibration table) | calibration state 2 (DataAnalysis)")
+  }
+  // without calibration tables: the linear models
+  {
+    const std::string bare = makeSyntheticTdf(tmp.getPath() + "/bare.d", {{1, 0, '+', 0}}, {{1, {{300, 200000, 1000}}}});
+    TEST_STRING_EQUAL(loaded(bare, config(-1)), linear)
+  }
+
+  // transform() gives the consumer the same settings
+  {
+    MSDataStoringConsumer consumer;
+    BrukerTimsFile().transform(d, &consumer, config(-1));
+    TEST_STRING_EQUAL(recorded(consumer.getData()), state1 + " | " + state1)
+  }
+
+  // readDIAMetadata() records it in the settings it fills (here settings of another run, with other values)
+  {
+    const std::string dia = makeSyntheticTdf(tmp.getPath() + "/dia.d", {{1, 0, '+', 0}, {2, 9, '+', 0}});
+    addSyntheticDIAWindows(dia, {2});
+    addCalibrationState(dia, run);
+    ExperimentalSettings settings;
+    settings.setMetaValue("bruker_mz_calibration", "another run");
+    settings.setMetaValue("bruker_im_calibration", "another run");
+    BrukerTimsFile().readDIAMetadata(dia, settings, config(0));
+    TEST_STRING_EQUAL(recorded(settings), acquisition)
+    TEST_EQUAL(settings.getSourceFiles().size(), 1)
+    // a call that throws (here on a DDA run) leaves the settings as they were
+    TEST_EXCEPTION(Exception::InvalidParameter, BrukerTimsFile().readDIAMetadata(d, settings, config(-1)))
+    TEST_STRING_EQUAL(recorded(settings), acquisition)
+    // and settings reused for another run have the source file of that run only
+    BrukerTimsFile().readDIAMetadata(dia, settings, config(-1));
+    TEST_EQUAL(settings.getSourceFiles().size(), 1)
+  }
+
+  // mzML keeps them (as userParams of the run)
+  {
+    MSExperiment exp;
+    BrukerTimsFile().load(d, exp, config(-1));
+    const std::string mzml = tmp.getPath() + "/state.mzML";
+    MzMLFile().store(mzml, exp);
+    MSExperiment reloaded;
+    MzMLFile().load(mzml, reloaded);
+    TEST_STRING_EQUAL(recorded(reloaded), state1 + " | " + state1)
+    std::ifstream in(mzml.c_str());
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    TEST_TRUE(hasText(text, "<userParam name=\"bruker_mz_calibration\" type=\"xsd:string\" value=\"calibration state 1 (DataAnalysis)\"/>"))
+  }
+}
+END_SECTION
+
+START_SECTION([EXTRA] Config::calibration_state on TSF data)
+{
+  TempDir tmp;
+  const CalibrationStateRun& run = calibrationStateRuns()[0]; // ModelType 1 (MSV000095216)
+  // two MS1 frames with a peak at each TOF index of the run
+  const std::vector<double> tofs(run.tofs.begin(), run.tofs.end());
+  FakeTsfFrame frame;
+  for (size_t k = 0; k < tofs.size(); ++k)
+  {
+    frame.peaks.push_back(static_cast<int>(k));
+    frame.intensities.push_back(1000.0f + k);
+  }
+  const auto make_run = [&](const std::string& name, const std::vector<std::tuple<int, std::string, std::string>>& more_states = {})
+  {
+    FakeTsfFrame second = frame;
+    second.time = 2.0;
+    const std::string d = writeFakeTsf(tmp.getPath() + "/" + name + ".d", {frame, second}, "", "3", tofs.data());
+    addCalibrationState(d, run, more_states);
+    return d;
+  };
+  // the largest deviation (ppm) of the peaks of each spectrum from @p expected; infinity if a spectrum has other peaks
+  const auto max_ppm = [](const MSExperiment& exp, const std::vector<double>& expected)
+  {
+    double worst = exp.size() == 2 ? 0.0 : std::numeric_limits<double>::infinity();
+    for (const MSSpectrum& spectrum : exp)
+    {
+      if (spectrum.size() != expected.size()) return std::numeric_limits<double>::infinity();
+      for (size_t i = 0; i < expected.size(); ++i)
+      {
+        const double deviation = std::abs(spectrum[i].getMZ() - expected[i]) / expected[i] * 1e6;
+        worst = std::isfinite(deviation) ? std::max(worst, deviation) : std::numeric_limits<double>::infinity();
+      }
+    }
+    return worst;
+  };
+  // an SDK path that cannot be loaded keeps an SDK given by OPENMS_BRUKER_SDK_PATH out of the results
+  const std::string no_sdk = tmp.getPath() + "/no_such_sdk.so";
+  const auto load = [&no_sdk](const std::string& d, int state)
+  {
+    BrukerTimsFile::Config cfg;
+    cfg.calibration_state = state;
+    cfg.bruker_sdk_path = no_sdk;
+    MSExperiment exp;
+    BrukerTimsFile().load(d, exp, cfg);
+    return exp;
+  };
+
+  const std::string d = make_run("tsf_state");
+  TEST_TRUE(BrukerTimsFile::detectFormat(d) == BrukerTimsFile::DataFormat::TSF)
+  const auto files = filesIn(d);
+  // default (-1) and 1: the m/z of the Bruker SDK with the state; 0: without it
+  TEST_TRUE(max_ppm(load(d, -1), run.sdk_mz) < 1e-4)
+  TEST_TRUE(max_ppm(load(d, 1), run.sdk_mz) < 1e-4)
+  TEST_TRUE(max_ppm(load(d, 0), run.sdk_mz_acquisition) < 1e-3)
+  TEST_TRUE(max_ppm(load(d, 0), run.sdk_mz) > 1.0) // the two differ
+  // 0 for a run with states: the SDK (here a path that cannot be loaded) is not tried, with a warning
+  TEST_TRUE(hasText(warningsOf([&] { load(d, 0); }), "Bruker SDK not used: calibration_state requests the acquisition "
+                                                     "calibration"))
+  TEST_EXCEPTION(Exception::InvalidParameter, load(d, 2))
+  // FileHandler (as the TOPP tools) applies the latest state, and the experiment records it (m/z only)
+  {
+    MSExperiment exp;
+    FileHandler().loadExperiment(d, exp);
+    TEST_TRUE(max_ppm(exp, run.sdk_mz) < 1e-4)
+    TEST_STRING_EQUAL(exp.getMetaValue("bruker_mz_calibration", "-").toString(), "calibration state 1 (DataAnalysis)")
+    TEST_FALSE(exp.metaValueExists("bruker_im_calibration"))
+    exp = load(d, 0);
+    TEST_STRING_EQUAL(exp.getMetaValue("bruker_mz_calibration", "-").toString(), "acquisition (MzCalibration table)")
+  }
+  // reading calibration.sqlite (WAL mode) writes nothing to the .d directory
+  TEST_TRUE(filesIn(d) == files)
+
+  // the latest state has an m/z calibration of ModelType 3: the acquisition calibration (with a warning of the TSF
+  // reader); an explicitly requested older state applies
+  {
+    const std::string nulls = "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL";
+    const std::string mt3 = make_run("tsf_mt3", {{2, "3, 285.8, 153883.9, -0.09, 0.0, 0.0, " + nulls, ""}});
+    MSExperiment exp;
+    const std::string warnings = warningsOf([&] { exp = load(mt3, -1); });
+    TEST_TRUE(max_ppm(exp, run.sdk_mz_acquisition) < 1e-3)
+    TEST_TRUE(hasText(warnings, "TSF m/z calibration: calibration state 2 of calibration.sqlite is not usable for m/z"))
+    TEST_TRUE(hasText(warnings, "m/z uses the acquisition calibration"))
+    TEST_TRUE(max_ppm(load(mt3, 1), run.sdk_mz) < 1e-4)
+    // requested explicitly, state 2 cannot be used: an error
+    TEST_EXCEPTION(Exception::InvalidParameter, load(mt3, 2))
+  }
+
+  // LINEAR reads no calibration state: an explicit Id throws
+  {
+    BrukerTimsFile::Config linear;
+    linear.calibration_state = 1;
+    linear.tims_calibration_strategy = BrukerTimsFile::Config::TimsCalibrationStrategy::LINEAR;
+    MSExperiment exp;
+    TEST_EXCEPTION(Exception::InvalidParameter, BrukerTimsFile().load(d, exp, linear))
+    linear.calibration_state = -2;
+    TEST_EXCEPTION(Exception::InvalidParameter, BrukerTimsFile().load(d, exp, linear))
+  }
+
+  // changes in calibration.sqlite-wal: the acquisition calibration
+  {
+    const std::string wal = make_run("tsf_wal");
+    std::ofstream((wal + "/calibration.sqlite-wal").c_str(), std::ios::binary) << "uncheckpointed frames";
+    TEST_TRUE(max_ppm(load(wal, -1), run.sdk_mz_acquisition) < 1e-3)
+  }
+}
+END_SECTION
+
 START_SECTION([EXTRA] the helpers of the parity sections report every kind of difference between spectra)
 {
   // The sections that compare load(), transform() and loadDIAStreaming() rely on sameSpectrum(),
   // spectrumDifference() and spectraDifference(). A comparison that overlooks a member would let a reader
   // change pass, so every kind of change is tried here on a spectrum shaped like a DIA-PASEF MS2 spectrum.
-  MSSpectrum ref;
+  MSSpectrum ref{
+    {500.25, 10.0f},
+    {500.25, 20.0f}, // the same m/z as the peak before, from another ion mobility scan
+    {600.5, 30.0f}
+  };
   ref.setNativeID("frame=7 windowGroup=1 scan=34");
   ref.setMSLevel(2);
   ref.setRT(12.5);
   ref.setDriftTimeUnit(DriftTimeUnit::VSSC);
   ref.setType(SpectrumSettings::SpectrumType::CENTROID);
   ref.setIMPeakType(IMPeakType::IM_PROFILE);
-  ref.emplace_back(500.25, 10.0f);
-  ref.emplace_back(500.25, 20.0f); // the same m/z as the peak before, from another ion mobility scan
-  ref.emplace_back(600.5, 30.0f);
   DataArrays::FloatDataArray im;
   im.push_back(0.9f);
   im.push_back(1.1f);
@@ -4270,6 +5686,11 @@ START_SECTION([EXTRA] transform() delivers the spectra of load() (DDA fixture))
     const TransformParity r = testTransformAgainstLoad(path, cfg);
     TEST_EQUAL(r.loaded.ms1 > 0, true)
     TEST_EQUAL(r.loaded.ms2 > 0, true)
+    // the recorded m/z calibration: load() applied the fit, transform() names the request
+    TEST_STRING_EQUAL(r.loaded_mz_calibration,
+                      "acquisition (linear, GlobalMetadata); MS2 spectra OLS-recalibrated from DDA precursors")
+    TEST_STRING_EQUAL(r.given_mz_calibration,
+                      "acquisition (linear, GlobalMetadata); OLS recalibration of the MS2 spectra from DDA precursors requested")
   }
 }
 END_SECTION

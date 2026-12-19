@@ -14,6 +14,7 @@
 #include <OpenMS/KERNEL/MSExperiment.h>
 
 #include <cstdint>
+#include <map>
 #include <vector>
 #include <string>
 
@@ -171,6 +172,11 @@ struct OPENMS_DLLAPI ParquetWriteConfig
   /// (each view column is still checked in place); false: the table must have the view's columns exactly
   bool qpx_extra_columns = false;
 
+  /// Extra keys of the file metadata (footer) of a QPX view (ArrowIOHelpers::qpxFileMetadata(), after its keys and
+  /// before the exporter's own @p extra, which win for a key both have), e.g. a producer's "intensity_quantity"; not
+  /// used for files that are not QPX views. A key QPX generates (e.g. file_type) must have the generated value.
+  std::map<std::string, std::string> qpx_metadata;
+
   /// Top-level columns whose values are written without dictionary encoding (all their leaves): columns of
   /// mostly distinct values, e.g. peak m/z, which with small row groups would each get a dictionary page
   std::vector<std::string> plain_columns;
@@ -181,8 +187,9 @@ struct OPENMS_DLLAPI ParquetWriteConfig
   /// rows, the same encodings and compression; only its uuid and creation_date differ between two writes.
   int threads = 1;
 
-  /// The table passed the QPX value validation already (ArrowIOHelpers::validateQPXTable() of the same table): the
-  /// write does not check it again. For a table written twice, e.g. as a run's file and as the merged file of one run.
+  /// The write does not run the QPX value validation: the table passed it already (ArrowIOHelpers::validateQPXTable()
+  /// of the same table), e.g. a table written twice, as a run's file and as the merged file of one run. Or the producer
+  /// checks its view itself, e.g. a view with an identity of its own that the validation does not know.
   bool validated = false;
 };
 

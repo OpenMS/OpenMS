@@ -156,10 +156,15 @@ namespace
     return slurp4b(path).find(needle) != std::string::npos;
   }
 
-  // exposes the block formatter of the parallel writer
+  // exposes the block formatter of the parallel writer and the parallel reader
   struct IdXMLFileBlockWriter : public IdXMLFile
   {
     using IdXMLFile::formatBlock_;
+    bool loadInParallel(const std::string& file, std::vector<ProteinIdentification>& p, PeptideIdentificationList& q, std::string& id)
+    {
+      p.clear(); q.clear(); file_ = file; prot_ids_ = &p; pep_ids_ = &q; document_id_ = &id;
+      return loadInParallel_(file);
+    }
   };
 
   // whether the message of an error of store() names the file and says that a partial file may remain (store() does not
@@ -813,6 +818,63 @@ START_SECTION([EXTRA] load - definitions are registered before the sequences are
     const AASequence& back = peps_in[0].getHits()[0].getSequence();
     TEST_EQUAL(back.toString(), "PEPTK(TestIdXML:Fresh)IDE")
     TEST_REAL_SIMILAR(back.getMonoWeight(), AASequence::fromString("PEPTKIDE").getMonoWeight() + EmpiricalFormula("C2H2O").getMonoWeight())
+  }
+}
+END_SECTION
+
+START_SECTION([EXTRA] load - a large file is read the same with one and with several threads)
+{
+  // larger than the size above which load() parses in parallel; only a single run is parsed in parallel.
+  // empty_first: an empty first run, then a run of all peptides without ProteinIdentification
+  for (const auto& [runs, empty_first] : {std::pair<Size, bool>{1, false}, {2, false}, {2, true}})
+  {
+    std::vector<ProteinIdentification> prots(runs);
+    PeptideIdentificationList peps(20000);
+    for (Size r = 0; r < runs; ++r)
+    {
+      prots[r].setIdentifier("run" + StringUtils::toStr(r));
+      prots[r].setSearchEngine("engine" + StringUtils::toStr(r));
+      prots[r].insertHit(ProteinHit(0.0, 1, "ACC" + StringUtils::toStr(r), ""));
+      prots[r].setDateTime(DateTime::now());
+    }
+    for (Size l = 0; l < peps.size(); ++l)
+    {
+      PeptideHit hit(double(l), 0, 2, AASequence::fromString("PEPT(Oxidation)IDEM"));
+      if (!empty_first) { hit.addPeptideEvidence(PeptideEvidence("ACC" + StringUtils::toStr(l % runs), 1, 9, 'K', 'R')); }
+      for (int m = 0; m < 8; ++m) { hit.setMetaValue("load_test_" + StringUtils::toStr(m), double(l) / (m + 1)); }
+      peps[l].setIdentifier(prots[empty_first ? 1 : l % runs].getIdentifier());
+      peps[l].setRT(double(l));
+      peps[l].insertHit(hit);
+    }
+    std::string file, file_1, file_n;
+    NEW_TMP_FILE(file)
+    NEW_TMP_FILE(file_1)
+    NEW_TMP_FILE(file_n)
+    IdXMLFile().store(file, prots, peps);
+    if (empty_first) // remove the ProteinIdentification of the second run
+    {
+      std::string xml = slurp4b(file);
+      const Size begin = xml.rfind("\t\t<ProteinIdentification");
+      xml.erase(begin, xml.find("</ProteinIdentification>\n", begin) + 25 - begin);
+      std::ofstream(file, std::ios::binary) << xml;
+    }
+    TEST_EQUAL(File::fileSize(file) > (1 << 23), true)
+#ifdef _OPENMP
+    SysInfo::setOmpThreadsOfThisThread(4);
+    std::string id;
+    TEST_EQUAL(IdXMLFileBlockWriter().loadInParallel(file, prots, peps, id), runs == 1)
+#endif
+    for (const auto& [threads, out] : {std::pair<int, std::string>{1, file_1}, {4, file_n}})
+    {
+      SysInfo::setOmpThreadsOfThisThread(threads);
+      IdXMLFile().load(file, prots, peps);
+      TEST_EQUAL(prots.size(), runs)
+      TEST_EQUAL(peps.size(), 20000)
+      TEST_EQUAL(peps.back().getIdentifier(), prots.back().getIdentifier())
+      IdXMLFile().store(out, prots, peps);
+    }
+    SysInfo::setOmpThreadsOfThisThread(0);
+    TEST_EQUAL(slurp4b(file_1) == slurp4b(file_n), true)
   }
 }
 END_SECTION
@@ -1991,6 +2053,32 @@ START_SECTION(([EXTRA] store() with the threads of this thread set by SysInfo::s
   f.store(by_two, protein_ids, peptide_ids, document_id);
   SysInfo::setOmpThreadsOfThisThread(0);
   TEST_FILE_EQUAL(by_two.c_str(), by_runtime.c_str())
+}
+END_SECTION
+
+START_SECTION([EXTRA] load - a meta value name with non-ASCII characters is reported with the file)
+{
+  // Meta value names have to be ASCII, but a file can have another one (e.g. written before that rule): the
+  // stored ASCII name is replaced by "Intensitaet" with an umlaut (idXML is UTF-8)
+  std::vector<ProteinIdentification> proteins;
+  PeptideIdentificationList peptides;
+  IdXMLFile().load(OPENMS_GET_TEST_DATA_PATH("IdXMLFile_whole.idXML"), proteins, peptides);
+  ABORT_IF(peptides.empty() || peptides[0].getHits().empty())
+  peptides[0].getHits()[0].setMetaValue("ascii_name", 1.5);
+  std::string stored;
+  NEW_TMP_FILE(stored)
+  IdXMLFile().store(stored, proteins, peptides);
+  std::string document = slurp4b(stored);
+  TEST_EQUAL(document.find("name=\"ascii_name\"") != std::string::npos, true)
+  StringUtils::substitute(document, "name=\"ascii_name\"", "name=\"Intensit\xC3\xA4t\"");
+  std::string filename;
+  NEW_TMP_FILE(filename)
+  {
+    std::ofstream os(filename);
+    os << document;
+  }
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, IdXMLFile().load(filename, proteins, peptides),
+                              "the value 'Intensit\xC3\xA4t' was used but is not valid; Meta value names must not contain non-ASCII characters! in: " + filename)
 }
 END_SECTION
 

@@ -10,6 +10,7 @@
 #include <OpenMS/FORMAT/GzipIfstream.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <cstdlib>
 
 // The header only forward-declares zlib's opaque gzFile_s so that zlib stays a
@@ -67,7 +68,13 @@ namespace OpenMS
     {
       close();
     }
-    gzfile_ = gzopen(filename, "rb"); // read binary: always open in binary mode because windows and mac open in text mode
+    // read binary: always open in binary mode because windows and mac open in text mode
+#ifdef _WIN32
+    // gzopen() interprets the name in the ANSI code page; use the UTF-16 name instead
+    gzfile_ = gzopen_w(to_path(filename).c_str(), "rb");
+#else
+    gzfile_ = gzopen(filename, "rb");
+#endif
     gzbuffer(gzfile_, 524288);        // set buffer size to 512kb to improve read performance (about 7% for mzML files incl. parsing)
 
     //aborting, ahhh!

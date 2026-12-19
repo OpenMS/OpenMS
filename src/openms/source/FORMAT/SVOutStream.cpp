@@ -8,6 +8,7 @@
 
 #include <OpenMS/FORMAT/SVOutStream.h>
 #include <OpenMS/CONCEPT/Exception.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 using namespace std;
 
@@ -23,7 +24,7 @@ namespace OpenMS
     inf_("inf"), quoting_(quoting), modify_strings_(true), newline_(true)
   {
     ofs_ = new std::ofstream;
-    ofs_->open(file_out.c_str());
+    ofs_->open(to_path(file_out));
 
     if (!ofs_->is_open())
     {

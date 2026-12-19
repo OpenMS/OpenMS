@@ -391,6 +391,7 @@ void write_spectra_metadata_to_sink(
   std::vector<uint64_t> n_points;
   std::vector<uint64_t> n_peaks;
   std::vector<std::string> representation;
+  std::vector<std::optional<std::string>> spectrum_type;
   index.reserve(rows.size());
   id.reserve(rows.size());
   ms_level.reserve(rows.size());
@@ -412,6 +413,7 @@ void write_spectra_metadata_to_sink(
     n_points.push_back(r.number_of_data_points);
     n_peaks.push_back(r.number_of_peaks);
     representation.push_back(r.representation);
+    spectrum_type.push_back(r.spectrum_type);
   }
 
   // Emit the FLAT layout: plain column names at the top level, with the CV term
@@ -428,6 +430,7 @@ void write_spectra_metadata_to_sink(
       arrow::field("number_of_peaks", arrow::uint64(), /*nullable=*/true),
       arrow::field("spectrum_representation", arrow::utf8(),
                    /*nullable=*/true),
+      arrow::field("spectrum_type", arrow::utf8(), /*nullable=*/true),  // (OpenMS addition)
   }));
 
   std::vector<std::shared_ptr<arrow::Array>> columns{
@@ -439,6 +442,7 @@ void write_spectra_metadata_to_sink(
       build_array<arrow::UInt64Builder>(n_points),
       build_array<arrow::UInt64Builder>(n_peaks),
       build_array<arrow::StringBuilder>(representation),
+      build_optional_string_array<arrow::StringBuilder>(spectrum_type),
   };
 
   auto table(arrow::Table::Make(schema, columns));
@@ -534,6 +538,7 @@ std::shared_ptr<arrow::Table> scans_table(const std::vector<SpectrumMetaRow>& ro
   std::vector<std::optional<double>> scan_start_time;
   std::vector<std::optional<double>> ion_mobility_value;
   std::vector<std::optional<std::string>> ion_mobility_type;
+  std::vector<std::optional<std::string>> filter_string;
   for (const auto& r : rows) {
     source_index.push_back(r.index);
     scan_index.push_back(0);
@@ -544,6 +549,7 @@ std::shared_ptr<arrow::Table> scans_table(const std::vector<SpectrumMetaRow>& ro
             : std::nullopt);
     ion_mobility_value.push_back(r.ion_mobility);
     ion_mobility_type.push_back(r.ion_mobility_type);
+    filter_string.push_back(r.filter_string);
   }
   // ion_mobility_value / ion_mobility_type: the scan-level ion mobility columns the reader joins by
   // source_index (OpenMS addition; the reference reader ignores columns it does not know).
@@ -553,13 +559,15 @@ std::shared_ptr<arrow::Table> scans_table(const std::vector<SpectrumMetaRow>& ro
       arrow::field("scan_start_time", arrow::float64(), true),
       arrow::field("ion_mobility_value", arrow::float64(), true),
       arrow::field("ion_mobility_type", arrow::utf8(), true),
+      arrow::field("filter_string", arrow::utf8(), true),
   }));
   return arrow::Table::Make(
       schema, {build_array<arrow::UInt64Builder>(source_index),
                build_array<arrow::UInt64Builder>(scan_index),
                build_optional_array<arrow::DoubleBuilder>(scan_start_time),
                build_optional_array<arrow::DoubleBuilder>(ion_mobility_value),
-               build_optional_string_array<arrow::StringBuilder>(ion_mobility_type)});
+               build_optional_string_array<arrow::StringBuilder>(ion_mobility_type),
+               build_optional_string_array<arrow::StringBuilder>(filter_string)});
 }
 
 /// Precursor facet: one row per (spectrum, precursor).  Column names are the

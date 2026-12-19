@@ -21,15 +21,54 @@
 #include <OpenMS/KERNEL/ConsensusMap.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
+#include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <cstdlib>
 #include <sstream>
 #include <thread>
 #include <utility>
 #include <vector>
+
+#ifdef OPENMS_WINDOWSPLATFORM
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#endif
 ///////////////////////////
 
 using namespace OpenMS;
 using namespace std;
+
+#ifdef OPENMS_WINDOWSPLATFORM
+/// the ANSI code page of the system locale, e.g. 1252 (asked from Windows in another way than the code under test does)
+static unsigned int systemAnsiCodePage()
+{
+  DWORD code_page = 0;
+  GetLocaleInfoW(LOCALE_SYSTEM_DEFAULT, LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER,
+                 reinterpret_cast<LPWSTR>(&code_page), sizeof(code_page) / sizeof(wchar_t));
+  return code_page;
+}
+
+/// The build number of Windows, 0 if unknown. Asked from the kernel, since GetVersionEx() reports Windows 8 to a
+/// program without a compatibility manifest.
+static unsigned long windowsBuildNumber()
+{
+  using RtlGetVersionFunction = LONG(WINAPI*)(OSVERSIONINFOW*);
+  const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+  const FARPROC address = (ntdll != nullptr) ? GetProcAddress(ntdll, "RtlGetVersion") : nullptr;
+  if (address == nullptr)
+  {
+    return 0;
+  }
+  OSVERSIONINFOW version{};
+  version.dwOSVersionInfoSize = sizeof(version);
+  return (reinterpret_cast<RtlGetVersionFunction>(address)(&version) == 0) ? version.dwBuildNumber : 0;
+}
+#endif
 
 //test class with optional parameters
 class TOPPBaseTest
@@ -1372,6 +1411,38 @@ START_SECTION(([EXTRA] debug logging honors command line and INI settings))
   disabled = runAndCapture(6, override_ini);
   TEST_EQUAL(disabled.first, TOPPBase::EXECUTION_OK)
   TEST_TRUE(disabled.second.find("debug marker") == std::string::npos)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] file names in the code page of the system, with the UTF-8 application manifest))
+{
+  // On Windows, this test is built with the UTF-8 application manifest of the TOPP tools (it links OpenMS_CLI):
+  // UTF-8 is the code page of the process, but not the one in which other programs read file names, or in
+  // which a text file with file names was saved.
+#ifdef OPENMS_WINDOWSPLATFORM
+  // The manifest is in effect (it is embedded and Windows accepts it), which the tests of the tools cannot tell:
+  // they also pass if the command line is converted. Windows before 10 version 1903 (build 18362) ignores it.
+  if (windowsBuildNumber() >= 18362)
+  {
+    TEST_EQUAL(GetACP(), CP_UTF8)
+  }
+#endif
+  // "Mueller_aou" with umlauts:
+  const std::string latin = "TOPPBase_test_M\xC3\xBCller_\xC3\xA4\xC3\xB6\xC3\xBC.txt"; // UTF-8
+  const std::string latin_external = PathUtils::forExternalProgram(latin);
+  TEST_EQUAL(to_path(latin_external) == to_path(latin), true) // both name the same file
+#ifdef OPENMS_WINDOWSPLATFORM
+  if (systemAnsiCodePage() == 1252) // Western European, e.g. on the CI machines
+  {
+    const std::string latin_1252 = "TOPPBase_test_M\xFCller_\xE4\xF6\xFC.txt";
+    TEST_STRING_EQUAL(latin_external, latin_1252)
+    TEST_EQUAL(to_path(latin_1252) == to_path(latin), true)
+  }
+#else
+  TEST_STRING_EQUAL(latin_external, latin)
+#endif
+  // bytes that are a file name in no encoding: no exception
+  TEST_EQUAL(File::exists("TOPPBase_test_\xFF\xFE\x81.txt"), false)
 }
 END_SECTION
 

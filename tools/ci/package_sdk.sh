@@ -13,8 +13,9 @@
 # Usage: package_sdk.sh <build dir> <version> <output dir>
 #
 # The SDK is the development installation of the core and CLI layers of the
-# package (see cmake/install_macros.cmake): their libraries and headers, the CMake
-# package files, the shared data and the runtime dependencies of those libraries
+# package (see cmake/install_macros.cmake): their libraries and headers, the
+# class-test framework (component TestFramework of the package, for the class tests
+# of add-on projects), the CMake package files, the shared data and the runtime dependencies of those libraries
 # (from the component Dependencies, which exists when the tree was configured
 # with a PACKAGE_TYPE, as for the installers, reduced by sdk_prune_dependencies.cmake
 # to what the SDK loads). The GUI layer is built by OpenMS-TOPP-GUI against it. It is written
@@ -98,6 +99,7 @@ components=(
   library library_cli
   OpenMS_headers OpenMS_CLI_headers OpenSwathAlgo_headers thirdparty_headers
   cmake cmake_cli
+  OpenMSTestFramework OpenMSTestFramework_headers cmake_testframework
   share
 )
 # the runtime dependencies of all installed targets, pruned below to those of the

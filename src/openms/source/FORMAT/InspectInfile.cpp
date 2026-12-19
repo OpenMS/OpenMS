@@ -10,6 +10,7 @@
 #include "SearchEngineFileHelpers.h"
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <fstream>
 #include <sstream>
@@ -102,7 +103,7 @@ namespace OpenMS
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, "invalid file extension, expected '" + FileTypes::typeToName(FileTypes::TSV) + "'");
     }
 
-    ofstream ofs(filename.c_str());
+    ofstream ofs(to_path(filename));
     if (!ofs)
     {
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);

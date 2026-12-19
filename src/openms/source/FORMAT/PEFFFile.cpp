@@ -12,6 +12,7 @@
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/CHEMISTRY/ModificationsDB.h>
 #include <OpenMS/CHEMISTRY/ModifiedPeptideGenerator.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <algorithm>
 #include <bitset>
@@ -1374,7 +1375,7 @@ namespace OpenMS
       infile_.close();
     }
 
-    infile_.open(filename.c_str(), std::ios::binary | std::ios::in);
+    infile_.open(to_path(filename), std::ios::binary | std::ios::in);
     if (!infile_.is_open())
     {
       throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
@@ -1701,7 +1702,7 @@ namespace OpenMS
                                           FileTypes::typeToName(FileTypes::PEFF) + "'");
     }
 
-    outfile_.open(filename.c_str(), ofstream::out | ofstream::binary);
+    outfile_.open(to_path(filename), ofstream::out | ofstream::binary);
 
     if (!outfile_.good())
     {
@@ -1727,7 +1728,7 @@ namespace OpenMS
                                           FileTypes::typeToName(FileTypes::PEFF) + "'");
     }
 
-    outfile_.open(filename.c_str(), ofstream::out | ofstream::binary);
+    outfile_.open(to_path(filename), ofstream::out | ofstream::binary);
 
     if (!outfile_.good())
     {
@@ -1755,7 +1756,7 @@ namespace OpenMS
       return false;
     }
 
-    std::ifstream file(filename.c_str());
+    std::ifstream file(to_path(filename));
     std::string line;
 
     // Skip whitespace and check for PEFF header

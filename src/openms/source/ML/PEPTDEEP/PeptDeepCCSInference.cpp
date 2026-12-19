@@ -52,31 +52,21 @@ namespace OpenMS
     std::vector<float> predictions(prepared.peptides.size(), 0.0f);
     model_.forEachBatch(prepared.groups, batch_size_, [&](const size_t* indices, size_t n)
     {
+      const std::vector<size_t> rows = runs.rows(indices, n, batch_size_);
       std::vector<OpenMS::AASequence> chunk_peptides;
       std::vector<float> chunk_charges;
-      chunk_peptides.reserve(n);
-      chunk_charges.reserve(n);
-      for (size_t j = 0; j < n; ++j)
+      chunk_peptides.reserve(rows.size());
+      chunk_charges.reserve(rows.size());
+      for (const size_t i : rows)
       {
-        chunk_peptides.push_back(prepared.peptides[indices[j]]);
-        chunk_charges.push_back(charges[indices[j]]);
+        chunk_peptides.push_back(prepared.peptides[i]);
+        chunk_charges.push_back(charges[i]);
       }
 
       ML::PeptDeepInputBatch batch = ML::PeptDeepInputBuilder::buildPrecursorBatch(chunk_peptides, chunk_charges, prepared.config);
       auto output_tensors = runs.run(batch);
 
-      const size_t output_count = output_tensors.front().GetTensorTypeAndShapeInfo().GetElementCount();
-      if (output_count < batch.batch_size)
-      {
-        throw Exception::InvalidValue(
-          __FILE__,
-          __LINE__,
-          OPENMS_PRETTY_FUNCTION,
-          "ONNX model output shape mismatch.",
-          std::to_string(output_count));
-      }
-
-      float* output = output_tensors.front().GetTensorMutableData<float>();
+      const float* output = ML::Internal::scalarOutputs(output_tensors.front(), rows.size());
 
       for (size_t j = 0; j < n; ++j)
       {

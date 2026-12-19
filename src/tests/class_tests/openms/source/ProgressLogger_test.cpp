@@ -13,6 +13,8 @@
 
 #include <OpenMS/CONCEPT/ProgressLogger.h>
 
+#include <stdexcept>
+
 ///////////////////////////
 
 START_TEST(ProgressLogger, "$Id$")
@@ -130,6 +132,42 @@ START_SECTION((void endProgress(UInt64 bytes_processed = 0) const))
   pl.startProgress(0, 10, "bytes");
   pl.endProgress(1024); // optional byte count for MB/s estimate (ignored in NONE mode)
   NOT_TESTABLE
+}
+END_SECTION
+
+START_SECTION((ProgressScope(const ProgressLogger& logger, SignedSize begin, SignedSize end, const std::string& label)))
+{
+  // counts the displays that the scope starts and ends
+  struct CountingLogger : ProgressLogger::ProgressLoggerImpl
+  {
+    int* started;
+    int* ended;
+    CountingLogger(int* s, int* e) : started(s), ended(e) {}
+    void startProgress(const SignedSize, const SignedSize, const std::string&, const int) const override { ++*started; }
+    void setProgress(const SignedSize, const int) const override {}
+    SignedSize nextProgress() const override { return 0; }
+    void endProgress(const int, UInt64) const override { ++*ended; }
+  };
+  int started = 0, ended = 0;
+  ProgressLogger pl;
+  pl.setLogger(new CountingLogger(&started, &ended)); // pl takes ownership
+  {
+    ProgressScope scope(pl, 0, 10, "scope");
+    TEST_EQUAL(started, 1)
+    TEST_EQUAL(ended, 0)
+  }
+  TEST_EQUAL(ended, 1)
+  // also ended when the scope is left by an exception
+  try
+  {
+    ProgressScope scope(pl, 0, 10, "throwing scope");
+    throw std::runtime_error("leave the scope");
+  }
+  catch (const std::runtime_error&)
+  {
+  }
+  TEST_EQUAL(started, 2)
+  TEST_EQUAL(ended, 2)
 }
 END_SECTION
 

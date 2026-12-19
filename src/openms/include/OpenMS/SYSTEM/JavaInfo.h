@@ -34,6 +34,18 @@ public:
       @return Returns false if Java executable can not be called; true if Java executable can be executed
     **/
     static bool canRun(const std::string& java_executable, bool verbose_on_error = true);
+
+    /**
+      @brief The JVM option that makes UTF-8 the default charset of the Java program: @c -Dfile.encoding=UTF-8
+
+      OpenMS hands file names to a Java tool as UTF-8, also inside the configuration files it writes for the tool.
+      Up to Java 17, a Java program reads such a file in the charset of the system (on Windows, the ANSI code page)
+      unless it is told otherwise, so a name with e.g. an umlaut would not be found. Since Java 18, UTF-8 is the
+      default, and the option changes nothing.
+
+      Pass it to the JVM before @c -jar or @c -cp.
+    **/
+    static std::string utf8Option();
   };
 
 }

@@ -9,7 +9,6 @@
 #include <OpenMS/ANALYSIS/ID/PROSE/ProSEAlgorithm.h>
 #include <OpenMS/APPLICATIONS/TOPPBase.h>
 #include <OpenMS/CHEMISTRY/EnzymaticDigestion.h>
-#include <OpenMS/CHEMISTRY/TheoreticalSpectrumGenerator.h>
 #include <OpenMS/FORMAT/DATAACCESS/MSDataTransformingConsumer.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/PROCESSING/DEISOTOPING/Deisotoper.h>
@@ -39,6 +38,7 @@
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/KERNEL/StandardTypes.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/SysInfo.h>
 #include <OpenMS/SYSTEM/StopWatch.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
@@ -321,12 +321,9 @@ namespace
     </table>
 </CENTER>
 
-@em This search engine is mainly for educational/benchmarking/prototyping use cases.
-It lacks behind in speed and/or quality of results when compared to state-of-the-art search engines.
-
 @note Currently mzIdentML (mzid) is not directly supported as an input/output format of this tool. Convert mzid files to/from idXML using @ref TOPP_IDFileConverter if necessary.
 @note Open-search mode is automatically determined by the precursor mass tolerance: enabled when tolerance exceeds 1 Da or 1000 ppm. No explicit open-search parameter is needed. This is logged at runtime and recorded in the output search parameters as UserParam 'open_search'.
-@note Mass tolerances are measured by default ('-Search:calibration:enabled', on in this tool; the library's ProSEAlgorithm default is off). A calibration pass over the 10 % most intense spectra, searched with at least 20 ppm precursor and fragment windows (in Da twice the configured window, up to 0.5 Da; the configured ones if wider), takes the offset (median) and the spread (robust standard deviation, 1.4826 * MAD) of the signed mass errors of its confident PSMs. The main search then uses the fragment tolerance |median| + 4 sigma ('-Search:calibration:sigma_factor'), never wider than '-Search:fragment:mass_tolerance' and never below 10 ppm (0.02 Da; 5 ppm or 0.01 Da with the m/z correction below); the precursor window stays as configured by default ('-Search:calibration:precursor_sigma_factor' 0: the precursor errors are measured and reported; a value such as 4 tightens the window to median +/- 4 sigma, asymmetric about zero when the run has an offset, within 2.5 ppm per side and the configured window). The configured tolerances are therefore the widest windows searched, and a stated window stays an upper bound. The pass takes its spectra per tenth of the run, and a fragment tolerance that covers less than 95 % of the matched peaks of the calibration PSMs (or a precursor window less than 98 % of the PSMs) is not trusted: the configured tolerance is kept, with a warning. On the 20-run benchmark at equal entrapment-estimated FDP the fragment window gains on Astral (+6 %) and ion-trap CID data (+1 %) and is neutral elsewhere, while a tightened precursor window cost 2-3 % on every Orbitrap HCD set, which is why it is off. The measured errors are also corrected: '-Search:calibration:recalibrate offset' with '-Search:calibration:recalibrate_rt_chunks 10' (the tool's defaults; the library's: none) subtracts the median error of each tenth of the run (interpolated between them; a tenth whose calibration PSMs are mostly false matches, more than a quarter of them decoy hits, takes the precursor offset of its neighbours) from the precursor and fragment m/z the search uses, before the windows are set around zero; 'linear' subtracts a line in m/z per chunk instead, and 'none' only measures. The windows then follow the residual errors, with the fragment floor of 5 ppm (0.01 Da). The PSMs report the observed precursor m/z and the residual precursor error, their fragment annotations the observed peak m/z, and the models and the errors before and after the correction are recorded in the search parameters and the run summary. At equal entrapment FDP the correction adds +0.6 % on the 20 DDA runs, +6.5 % on HeLa diaPASEF (the fragment window can tighten once the offset is gone) and +1.6 % on the Astral runs; 'linear' adds nothing over 'offset'. Set '-Search:calibration:enabled false' to search with the configured tolerances as given. The measured errors (offset, sigma and |offset| + 4 sigma, before and after the correction) are logged and recorded in the search parameters ('calibration:*') and the run summary, with a warning when a configured window is tighter than them ('calibration:precursor_measurement_trusted' / 'calibration:fragment_measurement_trusted' are false when the measured error covers less than 98 % of the calibration PSMs or 95 % of their fragment peaks, e.g. two error modes or too few peaks, or reaches the window of the calibration pass, where the errors beyond it were cut off and the value is a lower bound: such a value should not be taken as a tolerance); the errors of the final PSMs, of the m/z as observed, are reported in the run summary and the QPX provenance ('precursor_error_*', 'fragment_error_*'). '-Search:precursor:isotope_error_min' is -2 in this tool (the library: -1): a precursor may have been picked on the first or second 13C peak of its peptide, which holds for 2-4 % of the identifications of DIA pseudo-spectra and for some of DDA.
+@note Mass tolerances are measured by default ('-Search:calibration:enabled', on in this tool; the library's ProSEAlgorithm default is off). A calibration pass over the 10 % most intense spectra, searched with at least 20 ppm precursor and fragment windows (in Da twice the configured window, up to 0.5 Da; the configured ones if wider), takes the offset (median) and the spread (robust standard deviation, 1.4826 * MAD) of the signed mass errors of its confident PSMs. The main search then uses the fragment tolerance |median| + 4 sigma ('-Search:calibration:sigma_factor'), never wider than '-Search:fragment:mass_tolerance' and never below 10 ppm (0.02 Da; 5 ppm or 0.01 Da with the m/z correction below); the precursor window stays as configured by default ('-Search:calibration:precursor_sigma_factor' 0: the precursor errors are measured and reported; a value such as 4 tightens the window to median +/- 4 sigma, asymmetric about zero when the run has an offset, within 2.5 ppm per side and the configured window). The configured tolerances are therefore the widest windows searched, and a stated window stays an upper bound. The pass takes its spectra per tenth of the run, and a fragment tolerance that covers less than 95 % of the matched peaks of the calibration PSMs (or a precursor window less than 98 % of the PSMs) is not trusted: the configured tolerance is kept, with a warning. On the 20-run benchmark at equal entrapment-estimated FDP the fragment window gains on Astral (+6 %) and ion-trap CID data (+1 %) and is neutral elsewhere, while a tightened precursor window cost 2-3 % on every Orbitrap HCD set, which is why it is off. The measured errors are also corrected: '-Search:calibration:recalibrate offset' with '-Search:calibration:recalibrate_rt_chunks 10' (the tool's defaults; the library's: none) subtracts the median error of each tenth of the run (interpolated between them; a tenth whose calibration PSMs are mostly false matches, more than a quarter of them decoy hits, takes the precursor offset of its neighbours) from the precursor and fragment m/z the search uses, before the windows are set around zero; 'linear' subtracts a line in m/z per chunk instead, 'curve' one cubic polynomial per run in the square root of the fragment m/z, measured in calibration passes until it is stable (for a fragment error that varies with m/z by more than the tolerance, e.g. timsTOF data converted with a two-point time-of-flight calibration; with a ppm fragment tolerance and the peaks as measured only, '-Search:fragment:query_spectrum' raw or, for high-resolution fragments, auto, otherwise the line), and 'none' only measures. The windows then follow the residual errors, with the fragment floor of 5 ppm (0.01 Da). The PSMs report the observed precursor m/z and the residual precursor error, their fragment annotations the observed peak m/z (with 'curve' the corrected one), and the models and the errors before and after the correction are recorded in the search parameters and the run summary. At equal entrapment FDP the correction adds +0.6 % on the 20 DDA runs, +6.5 % on HeLa diaPASEF (the fragment window can tighten once the offset is gone) and +1.6 % on the Astral runs; 'linear' adds nothing over 'offset'. Set '-Search:calibration:enabled false' to search with the configured tolerances as given. The measured errors (offset, sigma and |offset| + 4 sigma, before and after the correction) are logged and recorded in the search parameters ('calibration:*') and the run summary, with a warning when a configured window is tighter than them ('calibration:precursor_measurement_trusted' / 'calibration:fragment_measurement_trusted' are false when the measured error covers less than 98 % of the calibration PSMs or 95 % of their fragment peaks, e.g. two error modes or too few peaks, or reaches the window of the calibration pass, where the errors beyond it were cut off and the value is a lower bound: such a value should not be taken as a tolerance); the errors of the final PSMs, of the m/z as observed, are reported in the run summary and the QPX provenance ('precursor_error_*', 'fragment_error_*'); with 'curve' the fragment errors there are those of the corrected peaks, labelled "after the curve" in the run summary and without a recommended fragment tolerance (the errors as measured are 'calibration:fragment_error_offset' / 'calibration:fragment_error_sigma' and the model 'calibration:fragment_model'). '-Search:precursor:isotope_error_min' is -2 in this tool (the library: -1): a precursor may have been picked on the first or second 13C peak of its peptide, which holds for 2-4 % of the identifications of DIA pseudo-spectra and for some of DDA.
 @note Tolerances in '-out_merged': the run of each input reports the tolerances it was searched with, which the calibration may have narrowed differently for each input. The pooled run then reports the configured tolerances, and its search parameters list those of each input as 'input_precursor_mass_tolerances' and 'input_fragment_mass_tolerances' (one entry per input, in the order of the inputs; -1 for an input that was not pooled).
 @note Remote input: an mzML file (also .mzML.gz or .mzML.bz2) can be read from Amazon S3 or an S3-compatible server ('-in s3://bucket/run.mzML') or from an HTTP(S) or FTP server ('-in https://host/run.mzML'). It is read as one stream, without a copy on disk, so more slowly than a local file (whose parts are parsed in parallel); '-qpx_extended' reads it again. S3 needs OpenMS built with an Arrow library that has S3 support (as in the vcpkg build); the credentials and the region are those of the AWS default credential chain (e.g. the environment variables AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_DEFAULT_REGION, or ~/.aws), and the query of the URI can set the region or the endpoint, e.g. 's3://bucket/run.mzML?region=eu-central-1' or 's3://bucket/run.mzML?endpoint_override=localhost:9000&scheme=http'. The outputs and the log name such an input without its user info and query (e.g. 's3://bucket/run.mzML'), as these can hold credentials; prefer the environment to credentials in the URI all the same, as the command line and an INI file hold the URI as given. The database ('-database'), Bruker .d, Thermo .raw and mzPeak inputs and all outputs are local files.
 @note Search settings from a run: prose-auto (https://github.com/okohlbacher/prose-auto) proposes ProSE settings from an mzML file (label, protease, modifications, organism and mass tolerances measured from the spectra, optionally with the dataset's records and methods text), each with its source and evidence.
@@ -344,7 +341,7 @@ kept. (The modification analysis of an open search, '-out_mod_analysis_dir' and 
 '-Search:FDR:PSM', before the protein FDR.) The order of the filters:
 <ol>
 <li>per input: the search, Percolator on the input (or, if it cannot rescore the input alone, the model trained on a sample
-of the other inputs, see the note on rescoring below), PSM q-values and PEPs per run;</li>
+of the other inputs, see the note on rescoring below), PSM q-values and PEPs per run by default (across all inputs with '-Search:FDR:PSM_scope pooled', or if 'auto' pools sparse inputs, see the note on '-Search:FDR:PSM_scope');</li>
 <li>per input: the reported PSMs (q-value &le; '-Search:FDR:PSM', the final PSM FDR, e.g. 0.01) and, kept aside for the
 protein inference only, those up to '-Search:FDR:protein_inference_PSM' (default 0.1);</li>
 <li>all inputs pooled: protein inference on both sets (the loose set gives the picked-protein FDR its decoy proteins);</li>
@@ -374,16 +371,28 @@ Outputs by mode:
 <tr><td>-out_idxml, -out_parquet, -out_qpx (per input)</td><td>the input's part of the pooled result: PSMs at FDR:PSM whose proteins pass the protein FDR, the proteins (with q-values and groups) they reference, without decoys unless -keep_decoys</td><td>the input's PSMs at FDR:PSM with run-level q-values and PEPs, target and decoy, the proteins the search indexed for its PSMs, no protein q-values</td></tr>
 <tr><td>quantms.* of -out_qpx</td><td>the PSMs of all inputs as above, quantms.pg.parquet: the pooled protein groups with their q-values</td><td>the PSMs of all inputs as above; with several inputs and -out_merged the pooled groups (no FDR), else one group per protein of each input</td></tr>
 <tr><td>-out_merged (several inputs)</td><td>the pooled final result</td><td>the pooled PSMs with a protein inference across inputs, no protein FDR</td></tr>
-<tr><td>'peptide q-value' of the PSMs</td><td colspan="2">per-input outputs: the q-value among the input's peptides; -out_merged: among the peptides of all inputs (the same computation across them, see the note on peptide-level q-values)</td></tr>
+<tr><td>'peptide q-value' of the PSMs</td><td colspan="2">per-input outputs: the q-value among the input's peptides; -out_merged: among the peptides of all inputs (the same computation across them, see the note on peptide-level q-values); with a pooled PSM FDR scope, every output: among the peptides of the pool</td></tr>
 <tr><td>-out_pin</td><td colspan="2">the PSMs before rescoring and FDR, with ProSE's own scores (input for an external Percolator)</td></tr>
 </table>
-@note Peptide-level q-values: each rescored PSM carries the q-value of its peptide as meta value 'peptide q-value' (the name @ref TOPP_FalseDiscoveryRate writes and @ref TOPP_EntrapmentEvaluator reads). A list of peptides at an FDR is the target peptides with 'peptide q-value' at most that FDR; the distinct peptides of the PSMs at an FDR are not FDR-controlled at the peptide level. ProSE computes it with the peptide-level target-decoy FDR of OpenMS (FalseDiscoveryRate::applyBasicPeptideLevel()): a peptide is an unmodified sequence, its best PSM competes with its label, and q = (decoy peptides + 1) / target peptides at the thresholds that accept it, with the PSMs ranked by their Percolator PEP (the PEP only ranks; the q-values come from target-decoy competition). In a per-input output it is computed on the input's PSMs (before '-Search:FDR:PSM'), an FDR of that input's peptides. Such per-input lists do not pool: true peptides recur across inputs, false ones rarely do, so the union of the inputs' lists at 1 % has a higher FDR. '-out_merged' therefore carries the same computation on the pooled PSMs of all inputs (those at '-Search:FDR:PSM', all with 0; before decoys are removed), with the same peptide definition; the PEPs of the inputs are on one scale, the scores of their separate models are not. None is written without rescoring, with '-Search:rescore_method reset' (its 'RESET:peptide_q_value' stays per input), or in '-out_merged' if Percolator could not rescore every input (a warning says so). Percolator's own peptide level ('-Search:rescoring:peptide_level') writes 'percolator_peptide_q_value' and 'percolator_peptide_pep' besides, on modified sequences.
+@note Peptide-level q-values: each rescored PSM carries the q-value of its peptide as meta value 'peptide q-value' (the name @ref TOPP_FalseDiscoveryRate writes and @ref TOPP_EntrapmentEvaluator reads). A list of peptides at an FDR is the target peptides with 'peptide q-value' at most that FDR; the distinct peptides of the PSMs at an FDR are not FDR-controlled at the peptide level. ProSE computes it with the peptide-level target-decoy FDR of OpenMS (FalseDiscoveryRate::applyBasicPeptideLevel()): a peptide is an unmodified sequence, its best PSM competes with its label, and q = (decoy peptides + 1) / target peptides at the thresholds that accept it, with the PSMs ranked by their Percolator PEP (the PEP only ranks; the q-values come from target-decoy competition). With per-file FDR, in a per-input output it is computed on the input's PSMs (before '-Search:FDR:PSM'), an FDR of that input's peptides. Such per-input lists do not pool: true peptides recur across inputs, false ones rarely do, so the union of the inputs' lists at 1 % has a higher FDR. '-out_merged' therefore carries the same computation on the pooled PSMs of all inputs (those at '-Search:FDR:PSM', all with 0; before decoys are removed), with the same peptide definition; the PEPs of the inputs are on one scale, the scores of their separate models are not. None is written without rescoring, with '-Search:rescore_method reset' (its 'RESET:peptide_q_value' stays per input), or in '-out_merged' if Percolator could not rescore every input (a warning says so). Percolator's own peptide level ('-Search:rescoring:peptide_level') writes 'percolator_peptide_q_value' and 'percolator_peptide_pep' besides, on modified sequences.
 @note Protein-level FDR scope: picked-protein FDR does not compose across runs, so it is applied to a @em complete protein set only: a single input, or the pooled inputs of a run (see above). ProSE never filters the proteins of one input of several on their own.
 @note Protein inference of the protein FDR: as in ProteomicsLFQ, the inference and the picked-protein FDR use the PSMs up to a looser q-value than '-Search:FDR:PSM', '-Search:FDR:protein_inference_PSM' (default 0.1), which leaves more decoy proteins for the picked-protein FDR, and a protein scores with the best posterior error probability of its PSMs (Percolator's PEP; without rescoring the best HyperScore). The proteins and the protein groups are filtered at '-Search:FDR:protein', each by its own q-value (the picked FDR of the groups counts a group once, however many targets it holds, so a group can be above the threshold while its proteins are not), and only the proteins of the groups that pass are kept. The reported PSMs are those that pass '-Search:FDR:PSM', but for the PSMs all of whose proteins fail the protein FDR, which are removed (as in ProteomicsLFQ), so that every reported PSM maps to a reported protein; proteins and protein groups without a reported PSM are removed after the protein FDR.
-@note PSM FDR: '-Search:FDR:PSM' filters the PSMs of each input on their q-values (Percolator's, or target-decoy competition of ProSE's score). It is never lifted: if no PSM of an input matched a decoy, the q-value of its T PSMs is the conservative 1/T (target-decoy competition with +1, where the uncorrected 0/T would pass every PSM), so a lower threshold reports no PSM, as an unattainable protein FDR reports no protein. Only a search without decoys ('-Search:decoys ignore') skips the filter, with a warning. The proteins of a per-file intermediate ('-Search:FDR:protein' 0) are those the search indexed for its PSMs (also for the PSMs that the PSM FDR removed); a final result holds the proteins its reported PSMs reference (see "Final results vs. intermediates").
+@note The default '-Search:FDR:PSM_scope auto' keeps per-file FDR unless all inputs require the shared
+Percolator fallback in a closed search and at least ten inputs, also a strict majority, each have 1 to 99
+target winners and a minimum attainable per-file q-value above the requested cutoff. ProSE then warns and
+uses pooled PSM and peptide FDR. Set the scope to 'per_file' for independent experiments or to prevent pooling.
+For comparable fractions, explicitly request pooling with the advanced option
+'-Search:FDR:PSM_scope pooled' with a closed search, Percolator and decoys. Keep '-Search:rescore_reuse:mode per_file'.
+The pool is a single Percolator training set. Other reuse modes are rejected. ProSE rescores all inputs together
+before filtering, retaining the original file and spectrum references. PSM and peptide q-values apply to the entire pool before filtering and stay unchanged in per-input and merged outputs.
+An individual file may have a higher error rate. If Percolator cannot rescore the nonempty pool, the search fails. Candidate lists for all files must fit in memory.
+The 'joint' mode shares training but still estimates PSM q-values per file. '-out_merged' alone only combines
+results after the PSM filter.
+
+@note PSM FDR: '-Search:FDR:PSM' filters the PSMs of each input on their q-values (Percolator's, or target-decoy competition of ProSE's score). It is never lifted: if no PSM in the competition matched a decoy, the q-value of its T PSMs is the conservative 1/T (target-decoy competition with +1, where the uncorrected 0/T would pass every PSM), so a lower threshold reports no PSM, as an unattainable protein FDR reports no protein. Only a search without decoys ('-Search:decoys ignore') skips the filter, with a warning. The proteins of a per-file intermediate ('-Search:FDR:protein' 0) are those the search indexed for its PSMs (also for the PSMs that the PSM FDR removed); a final result holds the proteins its reported PSMs reference (see "Final results vs. intermediates").
 @note Percolator rescoring: by default ('-Search:rescore true'), the PSMs of each input file are rescored separately with OpenMS' built-in (in-process) Percolator implementation, the same backend PercolatorAdapter uses by default. No percolator executable is needed (the former '-percolator_executable' parameter and '-rescore' flag were removed).
 Training uses the standard Percolator feature set plus ProSE's search engine features, '-train_best_positive' and target-decoy competition ('-post_processing_tdc'), so q-values and PEPs come from target-decoy competition without a pi0 estimate, as with the percolator executable's -Y; Percolator q-values become the main score (the SVM score and PEP are kept as meta values MS:1001492/MS:1001493, the HyperScore as meta value 'ln(hyperscore)'), only the best hit per spectrum is kept, and the runs report 'Percolator' as search engine. The PSM and protein FDR thresholds are then applied on the rescored PSMs. A file with fewer than 100 PSMs or without decoys, or for which Percolator fails, is @em not rescored on its own: ProSE prints a warning and continues. Searched alone, such a file keeps its HyperScores (FDR is then computed from them); in a multi-file search, it gets the scores of a model trained on other inputs (see below) and keeps its HyperScores only if that fails too. The end-of-search report states how many files were rescored, and with '-qpx_extended' the run view has 'rescoring_applied' and 'rescoring_skipped_reason' per input.
-In a multi-file search, the inputs that Percolator rescores on their own keep exactly these results, whatever other inputs are searched with them. An input that it cannot rescore on its own (e.g. a small file next to large ones) gets the scores of a Percolator model trained on the PSMs of the inputs it rescored on their own, applied on the scale of that model's training PSMs: a PSM gets the score it would get among them and their PEP at that score (the score-to-PEP function is not estimated again on the few PSMs of the input); its q-values are those of target-decoy competition of the input's PSMs on that score (FDR per run, as for every input), on which '-Search:FDR:PSM' filters, and the run view's 'rescoring_warning' says that the scores come from a model trained on the other inputs. So every PSM has a Percolator PEP, and '-out_merged' ranks the proteins of all inputs by PEP. If Percolator can rescore no input on its own, the PSMs of all inputs are rescored together, with one model. Only if that fails too (e.g. fewer than 100 PSMs in all), such inputs keep their search engine scores, and the pooled evaluation ('-Search:FDR:protein' > 0 or '-out_merged') then scores the proteins of all inputs by ProSE's score 'ln(hyperscore)' (as without rescoring) instead of Percolator's PEP, which only the rescored PSMs have (every pooled PSM has a q-value as main score).
+In the default per_file mode, the inputs that Percolator rescores on their own with a model that passes its sanity check keep exactly these results, whatever other inputs are searched with them. An input that it cannot rescore on its own (e.g. a small file next to large ones), or whose own model fails the sanity check (Percolator would then score its PSMs with a single feature, which can rank a decoy second hit above a target first hit), gets the scores of a Percolator model trained on the PSMs of the inputs it rescored on their own, applied on the scale of that model's training PSMs: a PSM gets the score it would get among them and their PEP at that score (the score-to-PEP function is not estimated again on the few PSMs of the input); its q-values are those of target-decoy competition of the input's PSMs on that score (FDR per run, as for every input), on which '-Search:FDR:PSM' filters, and the run view's 'rescoring_warning' says that the scores come from a model trained on the other inputs. So every PSM has a Percolator PEP, and '-out_merged' ranks the proteins of all inputs by PEP. If Percolator can rescore no input on its own, the PSMs of all inputs are rescored together, with one model. Only if that fails too (e.g. fewer than 100 PSMs in all), such inputs keep their search engine scores (an input whose own model was rejected keeps Percolator's single-feature scores), and the pooled evaluation ('-Search:FDR:protein' > 0 or '-out_merged') then scores the proteins of all inputs by ProSE's score 'ln(hyperscore)' (as without rescoring) instead of Percolator's PEP, which only the rescored PSMs have (every pooled PSM has a q-value as main score).
 '-Search:percolator:max_train_psms' (default 500000) caps the PSMs a model is trained on, and so the PSMs a multi-file search keeps for the model of the inputs too small for their own (see there). Set '-Search:rescore false' to report ProSE's own scores. '-out_pin' always holds ProSE's own scores (see there).
 @note `Search:peptide:clip_nterm_methionine=true` also searches the mature N-terminal
 peptide after loss of exactly the initial methionine of an M-leading protein.
@@ -488,7 +497,8 @@ fewer than 10 PSMs): the mass errors of the best hits of the run's target PSMs a
 without a target/decoy annotation, left out), signed, observed minus theoretical m/z in ppm: of the precursor, its m/z
 corrected by the hit's isotope error (the 13C peak the search matched), in an open search of the PSMs without a delta
 mass (within 0.05 Da of zero) only; of the fragments, every annotated b and y peak (without neutral losses) of these
-PSMs. The median is that of the signed errors (the bias of the run), the MAD their median absolute deviation from the
+PSMs (with '-Search:calibration:recalibrate curve' of the corrected peaks, and 'fragment_tolerance_recommended_ppm'
+null: such errors hold only for a search that subtracts the same curve). The median is that of the signed errors (the bias of the run), the MAD their median absolute deviation from the
 median (unscaled), and the recommended tolerance the symmetric one that covers the bias and three standard deviations of
 a normal distribution estimated robustly: ceil(|median| + 3 * 1.4826 * MAD). The fragment errors are those of the
 matched peaks, so within the searched fragment tolerance: a recommended fragment tolerance near it says that the
@@ -520,8 +530,8 @@ key), also without '-qpx_extended'.
 @note Decoys: '-keep_decoys' keeps the decoy PSMs and decoy proteins that pass the FDR thresholds in a final result, e.g.
 for showing target and decoy score distributions (see "Final results vs. intermediates").
 @note Several input files: give all files that share the database and the search parameters to one call ('-in a.mzML b.mzML ...'). The fragment index is then built once instead of once per file, and with more than one thread the next mzML file is read while the current one is searched. Each file's outputs depend on '-Search:FDR:protein' (see "Final results vs. intermediates"), and the whole run usually takes less time than one call per file. Compare search engines in the same mode.
-@note Threads: '-threads' sets the threads of the search ('-threads 0': the physical cores the process may use, without their hardware threads); an mzML file read while the search runs takes its threads from these if they are fewer than the physical cores the process may use (otherwise it reads with threads of its own). For many files on a machine with many cores, several processes at 16-32 threads, each searching a share of the files, finish sooner than one process at 64 threads. With many threads on a shared machine, set the environment variable OMP_WAIT_POLICY=passive: idle OpenMP threads then sleep instead of spinning, which saves CPU time at about the same wall time. Do not bind threads (OMP_PROC_BIND), which made ProSE slower.
-@note Memory in chunked multi-file runs: '-Search:database:chunk_size' bounds the fragment-index memory only. With multiple '-in' files and chunking active, the chunk-major schedule keeps every input file's preprocessed MS2 spectra in memory for the whole search (each chunk's index is built once and scored against all files). Budget roughly the sum of all files' MS2 peak data on top of one chunk's index, or split very large cohorts across separate invocations (see the sharded-FDR workflow below).
+@note Threads: '-threads' sets the threads of the search ('-threads 0': the physical cores the process may use, without their hardware threads); an mzML file read while the search runs takes its threads from these if they are fewer than the physical cores the process may use (otherwise it reads with threads of its own). For many files on a machine with many cores, several processes at 16-32 threads, each searching a share of the files, finish sooner than one process at 64 threads. With many threads on a shared machine, set the environment variable OMP_WAIT_POLICY=passive: idle OpenMP threads then sleep instead of spinning, which saves CPU time at about the same wall time. Do not bind threads (OMP_PROC_BIND, OMP_PLACES, GOMP_CPU_AFFINITY), which made ProSE slower. With several input files and at least 12 threads, the post-processing of a file (protein mapping, Percolator, FDR) runs on max(9, threads/4) additional threads next to the search of the next file, which is then in memory as well; not with bound threads, 'low_memory' or on Windows.
+@note Memory in chunked multi-file runs: '-Search:database:chunk_size' bounds the fragment-index memory only. With multiple '-in' files and chunking active, the chunk-major schedule keeps every input file's preprocessed MS2 spectra in memory for the whole search. In fragment-index mode the search merges preliminary matches from all partitions. It retains up to '-Search:scoring:max_candidates_per_spectrum' compact matches per spectrum and scores them once after querying the last partition. Charge and isotope hypotheses remain distinct. Earlier versions applied the limit separately to each partition. The global limit can reduce accepted PSM counts. To score more candidates, increase '-Search:scoring:max_candidates_per_spectrum' and allow for additional memory and scoring time. The nonspecific peptide-mass mode still scores each partition separately. Allow about 24 bytes per retained candidate (about 1.2 GB for one million spectra at a cap of 50), plus container overhead. Budget for all loaded spectra and shortlists on top of one partition's index, or split very large cohorts across separate invocations (see the sharded-FDR workflow below).
 @note Memory: on Linux with glibc, ProSE sets glibc's malloc top pad to 64 MiB (mallopt M_TOP_PAD), so that the heap of a thread's arena is made writable at once instead of page by page (with many threads the latter kept the kernel busy; no change of results). Not if the environment sets the top pad itself (GLIBC_TUNABLES=glibc.malloc.top_pad=...), nor with OPENMS_MALLOC_DEFAULTS=0. Huge pages for glibc's malloc, which cut the page faults of a large search (a 64-thread HeLa search was 8 % faster), can be requested with GLIBC_TUNABLES=glibc.malloc.hugetlb=1 (glibc 2.35 or later, transparent huge pages 'madvise' or 'always').
 @note Exit: on Linux, ProSE hands the release of its memory at the end to a short-lived helper process, so that its caller sees the end earlier (40-80 ms for a small search, about 0.8 s for a 250,000-spectrum run; exit code and outputs unchanged). OPENMS_FAST_EXIT=0 (or false, no, off) turns this off. Caveat: the helper is a process of its own for that moment, so a parent that does not reap the children it adopts (an init process or subreaper that waits only for its own child) keeps one zombie process per run; shells, systemd, Slurm and Apptainer reap it. Not used under a debugger or tracer, nor under a seccomp filter (as in some container runtimes and systemd services).
 @note Distributed (sharded) searches: '-Search:FDR:protein' 0 on each node, then @ref TOPP_ProteomicsLFQ ('-psmFDR' and '-proteinFDR' 0.01, '-picked_proteinFDR' true, the same FASTA) on the intermediates of all shards (see "Final results vs. intermediates").
@@ -1021,48 +1031,25 @@ class ProSE :
       return result;
     }
 #ifdef WITH_ONNX
-    /// The predicted ions of the PeptDeep prediction @p flat of @p peptide at precursor charge @p z: its b and y ions of
-    /// charge 1 (and 2 for precursors of charge 2 or more), relative to the most intense of them, without those of 0.01
-    /// or less, with their m/z (of @p generator), by m/z. None (no prediction) if @p flat is empty (not predicted), has
-    /// another layout (@p layout false) or no intensity.
-    static PSMPrediction_ predictedIons_(const TheoreticalSpectrumGenerator& generator, const std::string& peptide, int z,
-                                         const std::vector<float>& flat, bool& layout)
+    /// The predicted ions of the PeptDeep prediction @p flat of @p peptide at precursor charge @p z, as
+    /// PeptDeepMS2Inference::toSpectrum() decodes it (with its defaults): its b and y ions of charge 1 (and 2 for
+    /// precursors of charge 2 or more), relative to the most intense of them, without those of 0.01 or less, with
+    /// TheoreticalSpectrumGenerator's m/z, by m/z. None (no prediction) if @p flat is empty (not predicted) or has no
+    /// intensity.
+    static PSMPrediction_ predictedIons_(const std::string& peptide, int z, const std::vector<float>& flat)
     {
       PSMPrediction_ ions;
       if (flat.empty()) { return ions; } // not predicted (counted by the caller)
-      const AASequence sequence = AASequence::fromString(peptide);
-      const Size length = sequence.size();
-      if (flat.size() != PeptDeepMS2Inference::ION_CHANNELS * (length - 1)) { layout = false; return ions; }
-      const int max_charge = z > 1 ? 2 : 1;
-      double base_peak = 0.0;
-      for (Size ordinal = 1; ordinal < length; ++ordinal)
+      const MSSpectrum spectrum = PeptDeepMS2Inference::toSpectrum(AASequence::fromString(peptide), z, flat);
+      ions.has_prediction = !spectrum.empty();
+      const auto& names = spectrum.getStringDataArrays().at(0);
+      ions.ion_type.assign(names.begin(), names.end());
+      ions.mz.reserve(spectrum.size());
+      ions.intensity.reserve(spectrum.size());
+      for (const Peak1D& peak : spectrum)
       {
-        for (int charge = 1; charge <= max_charge; ++charge)
-        {
-          base_peak = std::max({base_peak, static_cast<double>(flat[PeptDeepMS2Inference::ionIndex(length, 'b', ordinal, charge)]),
-                                static_cast<double>(flat[PeptDeepMS2Inference::ionIndex(length, 'y', ordinal, charge)])});
-        }
-      }
-      if (!(base_peak > 0.0)) { return ions; }
-
-      PeakSpectrum theoretical;
-      generator.getSpectrum(theoretical, sequence, 1, max_charge);
-      const auto& names = theoretical.getStringDataArrays().at(0);
-      const auto& ion_charges = theoretical.getIntegerDataArrays().at(0);
-      ions.has_prediction = true;
-      for (Size t = 0; t < theoretical.size(); ++t)
-      {
-        const std::string& name = names[t]; // e.g. "b3+", "y12++"
-        Size ordinal = 0;
-        for (Size i = 1; i < name.size() && name[i] >= '0' && name[i] <= '9'; ++i) { ordinal = ordinal * 10 + static_cast<Size>(name[i] - '0'); }
-        if (ion_charges[t] > max_charge) { continue; }
-        const Size index = PeptDeepMS2Inference::ionIndex(length, name[0], ordinal, ion_charges[t]);
-        if (index == PeptDeepMS2Inference::NO_ION) { continue; }
-        const double relative = static_cast<double>(flat[index]) / base_peak;
-        if (!(relative > 0.01)) { continue; }
-        ions.ion_type.push_back(name);
-        ions.mz.push_back(static_cast<float>(theoretical[t].getMZ()));
-        ions.intensity.push_back(static_cast<float>(relative));
+        ions.mz.push_back(static_cast<float>(peak.getMZ()));
+        ions.intensity.push_back(peak.getIntensity());
       }
       return ions;
     }
@@ -1166,6 +1153,15 @@ class ProSE :
         predicted = ms2.predictMS2(peptides, charges, std::vector<float>(peptides.size(), static_cast<float>(nce)),
                                    std::vector<int64_t>(peptides.size(), instrument_index));
       }
+      catch (const Exception::InvalidValue& e)
+      {
+        // The model's output cannot be decoded (its channels, rank or element type): the same for every peptide, so
+        // no peptide is predicted again one by one. Reported once, with the reason. (A peptide the model predicts
+        // too few cleavage positions for is an IllegalArgument, handled below.)
+        predicted.assign(peptides.size(), {});
+        OPENMS_LOG_WARN << "-qpx_extended: the PeptDeep MS2 model's output cannot be used (" << e.getMessage()
+                        << "); the predicted_* columns of " << in_file << " are null." << endl;
+      }
       catch (const Exception::BaseException&)
       {
         // A peptide the model cannot take fails the whole call: predict one by one, and leave out those that fail.
@@ -1183,44 +1179,25 @@ class ProSE :
                         << " peptides of " << in_file << "; their predicted_* columns are null." << endl;
       }
 
-      // The b and y ions of each pair, independently of each other: in parallel, with a generator per thread
-      // (exceptions must not leave the parallel region).
-      Param tsg = TheoreticalSpectrumGenerator().getParameters();
-      tsg.setValue("add_b_ions", "true");
-      tsg.setValue("add_y_ions", "true");
-      tsg.setValue("add_first_prefix_ion", "true");
-      tsg.setValue("add_metainfo", "true");
+      // The b and y ions of each pair, independently of each other: in parallel (exceptions must not leave the
+      // parallel region). predictMS2() refuses a model with another output layout, so every prediction is decodable.
       std::vector<PSMPrediction_> ions_of_key(peptides.size());
-      Size other_layout = 0;
       std::exception_ptr failure;
-#pragma omp parallel reduction(+ : other_layout)
+#pragma omp parallel for schedule(dynamic, 64)
+      for (SignedSize k = 0; k < static_cast<SignedSize>(peptides.size()); ++k)
       {
-        TheoreticalSpectrumGenerator generator;
-        generator.setParameters(tsg);
-#pragma omp for schedule(dynamic, 64)
-        for (SignedSize k = 0; k < static_cast<SignedSize>(peptides.size()); ++k)
+        try
         {
-          try
-          {
-            bool layout = true;
-            const Size key = static_cast<Size>(k);
-            ions_of_key[key] = predictedIons_(generator, peptides[key], static_cast<int>(charges[key]), predicted[key], layout);
-            if (!layout) { ++other_layout; }
-          }
-          catch (...)
-          {
+          const Size key = static_cast<Size>(k);
+          ions_of_key[key] = predictedIons_(peptides[key], static_cast<int>(charges[key]), predicted[key]);
+        }
+        catch (...)
+        {
 #pragma omp critical (ProSE_predictPSMSpectra)
-            if (!failure) { failure = std::current_exception(); }
-          }
+          if (!failure) { failure = std::current_exception(); }
         }
       }
       if (failure) { std::rethrow_exception(failure); }
-      if (other_layout > 0)
-      {
-        OPENMS_LOG_WARN << "-qpx_extended: the MS2 model gave " << other_layout << " of " << peptides.size()
-                        << " peptides of " << in_file << " another number of values than " << PeptDeepMS2Inference::ION_CHANNELS
-                        << " per cleavage (an unexpected model layout); their predicted_* columns are null." << endl;
-      }
       for (Size i = 0; i < peptide_ids.size(); ++i)
       {
         if (row_key[i] == std::numeric_limits<Size>::max()) { continue; }
@@ -1396,7 +1373,7 @@ class ProSE :
         optional_number(errors[2], st.prec_tol_valid, st.prec_err_recommended);
         optional_number(errors[3], st.frag_tol_valid, st.frag_err_median);
         optional_number(errors[4], st.frag_tol_valid, st.frag_err_mad);
-        optional_number(errors[5], st.frag_tol_valid, st.frag_err_recommended);
+        optional_number(errors[5], st.frag_tol_valid && !st.frag_err_after_curve, st.frag_err_recommended);
       }
       std::vector<Column> columns = {status, ms2, profile, charge_out_of_range, identified, decoys, rows, psm_fdr_applied, applied, skipped, warning, nce};
       columns.insert(columns.end(), errors.begin(), errors.end());
@@ -2009,9 +1986,9 @@ class ProSE :
             ++n_rescored;
             if (!result.percolator.model.empty())
             {
-              OPENMS_LOG_INFO << "Percolator model of " << in_list[i] << " (Search:rescore_reuse): " << result.percolator.model << endl;
+              OPENMS_LOG_INFO << "Percolator model of " << in_list[i] << ": " << result.percolator.model << endl;
             }
-            if (!result.percolator.warning.empty())
+            if (!mfres.pooled_psm_fdr && !result.percolator.warning.empty())
             {
               OPENMS_LOG_WARN << "Percolator rescoring of " << in_list[i] << ": " << result.percolator.warning << endl;
             }
@@ -3089,7 +3066,7 @@ class ProSE :
         {
           try
           {
-            std::ofstream ofs(summary_out);
+            std::ofstream ofs(to_path(summary_out));
             ofs << ProSEAlgorithm::renderRunSummaryYaml(mfres, manifest, failed_count, in_list.size()) << std::endl;
             if (!ofs.good())
             {

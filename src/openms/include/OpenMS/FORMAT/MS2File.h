@@ -11,6 +11,7 @@
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/CONCEPT/ProgressLogger.h>
 #include <OpenMS/METADATA/DocumentIdentifier.h>
 
@@ -66,7 +67,7 @@ public:
       exp.setLoadedFileType(filename);
       exp.setLoadedFilePath(filename);
 
-      std::ifstream in(filename.c_str());
+      std::ifstream in(to_path(filename));
 
       UInt spectrum_number = 0;
       typename MapType::SpectrumType spec;

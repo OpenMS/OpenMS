@@ -12,6 +12,7 @@
 #include <OpenMS/KERNEL/SpectrumHelper.h>
 #include <OpenMS/METADATA/Precursor.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <boost/regex.hpp>
 #include <fstream>
 #include <array>
@@ -48,7 +49,7 @@ namespace OpenMS
   {
     loaded_spectra_names_.clear();
     synonyms_.clear();
-    std::ifstream ifs(filename, std::ifstream::in);
+    std::ifstream ifs(to_path(filename), std::ifstream::in);
     if (!ifs.is_open())
     {
       if (!File::exists(filename))
@@ -186,7 +187,14 @@ namespace OpenMS
       else if (boost::regex_search(line, m, re_metadatum))
       {
         // OPENMS_LOG_DEBUG << m[1] << m[2] << "\n";
-        spectrum.setMetaValue(std::string(m[1]),std::string(m[2]));
+        try
+        {
+          spectrum.setMetaValue(std::string(m[1]),std::string(m[2]));
+        }
+        catch (const Exception::InvalidMetaValueName& e) // the key of the line: name the file
+        {
+          throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, e.what());
+        }
       }
     }
     // To make sure a spectrum is added even if no empty line is present before EOF
@@ -196,7 +204,7 @@ namespace OpenMS
 
   void MSPGenericFile::store(const std::string& filename, const MSExperiment& library) const
   {
-    std::ofstream output_file(filename.c_str());
+    std::ofstream output_file(to_path(filename));
 
     // checking if file is writable
     if (!File::writable(filename))

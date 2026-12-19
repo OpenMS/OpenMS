@@ -13,7 +13,9 @@
 #include <OpenMS/FORMAT/FASTAFile.h>
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -50,7 +52,17 @@ entrapment", Nat. Methods (2025). With N accepted discoveries, N_E of them entra
     N_{E>=s>T} counts accepted entrapment peptides whose paired target is not accepted, N_{E>T>=s} those whose paired
     target is accepted but does not rank above them (q-value, then @p -score_meta_value; a tie counts against the FDP).
 
-Two levels are reported: "psm" (the top hit of each spectrum) and "peptide" (distinct unmodified sequences, I = L).
+The levels "psm" (the top hit of each spectrum) and "peptide" (distinct unmodified sequences, I = L) are always
+reported. If the protein hits of a file carry q-values (for example from Epifany -protein_fdr true, or FalseDiscoveryRate
+-protein true), the level "protein" (protein hits) is reported for that file. The level "protein_group"
+(indistinguishable groups; a group is entrapment when all its non-decoy members are) is reported only if the groups
+carry q-values too, as recorded by the FDR calculation (Epifany or ProteinInference -protein_fdr true, or
+FalseDiscoveryRate -proteingroup true); an FDR on the protein hits alone keeps the old group scores. Their combined
+estimate uses the ratio of target to entrapment proteins, from @p -database or @p -protein_te_ratio. Shuffled
+entrapment proteins share no peptides with the targets, so these rows test protein-level FDR control but not the
+resolution of peptides shared between true and false proteins; use a related proteome as entrapment for that.
+The protein levels are evaluated per protein identification run of each file (labelled "file:run identifier" if a file
+has several), not across files, and only for the class "all"; paired_fdp and the two paired counts are "NA".
 The paper evaluates peptides, not PSMs. A peptide is accepted at its peptide-level q-value when the PSMs carry one
 (FalseDiscoveryRate -peptide true writes it as "peptide q-value"), otherwise at the best q-value of its PSMs, which is
 not a peptide-level FDR (the tool warns).
@@ -96,6 +108,8 @@ protected:
     setValidFormats_("database", {"fasta"});
     registerDoubleOption_("te_ratio", "<ratio>", 1.0, "Ratio of searchable target to entrapment peptides (used if no 'database' is given).", false);
     setMinFloat_("te_ratio", 0.0);
+    registerDoubleOption_("protein_te_ratio", "<ratio>", 1.0, "Ratio of target to entrapment proteins, for the protein levels (used if no 'database' is given).", false);
+    setMinFloat_("protein_te_ratio", 0.0);
     registerStringOption_("entrapment_string", "<string>", "ENTRAP_", "Accession prefix of entrapment proteins.", false);
     registerStringOption_("decoy_string", "<string>", "DECOY_", "Decoy string of the database. Decoy proteins are skipped when computing T/E, and a hit counts as entrapment if all its non-decoy proteins are entrapment.", false);
     registerStringOption_("decoy_string_position", "<choice>", "prefix", "Is 'decoy_string' a prefix or a suffix?", false);
@@ -122,6 +136,7 @@ protected:
 
     const std::string score_meta_value = getStringOption_("score_meta_value");
     double te_ratio = getDoubleOption_("te_ratio");
+    double protein_te_ratio = getDoubleOption_("protein_te_ratio");
     const std::string database = getStringOption_("database");
     const std::string decoy_string = getStringOption_("decoy_string");
     const bool decoy_is_prefix = getStringOption_("decoy_string_position") == "prefix";
@@ -137,11 +152,12 @@ protected:
       const Size max_length = getIntOption_("max_length");
       te_ratio = EntrapmentEvaluation::estimateTERatio(db, entrapment_prefix, decoy_string, decoy_is_prefix, enzyme,
                                                        missed_cleavages, min_length, max_length);
+      protein_te_ratio = EntrapmentEvaluation::estimateProteinTERatio(db, entrapment_prefix, decoy_string, decoy_is_prefix);
       target_peptides = EntrapmentEvaluation::targetPeptides(db, entrapment_prefix, decoy_string, decoy_is_prefix, enzyme,
                                                              missed_cleavages, min_length, max_length);
       Size mismatched = 0;
       pairs = EntrapmentEvaluation::pairPeptides(db, entrapment_prefix, decoy_string, decoy_is_prefix, enzyme, missed_cleavages, min_length, max_length, &mismatched);
-      OPENMS_LOG_INFO << "T/E from '" << database << "': " << te_ratio << '\n';
+      OPENMS_LOG_INFO << "T/E from '" << database << "': " << te_ratio << " (peptides), " << protein_te_ratio << " (proteins)\n";
       OPENMS_LOG_INFO << "Entrapment peptides paired with their target peptide: " << pairs.size() << '\n';
       if (mismatched > 0)
       {
@@ -158,10 +174,12 @@ protected:
     const EntrapmentEvaluation::PeptidePairs* pairs_ptr = pairs.empty() ? nullptr : &pairs;
 
     std::vector<std::pair<std::string, PeptideIdentificationList>> runs;
+    // protein inference results with q-values, per file and run (evaluated per run: runs are inferred separately)
+    std::vector<std::pair<std::string, ProteinIdentification>> protein_runs;
     PeptideIdentificationList all;
     // label each file by its name, or by its path if two inputs share a name
     std::map<std::string, Size> name_count;
-    for (const auto& file : in) ++name_count[std::filesystem::path(file).filename().string()];
+    for (const auto& file : in) ++name_count[from_path(to_path(file).filename())];
     bool has_peptide_q = false;
     for (const auto& file : in)
     {
@@ -174,8 +192,15 @@ protected:
         if (!has_peptide_q && !pid.getHits().empty()) has_peptide_q = pid.getHits()[0].metaValueExists(Constants::UserParam::PEPTIDE_Q_VALUE);
       }
       all.insert(all.end(), peptides.begin(), peptides.end());
-      const std::string name = std::filesystem::path(file).filename().string();
-      runs.emplace_back(name_count[name] > 1 ? std::string(file) : name, std::move(peptides));
+      const std::string name = from_path(to_path(file).filename());
+      const std::string label = name_count[name] > 1 ? std::string(file) : name;
+      const bool single_run = std::count_if(proteins.begin(), proteins.end(), EntrapmentEvaluation::hasProteinQValues) == 1;
+      for (auto& prot_id : proteins)
+      {
+        if (!EntrapmentEvaluation::hasProteinQValues(prot_id)) continue;
+        protein_runs.emplace_back(single_run ? label : label + ":" + prot_id.getIdentifier(), std::move(prot_id));
+      }
+      runs.emplace_back(label, std::move(peptides));
     }
     if (runs.size() > 1) runs.emplace_back("all files", std::move(all));
     if (!has_peptide_q)
@@ -218,10 +243,30 @@ protected:
       }
     }
 
+    for (const auto& [name, prot_id] : protein_runs)
+    {
+      std::vector<std::pair<std::string, EntrapmentEvaluation::ProteinLevel>> protein_levels = {
+        {"protein", EntrapmentEvaluation::ProteinLevel::PROTEIN}};
+      if (EntrapmentEvaluation::hasProteinGroupQValues(prot_id))
+      {
+        protein_levels.emplace_back("protein_group", EntrapmentEvaluation::ProteinLevel::PROTEIN_GROUP);
+      }
+      for (const auto& [level_name, level] : protein_levels)
+      {
+        for (double q : thresholds)
+        {
+          const auto r = EntrapmentEvaluation::evaluateProteins(prot_id, q, entrapment_prefix, protein_te_ratio, level,
+                                                                decoy_string, decoy_is_prefix);
+          table << name << '\t' << level_name << "\tall\t" << q << '\t' << r.accepted << '\t' << r.entrapment << '\t'
+                << fmt(r.lowerBoundFDP()) << '\t' << fmt(r.combinedFDP()) << "\tNA\tNA\tNA\t" << fmt(r.te_ratio) << '\n';
+        }
+      }
+    }
+
     OPENMS_LOG_INFO << table.str();
     if (!out.empty())
     {
-      std::ofstream os(out);
+      std::ofstream os(to_path(out));
       if (!os) throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, out);
       os << table.str();
     }

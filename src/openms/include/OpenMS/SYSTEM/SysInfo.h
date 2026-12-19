@@ -11,6 +11,8 @@
 #include <OpenMS/config.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 
+#include <limits>
+#include <string>
 #include <vector>
 
 namespace OpenMS
@@ -54,6 +56,31 @@ namespace OpenMS
         @return True on success, false otherwise. If false is returned, then @p mem_available is set to 0.
       */
       static bool getFreeSystemMemory(size_t& mem_available);
+
+      /**
+        @brief Memory in KiloBytes (KB) that this process may still allocate: the smallest of the known limits
+
+        The limits are: the free system memory (getFreeSystemMemory()); on Linux, the memory limit of the cgroup of the
+        process and of every cgroup above it that a mount shows (cgroup v2 memory.max, v1 memory.limit_in_bytes) minus
+        its working set (the usage without the inactive file cache); SLURM's memory request (SLURM_MEM_PER_NODE, or
+        SLURM_MEM_PER_CPU x SLURM_CPUS_ON_NODE, in MB) minus the memory of this process. A batch scheduler sets its
+        limit on the job, which is often a cgroup above the cgroup of the task. A container can hide the cgroups and the
+        job environment: then only the free system memory, which is the node's, is left (see @p source).
+
+        @param[out] available_kb The smallest limit
+        @param[out] source Which limit it is ("free system memory", "cgroup v2 <directory>", "cgroup v1 <directory>",
+                    "SLURM_MEM_PER_NODE", "SLURM_MEM_PER_CPU x SLURM_CPUS_ON_NODE"), empty on failure
+        @return True on success, false otherwise (then @p available_kb is 0)
+      */
+    static bool getAvailableMemory(size_t& available_kb, std::string& source);
+    /**
+      @brief Returns the cgroup working set in bytes: @p usage (memory.current or memory.usage_in_bytes) minus the clean
+      file cache of the memory.stat @p text (active and inactive file pages that are not dirty or under writeback).
+
+      Without @p usage, the usage is the anonymous plus file memory of @p text. getAvailableMemory() passes the usage
+      file, so charges outside anonymous and file memory (for example kernel memory) stay counted.
+    */
+    static UInt64 memoryStatWorkingSet(const std::string& text, bool v1, UInt64 usage = std::numeric_limits<UInt64>::max());
 
       /// `@brief` Get the current process ID
       ///

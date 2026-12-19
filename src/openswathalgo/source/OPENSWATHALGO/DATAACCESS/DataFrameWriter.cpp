@@ -8,11 +8,35 @@
 
 #include <OpenMS/OPENSWATHALGO/DATAACCESS/DataFrameWriter.h>
 
+#include <filesystem>
 #include <iostream>
 #include <iomanip>
+#include <string>
+#include <system_error>
 
 namespace OpenSwath
 {
+  namespace
+  {
+    // UTF-8 file name -> path, as OpenMS::to_path() does (OpenMS/SYSTEM/PathUtils.h is not available to
+    // OpenSwathAlgo). std::filesystem::path(std::string) would use the ANSI code page on Windows.
+    std::filesystem::path toPath(const std::string& s)
+    {
+#ifdef _WIN32
+      try
+      {
+        return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(s.data()), s.size()));
+      }
+      catch (const std::system_error&)
+      {
+        // not valid UTF-8 (e.g. a name in the ANSI code page): let Windows use the current code page
+        return std::filesystem::path(s);
+      }
+#else
+      return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(s.data()), s.size()));
+#endif
+    }
+  }
 
   IDataFrameWriter::~IDataFrameWriter()
   {
@@ -38,7 +62,7 @@ namespace OpenSwath
   CSVWriter::CSVWriter(std::string filename) :
     sep_("\t"), eol_("\n")
   {
-    file_stream_.open(filename.c_str());
+    file_stream_.open(toPath(filename));
   }
 
   void CSVWriter::store(const std::string& rowname,

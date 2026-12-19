@@ -402,9 +402,23 @@ if(NOT DEFINED ARROW_S3 OR ARROW_S3)
   endif()
   include(CheckCXXSourceCompiles)
   set(CMAKE_REQUIRED_LIBRARIES ${OPENMS_ARROW_TARGET} ${OPENMS_ARROW_S3_TARGET})
+  # The check is built in CMAKE_TRY_COMPILE_CONFIGURATION, which is Debug unless set, whatever
+  # CMAKE_BUILD_TYPE is. With MSVC a Debug check links the debug CRT, which the libraries of a
+  # release-only vcpkg triplet (x64-windows-static-md-release) refuse, so the check failed and S3
+  # was off in every Windows build. Build it in the configuration of the build instead.
+  set(_openms_try_compile_configuration "${CMAKE_TRY_COMPILE_CONFIGURATION}")
+  if(NOT CMAKE_TRY_COMPILE_CONFIGURATION)
+    if(CMAKE_BUILD_TYPE)
+      set(CMAKE_TRY_COMPILE_CONFIGURATION "${CMAKE_BUILD_TYPE}")
+    else()
+      set(CMAKE_TRY_COMPILE_CONFIGURATION Release) # multi-config generators
+    endif()
+  endif()
   check_cxx_source_compiles("
     #include <arrow/filesystem/s3fs.h>
     int main() { return arrow::fs::IsS3Initialized() ? 1 : 0; }" OPENMS_ARROW_S3_LINKS)
+  set(CMAKE_TRY_COMPILE_CONFIGURATION "${_openms_try_compile_configuration}")
+  unset(_openms_try_compile_configuration)
   unset(CMAKE_REQUIRED_LIBRARIES)
   if(OPENMS_ARROW_S3_LINKS)
     set(WITH_ARROW_S3 ON)
@@ -524,26 +538,31 @@ find_package (Threads REQUIRED)
 #------------------------------------------------------------------------------
 # opentims (Bruker TimsTOF .d file reading)
 if (WITH_OPENTIMS)
-  find_package(Opentims QUIET)
+  # The removed FindOpentims.cmake took an installation from Opentims_ROOT_DIR, and the package was spelled
+  # "Opentims". Settings that still use them would now be ignored without a word, so they are rejected.
+  foreach(_opentims_old_var Opentims_ROOT_DIR CMAKE_DISABLE_FIND_PACKAGE_Opentims CMAKE_REQUIRE_FIND_PACKAGE_Opentims)
+    if(DEFINED ${_opentims_old_var})
+      message(FATAL_ERROR "${_opentims_old_var} is no longer used. Select an opentims installation with opentims_ROOT "
+                          "or opentims_DIR, and use CMAKE_DISABLE_FIND_PACKAGE_opentims / CMAKE_REQUIRE_FIND_PACKAGE_opentims.")
+    endif()
+  endforeach()
 
-  if(Opentims_FOUND)
-    message(STATUS "opentims: using system installation (${Opentims_LIBRARIES})")
+  # Try to find a system-installed (or vcpkg) opentims first.
+  # 1.2.3 is the first release with the const TimsFrame::save_to_buffs() overload that takes a caller-owned
+  # decompression buffer and zstd context, with which BrukerTimsImagingReader decodes frames on several threads at
+  # once (1.2.1 is the first that leaves the locale of the process alone when it opens a TDF). An installation without
+  # opentims's CMake package carries no version and is not used.
+  find_package(opentims 1.2.3 QUIET CONFIG)
+
+  if(opentims_FOUND)
+    message(STATUS "opentims: using system installation ${opentims_VERSION} (${opentims_DIR})")
 
     # If the installed library was built with OPENTIMS_LINK_SQLITE_STATICALLY,
     # that compile definition is propagated via the imported target's
     # INTERFACE_COMPILE_DEFINITIONS. OpenMS must then supply sqlite3 headers
     # and the library, just as it does in the FetchContent path.
-    # When the library was found via the manual search path (no CMake config
-    # package), INTERFACE_COMPILE_DEFINITIONS may not be set; in that case we
-    # conservatively inject sqlite3 because we cannot know how it was built.
     get_target_property(_opentims_defs opentims::opentims_cpp INTERFACE_COMPILE_DEFINITIONS)
-    set(_opentims_needs_sqlite FALSE)
-    if(_opentims_defs MATCHES "OPENTIMS_LINK_SQLITE_STATICALLY"
-       OR ((_opentims_defs MATCHES "NOTFOUND" OR _opentims_defs STREQUAL "") AND NOT opentims_FOUND))
-      set(_opentims_needs_sqlite TRUE)
-    endif()
-
-    if(_opentims_needs_sqlite)
+    if(_opentims_defs MATCHES "OPENTIMS_LINK_SQLITE_STATICALLY")
       #Deferred because unofficial::sqlite3::sqlite3 or SQLite::SQLite3 or SQLiteCpp doesn't exist yet,
       #they are created inside add_subdirectory(src).
       function(_openms_inject_opentims_sqlite)
@@ -563,14 +582,17 @@ if (WITH_OPENTIMS)
       cmake_language(DEFER CALL _openms_inject_opentims_sqlite)
     endif()
   else()
+    if(opentims_CONSIDERED_VERSIONS)
+      message(STATUS "opentims: system installation ${opentims_CONSIDERED_VERSIONS} (${opentims_CONSIDERED_CONFIGS}) not used, 1.2.3 or newer is required")
+    endif()
     # No system install found — fetch and build from source.
-    message(STATUS "opentims: system installation not found, fetching from git")
+    message(STATUS "opentims: fetching from git")
     include(FetchContent)
 
     FetchContent_Declare(
       opentims
       GIT_REPOSITORY https://github.com/michalsta/opentims.git
-      GIT_TAG        v1.2.0b4
+      GIT_TAG        v1.2.3
     )
 
     # Build opentims as a C++ static library, not a Python module.
@@ -609,19 +631,6 @@ if (WITH_OPENTIMS)
 
     # Suppress warnings from third-party code
     target_compile_options(opentims_cpp PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>)
-
-    # opentims's own CMakeLists.txt applies /O2 to MSVC builds unconditionally
-    # Any Debug build then combines it with the /RTC1 that CMake puts in
-    # CMAKE_CXX_FLAGS_DEBUG, and MSVC rejects the pair:
-    #   cl : Command line error D8016 : '/RTC1' and '/O2' command-line options are incompatible
-    # reported in https://github.com/michalsta/opentims/issues/44 (remove this once opentims fixes it upstream)
-    if(MSVC)
-      get_target_property(_opentims_opts opentims_cpp COMPILE_OPTIONS)
-      if(_opentims_opts)
-        list(REMOVE_ITEM _opentims_opts "/O2")
-        set_property(TARGET opentims_cpp PROPERTY COMPILE_OPTIONS ${_opentims_opts})
-      endif()
-    endif()
 
     # Expose a namespaced alias so downstream CMakeLists always use
     # opentims::opentims_cpp regardless of how the library was obtained.

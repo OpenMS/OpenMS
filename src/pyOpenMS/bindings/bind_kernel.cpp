@@ -34,7 +34,6 @@
 #include <OpenMS/KERNEL/MobilityPeak1D.h>
 #include <OpenMS/KERNEL/Mobilogram.h>
 #include <OpenMS/KERNEL/OnDiscMSExperiment.h>
-#include <OpenMS/KERNEL/OnDiscImzMLExperiment.h>
 #include <OpenMS/IMAGING/MSImagingGeometry.h>
 #include <OpenMS/IMAGING/IonImage.h>
 #include <OpenMS/KERNEL/Peak1D.h>
@@ -1688,6 +1687,8 @@ Usage:
         .def("getDriftTimeUnit", [](const OpenMS::Mobilogram& self) { return self.getDriftTimeUnit(); }, "Returns the ion mobility drift time unit")
         .def("getDriftTimeUnitAsString", [](const OpenMS::Mobilogram& self) { return self.getDriftTimeUnitAsString(); }, "Returns the ion mobility drift time unit as string")
         .def("setDriftTimeUnit", [](OpenMS::Mobilogram& self, OpenMS::DriftTimeUnit dt) { return self.setDriftTimeUnit(dt); }, "dt"_a, "Sets the ion mobility drift time unit")
+        .def("copyMetaDataFrom", [](OpenMS::Mobilogram& self, const OpenMS::Mobilogram& source) { self.copyMetaDataFrom(source); }, "source"_a,
+            "Copies the meta data of source (retention time, drift time unit) into this mobilogram. Peaks, data arrays and ranges are not changed")
         .def("sortByIntensity", [](OpenMS::Mobilogram& self, bool reverse) { return self.sortByIntensity(reverse); }, "reverse"_a = false,
             R"doc(
 Lexicographically sorts the peaks by their intensity
@@ -1982,53 +1983,6 @@ This is an alias for getChromatogramByNativeId().
 
 :param id: The native identifier of the chromatogram
 )doc")
-        ;
-
-    // -----------------------------------------------------------------------
-    // OnDiscImzMLExperiment
-    // -----------------------------------------------------------------------
-    nb::class_<OpenMS::OnDiscImzMLExperiment>(m, "OnDiscImzMLExperiment",
-        "Random-access on-disc reader for imzML (.imzML + .ibd), analogous to OnDiscMSExperiment for indexed mzML.")
-        .def(nb::init<>())
-        .def("open", [](OpenMS::OnDiscImzMLExperiment& self, const std::string& imzml_path, const std::string& ibd_path, bool skip_metadata) {
-            self.open(imzml_path, ibd_path, skip_metadata);
-        }, "imzml_path"_a, "ibd_path"_a = "", "skip_metadata"_a = false,
-        "Open imzML index and companion .ibd file; skip_metadata keeps no spectrum metadata (getSpectrum returns peaks, arrays and imzml:x/y/z only)")
-        .def("close", [](OpenMS::OnDiscImzMLExperiment& self) { self.close(); },
-            "Close the companion .ibd file and release on-disc resources")
-        .def("isOpen", [](const OpenMS::OnDiscImzMLExperiment& self) { return self.isOpen(); })
-        .def("getNrSpectra", [](const OpenMS::OnDiscImzMLExperiment& self) { return self.getNrSpectra(); })
-        .def("size", [](const OpenMS::OnDiscImzMLExperiment& self) { return self.size(); })
-        .def("getSpectrum", [](OpenMS::OnDiscImzMLExperiment& self, size_t i) {
-            return self.getSpectrum(i);
-        }, "i"_a)
-        .def("getSpectrumAtCoord", [](OpenMS::OnDiscImzMLExperiment& self, uint32_t x, uint32_t y, uint32_t z) {
-            return self.getSpectrumAtCoord(x, y, z);
-        }, "x"_a, "y"_a, "z"_a = 1)
-        .def("getIndex", [](const OpenMS::OnDiscImzMLExperiment& self, size_t i) {
-            return self.getIndex(i);
-        }, "i"_a, "Return ImzMLSpectrumIndex entry without reading .ibd peak data")
-        .def("getImzMLMeta", [](const OpenMS::OnDiscImzMLExperiment& self) {
-            return self.getImzMLMeta();
-        }, "Return dataset-level ImzMLMeta parsed during open()")
-        .def("getExperimentalSettings", [](const OpenMS::OnDiscImzMLExperiment& self) {
-            return OpenMS::ExperimentalSettings(self.getExperimentalSettings());
-        }, "Return a copy of the dataset-level ExperimentalSettings parsed during open() (instrument, sample, imzml:* MetaValues)")
-        .def("getGeometry",
-            [](const OpenMS::OnDiscImzMLExperiment& self) -> OpenMS::MSImagingGeometry { return self.getGeometry(); },
-            "Return the shared 2D MSImagingGeometry (0-based pixel grid + (x,y)->spectrum index), built lazily from the index")
-        .def("extractIonImage",
-            [](const OpenMS::OnDiscImzMLExperiment& self, double mz, double tolerance_ppm) {
-                return self.extractIonImage(mz, tolerance_ppm);
-            }, "mz"_a, "tolerance_ppm"_a,
-            "Extract a single-mass ion image over the whole dataset by summing intensities in [mz - dm, mz + dm] (dm = mz * tolerance_ppm * 1e-6), decoding each pixel from the .ibd on demand")
-        .def("extractIonImage",
-            [](const OpenMS::OnDiscImzMLExperiment& self, double mz, double tolerance_ppm, OpenMS::Size region_id) {
-                return self.extractIonImage(mz, tolerance_ppm, region_id);
-            }, "mz"_a, "tolerance_ppm"_a, "region_id"_a,
-            "Extract a single-mass ion image restricted to one region, decoding each pixel from the .ibd on demand")
-        .def("gridWidth", [](const OpenMS::OnDiscImzMLExperiment& self) { return self.gridWidth(); })
-        .def("gridHeight", [](const OpenMS::OnDiscImzMLExperiment& self) { return self.gridHeight(); })
         ;
 
     // -----------------------------------------------------------------------
@@ -4317,7 +4271,8 @@ Retrieves a precursor feature by its native ID
 :param key: The native ID of the precursor
 :return: The Feature object for the precursor (MS1 signal)
 
-Precursor features represent the MS1 signal for the peptide, if available
+Precursor features represent the MS1 signal for the peptide, if available.
+Raises an exception if the key is not found
 )doc")
         .def("addPrecursorFeature", [](OpenMS::MRMFeature& self, const OpenMS::Feature& f, const std::string& key) { self.addPrecursorFeature(f, key); }, "f"_a, "key"_a, 
             R"doc(

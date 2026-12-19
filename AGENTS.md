@@ -93,7 +93,7 @@ OpenMS/
 - libxml2 2.13+, Boost 1.81+ (date_time, regex, iostreams), Eigen3 (3.4.0+), libSVM (2.91+), HiGHS (LP solver; fetched automatically if not found), ZLIB, BZip2, zstd, libcurl
 - No Qt: the Qt-based GUI library and the GUI tools (TOPPView, TOPPAS, INIFileEditor, ExecutePipeline, ImageCreator) live in the separate repository [OpenMS-TOPP-GUI](https://github.com/OpenMS/OpenMS-TOPP-GUI), built against an installed OpenMS of the same version. GUI and Qt questions (build, tests, `QT_QPA_PLATFORM`, WebEngine) belong there.
 
-**Optional:** Bruker TimsTOF `.d` directory support via opentims (`-DWITH_OPENTIMS=ON`, default on; set `-DENABLE_OPENTIMS_TESTS=ON` to also fetch and run integration tests); Thermo RAW file reading via openms-thermo-bridge (`-DWITH_THERMO_RAW=ON`, default on except on Linux/aarch64; requires .NET 8+ runtime at run time; set `-DENABLE_THERMO_RAW_TESTS=ON` to download test data and run integration tests)
+**Optional:** Bruker TimsTOF `.d` directory support via opentims (`-DWITH_OPENTIMS=ON`, default on; set `-DENABLE_OPENTIMS_TESTS=ON` to also fetch and run integration tests); Thermo RAW file reading via openms-thermo-bridge (`-DWITH_THERMO_RAW=ON`, default on except on Linux/aarch64; requires .NET 8+ runtime at run time; set `-DENABLE_THERMO_RAW_TESTS=ON` to download test data and run integration tests); SCIEX TripleTOF SWATH `.wiff` reading (`-DWITH_SCIEX_WIFF=ON`, default on, no third-party dependency; set `-DSCIEX_WIFF_TEST_DATA=<run.wiff>` and optionally `-DSCIEX_WIFF_MZML_TEST_DATA=<run.mzML>` to run integration tests against a local run)
 
 **Disabled by default (fetched via FetchContent when enabled; requires network or `FETCHCONTENT_SOURCE_DIR_*` override):** WNetAlign/WNet/PyLMCF for `FeatureLinkerWNet` (`-DWITH_WNETALIGN=ON` to enable)
 
@@ -368,6 +368,13 @@ void MyClass::process(const MSSpectrum& spectrum)
 - Use `ProgressLogger` in tools for progress reporting.
 - Avoid `std::endl` for performance; prefer `\n`.
 - Prefer `OpenMS::StringUtils` (`toStr`, `toInt32`/`toInt64`/`toDouble`/`toFloat`, ...) over stream operators for numeric formatting and parsing (precision and speed); OpenMS uses `std::string`/`std::string_view` throughout, not a custom String class.
+- File names in a `std::string` are UTF-8. Never hand them to a narrow (`char`) file API: on Windows those interpret the bytes in the ANSI code page, so files with non-ASCII names (e.g. Chinese, or umlauts outside the code page) cannot be opened (#11043). Review new and changed code for this:
+  - Streams: `std::ifstream in(to_path(filename));` (also for `ofstream`/`fstream` and `.open()`), never `std::ifstream in(filename)` or `filename.c_str()`.
+  - `std::filesystem::path`: build it with `to_path(filename)` (`OpenMS/SYSTEM/PathUtils.h`), never from a `std::string` directly or implicitly (`fs::path p = filename;`, passing a string to a function taking `const fs::path&`); convert back with `from_path()`/`from_path_generic()`, never `path::string()`/`generic_string()`.
+  - C APIs: `PathUtils::fopen()` instead of `fopen()`, `PathUtils::getEnv()` instead of `getenv()`; for third-party libraries that take `const char*` paths, use their wide-character variant on Windows (e.g. `gzopen_w`), as the existing callers do.
+  - File names written into a file that another program reads (e.g. the parameter file of a search engine): `PathUtils::forExternalProgram(name)` if that program reads them in the ANSI code page, as native Windows programs do (e.g. Comet). For a Java tool, keep the names UTF-8 and pass `JavaInfo::utf8Option()` to the JVM instead. File names on its command line need nothing: `ExternalProcess` passes them as UTF-16.
+  - File names read from a text file that a user or another program wrote (e.g. an experimental design): convert them with `from_path(to_path(name))` before comparing them with other names or appending them to a directory. On Windows the file may be in the ANSI code page, and `to_path()` reads a name that is not valid UTF-8 in that code page.
+  - New file formats or readers/writers: add a store/load case with a non-ASCII file name to `UnicodeFileNames_test` (the Windows class tests run without the UTF-8 manifest, so they catch narrow-API use).
 - Use `Size`/`SignedSize` for STL `.size()` values.
 - Avoid pointers; prefer references.
 - Prefer forward declarations in headers; include only base class headers, non-pointer members, and templates.
@@ -378,6 +385,10 @@ void MyClass::process(const MSSpectrum& spectrum)
 - Declaring it with `openms_topp_tool(<Tool> "<Category>")` also registers it: the build generates the
   tool registry `share/OpenMS/TOOLS/OpenMS.tsv` from those declarations, so `ToolHandler` lists it and
   Doxygen help output is generated. There is no separate registry file to edit.
+- The same macros (`cmake/topp_tool_macros.cmake`) are installed with the CLI layer as
+  `OpenMSToolMacros.cmake`, which `OpenMSConfig.cmake` includes for `COMPONENTS CLI`: add-ons
+  (OpenMS-TOPP-GUI, OpenMS-MetaProSIP) register their tools with them, so keep their signatures stable
+  (`check_tool_macros.cmake` and `src/tests/external` test them).
 - Define parameters in `registerOptionsAndFlags_()`; read with `getStringOption_` and related helpers.
 - Document the tool and add to `doc/doxygen/public/TOPP.doxygen` where applicable.
 - Add TOPP tests in `src/tests/topp/CMakeLists.txt`.
@@ -587,7 +598,9 @@ perf report
   components `library`/`cmake`) and CLI (`OpenMSCLITargets`, `library_cli`/`cmake_cli`); headers have their own
   `<target>_headers` components. `openms_add_library(... EXPORT_SET <set>)` selects the layer. An installation
   may stop at any layer (the pyOpenMS wheels install the core layer only); `OpenMSConfig.cmake` includes the
-  target files that exist and sets `OpenMS_CLI_FOUND`. The GUI layer (`OpenMS::OpenMS_GUI`) comes from
+  target files that exist and sets `OpenMS_CLI_FOUND`. The CLI layer also carries the TOPP tool macros
+  (`OpenMSToolMacros.cmake`, a copy of `cmake/topp_tool_macros.cmake`, written and installed by
+  `openms_export_targets()`), included for `COMPONENTS CLI`. The GUI layer (`OpenMS::OpenMS_GUI`) comes from
   OpenMS-TOPP-GUI with a CMake package of its own (`OpenMSGUI`, export set `OpenMSGUITargets`); installed into
   the same prefix, `COMPONENTS GUI` delegates to it and sets `OpenMS_GUI_FOUND`/`OpenMS_WITH_GUI`; without
   that component, the GUI layer's `OpenMSGUITargets.cmake` (of the same version) is included directly, without

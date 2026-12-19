@@ -16,11 +16,13 @@
 #include <OpenMS/ANALYSIS/ID/OpenSearchModificationAnalysis.h>
 #include <OpenMS/CHEMISTRY/EnzymaticDigestion.h>
 #include <OpenMS/CHEMISTRY/ModifiedPeptideGenerator.h>
+#include <OpenMS/CHEMISTRY/ResidueModification.h>
 #include <OpenMS/FORMAT/FASTAFile.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 
 #include <algorithm>   // std::min (used by inline computeModMatchTolerance_)
+#include <cmath>       // std::sqrt (MzRecalibration_::Chunk::error)
 #include <functional>  // std::hash (ProteinMapping_), std::function (FileResultConsumer, loadSpectra)
 #include <iosfwd>      // std::ostream (renderRunSummary / renderModificationSummary)
 #include <limits>
@@ -40,18 +42,16 @@ class Percolator;
 class TheoreticalSpectrumGenerator;
 
 /**
-  @brief Fragment-index-based peptide database search algorithm (experimental).
+  @brief Fragment-index-based peptide database search algorithm.
 
   Provides a self-contained search engine that matches MS/MS spectra against a protein
   database using an FI (Fragment Index). Typical usage:
   - Configure parameters via DefaultParamHandler (mass tolerances, enzyme, charges, etc.)
   - Call search() with an input spectrum file (mzML or Bruker .d) and a FASTA database to populate identification
     outputs (ProteinIdentification and PeptideIdentificationList)
-  - Intended for educational/prototyping use and to demonstrate FI-backed searching
 
   Notes:
   - Used by the ProSE TOPP tool
-  - Experimental; interfaces and behavior may change
 */
 class OPENMS_DLLAPI ProSEAlgorithm :
   public DefaultParamHandler,
@@ -127,6 +127,9 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       /// fragment tolerance (unmatched peaks have no error)
       bool frag_tol_valid = false;             ///< true if fragment-error estimate present
       double frag_err_median = 0.0, frag_err_mad = 0.0, frag_err_recommended = 0.0;
+      /// true if the fragment errors are those of peaks corrected by a calibration:recalibrate 'curve' model: they hold
+      /// only for a search that subtracts the same curve, so the reports give no recommended fragment tolerance then
+      bool frag_err_after_curve = false;
       double seconds_search = 0.0;             ///< scoring + post-processing wall time
       double seconds_calibration = 0.0;        ///< calibration pass wall time (0 if disabled)
       double seconds_fdr = 0.0;                ///< FDR filtering wall time (0 if not applied)
@@ -159,6 +162,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       std::string recalibrate;                 ///< calibration:recalibrate ("none", or empty, when the spectra are not corrected)
       bool peptide_mass_mode = false;
       bool chunked = false;
+      bool files_overlapped = false;           ///< a file was post-processed next to the search of the next one
       std::string decoy_mode;                  ///< "generated" | "external" | "none (target-only)"
       double psm_fdr_threshold = 0.0, protein_fdr_threshold = 0.0;
       Size db_target_proteins = 0;             ///< target entries in the searched (augmented) db
@@ -185,8 +189,12 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       /// A caveat of an applied rescoring, as a sentence to show to the user (empty if none): Percolator's
       /// sanity check replaced the learned model by the best single feature (Percolator::usedDefaultDirection())
       std::string warning;
-      /// With 'rescore_reuse:mode' other than per_file: the models that scored the PSMs, as a phrase to show to the user (empty: trained
-      /// on the run itself)
+      /// True if Percolator's sanity check rejected the learned model of the final scoring as a whole, so that the best
+      /// single feature scored the PSMs (Percolator::rejectedLearnedModel(); see @c warning). Not set if only some fold
+      /// models were replaced.
+      bool used_default_direction = false;
+      /// With 'rescore_reuse:mode' other than per_file: the models that scored the PSMs, as a phrase to show to the user (empty:
+      /// Percolator trained on the run itself, or a model of the other files, see @c warning)
       std::string model;
     };
 
@@ -291,9 +299,12 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      *    @c aggregate.protein_ids / @c aggregate.peptide_ids are released
      *    afterwards. In closed search nothing is pooled at all.
      *  - With 'rescore', a file that Percolator cannot rescore on its own
-     *    (e.g. fewer than 100 PSMs) gets the scores of a model trained on the
+     *    (e.g. fewer than 100 PSMs, or its own model fails Percolator's sanity
+     *    check) gets the scores of a model trained on the
      *    files it rescored on their own, or if there are none, all files are
-     *    rescored together (see rescoreFilesTogether_()). Only if that fails, the
+     *    rescored together (see rescoreFilesTogether_()). Only if that fails, a
+     *    file with a rejected model keeps Percolator's single-feature scores,
+     *    the others their search engine scores, and the
      *    runs report different search engines (Percolator / ProSE): the pooled
      *    copies of the runs then all get ProSE's engine, so that
      *    IDMergerAlgorithm merges them (see mergeFileResults() for the
@@ -322,6 +333,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       /// Configuration / database / fragment-index facts shared across all input
       /// files (the index is built once and reused), for the end-of-search report.
       SharedSearchStats shared;
+      /// Whether all inputs shared one PSM and peptide FDR competition, including automatic pooling.
+      bool pooled_psm_fdr = false;
     };
 
     /// The pooled evaluation of a multi-file search (the ProSE tool's -out_merged).
@@ -1014,7 +1027,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      *
      * Called for every file but the last whose search succeeded, right after its search, unless the search changes
      * the results of the files later: the rescoring is deferred (rescore_reuse 'joint' or 'static', for the files of
-     * the training), Percolator could not rescore the file on its own (with 'rescore', see rescoreFilesTogether_()), or
+     * the training), Percolator could not rescore the file on its own or rejected the model learned on it (with 'rescore', see rescoreFilesTogether_()), or
      * the database is chunked. (The pooled aggregate is built from copies, after the consumers.) The results lack what the file-path
      * overload sets after the search (SearchParameters::db of the first ProteinIdentification). The consumer runs on a
      * helper thread with two of the OpenMP threads of the searching thread (one if it has fewer than 8), which the search takes
@@ -1051,12 +1064,39 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       uint16_t applied_charge = 0; ///< precursor charge used for this PSM
       uint16_t matched_prefix_ions = 0; ///< number of matched prefix ions (a/b/c)
       uint16_t matched_suffix_ions = 0; ///< number of matched suffix ions (x/y/z)
-      UInt32 index_peptide = 0; ///< the candidate: its index in FragmentIndex::getPeptides() of the searched index (protein mapping)
+      UInt32 index_peptide = 0; ///< Index in getPeptides() only for unpartitioned mapping. A merged hit has a transient shortlist position.
+
+      /// The order of AASequence::operator<, with modifications compared by full id instead of by address: by length, then
+      /// the N-terminal modification, then per residue its one-letter code and its modification, then the C-terminal one.
+      /// No modification comes first, so of two positional isomers the one modified later is first, as on develop.
+      /// Returns -1, 0 or 1.
+      static int compareSequences(const AASequence& a, const AASequence& b)
+      {
+        if (a.size() != b.size()) return a.size() < b.size() ? -1 : 1;
+        const auto mod = [](const ResidueModification* x, const ResidueModification* y)
+        {
+          if (x == y) return 0;
+          if (x == nullptr) return -1;
+          if (y == nullptr) return 1;
+          const int c = x->getFullId().compare(y->getFullId());
+          return c < 0 ? -1 : c > 0 ? 1 : 0;
+        };
+        if (const int c = mod(a.getNTerminalModification(), b.getNTerminalModification())) return c;
+        for (Size i = 0; i < a.size(); ++i)
+        {
+          const int letter = a[i].getOneLetterCode().compare(b[i].getOneLetterCode());
+          if (letter != 0) return letter < 0 ? -1 : 1;
+          if (const int c = mod(a[i].getModification(), b[i].getModification())) return c;
+        }
+        return mod(a.getCTerminalModification(), b.getCTerminalModification());
+      }
 
       static bool hasBetterScore(const AnnotatedHit_& a, const AnnotatedHit_& b)
       {
         if (a.score != b.score) return a.score > b.score;
-        return a.sequence < b.sequence;
+        if (const int c = compareSequences(a.sequence, b.sequence)) return c < 0;
+        if (a.applied_charge != b.applied_charge) return a.applied_charge < b.applied_charge;
+        return a.isotope_error < b.isotope_error;
       }
     };
 
@@ -1076,27 +1116,38 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      * chunked search paths, where each chunk contributes its own candidates for
      * the same spectrum. With peptide:deduplicate enabled for a fragment index,
      * repeated peptidoform/charge/isotope hypotheses in later chunks are skipped
-     * before add(). The per-chunk candidate cap still determines which distinct
-     * hypotheses enter the pool; chunked and unchunked pools can therefore differ.
+     * before add(). Fragment-index searches apply the global cap once, after merging
+     * the per-chunk shortlists. Peptide-mass mode retains per-chunk scoring.
+     *
+     * The mean, SD and count describe every scored candidate. `best` and
+     * `second_best` only count the candidates that can be reported (those with
+     * fragment:min_matched_ions): a candidate that the minimum drops must not
+     * lend the reported best hit its margin (delta score) or its z-score.
      */
     struct OPENMS_DLLAPI CandidatePoolStats_ // exported: the class test calls zScore() (MSVC links nothing of a nested struct without it)
     {
       double sum = 0.0;         ///< sum of all candidate scores
       double sumsq = 0.0;       ///< sum of squared candidate scores
-      double best = 0.0;        ///< best candidate score (HyperScore is non-negative, so 0 doubles as "none seen")
-      double second_best = 0.0; ///< runner-up candidate score
+      double best = 0.0;        ///< best reportable candidate score (HyperScore is non-negative, so 0 doubles as "none seen")
+      double second_best = 0.0; ///< runner-up reportable candidate score
       Size count = 0;           ///< number of candidates scored
-      /// Exact peptide/charge/isotope keys already scored in earlier database chunks.
+      /// Bounded global shortlist for chunked fragment indexes. No pointers into expired partitions.
+      std::vector<FragmentIndex::RankedPeptide> shortlist;
+      /// Only the nonspecific peptide-mass path scores realized prefixes before merging.
       /// Empty in non-chunked searches; full keys resolve hash collisions by equality.
       std::unordered_set<std::string> seen_candidates;
       /// OpenMP thread number that last scored this spectrum (its hits are freed on that thread: see search())
       int scoring_thread = 0;
 
-      /// Fold one freshly scored candidate into the summary.
-      void add(double score)
+      /// Fold one freshly scored candidate into the summary. A candidate that cannot be reported (@p reportable false:
+      /// fewer than fragment:min_matched_ions) counts in the pool's mean, SD and count, not in best and runner-up.
+      void add(double score, bool reportable = true)
       {
-        if (score > best) { second_best = best; best = score; }
-        else if (score > second_best) { second_best = score; }
+        if (reportable)
+        {
+          if (score > best) { second_best = best; best = score; }
+          else if (score > second_best) { second_best = score; }
+        }
         sum += score;
         sumsq += score * score;
         ++count;
@@ -1155,6 +1206,20 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     };
 
     /**
+      @brief The charges the deisotoper gave the peaks (calibration:recalibrate curve), per spectrum and peak
+
+      A deisotoped peak of charge z > 1 is moved to the m/z of its singly charged ion, but a 'curve' model gives the error
+      at the m/z it was measured at: with these charges applyRecalibration_() corrects the peaks in place instead of
+      deisotoping the corrected peaks as measured again. @p searched is aligned with the searched peaks, @p deisotoped
+      with the peaks after deisotoping, before the window and top-N filters (the fragment-evidence copies and the ion
+      priors of all peaks). An empty list: every peak as measured (z <= 1).
+    */
+    struct PeakCharges_
+    {
+      std::vector<std::vector<std::uint8_t>> searched, deisotoped;
+    };
+
+    /**
       @brief filter, deisotope, decharge spectra
 
       @p deisotoping sets the envelope rule of the deisotoper (see DeisotopingSettings_).
@@ -1179,7 +1244,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
                                    FragmentIonLikelihoodModel::PeakLists* ion_evidence = nullptr,
                                    bool ion_evidence_scored_peaks = false,
                                    PeakMap* evidence_spectra = nullptr,
-                                   PeakMap* query_spectra = nullptr);
+                                   PeakMap* query_spectra = nullptr,
+                                   PeakCharges_* charges = nullptr);
 
     /// preprocessSpectra_() with the DeisotopingSettings_ defaults (the behaviour before its parameters existed)
     static void preprocessSpectra_(PeakMap& exp,
@@ -1488,6 +1554,13 @@ class OPENMS_DLLAPI ProSEAlgorithm :
         std::vector<ProteinIdentification>& protein_ids,
         PeptideIdentificationList& peptide_ids) const;
 
+    struct ScanRoute_
+    {
+      std::vector<SignedSize> order;
+      std::vector<uint8_t> final_visit;
+      bool scheduled = false;
+    };
+
     /**
      * @brief Score all spectra against one FragmentIndex.
      *
@@ -1511,6 +1584,13 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      * @param[in] progress_label Label shown by the progress logger for this scoring pass.
      * @param[in] query_spectra Optional spectra for candidate retrieval, aligned with @p spectra
      *                          (fragment:query_spectrum=raw); scoring always uses @p spectra.
+     * @param[in] full_db Complete database for chunked searches. Fragment candidates are merged
+     *                     across chunks and scored after the last chunk. Null for a single index.
+     * @pre For protein partitions, pass contiguous slices of full_db in ascending order, starting at
+     *      offset zero. Reuse the same pool_stats across calls. Only the last slice triggers scoring.
+     * @param[in] route Mass partitions instead use the full database at offset zero and mark
+     *                  the last visit of each scan individually. Each scan occurs at most once per call.
+     * @param[in] offset Zero-based index of the first protein of @p db in @p full_db.
      */
     void scoreSpectraAgainstIndex_(
         const PeakMap& spectra,
@@ -1523,7 +1603,9 @@ class OPENMS_DLLAPI ProSEAlgorithm :
         std::vector<std::vector<AnnotatedHit_>>& annotated_hits,
         std::vector<CandidatePoolStats_>& pool_stats,
         const std::string& progress_label,
-        const PeakMap* query_spectra = nullptr) const;
+        const PeakMap* query_spectra = nullptr,
+        const std::vector<FASTAFile::FASTAEntry>* full_db = nullptr,
+        Size offset = 0, const ScanRoute_* route = nullptr) const;
 
     /**
      * @brief The order in which scoreSpectraAgainstIndex_() scores the spectra: the scan indices sorted by the neutral
@@ -1567,7 +1649,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      *                            @p evidence_spectra they use; else @p evidence_spectra must be as long as @p exp.
      * @param[in] fragment_recalibration The fragment model calibration:recalibrate subtracted from the peaks of @p exp
      *                                   (CalibrationResult_::appliedFragmentRecalibration()): the fragment annotations
-     *                                   report the peaks' m/z as observed. nullptr: the peaks were not corrected.
+     *                                   report the peaks' m/z as observed. nullptr: the peaks were not corrected, or by a
+     *                                   'curve' model (the annotations report the m/z as searched).
      */
     void postProcessHits_(const PeakMap& exp,
       std::vector<std::vector<ProSEAlgorithm::AnnotatedHit_> >& annotated_hits,
@@ -1642,6 +1725,9 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     int scoring_max_charge_{2};            ///< Upper fragment charge bound (fragment:max_charge)
     bool mass_accuracy_score_{false};      ///< Resolved scoring:method: mass-accuracy weighted HyperScore
     double mass_error_sd_ppm_{7.0};        ///< Width of the mass-accuracy kernel in ppm (scoring:mass_error_sd)
+    /// fragment:min_matched_ions: the matched fragment ions a scored candidate needs (all ions of the scoring, in the
+    /// peaks left after peak selection, not only the matches of the fragment index; see fragmentIndexParameters_())
+    UInt min_matched_ions_{5};
 
     /// Fragment charges that score a candidate of the given precursor charge; also used by the calibration pass.
     int scoringMaxCharge_(int precursor_charge) const
@@ -1677,6 +1763,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     PercolatorTraining percolator_training_; ///< rescoring:...: options of Percolator's training
     Param percolator_extra_; ///< rescore_method 'reset': Percolator's RESET parameters (empty: Percolator)
     mutable std::string reset_run_name_; ///< spectra file of the run being rescored (names its RESET stem table)
+    bool pooled_psm_fdr_ = false; ///< FDR:PSM_scope pooled keeps the all-input Percolator q-values
     std::string reuse_mode_{"per_file"}; ///< rescore_reuse:mode
     Size reuse_max_train_{250000};       ///< rescore_reuse:max_train
     Size reuse_static_files_{1};         ///< rescore_reuse:static_files
@@ -1745,7 +1832,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     double calibration_precursor_sigma_factor_{0.0}; ///< calibration:precursor_sigma_factor (0: the precursor window is kept)
     double calibration_min_precursor_tol_{0.0};  ///< calibration:min_precursor_tolerance (0: by unit)
     double calibration_min_fragment_tol_{0.0};   ///< calibration:min_fragment_tolerance (0: by unit)
-    std::string calibration_recalibrate_{"none"}; ///< calibration:recalibrate: none | offset | linear
+    std::string calibration_recalibrate_{"none"}; ///< calibration:recalibrate: none | offset | linear | curve
     Size calibration_recalibrate_rt_chunks_{1};   ///< calibration:recalibrate_rt_chunks
 
     /// Meta value of the precursor of a searched spectrum: its m/z as observed, kept by applyRecalibration_() when
@@ -1762,17 +1849,40 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      * Per retention-time chunk a linear function of m/z of the signed error (observed minus theoretical; the median
      * alone, slope 0, with mode 'offset'), linearly interpolated between the chunks' centres and constant beyond
      * them. The errors are in ppm or in the unit of the tolerance (Da); correct() removes the modelled error from an m/z.
+     * With mode 'curve' the fragment model is one cubic polynomial in sqrt(m/z) for the run (a single chunk), constant
+     * beyond the m/z range it was fitted on.
      */
     struct OPENMS_DLLAPI MzRecalibration_ // exported: the class test calls its functions (MSVC links nothing of a nested struct without it)
     {
       /// one RT chunk: its centre (the median RT of its points), the model and the number of points it was fitted to;
       /// decoys: the decoys among its points (fit() with decoys); from_neighbours: its points are mostly false matches and
       /// its model is that of its neighbours (the median of all points when every chunk is such a chunk)
-      struct Chunk { double rt; double intercept; double slope; Size points; Size decoys{0}; bool from_neighbours{false}; };
+      struct Chunk
+      {
+        double rt;
+        double intercept;
+        double slope;
+        Size points;
+        double c2{0.0}, c3{0.0};     ///< 'curve': the quadratic and cubic coefficients (intercept and slope are the first two)
+        double s_lo{0.0}, s_hi{0.0}; ///< 'curve' (s_hi > 0): the range of sqrt(m/z) fitted; the curve is constant beyond it
+        Size decoys{0};
+        bool from_neighbours{false};
+        double error(double mz) const
+        {
+          if (s_hi <= 0.0) return intercept + slope * mz;
+          const double t = 2.0 * (std::clamp(std::sqrt(mz), s_lo, s_hi) - s_lo) / (s_hi - s_lo) - 1.0;
+          return intercept + t * (slope + t * (c2 + t * c3));
+        }
+      };
       std::vector<Chunk> chunks; ///< in RT order; empty: no correction
       bool ppm{true};            ///< the error unit: ppm (correction mz - e * mz * 1e-6) or Da (mz - e)
       bool active() const { return !chunks.empty(); }
+      bool curve() const { return !chunks.empty() && chunks.front().s_hi > 0.0; } ///< mode 'curve': a cubic in sqrt(m/z)
       double error(double mz, double rt) const;   ///< the modelled error at (mz, rt)
+      /// 'curve': how far @p b moved from @p a (one chunk each) where the fragments are, the 95th percentile of the
+      /// differences of their errors at the m/z @p mzs (ends of a fitted range with few fragments, where the curves are
+      /// held constant, hardly matter); infinity if one is not a curve or @p mzs is empty
+      static double curveDistance(const MzRecalibration_& a, const MzRecalibration_& b, const std::vector<double>& mzs);
       double correct(double mz, double rt) const; ///< @p mz without the modelled error
       double uncorrect(double corrected, double rt) const; ///< the inverse of correct(): the m/z it maps to @p corrected
       /**
@@ -1788,9 +1898,9 @@ class OPENMS_DLLAPI ProSEAlgorithm :
         double error(double mz) const
         {
           if (lo == nullptr) return 0.0;
-          const double e_lo = lo->intercept + lo->slope * mz;
+          const double e_lo = lo->error(mz);
           if (hi == nullptr) return e_lo;
-          return (1.0 - w) * e_lo + w * (hi->intercept + hi->slope * mz);
+          return (1.0 - w) * e_lo + w * hi->error(mz);
         }
         double correct(double mz) const
         {
@@ -1799,8 +1909,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
         }
       };
       AtRT at(double rt) const; ///< the model at @p rt (the chunks must not change while the result is used)
-      /// "ppm; rt <s>: <intercept> + <slope> mz (<points>); ..." (empty: inactive); a chunk whose model is that of its
-      /// neighbours: "(<points>, <decoys> decoys: mostly false matches)"
+      /// "ppm; rt <s>: <intercept> + <slope> mz (<points>); ..." (empty: inactive; 'curve': the four coefficients); a chunk
+      /// whose model is that of its neighbours: "(<points>, <decoys> decoys: mostly false matches)"
       std::string toString() const;
       /**
        * Fit the model: the points (error, m/z, RT) are split in RT order into @p n_chunks groups of equal size (fewer
@@ -1813,10 +1923,14 @@ class OPENMS_DLLAPI ProSEAlgorithm :
        * points, whose median would be that of the false matches (OpenMS/OpenMS#10885): it takes the model of its
        * neighbours (interpolated between the nearest such chunks before and after it at its RT, that of the nearest at
        * the ends; the median of all points, no slope, when every chunk is such a chunk) and is marked from_neighbours.
+       *
+       * With @p curve and @p ppm the points are all peaks near the fragments, most of them random matches, and a chunk
+       * is the cubic in sqrt(m/z) through the modes of the errors of 20 m/z bins, refitted to the points near it (no
+       * chunk when it cannot be fitted: the model is then inactive); with @p curve and Da, the line.
        */
       static MzRecalibration_ fit(const std::vector<double>& errors, const std::vector<double>& mzs,
                                   const std::vector<double>& rts, Size n_chunks, Size min_points, bool linear, bool ppm,
-                                  const std::vector<char>* decoys = nullptr);
+                                  const std::vector<char>* decoys = nullptr, bool curve = false);
     };
 
     /**
@@ -1839,8 +1953,13 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       MzRecalibration_ precursor_recalibration; ///< the models subtracted from the spectra (calibration:recalibrate; inactive otherwise)
       MzRecalibration_ fragment_recalibration;
       bool recalibrated() const { return precursor_recalibration.active() || fragment_recalibration.active(); }
-      /// the fragment model applyRecalibration_() subtracts from the peaks (nullptr: the peaks are not corrected)
-      const MzRecalibration_* appliedFragmentRecalibration() const { return success && fragment_recalibration.active() ? &fragment_recalibration : nullptr; }
+      /// the fragment model whose error the fragment annotations add back to report the peaks' m/z as observed (nullptr:
+      /// they report the m/z as searched). Not a 'curve' model: it corrected a charge-reduced peak at the m/z it was
+      /// measured at, which uncorrect() of the searched m/z does not know
+      const MzRecalibration_* appliedFragmentRecalibration() const
+      {
+        return success && fragment_recalibration.active() && !fragment_recalibration.curve() ? &fragment_recalibration : nullptr;
+      }
       double precursor_spread{0};    ///< the larger side of the window before the caps, max(cal_lower, cal_upper) (diagnostic)
       double cal_lower{0};           ///< calibrated lower magnitude (valid iff !extreme_bias && success)
       double cal_upper{0};           ///< calibrated upper magnitude (valid iff !extreme_bias && success)
@@ -1909,6 +2028,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     /// meanwhile (see applyPsmFDR_()); the holder joins it when it goes (at the next rescoring of this object, or with
     /// the last copy of this object that shares it).
     mutable std::shared_ptr<void> released_hits_;
+    /// Called by search() where it no longer needs the fragment index (the multi-file search starts the next file then)
+    mutable std::function<void()> front_done_;
 
     /// rescore_reuse: how the PSMs of a run are scored instead of training Percolator on them (defined in the .cpp file)
     struct ReuseScoring_;
@@ -2015,6 +2136,9 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      *            calibration PSMs mark the RT chunks of the precursor model where most of them are false matches
      *            (MzRecalibration_::fit()).
      * @param[in] decoy_is_prefix Whether @p decoy_string is a prefix (else a suffix) of the accessions.
+     * @param[in] charges calibration:recalibrate curve: the charges of the searched peaks (preprocessSpectra_()), with
+     *            which the passes after the first score corrected copies of the spectra of the subset (one per thread;
+     *            the spectra stay as measured); without them, one pass.
      * @return CalibrationResult_ with estimated tolerances, or success=false if insufficient PSMs.
      */
     CalibrationResult_ runCalibrationPass_(PeakMap& spectra,
@@ -2022,7 +2146,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
                                            const std::vector<FASTAFile::FASTAEntry>& db,
                                            const PeakMap* query_spectra = nullptr,
                                            const std::string& decoy_string = std::string(),
-                                           bool decoy_is_prefix = true) const;
+                                           bool decoy_is_prefix = true,
+                                           const PeakCharges_* charges = nullptr) const;
 
     /**
      * @brief calibration:recalibrate: subtract the error models of @p cal from the MS2 spectra, in place.
@@ -2033,9 +2158,16 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      * precursors (CoIsolationDetector::META_MZ) are corrected by the precursor model too, the observed ones kept as
      * OBSERVED_COISOLATED_MZ. The fragment annotations undo the fragment model (MzRecalibration_::uncorrect()).
      * Nothing happens without a successful calibration or without active models.
+     *
+     * 'curve' with @p query_spectra (the peaks as measured): the curve holds at the measured m/z, not at that of a
+     * charge-reduced peak. With the @p charges of the peaks (preprocessSpectra_()), each peak of @p spectra and of the
+     * copies is corrected at the m/z it was measured at, in place, and @p ion_evidence is taken again from the corrected
+     * peaks; @p charges is then cleared. Without them, @p spectra and the copies, @p ion_evidence included, are made
+     * again from the corrected peaks as measured (preprocessSpectra_()).
      */
     void applyRecalibration_(const CalibrationResult_& cal, PeakMap& spectra, PeakMap* query_spectra,
-                             PeakMap* evidence_spectra) const;
+                             PeakMap* evidence_spectra, FragmentIonLikelihoodModel::PeakLists* ion_evidence = nullptr,
+                             PeakCharges_* charges = nullptr) const;
 
     /// Record a successful calibration @p cal in the search parameters of @p protein_ids[0] ('calibration:*'): the measured
     /// errors (offset, sigma, |offset| + 4 sigma), and with calibration:recalibrate the mode, the models and the residual errors
@@ -2189,6 +2321,12 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     /// postProcessHits_()); changes nothing if no spectrum has more.
     static void keepTopHits_(PeptideIdentificationList& peptide_ids, Size n);
 
+    /// Helper: sorts the hits of @p pid by their (new) score and puts Percolator's best hit first among those tied with
+    /// the first: one with Percolator scores, a scored one before one Percolator did not score (SVM score -100, q-value
+    /// and PEP 1, e.g. the loser of target-decoy competition), then the highest SVM score. The indices are those of
+    /// MS:1001492, MS:1001491 and MS:1001493 in the meta registry (looked up once by the caller: that takes a lock).
+    static void bestRescoredHitFirst_(PeptideIdentification& pid, UInt svm_index, UInt q_index, UInt pep_index);
+
     /// Helper: the PSM-level FDR of one search run, the last step of every search path. With
     /// 'rescore' on, rescores the PSMs with Percolator first (rescoreWithPercolator()). Then applies
     /// FDR:PSM to Percolator's q-values, or to target-decoy q-values of the search engine scores
@@ -2224,11 +2362,21 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     static void tdcQValues_(PeptideIdentificationList& peptide_ids, bool plus_one = false);
 
 
+    /// The pre-FDR copy may replace the final PSMs. Retry rejected models only for ordinary per-file
+    /// Percolator, also where 'joint'/'static' fall back to it (chunked or open search): an empty
+    /// PercolatorRescoring::model. Models of a reuse mode and RESET keep their selected scoring procedure; so does a
+    /// file that a reuse mode deliberately trains on itself ('trained on the file (...)', e.g. a 'static' file beyond
+    /// rescore_reuse:max_shift: a model of the other files is what that check keeps it from).
+    bool needsFallbackRescoring_(const PercolatorRescoring& result) const
+    {
+      return !result.applied || (result.used_default_direction && result.model.empty() && !percolator_extra_.exists("algorithm"));
+    }
+
     /**
       @brief The end of a multi-file search with 'rescore' (with pool_rescoring_), for the files with PSMs that Percolator
-      could not rescore on their own (e.g. fewer than 100 PSMs, or no decoy PSM).
+      could not rescore on their own (e.g. fewer than 100 PSMs, or no decoy PSM) or whose individual model failed the sanity check.
 
-      The files that Percolator rescored on their own keep their results. If there are some, a Percolator model is
+      Files for which needsFallbackRescoring_() is false keep their results. If there are some, a Percolator model is
       trained (Percolator::trainPSMs()) on their PSMs before the rescoring (SearchResult::pre_fdr_peptide_ids), at most
       at most 'percolator:max_train_psms' / (the input files) of each (transferQuota_(), transferSample_(): reproducible
       random spectra; a file rescored on its own keeps only these after its rescoring, unless setKeepPreFdrPsms()), and
@@ -2238,11 +2386,14 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       Back in its file, each PSM gets the q-value of target-decoy competition of the file's PSMs on the model's SVM
       score, (D + 1) / T as Percolator's own (tdcQValues_(); FDR per run), on which FDR:PSM filters (and FDR:protein_inference_PSM collects); the runs are
       marked as rescored by Percolator, and @c percolator.warning of each such file says how it was rescored. If that
-      fails (e.g. fewer than 100 PSMs in all), the files keep their search engine scores (see mergeFileResults()). In
+      fails (e.g. fewer than 100 PSMs in all), the files keep their previous scores, including any single-feature fallback (see mergeFileResults()). In
       any case the copies are released (unless setKeepPreFdrPsms()); the proteins of each file stay as the search
-      produced them.
+      produced them. The statistics of a rescored file (updateFinalStats(), its tolerance estimates) are those of its
+      new PSMs, and in an open search so is its modification analysis: anew, with the tolerance and output file of
+      @p mod_analysis_of_file (per file; the file's own analysis, see SearchResult::modification_analysis).
     */
-    void rescoreFilesTogether_(MultiFileSearchResult& mfres, const std::vector<std::string>& in_spectra_files) const;
+    void rescoreFilesTogether_(MultiFileSearchResult& mfres, const std::vector<std::string>& in_spectra_files,
+                               const std::vector<std::pair<double, std::string>>& mod_analysis_of_file) const;
 
     /// Helper: copies of the PSMs of @p peptide_ids whose q-values (main scores) are above @p psm_fdr and at most
     /// FDR:protein_inference_PSM, appended to @p inference_only_psms (nothing if that cutoff is not above @p psm_fdr).
@@ -2259,6 +2410,10 @@ class OPENMS_DLLAPI ProSEAlgorithm :
                                const PeptideIdentificationList& peptide_ids,
                                RunStatistics& stats) const;
 
+    /// Helper: the tolerance estimates of @p stats (prec_err_*, frag_err_*, as collectRunStatistics_()) anew from
+    /// @p peptide_ids, e.g. after rescoreFilesTogether_() replaced a file's PSMs; without enough PSMs, none.
+    void refreshToleranceEstimates_(RunStatistics& stats, const PeptideIdentificationList& peptide_ids) const;
+
     /// The MS2 spectra of a spectrum file, those recorded as profile spectra and those that are not searched
     /// because their precursor charge lies outside of precursor:min_charge..max_charge (FragmentIndex::precursorCharges())
     struct SpectraCounts_
@@ -2274,10 +2429,12 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     /// Helper: preprocessSpectra_() with the settings of the search, after warning about @p spectra (of @p input;
     /// empty: not named) that cannot be searched as intended: no MS2 spectra (e.g. an MS1-only file), MS2 spectra
     /// recorded as profile spectra, MS2 spectra whose precursor charge lies outside of the charge range (not searched).
-    /// @p ion_evidence is filled with annotate:self_trained_ion_priors only.
+    /// @p ion_evidence is filled with annotate:self_trained_ion_priors only, @p charges with calibration:recalibrate
+    /// curve and @p query_spectra only (else cleared).
     void preprocessSearchedSpectra_(PeakMap& spectra, const std::string& input,
                                     FragmentIonLikelihoodModel::PeakLists& ion_evidence,
-                                    PeakMap* evidence_spectra, PeakMap* query_spectra) const;
+                                    PeakMap* evidence_spectra, PeakMap* query_spectra,
+                                    PeakCharges_* charges = nullptr) const;
 
   public:
     /// Recompute result-level statistics (matched count, unique peptide/protein

@@ -9,18 +9,21 @@
 // When no path is given, uses the bundled example dataset
 // doc/code_examples/data/Tutorial_ImzMLFile.imzML.
 
+#include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/FORMAT/ImzMLFile.h>
 #include <OpenMS/FORMAT/HANDLERS/ImzMLHandlerHelper.h>
 #include <OpenMS/IMAGING/MSImagingExperiment.h>
+#include <OpenMS/IMAGING/MSImagingKeys.h>
+#include <OpenMS/IMAGING/OnDiscMSImagingExperiment.h>
 #include <OpenMS/INTERFACES/IMSDataConsumer.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
-#include <OpenMS/KERNEL/OnDiscImzMLExperiment.h>
 #include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/SYSTEM/TempFiles.h>
 #include <OpenMS/openms_data_path.h> // OPENMS_DOC_PATH (location of bundled tutorial data)
 
 #include <algorithm>
 #include <iostream>
+#include <optional>
 
 using namespace OpenMS;
 
@@ -81,12 +84,12 @@ namespace
               << " (-1: unknown)\n";
     std::cout << "  index entries: " << index_entries << "\n";
 
-    if (!exp.empty() && exp[0].metaValueExists("imzml:x"))
+    if (!exp.empty() && exp[0].metaValueExists(MSImagingKeys::COORDINATE_X))
     {
       std::cout << "--- spectrum[0] pixel ---\n";
-      std::cout << "  imzml:x/y/z: " << exp[0].getMetaValue("imzml:x") << ", "
-                << exp[0].getMetaValue("imzml:y") << ", "
-                << exp[0].getMetaValue("imzml:z") << "\n";
+      std::cout << "  coordinate_x/y/z: " << exp[0].getMetaValue(MSImagingKeys::COORDINATE_X) << ", "
+                << exp[0].getMetaValue(MSImagingKeys::COORDINATE_Y) << ", "
+                << exp[0].getMetaValue(MSImagingKeys::COORDINATE_Z) << "\n";
       if (!exp[0].empty())
       {
         std::cout << "  first peak m/z: " << exp[0][0].getMZ() << "\n";
@@ -141,7 +144,7 @@ int main(int argc, const char** argv)
   std::cout << "spectra streamed: " << consumer.count << "\n";
 
   // ------------------------------------------------------------------
-  // Mode 3: index only (feeds OnDiscImzMLExperiment)
+  // Mode 3: index only
   // ------------------------------------------------------------------
   std::cout << "\n=== Mode 3: loadSpectraIndex ===\n";
   ImzMLMeta meta;
@@ -151,19 +154,18 @@ int main(int argc, const char** argv)
   std::cout << "index entries: " << index.size() << ", mode: " << meta.imaging_mode << "\n";
 
   // ------------------------------------------------------------------
-  // Mode 4: on-disc random access (1-based imzML coordinates)
+  // Mode 4: on disc (spectra are read from the .ibd when they are needed)
   // ------------------------------------------------------------------
-  std::cout << "\n=== Mode 4: OnDiscImzMLExperiment ===\n";
-  OnDiscImzMLExperiment od;
-  od.open(path);
-  std::cout << "grid: " << od.gridWidth() << " x " << od.gridHeight()
-            << ", spectra: " << od.getNrSpectra() << "\n";
-  if (od.getNrSpectra() > 0)
+  std::cout << "\n=== Mode 4: FileHandler::openImagingExperiment (on disc) ===\n";
+  const OnDiscMSImagingExperiment on_disc = FileHandler().openImagingExperiment(path);
+  std::cout << "geometry: " << on_disc.getGeometry().getWidth() << " x " << on_disc.getGeometry().getHeight()
+            << ", spectra: " << on_disc.getNrSpectra() << "\n";
+  // one cursor per thread; read() returns a reference that is valid until the next read() on this cursor
+  SpectrumCursor cursor = on_disc.openCursor(SpectrumContent::Peaks);
+  if (const std::optional<SpectrumIndex> k = on_disc.getGeometry().find(PixelCoord{0, 0}))
   {
-    const auto& e0 = od.getIndex(0);
-    MSSpectrum disc = od.getSpectrumAtCoord(e0.x, e0.y, e0.z);
-    std::cout << "pixel (" << e0.x << "," << e0.y << "," << e0.z << ") peaks:\n";
-    printPeaks(disc);
+    std::cout << "geometry pixel (0,0) is spectrum " << k->value() << ", peaks:\n";
+    printPeaks(cursor.read(*k));
   }
 
   // ------------------------------------------------------------------
@@ -174,11 +176,15 @@ int main(int argc, const char** argv)
   loader.load(path, imaging);
   std::cout << "geometry: " << imaging.getGeometry().getWidth()
             << " x " << imaging.getGeometry().getHeight()
-            << ", pixels: " << imaging.getNumberOfPixels() << "\n";
-  if (imaging.hasPixel(0, 0))
+            << ", pixels: " << imaging.getGeometry().getNumberOfPixels() << "\n";
+  if (imaging.getGeometry().find(PixelCoord{0, 0}))
   {
-    std::cout << "geometry pixel (0,0) peaks:\n";
-    printPeaks(imaging.getSpectrum(0, 0));
+    // getSpectrum by position returns a copy, or nothing where no spectrum was acquired
+    if (const std::optional<MSSpectrum> pixel_spectrum = imaging.getSpectrum(PixelCoord{0, 0}))
+    {
+      std::cout << "geometry pixel (0,0) peaks:\n";
+      printPeaks(*pixel_spectrum);
+    }
   }
 
   // ------------------------------------------------------------------

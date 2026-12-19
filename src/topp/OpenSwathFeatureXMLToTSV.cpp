@@ -14,6 +14,7 @@
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
 #include <OpenMS/KERNEL/Feature.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <fstream>
 #include <clocale>
@@ -401,7 +402,7 @@ protected:
     }
     endProgress();
 
-    std::ofstream os(out.c_str());
+    std::ofstream os(to_path(out));
     //set high precision for writing of floating point numbers
     os.precision(writtenDigits(double()));
     if (!os)

@@ -17,6 +17,7 @@
 #include "SearchEngineFileHelpers.h"
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <fstream>
 #include <regex>
 
@@ -62,7 +63,7 @@ namespace OpenMS
       throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "The parameters 'p_value_threshold' must be >= 0 and <=1 !");
     }
 
-    ifstream result_file(result_filename.c_str());
+    ifstream result_file(to_path(result_filename));
     if (!result_file)
     {
       if (!File::exists(result_filename))
@@ -312,7 +313,7 @@ namespace OpenMS
     const map<Size, Size>& wanted_records,
     vector<std::string>& sequences)
   {
-    ifstream database(database_filename.c_str());
+    ifstream database(to_path(database_filename));
     if (!database)
     {
       if (!File::exists(database_filename))
@@ -409,7 +410,7 @@ namespace OpenMS
     {
       throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Same filename can not be used for original and second database!", index_filename);
     }
-    ifstream database(database_filename.c_str());
+    ifstream database(to_path(database_filename));
     if (!database)
     {
       if (!File::exists(database_filename))
@@ -426,7 +427,7 @@ namespace OpenMS
       }
     }
 
-    ifstream index(index_filename.c_str(), ios::in | ios::binary);
+    ifstream index(to_path(index_filename), ios::in | ios::binary);
     if (!index)
     {
       database.close();
@@ -460,11 +461,11 @@ namespace OpenMS
     ofstream snd_database;
     if (append)
     {
-      snd_database.open(snd_database_filename.c_str(), std::ios::out | std::ios::app);
+      snd_database.open(to_path(snd_database_filename), std::ios::out | std::ios::app);
     }
     else
     {
-      snd_database.open(snd_database_filename.c_str(), std::ios::out | std::ios::trunc);
+      snd_database.open(to_path(snd_database_filename), std::ios::out | std::ios::trunc);
     }
     if (!snd_database)
     {
@@ -478,11 +479,11 @@ namespace OpenMS
     ofstream snd_index;
     if (append)
     {
-      snd_index.open(snd_index_filename.c_str(), std::ios::out | std::ios::binary | std::ios::app);
+      snd_index.open(to_path(snd_index_filename), std::ios::out | std::ios::binary | std::ios::app);
     }
     else
     {
-      snd_index.open(snd_index_filename.c_str(), std::ios::out | std::ios::binary | std::ios::trunc);
+      snd_index.open(to_path(snd_index_filename), std::ios::out | std::ios::binary | std::ios::trunc);
     }
     if (!snd_index)
     {
@@ -590,7 +591,7 @@ namespace OpenMS
     bool append,
     const std::string& species)
   {
-    ifstream source_database(source_database_filename.c_str());
+    ifstream source_database(to_path(source_database_filename));
     if (!source_database)
     {
       if (!File::exists(source_database_filename))
@@ -614,11 +615,11 @@ namespace OpenMS
     ofstream database;
     if (append)
     {
-      database.open(database_filename.c_str(), ios::app | ios::out);
+      database.open(to_path(database_filename), ios::app | ios::out);
     }
     else
     {
-      database.open(database_filename.c_str());
+      database.open(to_path(database_filename));
     }
     if (!database)
     {
@@ -629,11 +630,11 @@ namespace OpenMS
     ofstream index;
     if (append)
     {
-      index.open(index_filename.c_str(), ios::app | ios::out | ios::binary);
+      index.open(to_path(index_filename), ios::app | ios::out | ios::binary);
     }
     else
     {
-      index.open(index_filename.c_str(), ios::out | ios::binary);
+      index.open(to_path(index_filename), ios::out | ios::binary);
     }
     if (!index)
     {
@@ -847,7 +848,7 @@ namespace OpenMS
     std::string& species_label)
   {
     ac_label = sequence_start_label = sequence_end_label = comment_label = species_label = "";
-    ifstream source_database(source_database_filename.c_str());
+    ifstream source_database(to_path(source_database_filename));
     if (!source_database)
     {
       if (!File::exists(source_database_filename))
@@ -910,7 +911,7 @@ namespace OpenMS
       throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "the parameters 'p_value_threshold' must be >= 0 and <=1 !");
     }
 
-    ifstream result_file(result_filename.c_str());
+    ifstream result_file(to_path(result_filename));
     if (!result_file)
     {
       if (!File::exists(result_filename))

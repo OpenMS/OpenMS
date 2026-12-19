@@ -13,6 +13,7 @@
 #include <OpenMS/KERNEL/StandardTypes.h>
 #include <OpenMS/METADATA/Precursor.h>
 #include <OpenMS/CONCEPT/LogStream.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <algorithm>
 #include <cmath>
@@ -92,7 +93,7 @@ namespace OpenMS
                                         const vector<double> & rts)
     {
       //cout << "writing data" << endl;
-      ofstream csv_file(out_csv.c_str());
+      ofstream csv_file(to_path(out_csv));
       csv_file << setprecision(9);
 
       // header

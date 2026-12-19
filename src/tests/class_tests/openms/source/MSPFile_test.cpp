@@ -16,6 +16,8 @@
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 
+#include <fstream>
+
 using namespace OpenMS;
 using namespace std;
 
@@ -120,6 +122,30 @@ START_SECTION(void load(const std::string &filename, std::vector< PeptideIdentif
 	TEST_STRING_EQUAL(exp[1].getNativeID(), "index=3")
 	TEST_STRING_EQUAL(exp[2].getNativeID(), "index=4")
 
+END_SECTION
+
+START_SECTION([EXTRA] load: a key of the comment with non-ASCII characters is reported with the file)
+{
+  // with 'parse_headers', the keys of the comment become meta value names, which have to be ASCII ("Saeule" with an umlaut)
+  std::string filename;
+  NEW_TMP_FILE(filename)
+  {
+    std::ofstream os(filename, std::ios::binary); // the same line ends on every platform
+    os << "Name: AAFDIFVLGAEDGCISTK/2\n"
+       << "MW: 1857.918\n"
+       << "Comment: Spec=Consensus S\xC3\xA4ule=C18 Mods=0 Inst=qtof\n"
+       << "Num peaks: 1\n"
+       << "608.7\t974\t\"y6/0.39 2/2 2.4\"\n";
+  }
+  MSPFile msp_file;
+  Param param = msp_file.getParameters();
+  param.setValue("parse_headers", "true");
+  msp_file.setParameters(param);
+  PeptideIdentificationList ids;
+  PeakMap exp;
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::ParseError, msp_file.load(filename, ids, exp),
+                              "the value 'S\xC3\xA4ule' was used but is not valid; Meta value names must not contain non-ASCII characters! in: " + filename)
+}
 END_SECTION
 
 START_SECTION(void store(const std::string& filename, const AnnotatedMSRun& annot_exp) const)

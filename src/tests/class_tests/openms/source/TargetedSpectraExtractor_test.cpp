@@ -430,9 +430,7 @@ START_SECTION(void pickSpectrum(const MSSpectrum& spectrum, MSSpectrum& picked_s
   params.setValue("mz_unit_is_Da", "true");
   tse.setParameters(params);
 
-  MSSpectrum unordered;
-  unordered.emplace_back(Peak1D(10.0, 100.0));
-  unordered.emplace_back(Peak1D(9.0, 100.0));
+  MSSpectrum unordered{{10.0, 100.0}, {9.0, 100.0}};
   TEST_EXCEPTION(Exception::IllegalArgument, tse.pickSpectrum(unordered, picked_spectrum));
 }
 END_SECTION

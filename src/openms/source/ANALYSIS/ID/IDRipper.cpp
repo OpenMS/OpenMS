@@ -75,7 +75,7 @@ namespace OpenMS
               : pep_id.getMetaValue("file_origin").toString();
 
           // Extract the basename, used for output files when --numeric_filenames is not set
-          this->out_basename = to_path(this->origin_fullname).stem().string();
+          this->out_basename = from_path(to_path(this->origin_fullname).stem());
 
           // Drop the identification run identifier if we're not splitting by identification runs
           if (!split_ident_runs)

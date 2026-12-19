@@ -10,6 +10,8 @@
 # insist on the specific failure it is about rather than on any error return.
 # Optional: -DABSENT_FILE=<path> -- must not exist afterwards (it is removed before the run), for
 # failures that must not leave a partial output behind.
+# Optional: -DABSENT_OUTPUT_REGEX=<regex> -- stdout+stderr must NOT match, for failures that must
+# stop before a later step starts.
 if(NOT DEFINED COMMAND)
   message(FATAL_ERROR "check_exit_code.cmake: -DCOMMAND=... is required")
 endif()
@@ -33,6 +35,11 @@ endif()
 if(DEFINED EXPECTED_OUTPUT_REGEX AND NOT "${out}${err}" MATCHES "${EXPECTED_OUTPUT_REGEX}")
   message(FATAL_ERROR
     "Output does not match '${EXPECTED_OUTPUT_REGEX}'.\n"
+    "--- stdout ---\n${out}\n--- stderr ---\n${err}")
+endif()
+if(DEFINED ABSENT_OUTPUT_REGEX AND "${out}${err}" MATCHES "${ABSENT_OUTPUT_REGEX}")
+  message(FATAL_ERROR
+    "Output must not match '${ABSENT_OUTPUT_REGEX}'.\n"
     "--- stdout ---\n${out}\n--- stderr ---\n${err}")
 endif()
 if(DEFINED ABSENT_FILE AND EXISTS "${ABSENT_FILE}")

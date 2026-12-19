@@ -446,6 +446,12 @@ searches
         .def("setSeed", [](OpenMS::DecoyGenerator& self, size_t seed) { return self.setSeed(seed); }, "seed"_a)
         .def("reverseProtein", [](const OpenMS::DecoyGenerator& self, const OpenMS::AASequence& protein) { return self.reverseProtein(protein); }, "protein"_a, "Reverses the protein sequence")
         .def("reversePeptides", [](const OpenMS::DecoyGenerator& self, const OpenMS::AASequence& protein, const std::string& protease) { return self.reversePeptides(protein, protease); }, "protein"_a, "protease"_a, "Reverses the protein's peptide sequences between enzymatic cutting positions")
+        .def("reversePeptides", [](const OpenMS::DecoyGenerator& self, const OpenMS::NASequence& rna, const std::string& rnase, bool keep_five, bool keep_three) {
+            return self.reversePeptides(rna, rnase, keep_five, keep_three);
+        }, "rna"_a, "rnase"_a, "keep_five_prime"_a = false, "keep_three_prime"_a = false, "Reverse RNA products while retaining RNase cut contexts, composition and terminal chemistry")
+        .def("shufflePeptides", [](OpenMS::DecoyGenerator& self, const OpenMS::NASequence& rna, const std::string& rnase, int attempts, double target, bool keep_five, bool keep_three) {
+            return self.shufflePeptides(rna, rnase, attempts, target, keep_five, keep_three);
+        }, "rna"_a, "rnase"_a, "max_attempts"_a = 100, "identity_threshold"_a = 0.5, "keep_five_prime"_a = false, "keep_three_prime"_a = false, "Portably shuffle RNA products; identity is best effort and composition/modifications are never mutated")
         .def("shuffle", [](OpenMS::DecoyGenerator& self, const OpenMS::AASequence& protein, const std::string& protease, int decoy_factor) { return self.shuffle(protein, protease, decoy_factor); }, "protein"_a, "protease"_a, "decoy_factor"_a = 1, 
             R"doc(
 Generate decoy protein sequences using shuffle algorithm. Digests protein using specified protease and shuffles each peptide. For top-down proteomics use "no cleavage". decoy_factor is the number of complete decoy proteins to generate. Returns vector of AASequence
@@ -1473,8 +1479,8 @@ Usage example:
         .def_static("getMassCalculationIssues", [](const OpenMS::ProForma::PeptidoformIon& pfi) { return OpenMS::ProForma::getMassCalculationIssues(pfi); }, "pfi"_a, "Get issues preventing mass calculation for a Peptidoform")
         .def_static("getMonoWeight", [](const OpenMS::ProForma::Peptidoform& pf) { return OpenMS::ProForma::getMonoWeight(pf); }, "pf"_a, "Calculate monoisotopic mass of a Peptidoform in Daltons")
         .def_static("getMonoWeight", [](const OpenMS::ProForma::PeptidoformIon& pfi) { return OpenMS::ProForma::getMonoWeight(pfi); }, "pfi"_a, "Calculate monoisotopic mass of a Peptidoform in Daltons")
-        .def_static("getMZ", [](const OpenMS::ProForma::PeptidoformIon& pfi) { return OpenMS::ProForma::getMZ(pfi); }, "pfi"_a, "Calculate m/z for a PeptidoformIon using its charge state")
-        .def_static("getMZ", [](const OpenMS::ProForma::Peptidoform& pf, int charge) { return OpenMS::ProForma::getMZ(pf, charge); }, "pf"_a, "charge"_a, "Calculate m/z for a PeptidoformIon using its charge state")
+        .def_static("getMZ", [](const OpenMS::ProForma::PeptidoformIon& pfi) { return OpenMS::ProForma::getMZ(pfi); }, "pfi"_a, "Calculate m/z for a PeptidoformIon at its charge state: a plain charge z adds z protons, an adduct list (e.g. \"/[Na:z+1,H:z+1]\") the mass of each adduct ion (formula mass minus charge times the electron mass), and the net charge is the sum of the adduct charges times their occurrences. Raises an exception without a charge state, for a net charge of zero or an adduct formula that cannot be interpreted")
+        .def_static("getMZ", [](const OpenMS::ProForma::Peptidoform& pf, int charge) { return OpenMS::ProForma::getMZ(pf, charge); }, "pf"_a, "charge"_a, "Calculate m/z for a Peptidoform at a given charge state (charge protons; must be non-zero)")
         .def_static("canGenerateSpectrum", [](const OpenMS::ProForma::Peptidoform& pf) { return OpenMS::ProForma::canGenerateSpectrum(pf); }, "pf"_a, "Check if a theoretical spectrum can be generated for a Peptidoform")
         .def_static("canGenerateSpectrum", [](const OpenMS::ProForma::PeptidoformIon& pfi) { return OpenMS::ProForma::canGenerateSpectrum(pfi); }, "pfi"_a, "Check if a theoretical spectrum can be generated for a Peptidoform")
         .def_static("getSpectrumGenerationIssues", [](const OpenMS::ProForma::Peptidoform& pf) { return OpenMS::ProForma::getSpectrumGenerationIssues(pf); }, "pf"_a, "Get issues preventing spectrum generation for a Peptidoform")
@@ -2437,6 +2443,10 @@ precursor charge without calling the constructor multiple times
         .def("getPrefix", [](const OpenMS::NASequence& self, size_t length) { return self.getPrefix(length); }, "length"_a, "Returns the prefix of the given length")
         .def("getSuffix", [](const OpenMS::NASequence& self, size_t length) { return self.getSuffix(length); }, "length"_a, "Returns the suffix of the given length")
         .def("getSubsequence", [](const OpenMS::NASequence& self, size_t start, size_t length) { return self.getSubsequence(start, length); }, "start"_a, "length"_a, "Returns a subsequence starting at start with the given length")
+        .def("getSequenceIdentity", [](const OpenMS::NASequence& self, const OpenMS::NASequence& other) {
+            if (self.size() != other.size()) { throw nb::value_error("Sequence lengths must match"); }
+            return self.getSequenceIdentity(other);
+        }, "other"_a, "Return positional residue identity for equal-length sequences, ignoring terminal modifications.")
         .def("set", [](OpenMS::NASequence& self, size_t index, const OpenMS::Ribonucleotide* r) {
             if (index >= self.size()) throw nb::index_error(); // NASequence::set is an unchecked seq_[index]
             self.set(index, resolveDBRibonucleotide_(r));

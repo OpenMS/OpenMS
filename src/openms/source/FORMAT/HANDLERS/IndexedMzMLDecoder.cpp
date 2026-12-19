@@ -10,9 +10,9 @@
 #include <OpenMS/CONCEPT/Init.h>
 
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
-#include <OpenMS/FORMAT/DATAACCESS/HTTPInputSource.h>
-#include <OpenMS/FORMAT/DATAACCESS/S3InputSource.h>
+#include "IndexedMzMLRemote.h"
 
 #include <boost/regex.hpp>
 #include <boost/lexical_cast.hpp>
@@ -30,26 +30,6 @@
 
 namespace OpenMS
 {
-
-  namespace
-  {
-    // S3 objects and HTTP/HTTPS/FTP resources: read with range requests
-    bool isRemote(const std::string& filename)
-    {
-      return S3InputSource::isS3URI(filename) || HTTPInputSource::isURL(filename);
-    }
-
-    Int64 remoteSize(const std::string& filename)
-    {
-      return S3InputSource::isS3URI(filename) ? S3InputSource::objectSize(filename) : HTTPInputSource::objectSize(filename);
-    }
-
-    std::string remoteRange(const std::string& filename, Int64 offset, Int64 length)
-    {
-      return S3InputSource::isS3URI(filename) ? S3InputSource::readRange(filename, offset, length)
-                                              : HTTPInputSource::readRange(filename, offset, length);
-    }
-  }
 
   namespace IndexedMzMLUtils
   {
@@ -94,10 +74,10 @@ namespace OpenMS
 
   int IndexedMzMLDecoder::parseOffsets(const std::string& filename, std::streampos indexoffset, OffsetVector& spectra_offsets, OffsetVector& chromatograms_offsets)
   {
-    if (isRemote(filename))
+    if (Internal::IndexedMzMLRemote::isRemote(filename))
     {
       // S3 object or HTTP/HTTPS/FTP resource: read from indexoffset to its end
-      const Int64 length = remoteSize(filename);
+      const Int64 length = Internal::IndexedMzMLRemote::size(filename);
       if (indexoffset < 0 || indexoffset > length)
       {
         std::cerr << "IndexedMzMLDecoder::parseOffsets Error: Offset was " << indexoffset
@@ -106,12 +86,12 @@ namespace OpenMS
       }
       const Int64 tail_length = length - static_cast<Int64>(indexoffset);
       if (tail_length == 0) { return -1; }
-      const std::string tail = remoteRange(filename, static_cast<Int64>(indexoffset), tail_length);
+      const std::string tail = Internal::IndexedMzMLRemote::readRange(filename, static_cast<Int64>(indexoffset), tail_length);
       if (static_cast<Int64>(tail.size()) != tail_length) { return -1; }
       return domParseIndexedEnd_("<indexedmzML>" + tail + "\n", spectra_offsets, chromatograms_offsets);
     }
 
-    std::ifstream f(filename, std::ios::binary);
+    std::ifstream f(to_path(filename), std::ios::binary);
     if (!f.is_open())
     {
       if (!File::exists(filename))
@@ -158,7 +138,7 @@ namespace OpenMS
     // The last (at most) @p buffersize bytes of the local file @p filename; false if they cannot be read
     bool readLocalTail(const std::string& filename, int buffersize, std::string& buffer)
     {
-      std::ifstream f(filename, std::ios::binary);
+      std::ifstream f(to_path(filename), std::ios::binary);
       if (!f.is_open())
       {
         if (!File::exists(filename))
@@ -190,12 +170,12 @@ namespace OpenMS
   {
     if (buffersize <= 0) { return -1; }
     std::string buffer;
-    if (isRemote(filename))
+    if (Internal::IndexedMzMLRemote::isRemote(filename))
     {
       // S3 object or HTTP/HTTPS/FTP resource: read its last buffersize bytes
-      const Int64 size = remoteSize(filename);
+      const Int64 size = Internal::IndexedMzMLRemote::size(filename);
       const Int64 start = std::max<Int64>(0, size - buffersize);
-      buffer = remoteRange(filename, start, size - start);
+      buffer = Internal::IndexedMzMLRemote::readRange(filename, start, size - start);
     }
     else if (!readLocalTail(filename, buffersize, buffer))
     {

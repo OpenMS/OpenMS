@@ -74,13 +74,21 @@ endif()
 # It is generated from the same declarations that produce the executables
 # (cmake/topp_tool_macros.cmake), so the registry and the build cannot list different tools
 # and there is nothing to cross-check. What can still go wrong is the generator itself
-# writing a file the XML parser rejects, which would cost every tool its registration and
+# writing a file ToolHandler cannot read, which would cost every tool its registration and
 # shows up only at run time, so the generated file is checked here.
 #------------------------------------------------------------------------------
 add_test("TOPP_tool_registry_is_readable" ${CMAKE_COMMAND}
          -DREGISTRY_FILE=${OPENMS_TOOL_REGISTRY_BUILD_FILE}
          "-DTOOLS=${TOPP_TOOLS}"
          -P "${DATA_DIR_TOPP}/check_tool_registry.cmake")
+## The macros themselves, with the cases this build does not exercise (TOOLS subsets, the
+## refusals): projects built against the installed CMake package use them too
+## (OpenMSToolMacros.cmake), so their behaviour is part of its contract.
+add_test(NAME TOPP_tool_macros
+         COMMAND ${CMAKE_COMMAND}
+         -DMACROS=${OPENMS_HOST_DIRECTORY}/cmake/topp_tool_macros.cmake
+         -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/tool_macros_test
+         -P "${DATA_DIR_TOPP}/check_tool_macros.cmake")
 
 #------------------------------------------------------------------------------
 # WRITE_INI test for each TOPP tool, checking -write_ini functionality
@@ -504,9 +512,12 @@ set_tests_properties("TOPP_FeatureFinderIdentification_7_rescore" PROPERTIES DEP
 add_test("TOPP_FeatureFinderIdentification_7_no_pseudo_ids"
   bash -c "grep -q 'XXX' ${TESTS_TEMP_DIR}/FeatureFinderIdentification_7_candidates.tmp.featureXML && ! grep -q 'XXX' ${TESTS_TEMP_DIR}/FeatureFinderIdentification_7.tmp.featureXML && ! grep -q 'XXX' ${TESTS_TEMP_DIR}/FeatureFinderIdentification_7_rescored.tmp.featureXML")
 set_tests_properties("TOPP_FeatureFinderIdentification_7_no_pseudo_ids" PROPERTIES DEPENDS "TOPP_FeatureFinderIdentification_7_rescore")
-add_test("TOPP_FeatureFinderIdentification_10" ${TOPP_BIN_PATH}/FeatureFinderIdentification -test -in ${DATA_DIR_TOPP}/FeatureFinderIdentification_1_input.mzML -id ${DATA_DIR_TOPP}/FeatureFinderIdentification_1_input.idXML -out ${TESTS_TEMP_DIR}/FeatureFinderIdentification_10.tmp.featureXML -chrom_out ${TESTS_TEMP_DIR}/FeatureFinderIdentification_10_chrom.tmp.mzML -extract:mz_window 0.1 -extract:batch_size 10 -detect:peak_width 60 -model:type none)
+add_test("TOPP_FeatureFinderIdentification_10" ${TOPP_BIN_PATH}/FeatureFinderIdentification -test -in ${DATA_DIR_TOPP}/FeatureFinderIdentification_1_input.mzML -id ${DATA_DIR_TOPP}/FeatureFinderIdentification_1_input.idXML -out ${TESTS_TEMP_DIR}/FeatureFinderIdentification_10.tmp.featureXML -chrom_out ${TESTS_TEMP_DIR}/FeatureFinderIdentification_10_chrom.tmp.mzML -lib_out ${TESTS_TEMP_DIR}/FeatureFinderIdentification_10_lib.tmp.traML -extract:mz_window 0.1 -extract:batch_size 10 -detect:peak_width 60 -model:type none)
 add_test("TOPP_FeatureFinderIdentification_10_chrom_out" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/FeatureFinderIdentification_10_chrom.tmp.mzML -in2 ${DATA_DIR_TOPP}/FeatureFinderIdentification_10_chrom_output.mzML)
 set_tests_properties("TOPP_FeatureFinderIdentification_10_chrom_out" PROPERTIES DEPENDS "TOPP_FeatureFinderIdentification_10")
+# assay library of several extraction batches (26 peptides, batch_size 10)
+add_test("TOPP_FeatureFinderIdentification_10_lib_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/FeatureFinderIdentification_10_lib.tmp.traML -in2 ${DATA_DIR_TOPP}/FeatureFinderIdentification_10_lib_output.traML)
+set_tests_properties("TOPP_FeatureFinderIdentification_10_lib_out" PROPERTIES DEPENDS "TOPP_FeatureFinderIdentification_10")
 # FAIMS (synthetic): one peptide at three compensation voltages, identified at each. The features of
 # the three CVs are merged into one; the candidates keep each CV, and re-scoring them merges them again.
 add_test("TOPP_FeatureFinderIdentification_8" ${TOPP_BIN_PATH}/FeatureFinderIdentification -test -in ${DATA_DIR_TOPP}/FAIMS_3CV_synthetic.mzML -id ${DATA_DIR_TOPP}/FAIMS_3CV_synthetic.idXML -out ${TESTS_TEMP_DIR}/FeatureFinderIdentification_8.tmp.featureXML -candidates_out ${TESTS_TEMP_DIR}/FeatureFinderIdentification_8_candidates.tmp.featureXML)
@@ -1140,6 +1151,17 @@ set_tests_properties("TOPP_FileInfo_7_out1" PROPERTIES DEPENDS "TOPP_FileInfo_7"
 add_test("TOPP_FileInfo_9" ${TOPP_BIN_PATH}/FileInfo -test -in ${DATA_DIR_TOPP}/FileInfo_9_input.mzML -m -p -s -no_progress -out ${TESTS_TEMP_DIR}/FileInfo_9.tmp.txt)
 add_test("TOPP_FileInfo_9_out1" ${DIFF} -whitelist "File name" -in1 ${TESTS_TEMP_DIR}/FileInfo_9.tmp.txt -in2 ${DATA_DIR_TOPP}/FileInfo_9_output.txt )
 set_tests_properties("TOPP_FileInfo_9_out1" PROPERTIES DEPENDS "TOPP_FileInfo_9")
+# Non-ASCII (CJK, Latin-1) characters and a space in the input and output file names (issue #11043):
+# FileInfo must read the input and write the output under their UTF-8 names (on Windows, argv and the
+# file APIs would otherwise go through the ANSI code page). Same input and reference as FileInfo_9.
+set(_fileinfo_unicode_in "${TESTS_TEMP_DIR}/FileInfo_unicode_六一个试 äöü.mzML")
+set(_fileinfo_unicode_out "${TESTS_TEMP_DIR}/FileInfo_unicode_输出 äöü.tmp.txt")
+add_test(NAME "TOPP_FileInfo_unicode_prepare" COMMAND ${CMAKE_COMMAND} -E copy "${DATA_DIR_TOPP}/FileInfo_9_input.mzML" "${_fileinfo_unicode_in}")
+set_tests_properties("TOPP_FileInfo_unicode_prepare" PROPERTIES FIXTURES_SETUP "FileInfo_unicode_prepare")
+add_test("TOPP_FileInfo_unicode" ${TOPP_BIN_PATH}/FileInfo -test -in "${_fileinfo_unicode_in}" -m -p -s -no_progress -out "${_fileinfo_unicode_out}")
+set_tests_properties("TOPP_FileInfo_unicode" PROPERTIES FIXTURES_REQUIRED "FileInfo_unicode_prepare" FIXTURES_SETUP "FileInfo_unicode")
+add_test("TOPP_FileInfo_unicode_out1" ${DIFF} -whitelist "File name" -in1 "${_fileinfo_unicode_out}" -in2 ${DATA_DIR_TOPP}/FileInfo_9_output.txt )
+set_tests_properties("TOPP_FileInfo_unicode_out1" PROPERTIES FIXTURES_REQUIRED "FileInfo_unicode")
 add_test("TOPP_FileInfo_10" ${TOPP_BIN_PATH}/FileInfo -test -in ${DATA_DIR_TOPP}/FileInfo_10_input.idXML -no_progress -out ${TESTS_TEMP_DIR}/FileInfo_10.tmp.txt)
 add_test("TOPP_FileInfo_10_out1" ${DIFF} -whitelist "File name" -in1 ${TESTS_TEMP_DIR}/FileInfo_10.tmp.txt -in2 ${DATA_DIR_TOPP}/FileInfo_10_output.txt )
 set_tests_properties("TOPP_FileInfo_10_out1" PROPERTIES DEPENDS "TOPP_FileInfo_10")
@@ -1300,6 +1322,80 @@ add_test("TOPP_FLASHDeconv_1" ${TOPP_BIN_PATH}/FLASHDeconv -test -in ${DATA_DIR_
 # Currently just testing if the tool runs
 # We cannot currently test the correctness of the tsv output
 # FuzzyDiff cannot give out tolerances/whitelist for tabular format outputs (.tsv)
+# The outputs must not depend on the thread count (spectra deconvolved, and spectrum tsv rows formatted, in parallel; with decoys, the
+# noise-decoy carries replayed per spectrum): one thread against four, the latter with OpenMP thread binding (no huge-page re-execution),
+# compared byte for byte (the sample input holds MS1 spectra only)
+add_test("TOPP_FLASHDeconv_2" ${TOPP_BIN_PATH}/FLASHDeconv -test -threads 1 -in ${DATA_DIR_TOPP}/FLASHDeconv_sample_input.mzML -FD:report_FDR -out ${TESTS_TEMP_DIR}/FLASHDeconv_2.tmp.tsv -out_spec1 ${TESTS_TEMP_DIR}/FLASHDeconv_2_ms1.tmp.tsv)
+add_test("TOPP_FLASHDeconv_3" ${TOPP_BIN_PATH}/FLASHDeconv -test -threads 4 -in ${DATA_DIR_TOPP}/FLASHDeconv_sample_input.mzML -FD:report_FDR -out ${TESTS_TEMP_DIR}/FLASHDeconv_3.tmp.tsv -out_spec1 ${TESTS_TEMP_DIR}/FLASHDeconv_3_ms1.tmp.tsv)
+set_tests_properties("TOPP_FLASHDeconv_3" PROPERTIES ENVIRONMENT "OMP_PROC_BIND=true")
+add_test("TOPP_FLASHDeconv_3_out1" ${CMAKE_COMMAND} -E compare_files ${TESTS_TEMP_DIR}/FLASHDeconv_3.tmp.tsv ${TESTS_TEMP_DIR}/FLASHDeconv_2.tmp.tsv)
+add_test("TOPP_FLASHDeconv_3_out2" ${CMAKE_COMMAND} -E compare_files ${TESTS_TEMP_DIR}/FLASHDeconv_3_ms1.tmp.tsv ${TESTS_TEMP_DIR}/FLASHDeconv_2_ms1.tmp.tsv)
+set_tests_properties("TOPP_FLASHDeconv_3_out1" "TOPP_FLASHDeconv_3_out2" PROPERTIES DEPENDS "TOPP_FLASHDeconv_2;TOPP_FLASHDeconv_3")
+# -quant (abundances from the raw mass traces, in parallel): the same, one thread against four, on a synthetic run (5 species, 80 MS1 scans)
+add_test("TOPP_FLASHDeconv_4" ${TOPP_BIN_PATH}/FLASHDeconv -test -threads 1 -quant -in ${DATA_DIR_TOPP}/FLASHQuantConsensus_input1.mzML -out ${TESTS_TEMP_DIR}/FLASHDeconv_4.tmp.tsv -out_spec1 ${TESTS_TEMP_DIR}/FLASHDeconv_4_ms1.tmp.tsv)
+add_test("TOPP_FLASHDeconv_5" ${TOPP_BIN_PATH}/FLASHDeconv -test -threads 4 -quant -in ${DATA_DIR_TOPP}/FLASHQuantConsensus_input1.mzML -out ${TESTS_TEMP_DIR}/FLASHDeconv_5.tmp.tsv -out_spec1 ${TESTS_TEMP_DIR}/FLASHDeconv_5_ms1.tmp.tsv)
+set_tests_properties("TOPP_FLASHDeconv_5" PROPERTIES ENVIRONMENT "OMP_PROC_BIND=true")
+add_test("TOPP_FLASHDeconv_5_out1" ${CMAKE_COMMAND} -E compare_files ${TESTS_TEMP_DIR}/FLASHDeconv_5.tmp.tsv ${TESTS_TEMP_DIR}/FLASHDeconv_4.tmp.tsv)
+add_test("TOPP_FLASHDeconv_5_out2" ${CMAKE_COMMAND} -E compare_files ${TESTS_TEMP_DIR}/FLASHDeconv_5_ms1.tmp.tsv ${TESTS_TEMP_DIR}/FLASHDeconv_4_ms1.tmp.tsv)
+set_tests_properties("TOPP_FLASHDeconv_5_out1" "TOPP_FLASHDeconv_5_out2" PROPERTIES DEPENDS "TOPP_FLASHDeconv_4;TOPP_FLASHDeconv_5")
+# -quant with fewer than 3 MS1 spectra (one scan of the run above): no mass traces, Abundance NaN, no abort
+add_test("TOPP_FLASHDeconv_6" ${TOPP_BIN_PATH}/FLASHDeconv -test -quant -in ${DATA_DIR_TOPP}/FLASHQuantConsensus_one_scan.mzML -out ${TESTS_TEMP_DIR}/FLASHDeconv_6.tmp.tsv -out_spec1 ${TESTS_TEMP_DIR}/FLASHDeconv_6_ms1.tmp.tsv)
+# negative ion mode (-SD:min_charge -1 -SD:max_charge -100) with -quant and the TopFD feature file on the synthetic negative run: one thread
+# against four (the outputs hold the input path, so they are not compared with stored files)
+add_test("TOPP_FLASHDeconv_7" ${TOPP_BIN_PATH}/FLASHDeconv -test -threads 1 -quant -SD:min_charge -1 -SD:max_charge -100 -in ${DATA_DIR_TOPP}/FLASHQuantConsensus_neg_input1.mzML -out ${TESTS_TEMP_DIR}/FLASHDeconv_7.tmp.tsv -out_spec1 ${TESTS_TEMP_DIR}/FLASHDeconv_7_ms1.tmp.tsv -out_feature1 ${TESTS_TEMP_DIR}/FLASHDeconv_7_ms1.tmp.feature)
+add_test("TOPP_FLASHDeconv_8" ${TOPP_BIN_PATH}/FLASHDeconv -test -threads 4 -quant -SD:min_charge -1 -SD:max_charge -100 -in ${DATA_DIR_TOPP}/FLASHQuantConsensus_neg_input1.mzML -out ${TESTS_TEMP_DIR}/FLASHDeconv_8.tmp.tsv -out_spec1 ${TESTS_TEMP_DIR}/FLASHDeconv_8_ms1.tmp.tsv -out_feature1 ${TESTS_TEMP_DIR}/FLASHDeconv_8_ms1.tmp.feature)
+set_tests_properties("TOPP_FLASHDeconv_8" PROPERTIES ENVIRONMENT "OMP_PROC_BIND=true")
+add_test("TOPP_FLASHDeconv_8_out1" ${CMAKE_COMMAND} -E compare_files ${TESTS_TEMP_DIR}/FLASHDeconv_8.tmp.tsv ${TESTS_TEMP_DIR}/FLASHDeconv_7.tmp.tsv)
+add_test("TOPP_FLASHDeconv_8_out2" ${CMAKE_COMMAND} -E compare_files ${TESTS_TEMP_DIR}/FLASHDeconv_8_ms1.tmp.tsv ${TESTS_TEMP_DIR}/FLASHDeconv_7_ms1.tmp.tsv)
+add_test("TOPP_FLASHDeconv_8_out3" ${CMAKE_COMMAND} -E compare_files ${TESTS_TEMP_DIR}/FLASHDeconv_8_ms1.tmp.feature ${TESTS_TEMP_DIR}/FLASHDeconv_7_ms1.tmp.feature)
+set_tests_properties("TOPP_FLASHDeconv_8_out1" "TOPP_FLASHDeconv_8_out2" "TOPP_FLASHDeconv_8_out3" PROPERTIES DEPENDS "TOPP_FLASHDeconv_7;TOPP_FLASHDeconv_8")
+# Expected outputs on real data: a short window of an E. coli lysate (Eclip_1480, Orbitrap Eclipse; MS1 3845-3880 s, MS2 3858-3868 s,
+# each spectrum cut to its most intense peaks, 1500 for MS1 and 500 for MS2): MS1 and MS2 deconvolution, MS1 features (whose masses
+# are the precursor masses) and the files for TopPIC. The outputs hold the input file name as it is given, so the input is copied into
+# the directory of the test outputs first and the tool runs there. Numbers have to agree to 1e-7 (relative; 0.5 mDa at 5 kDa) or 1e-6
+# (absolute), much stricter than FuzzyDiff.ini (1 %): a changed value fails, and so does a number written with fewer digits. The
+# expected files were written with one thread, the tests run with four. The MS1 spectrum table (out2) holds scores and signal-to-noise
+# ratios written with six significant digits, whose last digit depends on the platform (compiler and C library); there a difference
+# of one unit in the last written digit is accepted (2e-5 relative or 2e-6 absolute).
+add_test("TOPP_FLASHDeconv_9_copy" ${CMAKE_COMMAND} -E copy ${DATA_DIR_TOPP}/FLASHTnT_1_input.mzML ${TESTS_TEMP_DIR}/FLASHTnT_1_input.mzML)
+set_tests_properties("TOPP_FLASHDeconv_9_copy" PROPERTIES FIXTURES_SETUP FLASH_lysate_input)
+add_test(NAME "TOPP_FLASHDeconv_9"
+  COMMAND ${TOPP_BIN_PATH}/FLASHDeconv -test -threads 4 -in FLASHTnT_1_input.mzML -out FLASHDeconv_9.tmp.tsv -out_spec1 FLASHDeconv_9_ms1.tmp.tsv -out_msalign1 FLASHDeconv_9_tmp_ms1.msalign -out_msalign2 FLASHDeconv_9_tmp_ms2.msalign -out_feature1 FLASHDeconv_9_tmp_ms1.feature -out_mzml FLASHDeconv_9_deconv.tmp.mzML
+  WORKING_DIRECTORY ${TESTS_TEMP_DIR})
+set_tests_properties("TOPP_FLASHDeconv_9" PROPERTIES FIXTURES_REQUIRED FLASH_lysate_input FIXTURES_SETUP FLASH_lysate_deconv)
+add_test("TOPP_FLASHDeconv_9_out1" ${DIFF} -ratio 1.0000001 -absdiff 0.000001 -in1 ${TESTS_TEMP_DIR}/FLASHDeconv_9.tmp.tsv -in2 ${DATA_DIR_TOPP}/FLASHDeconv_9_output.tsv)
+add_test("TOPP_FLASHDeconv_9_out2" ${DIFF} -ratio 1.00002 -absdiff 0.000002 -in1 ${TESTS_TEMP_DIR}/FLASHDeconv_9_ms1.tmp.tsv -in2 ${DATA_DIR_TOPP}/FLASHDeconv_9_ms1_output.tsv)
+add_test("TOPP_FLASHDeconv_9_out3" ${DIFF} -ratio 1.0000001 -absdiff 0.000001 -in1 ${TESTS_TEMP_DIR}/FLASHDeconv_9_tmp_ms1.msalign -in2 ${DATA_DIR_TOPP}/FLASHDeconv_9_output_ms1.msalign)
+add_test("TOPP_FLASHDeconv_9_out4" ${DIFF} -ratio 1.0000001 -absdiff 0.000001 -in1 ${TESTS_TEMP_DIR}/FLASHDeconv_9_tmp_ms2.msalign -in2 ${DATA_DIR_TOPP}/FLASHDeconv_9_output_ms2.msalign)
+add_test("TOPP_FLASHDeconv_9_out5" ${DIFF} -ratio 1.0000001 -absdiff 0.000001 -in1 ${TESTS_TEMP_DIR}/FLASHDeconv_9_tmp_ms1.feature -in2 ${DATA_DIR_TOPP}/FLASHDeconv_9_output_ms1.feature)
+set_tests_properties("TOPP_FLASHDeconv_9_out1" "TOPP_FLASHDeconv_9_out2" "TOPP_FLASHDeconv_9_out3" "TOPP_FLASHDeconv_9_out4" "TOPP_FLASHDeconv_9_out5" PROPERTIES DEPENDS "TOPP_FLASHDeconv_9")
+
+#------------------------------------------------------------------------------
+# FLASHTnT and FLASHAnnotator tests: expected outputs, numbers to 1e-7 (relative) or 1e-6 (absolute), four threads (expected files
+# written with one). FLASHTnT_input.fasta: 301 E. coli proteins (the 5 identified in the lysate window, 295 others identified in the
+# whole run, and AqpZ) with shuffled decoys (DecoyDatabase, no cleavage, seed 1).
+#  1: one step from the raw mzML of FLASHDeconv_9 (deconvolved inside): PrSMs, proteoforms and tags
+#  2: two steps, the deconvolved mzML of FLASHDeconv_9 with -in_raw: the same PrSMs and proteoforms as 1
+#  3: -native on one native spectrum of AqpZ (EThcD; b y c z)
+add_test("TOPP_FLASHTnT_1" ${TOPP_BIN_PATH}/FLASHTnT -test -threads 4 -in ${DATA_DIR_TOPP}/FLASHTnT_1_input.mzML -db ${DATA_DIR_TOPP}/FLASHTnT_input.fasta -ion_type b y -out_prsm ${TESTS_TEMP_DIR}/FLASHTnT_1_prsm.tmp.tsv -out_pro ${TESTS_TEMP_DIR}/FLASHTnT_1_pro.tmp.tsv -out_tag ${TESTS_TEMP_DIR}/FLASHTnT_1_tag.tmp.tsv)
+add_test("TOPP_FLASHTnT_1_out1" ${DIFF} -ratio 1.0000001 -absdiff 0.000001 -in1 ${TESTS_TEMP_DIR}/FLASHTnT_1_prsm.tmp.tsv -in2 ${DATA_DIR_TOPP}/FLASHTnT_1_prsm_output.tsv)
+add_test("TOPP_FLASHTnT_1_out2" ${DIFF} -ratio 1.0000001 -absdiff 0.000001 -in1 ${TESTS_TEMP_DIR}/FLASHTnT_1_pro.tmp.tsv -in2 ${DATA_DIR_TOPP}/FLASHTnT_1_pro_output.tsv)
+add_test("TOPP_FLASHTnT_1_out3" ${DIFF} -ratio 1.0000001 -absdiff 0.000001 -in1 ${TESTS_TEMP_DIR}/FLASHTnT_1_tag.tmp.tsv -in2 ${DATA_DIR_TOPP}/FLASHTnT_1_tag_output.tsv)
+set_tests_properties("TOPP_FLASHTnT_1_out1" "TOPP_FLASHTnT_1_out2" "TOPP_FLASHTnT_1_out3" PROPERTIES DEPENDS "TOPP_FLASHTnT_1")
+add_test("TOPP_FLASHTnT_2" ${TOPP_BIN_PATH}/FLASHTnT -test -threads 4 -in ${TESTS_TEMP_DIR}/FLASHDeconv_9_deconv.tmp.mzML -in_raw ${DATA_DIR_TOPP}/FLASHTnT_1_input.mzML -db ${DATA_DIR_TOPP}/FLASHTnT_input.fasta -ion_type b y -out_prsm ${TESTS_TEMP_DIR}/FLASHTnT_2_prsm.tmp.tsv -out_pro ${TESTS_TEMP_DIR}/FLASHTnT_2_pro.tmp.tsv)
+set_tests_properties("TOPP_FLASHTnT_2" PROPERTIES FIXTURES_REQUIRED FLASH_lysate_deconv)
+add_test("TOPP_FLASHTnT_2_out1" ${DIFF} -ratio 1.0000001 -absdiff 0.000001 -in1 ${TESTS_TEMP_DIR}/FLASHTnT_2_prsm.tmp.tsv -in2 ${DATA_DIR_TOPP}/FLASHTnT_1_prsm_output.tsv)
+add_test("TOPP_FLASHTnT_2_out2" ${DIFF} -ratio 1.0000001 -absdiff 0.000001 -in1 ${TESTS_TEMP_DIR}/FLASHTnT_2_pro.tmp.tsv -in2 ${DATA_DIR_TOPP}/FLASHTnT_1_pro_output.tsv)
+set_tests_properties("TOPP_FLASHTnT_2_out1" "TOPP_FLASHTnT_2_out2" PROPERTIES DEPENDS "TOPP_FLASHTnT_2")
+add_test("TOPP_FLASHTnT_3" ${TOPP_BIN_PATH}/FLASHTnT -test -threads 4 -in ${DATA_DIR_TOPP}/FLASHTnT_3_input.mzML -db ${DATA_DIR_TOPP}/FLASHTnT_input.fasta -ion_type b y c z -native -out_prsm ${TESTS_TEMP_DIR}/FLASHTnT_3_prsm.tmp.tsv -out_pro ${TESTS_TEMP_DIR}/FLASHTnT_3_pro.tmp.tsv)
+add_test("TOPP_FLASHTnT_3_out1" ${DIFF} -ratio 1.0000001 -absdiff 0.000001 -in1 ${TESTS_TEMP_DIR}/FLASHTnT_3_prsm.tmp.tsv -in2 ${DATA_DIR_TOPP}/FLASHTnT_3_prsm_output.tsv)
+add_test("TOPP_FLASHTnT_3_out2" ${DIFF} -ratio 1.0000001 -absdiff 0.000001 -in1 ${TESTS_TEMP_DIR}/FLASHTnT_3_pro.tmp.tsv -in2 ${DATA_DIR_TOPP}/FLASHTnT_3_pro_output.tsv)
+set_tests_properties("TOPP_FLASHTnT_3_out1" "TOPP_FLASHTnT_3_out2" PROPERTIES DEPENDS "TOPP_FLASHTnT_3")
+# FLASHAnnotator: the PrSMs of FLASHTnT_1 annotated on the raw spectra (fragment isotope envelopes at every charge)
+add_test("TOPP_FLASHAnnotator_1" ${TOPP_BIN_PATH}/FLASHAnnotator -test -threads 4 -in ${DATA_DIR_TOPP}/FLASHTnT_1_input.mzML -in_prsm ${DATA_DIR_TOPP}/FLASHTnT_1_prsm_output.tsv -ion_type b y -out ${TESTS_TEMP_DIR}/FLASHAnnotator_1.tmp.tsv -out_annotation ${TESTS_TEMP_DIR}/FLASHAnnotator_1_annotation.tmp.tsv)
+add_test("TOPP_FLASHAnnotator_1_out1" ${DIFF} -ratio 1.0000001 -absdiff 0.000001 -in1 ${TESTS_TEMP_DIR}/FLASHAnnotator_1.tmp.tsv -in2 ${DATA_DIR_TOPP}/FLASHAnnotator_1_output.tsv)
+add_test("TOPP_FLASHAnnotator_1_out2" ${DIFF} -ratio 1.0000001 -absdiff 0.000001 -in1 ${TESTS_TEMP_DIR}/FLASHAnnotator_1_annotation.tmp.tsv -in2 ${DATA_DIR_TOPP}/FLASHAnnotator_1_annotation_output.tsv)
+set_tests_properties("TOPP_FLASHAnnotator_1_out1" "TOPP_FLASHAnnotator_1_out2" PROPERTIES DEPENDS "TOPP_FLASHAnnotator_1")
 
 #------------------------------------------------------------------------------
 # GNPSExport tests
@@ -1413,8 +1509,8 @@ add_test("TOPP_IsobaricWorkflow_strictly_unique_out1" ${DIFF} -whitelist "?xml-s
 set_tests_properties("TOPP_IsobaricWorkflow_strictly_unique_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_strictly_unique")
 
 # TMT-10plex, one file, 10 channels/samples. The consensusXML check covers the protein-group
-# quantities: with remove_unquantified=true every group that survives carries data arrays, so this
-# is the path where dropping them on store is most visible.
+# quantities: both groups are quantified and carry data arrays, so this is the path where dropping
+# them on store is most visible.
 add_test("TOPP_IsobaricWorkflow_1" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
   -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
   -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML
@@ -1423,9 +1519,43 @@ add_test("TOPP_IsobaricWorkflow_1" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type
 add_test("TOPP_IsobaricWorkflow_1_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_1_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_1_out.consensusXML )
 set_tests_properties("TOPP_IsobaricWorkflow_1_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_1")
 
+# Same run as TOPP_IsobaricWorkflow_1 with a third protein, PROTD, that is identified only by a
+# peptide it shares with PROTB (see the input). The peptide is unique to neither, so PROTB is
+# quantified from its other peptide and PROTD is not quantified. PROTD's group has to stay in every
+# output: it is part of the inference result. In the mzTab file it is a protein row with null
+# abundances. In the QPX pg view it is one identification-only row next to the 2 x 10 rows of the
+# two quantified groups, hence the floor of 21. The last test quantifies the written consensusXML
+# again with ProteinQuantifier and the workflow's settings and expects the workflow's abundances.
+# With PROTD's group removed, the shared peptide looked unique to PROTB there and changed its
+# abundance.
+add_test(NAME "TOPP_IsobaricWorkflow_shared_peptide_clean" COMMAND ${CMAKE_COMMAND} -E rm -rf ${TESTS_TEMP_DIR}/IsobaricWorkflow_shared_peptide_qpx_dir)
+add_test("TOPP_IsobaricWorkflow_shared_peptide" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_shared_peptide_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_shared_peptide_out.tmp.consensusXML
+  -out_mzTab ${TESTS_TEMP_DIR}/IsobaricWorkflow_shared_peptide_out.tmp.mzTab
+  -out_qpx ${TESTS_TEMP_DIR}/IsobaricWorkflow_shared_peptide_qpx_dir)
+set_tests_properties("TOPP_IsobaricWorkflow_shared_peptide" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_shared_peptide_clean")
+add_test("TOPP_IsobaricWorkflow_shared_peptide_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_shared_peptide_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_shared_peptide_out.consensusXML )
+set_tests_properties("TOPP_IsobaricWorkflow_shared_peptide_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_shared_peptide")
+add_test("TOPP_IsobaricWorkflow_shared_peptide_out2" ${DIFF} -whitelist "software" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_shared_peptide_out.tmp.mzTab -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_shared_peptide_out.mzTab )
+set_tests_properties("TOPP_IsobaricWorkflow_shared_peptide_out2" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_shared_peptide")
+add_test("TOPP_IsobaricWorkflow_shared_peptide_qpx_pg" ${TOPP_BIN_PATH}/ParquetDiff
+  -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_shared_peptide_qpx_dir/quantms.pg.parquet -schema pg -min_rows 21)
+set_tests_properties("TOPP_IsobaricWorkflow_shared_peptide_qpx_pg" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_shared_peptide")
+add_test("TOPP_IsobaricWorkflow_shared_peptide_requantified" ${TOPP_BIN_PATH}/ProteinQuantifier -test
+  -in ${TESTS_TEMP_DIR}/IsobaricWorkflow_shared_peptide_out.tmp.consensusXML
+  -top:include_all
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_shared_peptide_requantified.tmp)
+set_tests_properties("TOPP_IsobaricWorkflow_shared_peptide_requantified" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_shared_peptide")
+add_test("TOPP_IsobaricWorkflow_shared_peptide_requantified_out1" ${DIFF} -whitelist "computed from file" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_shared_peptide_requantified.tmp -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_shared_peptide_requantified.txt )
+set_tests_properties("TOPP_IsobaricWorkflow_shared_peptide_requantified_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_shared_peptide_requantified")
+
 # Same run as TOPP_IsobaricWorkflow_1 without isotope correction, so the channels carry the reporter
-# intensities as extracted, and with normalization to the reference channel (126), which then has
-# intensity 1 in every feature. The tool used to ignore both settings of the 'quantification' section.
+# intensities as extracted, and with normalization to the reference channel (126): every channel is divided by its
+# median ratio to it, and the reference channel keeps its intensities (it was set to 1 in every feature before, off
+# the scale of the other channels). The tool used to ignore both settings of the 'quantification' section.
 add_test("TOPP_IsobaricWorkflow_no_isotope_correction" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
   -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
   -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML
@@ -1452,6 +1582,110 @@ add_test("TOPP_IsobaricWorkflow_normalization" ${TOPP_BIN_PATH}/IsobaricWorkflow
   -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_normalization_out.tmp.consensusXML)
 add_test("TOPP_IsobaricWorkflow_normalization_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_normalization_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_normalization_out.consensusXML )
 set_tests_properties("TOPP_IsobaricWorkflow_normalization_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_normalization")
+# The same run normalized to the virtual reference (the mean of all channels of a feature) instead of the reference
+# channel: every channel is divided by its median ratio to the mean, recomputed independently from the
+# unnormalized output of the run (factors 1.1965, 1.1249, 0.6942, 0.8704, 1.0862, 0.9971, 0.6603, 0.9420, 1.1863, 0.8711).
+add_test("TOPP_IsobaricWorkflow_normalization_virtual" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
+  -quantification:normalization true
+  -quantification:normalization_reference virtual
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_normalization_virtual_out.tmp.consensusXML)
+add_test("TOPP_IsobaricWorkflow_normalization_virtual_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_normalization_virtual_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_normalization_virtual_out.consensusXML )
+set_tests_properties("TOPP_IsobaricWorkflow_normalization_virtual_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_normalization_virtual")
+
+# Precursor purities in -out_tsv: a measured purity of 0 is written as 0, an unknown one as NA. In the copy of
+# TMTTenPlexMethod_test.mzML, the isolation window of scan=24218 is moved off its precursor (544.813) onto another MS1
+# peak (551.850), so it isolates only interference (purity 0); that of scan=24221 onto 548.0, where the MS1 has no
+# signal (no precursor signal either: purity 0); scan=24215, which gets a PSM here, is the first spectrum and has no
+# preceding MS1 (unknown).
+add_test("TOPP_IsobaricWorkflow_tsv_purity" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/IsobaricWorkflow_tsv_purity_in.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_tsv_purity_input.idXML
+  -out_tsv ${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_purity_out.tmp.tsv)
+add_test("TOPP_IsobaricWorkflow_tsv_purity_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_purity_out.tmp.tsv -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_tsv_purity_out.tsv )
+set_tests_properties("TOPP_IsobaricWorkflow_tsv_purity_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_tsv_purity")
+
+# Reporter signal-to-noise ratios. TMTTenPlexMethod_noise_test.mzML is TMTTenPlexMethod_test.mzML with synthetic
+# sampled-noise arrays (MS:1002743-MS:1002745, on a grid of their own every 50 Th, noise and baseline linear in m/z)
+# in its MS2 spectra, except in scan=24219; in scan=24220 (the decoy PSM) the baseline is above every reporter ion. With
+# 'quant_value sn' the channels carry the S/N; scan=24219 has none and scan=24220 has zero in every channel, so they are
+# not quantified (their identifications become unassigned) instead of mixing in intensities or losing the identification.
+# The inference then drops the decoy protein of the unassigned decoy PSM, which leaves that PSM without hits: the FDR must
+# skip it (as in TOPP_IsobaricWorkflow_decoy_unassigned, on the S/N path). -out_tsv lists
+# the uncorrected and corrected intensities and S/N, noise and baseline of every channel; -store_reporter_values also
+# keeps them in the consensusXML.
+add_test("TOPP_IsobaricWorkflow_sn" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_noise_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_sn_design.tsv
+  -quantification:quant_value sn
+  -store_reporter_values
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_sn_out.tmp.consensusXML
+  -out_tsv ${TESTS_TEMP_DIR}/IsobaricWorkflow_sn_out.tmp.tsv)
+add_test("TOPP_IsobaricWorkflow_sn_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_sn_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_sn_out.consensusXML )
+set_tests_properties("TOPP_IsobaricWorkflow_sn_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_sn")
+add_test("TOPP_IsobaricWorkflow_sn_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_sn_out.tmp.tsv -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_sn_out.tsv )
+set_tests_properties("TOPP_IsobaricWorkflow_sn_out2" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_sn")
+# S/N quantification with normalization: in -out_tsv, 'sn' is the S/N before the normalization and 'value' the
+# normalized one, so sn/value must be one factor per channel: the median of the channel's S/N ratios to the reference
+# channel 126 (factor 1: it keeps its S/N), recomputed independently from the 'sn' column (1, 1.0379, 0.8049, 0.7288,
+# 0.9010, 0.7991, 0.8779, 0.8296, 0.9438, 1.0119). The second run normalizes to the virtual reference instead, the mean
+# of all channels of a feature (1.2094, 1.2553, 0.9236, 0.8814, 1.0897, 0.9053, 0.6543, 1.0309, 0.8716, 0.8535).
+foreach(_ref "reference_channel" "virtual")
+  if(_ref STREQUAL "virtual")
+    set(_name "IsobaricWorkflow_sn_normalization_virtual")
+  else()
+    set(_name "IsobaricWorkflow_sn_normalization")
+  endif()
+  add_test("TOPP_${_name}" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+    -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_noise_test.mzML
+    -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML
+    -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_sn_design.tsv
+    -quantification:quant_value sn
+    -quantification:normalization true
+    -quantification:normalization_reference ${_ref}
+    -out ${TESTS_TEMP_DIR}/${_name}_out.tmp.consensusXML
+    -out_tsv ${TESTS_TEMP_DIR}/${_name}_out.tmp.tsv)
+  add_test("TOPP_${_name}_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/${_name}_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/${_name}_out.consensusXML )
+  set_tests_properties("TOPP_${_name}_out1" PROPERTIES DEPENDS "TOPP_${_name}")
+  add_test("TOPP_${_name}_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/${_name}_out.tmp.tsv -in2 ${DATA_DIR_TOPP}/${_name}_out.tsv )
+  set_tests_properties("TOPP_${_name}_out2" PROPERTIES DEPENDS "TOPP_${_name}")
+endforeach()
+# The default (intensity) quantification of the same file: -out_tsv reports the S/N next to the intensities, and the
+# spectrum without noise arrays is quantified (its noise and S/N are NA). The consensusXML is that of
+# TOPP_IsobaricWorkflow_1: the reporter values are not stored without -store_reporter_values. The table's name has
+# characters outside the Windows ANSI code page (Greek, CJK): it is written and read back through a non-ASCII path.
+add_test("TOPP_IsobaricWorkflow_tsv" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_noise_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_sn_design.tsv
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_out.tmp.consensusXML
+  -out_tsv "${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_out_αβ_中文.tmp.tsv")
+add_test("TOPP_IsobaricWorkflow_tsv_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" "TMTTenPlexMethod" "IsobaricWorkflow_sn" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_1_out.consensusXML )
+set_tests_properties("TOPP_IsobaricWorkflow_tsv_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_tsv")
+add_test("TOPP_IsobaricWorkflow_tsv_out2" ${DIFF} -in1 "${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_out_αβ_中文.tmp.tsv" -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_tsv_out.tsv )
+set_tests_properties("TOPP_IsobaricWorkflow_tsv_out2" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_tsv")
+# A table that cannot be written completely is an error, and the partial file is removed. The file size limit (POSIX
+# 'ulimit -f', in 1024-byte blocks, with SIGXFSZ ignored so that writes fail instead) is far below the size of the
+# table: its first full write buffer fails.
+if(UNIX)
+  add_test(NAME "TOPP_IsobaricWorkflow_tsv_write_failure" COMMAND ${CMAKE_COMMAND}
+    "-DCOMMAND=sh;-c;trap '' XFSZ && ulimit -f 4 && exec \"$0\" \"$@\";${TOPP_BIN_PATH}/IsobaricWorkflow;-test;-type;tmt10plex;-in;${DATA_DIR_TOPP}/TMTTenPlexMethod_noise_test.mzML;-in_id;${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML;-exp_design;${DATA_DIR_TOPP}/IsobaricWorkflow_sn_design.tsv;-out_tsv;${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_write_failure.tmp.tsv"
+    -DEXPECTED_CODE=5
+    "-DEXPECTED_OUTPUT_REGEX=Writing the reporter ion table failed"
+    -DABSENT_FILE=${TESTS_TEMP_DIR}/IsobaricWorkflow_tsv_write_failure.tmp.tsv
+    -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+endif()
+# S/N quantification of a file without any noise arrays is an error, not a silent fallback to intensities.
+add_test("TOPP_IsobaricWorkflow_sn_without_noise" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
+  -quantification:quant_value sn
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_sn_without_noise_out.tmp.consensusXML)
+set_tests_properties("TOPP_IsobaricWorkflow_sn_without_noise" PROPERTIES PASS_REGULAR_EXPRESSION "has the noise sampled by the instrument")
 
 # Same run as TOPP_IsobaricWorkflow_1, but one identification appears twice (same spectrum,
 # peptidoform and charge; the copy scored worse). Without the reduction the copy would count the
@@ -1521,6 +1755,60 @@ add_test("TOPP_IsobaricWorkflow_unassigned" ${TOPP_BIN_PATH}/IsobaricWorkflow -t
   -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_unassigned_out.tmp.consensusXML)
 add_test("TOPP_IsobaricWorkflow_unassigned_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_unassigned_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_unassigned_out.consensusXML )
 set_tests_properties("TOPP_IsobaricWorkflow_unassigned_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_unassigned")
+# Same run as TOPP_IsobaricWorkflow_1, but the decoy identification has no spectrum reference (see the input): it is
+# kept as an unassigned identification and is the only one of its protein, DECOY_PROTC. Protein inference (without
+# unassigned identifications) removes that protein and with it the hit of the identification, which is kept without
+# hits. The PSM FDR read the first hit of that empty identification and crashed (or threw "Meta value 'target_decoy'
+# does not exist").
+add_test("TOPP_IsobaricWorkflow_decoy_unassigned" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_unassigned_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_decoy_unassigned_out.tmp.consensusXML)
+add_test("TOPP_IsobaricWorkflow_decoy_unassigned_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_decoy_unassigned_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_unassigned_out.consensusXML )
+set_tests_properties("TOPP_IsobaricWorkflow_decoy_unassigned_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_decoy_unassigned")
+# The PSM-level FDR is calibrated on all PSMs, not on those left after protein inference. The input is that of
+# TOPP_IsobaricWorkflow_decoy_unassigned with the decoy's PEP (0.90 there) between those of the targets (0.01-0.04):
+# 0.035. Protein inference removes the decoy's hit (its protein has no peptide of a feature), but the q-values count
+# it: 1/3 for the three better targets, 1/2 for GIRAFFERK (PEP 0.04), which -psmFDR 0.4 removes. Without the decoy (as
+# before), all four had q-value 1/4 and passed. Also with the peptide-level FDR.
+add_test("TOPP_IsobaricWorkflow_decoy_interleaved" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_interleaved_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
+  -psmFDR 0.4
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_decoy_interleaved_out.tmp.consensusXML)
+add_test("TOPP_IsobaricWorkflow_decoy_interleaved_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_decoy_interleaved_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_interleaved_out.consensusXML )
+set_tests_properties("TOPP_IsobaricWorkflow_decoy_interleaved_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_decoy_interleaved")
+add_test("TOPP_IsobaricWorkflow_decoy_interleaved_peptide" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_interleaved_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
+  -FDR_type PSM+peptide -psmFDR 0.4
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_decoy_interleaved_peptide_out.tmp.consensusXML)
+add_test("TOPP_IsobaricWorkflow_decoy_interleaved_peptide_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_decoy_interleaved_peptide_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_interleaved_peptide_out.consensusXML )
+set_tests_properties("TOPP_IsobaricWorkflow_decoy_interleaved_peptide_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_decoy_interleaved_peptide")
+# The same with an identified decoy whose spectrum has no reporter signal: the input is that of TOPP_IsobaricWorkflow_1
+# with the decoy's PEP (0.90 there) at 0.035, on a copy of the mzML in which the reporter peaks of the decoy's spectrum
+# (scan 24220) have intensity 0. Its feature is dropped (zero intensity) before protein inference, but the q-values
+# count the decoy: 1/3 for the three better targets, 1/2 for GIRAFFERK (PEP 0.04), which -psmFDR 0.4 removes. Without
+# the decoy (as before), all four had q-value 1/4 and passed. Also with the peptide-level FDR.
+add_test("TOPP_IsobaricWorkflow_decoy_zero_signal" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_zero_signal_in.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_zero_signal_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_zero_signal_design.tsv
+  -psmFDR 0.4
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_decoy_zero_signal_out.tmp.consensusXML)
+add_test("TOPP_IsobaricWorkflow_decoy_zero_signal_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_decoy_zero_signal_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_zero_signal_out.consensusXML )
+set_tests_properties("TOPP_IsobaricWorkflow_decoy_zero_signal_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_decoy_zero_signal")
+add_test("TOPP_IsobaricWorkflow_decoy_zero_signal_peptide" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_zero_signal_in.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_zero_signal_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_zero_signal_design.tsv
+  -FDR_type PSM+peptide -psmFDR 0.4
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_decoy_zero_signal_peptide_out.tmp.consensusXML)
+add_test("TOPP_IsobaricWorkflow_decoy_zero_signal_peptide_out1" ${DIFF} -whitelist "?xml-stylesheet" "spectra_data" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/IsobaricWorkflow_decoy_zero_signal_peptide_out.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IsobaricWorkflow_decoy_zero_signal_peptide_out.consensusXML )
+set_tests_properties("TOPP_IsobaricWorkflow_decoy_zero_signal_peptide_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_decoy_zero_signal_peptide")
 # An identified spectrum that is not in the mzML: the identification and spectrum files do not belong
 # together, so the tool fails instead of quantifying what it can.
 add_test(NAME "TOPP_IsobaricWorkflow_missing_spectrum" COMMAND ${CMAKE_COMMAND}
@@ -1579,6 +1867,100 @@ add_test("TOPP_IsobaricWorkflow_bayesian" ${TOPP_BIN_PATH}/IsobaricWorkflow -tes
   -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_out.tmp.consensusXML)
 add_test("TOPP_IsobaricWorkflow_bayesian_out1" ${TOPP_BIN_PATH}/FileInfo -test -in ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_out.tmp.consensusXML)
 set_tests_properties("TOPP_IsobaricWorkflow_bayesian_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian" PASS_REGULAR_EXPRESSION "peptides \\(with different mod. and charge\\) observed in 10 maps: 4")
+# The PSMs keep the score they had before the FDR (the posterior probability, 1 - PEP) as a meta value, as with an FDR
+# run on the map itself: GIRAFFERK (PEP 0.04) 0.96. The FDR is computed on the identifications before inference, whose
+# score is still the PEP. Also with the peptide-level FDR, which names the meta value after the score type alone.
+add_test("TOPP_IsobaricWorkflow_bayesian_out2" ${CMAKE_COMMAND} -E cat ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_out.tmp.consensusXML)
+set_tests_properties("TOPP_IsobaricWorkflow_bayesian_out2" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian" PASS_REGULAR_EXPRESSION "name=\"Posterior Probability_score\" value=\"0\\.96\"")
+add_test("TOPP_IsobaricWorkflow_bayesian_peptide" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_1_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
+  -inference_method bayesian -FDR_type PSM+peptide -psmFDR 0.25
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_peptide_out.tmp.consensusXML)
+add_test("TOPP_IsobaricWorkflow_bayesian_peptide_out1" ${CMAKE_COMMAND} -E cat ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_peptide_out.tmp.consensusXML)
+set_tests_properties("TOPP_IsobaricWorkflow_bayesian_peptide_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian_peptide" PASS_REGULAR_EXPRESSION "name=\"Posterior Probability\" value=\"0\\.96\"")
+# Bayesian inference with a main score that is no PEP: the input is that of TOPP_IsobaricWorkflow_1 with a q-value of
+# 0.01 as the main score of every PSM and the PEP as a meta value (the decoy's at 0.035). The inference switches the map
+# to the PEP, and so the PSM-level FDR does: 1/3 for the three better targets, 1/2 for GIRAFFERK, which -psmFDR 0.4
+# removes (3 peptides). On the tied q-values, all PSMs had 1/2 and the run failed ("No proteins left after FDR
+# filtering"). Also with the peptide-level FDR.
+foreach(fdr_type PSM PSM+peptide)
+  string(REPLACE "+" "_" fdr_suffix "${fdr_type}")
+  add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_${fdr_suffix}" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+    -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
+    -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_qvalue_pep_meta_input.idXML
+    -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
+    -inference_method bayesian -FDR_type ${fdr_type} -psmFDR 0.4
+    -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_${fdr_suffix}_out.tmp.consensusXML)
+  add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_${fdr_suffix}_out1" ${TOPP_BIN_PATH}/FileInfo -test -in ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_${fdr_suffix}_out.tmp.consensusXML)
+  set_tests_properties("TOPP_IsobaricWorkflow_bayesian_qvalue_${fdr_suffix}_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian_qvalue_${fdr_suffix}" PASS_REGULAR_EXPRESSION "peptides \\(with different mod. and charge\\) observed in 10 maps: 3")
+endforeach()
+# The same input with the identification of the first feature (scan=24221) without hits: the PEP is found in the next
+# feature, as in the map, not only in the first identification. The FDR rates the three targets left and the decoy:
+# 1/2 for IMTELLERK and MYFINGERK, 2/3 for GIRAFFERK, which -psmFDR 0.6 removes (2 peptides). Before, the run failed
+# ("First encountered ID does not have the requested score type").
+add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_no_hit" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_qvalue_pep_meta_no_hit_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
+  -inference_method bayesian -psmFDR 0.6
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_no_hit_out.tmp.consensusXML)
+add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_no_hit_out1" ${TOPP_BIN_PATH}/FileInfo -test -in ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_no_hit_out.tmp.consensusXML)
+set_tests_properties("TOPP_IsobaricWorkflow_bayesian_qvalue_no_hit_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian_qvalue_no_hit" PASS_REGULAR_EXPRESSION "peptides \\(with different mod. and charge\\) observed in 10 maps: 2")
+# The same, with a PEP as the score type of the identification without hits: the PEPs are still found in the meta values
+# of the hits of the others (IDScoreSwitcherAlgorithm). Before, the switch stopped at that identification and Bayesian
+# inference failed ("Epifany needs Posterior (Error) Probabilities").
+add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_no_hit_pep" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_qvalue_pep_meta_no_hit_pep_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
+  -inference_method bayesian -psmFDR 0.6
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_no_hit_pep_out.tmp.consensusXML)
+add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_no_hit_pep_out1" ${TOPP_BIN_PATH}/FileInfo -test -in ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_no_hit_pep_out.tmp.consensusXML)
+set_tests_properties("TOPP_IsobaricWorkflow_bayesian_qvalue_no_hit_pep_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian_qvalue_no_hit_pep" PASS_REGULAR_EXPRESSION "peptides \\(with different mod. and charge\\) observed in 10 maps: 2")
+# The input of TOPP_IsobaricWorkflow_bayesian_qvalue_PSM with two more (unassigned) PSMs of ELEFANTK (PEP 0.011 and
+# 0.012). Bayesian inference keeps the best PSM per peptide (keep_best_PSM_only), and the PSM-level FDR is calibrated on
+# those, as on develop: 1/3 for the three better targets, 1/2 for GIRAFFERK, which -psmFDR 0.4 removes (3 peptides).
+# Calibrated on all PSMs, the q-values were 1/5 and 1/3, and GIRAFFERK was kept (4 peptides). The peptide-level FDR counts
+# one PSM per peptide either way (3 peptides).
+foreach(fdr_type PSM PSM+peptide)
+  string(REPLACE "+" "_" fdr_suffix "${fdr_type}")
+  add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_${fdr_suffix}" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+    -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
+    -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_qvalue_pep_meta_repeated_input.idXML
+    -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
+    -inference_method bayesian -FDR_type ${fdr_type} -psmFDR 0.4
+    -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_repeated_${fdr_suffix}_out.tmp.consensusXML)
+  add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_${fdr_suffix}_out1" ${TOPP_BIN_PATH}/FileInfo -test -in ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_repeated_${fdr_suffix}_out.tmp.consensusXML)
+  set_tests_properties("TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_${fdr_suffix}_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_${fdr_suffix}" PASS_REGULAR_EXPRESSION "peptides \\(with different mod. and charge\\) observed in 10 maps: 3")
+endforeach()
+# The decoy's identification, whose hit the peptide-level FDR removes, keeps the score type it has in the map (the
+# posterior probability, as on develop), not that of the snapshot (the PEP).
+add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_PSM_peptide_out2" ${CMAKE_COMMAND} -E cat ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_repeated_PSM_peptide_out.tmp.consensusXML)
+set_tests_properties("TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_PSM_peptide_out2" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_PSM_peptide" PASS_REGULAR_EXPRESSION "score_type=\"Posterior Probability\" higher_score_better=\"true\" significance_threshold=\"0\" MZ=\"479\\.744303406726\"")
+# With keep_best_PSM_only false, Bayesian inference keeps every PSM, and the FDR counts them all, as on develop: 1/5 and
+# 1/3, GIRAFFERK is kept (4 peptides).
+add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_all_PSMs" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_qvalue_pep_meta_repeated_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
+  -inference_method bayesian -BayesianProteinInference:keep_best_PSM_only false -psmFDR 0.4
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_repeated_all_PSMs_out.tmp.consensusXML)
+add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_all_PSMs_out1" ${TOPP_BIN_PATH}/FileInfo -test -in ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_repeated_all_PSMs_out.tmp.consensusXML)
+set_tests_properties("TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_all_PSMs_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian_qvalue_repeated_all_PSMs" PASS_REGULAR_EXPRESSION "peptides \\(with different mod. and charge\\) observed in 10 maps: 4")
+# The same input with two hits for the decoy's spectrum (scan=24220): the decoy with the better main q-value (0.005)
+# but PEP 0.9, then a target (TIGERMYK) with q-value 0.01 but PEP 0.005. Ranked by the PEP, as Bayesian inference ranks
+# the hits, the target is the first hit: five targets and no decoy, 1/5 each, which pass -psmFDR 0.22 (5 peptides).
+# Ranked by the main score, the decoy was the first hit: 1/4 each, and the run failed ("No proteins left").
+add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_hit_order" ${TOPP_BIN_PATH}/IsobaricWorkflow -test -type tmt10plex
+  -in ${DATA_DIR_TOPP}/TMTTenPlexMethod_test.mzML
+  -in_id ${DATA_DIR_TOPP}/IsobaricWorkflow_qvalue_pep_meta_hit_order_input.idXML
+  -exp_design ${DATA_DIR_TOPP}/IsobaricWorkflow_1_design.tsv
+  -inference_method bayesian -psmFDR 0.22
+  -out ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_hit_order_out.tmp.consensusXML)
+add_test("TOPP_IsobaricWorkflow_bayesian_qvalue_hit_order_out1" ${TOPP_BIN_PATH}/FileInfo -test -in ${TESTS_TEMP_DIR}/IsobaricWorkflow_bayesian_qvalue_hit_order_out.tmp.consensusXML)
+set_tests_properties("TOPP_IsobaricWorkflow_bayesian_qvalue_hit_order_out1" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_bayesian_qvalue_hit_order" PASS_REGULAR_EXPRESSION "peptides \\(with different mod. and charge\\) observed in 10 maps: 5")
 # Bayesian inference keeping every PSM (keep_best_PSM_only false) leaves each identification all of
 # its hits. The input adds a second identification for scan=24221, listed first: its best hit is a
 # decoy scoring better than ELEFANTK, its second a target (MYFINGERK) scoring worse. The FDR removes
@@ -1939,6 +2321,19 @@ set_tests_properties("TOPP_IDFileConverter_34_2" PROPERTIES DEPENDS "TOPP_IDFile
 set_tests_properties("TOPP_IDFileConverter_34_out" PROPERTIES DEPENDS "TOPP_IDFileConverter_34_2")
 
 #------------------------------------------------------------------------------
+# StaticModification tests
+# N-term, C-term and residue mods are each applied at their own site (C-term mods were ignored and N-term mods were also put on the C-terminus)
+add_test("TOPP_StaticModification_1" ${TOPP_BIN_PATH}/StaticModification -test -in ${DATA_DIR_TOPP}/StaticModification_1_input.idXML -out ${TESTS_TEMP_DIR}/StaticModification_1_output.tmp.idXML -mods "Acetyl (N-term)" "Amidated (C-term)" "Oxidation (M)")
+add_test("TOPP_StaticModification_1_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/StaticModification_1_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/StaticModification_1_output.idXML )
+set_tests_properties("TOPP_StaticModification_1_out1" PROPERTIES DEPENDS "TOPP_StaticModification_1")
+# terminal mods respect their origin and protein-terminal specificity: Lys-loss (Protein C-term K) only for a protein C-terminal peptide ending in K
+add_test("TOPP_StaticModification_2" ${TOPP_BIN_PATH}/StaticModification -test -in ${DATA_DIR_TOPP}/StaticModification_2_input.idXML -out ${TESTS_TEMP_DIR}/StaticModification_2_output.tmp.idXML -mods "Lys-loss (Protein C-term K)" "Acetyl (Protein N-term)")
+add_test("TOPP_StaticModification_2_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/StaticModification_2_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/StaticModification_2_output.idXML )
+set_tests_properties("TOPP_StaticModification_2_out1" PROPERTIES DEPENDS "TOPP_StaticModification_2")
+add_test("TOPP_StaticModification_3" ${TOPP_BIN_PATH}/StaticModification -test -in ${DATA_DIR_TOPP}/StaticModification_3_input.idXML -out ${TESTS_TEMP_DIR}/StaticModification_3_output.tmp.idXML -mods "Gln->pyro-Glu (N-term Q)")
+add_test("TOPP_StaticModification_3_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/StaticModification_3_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/StaticModification_3_output.idXML )
+set_tests_properties("TOPP_StaticModification_3_out1" PROPERTIES DEPENDS "TOPP_StaticModification_3")
+
 # IDFilter tests
 add_test("TOPP_IDFilter_1" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_1_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_1_output.tmp.idXML -whitelist:proteins ${DATA_DIR_TOPP}/IDFilter_1_input.fas)
 add_test("TOPP_IDFilter_1_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_1_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFilter_1_output.idXML )
@@ -2051,6 +2446,15 @@ add_test("TOPP_IDFilter_25_reference" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA
 add_test("TOPP_IDFilter_25" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/ConsensusID_1_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_25_output.tmp.idXML -score:peptide 0.95 -score:type_peptide PEP)
 add_test("TOPP_IDFilter_25_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_25_output.tmp.idXML -in2 ${TESTS_TEMP_DIR}/IDFilter_25_reference_output.tmp.idXML)
 set_tests_properties("TOPP_IDFilter_25_out1" PROPERTIES DEPENDS "TOPP_IDFilter_25;TOPP_IDFilter_25_reference")
+add_test("TOPP_IDFilter_best_n_peptides" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_subset_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_best_n_peptides_output.tmp.idXML -best:spectrum_per_peptide sequence -best:n_spectra 10)
+add_test("TOPP_IDFilter_best_n_peptides_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_best_n_peptides_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFilter_best_n_peptides_output.idXML )
+set_tests_properties("TOPP_IDFilter_best_n_peptides_out" PROPERTIES DEPENDS "TOPP_IDFilter_best_n_peptides")
+add_test("TOPP_IDFilter_random" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_subset_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_random_output.tmp.idXML -best:spectrum_per_peptide sequence -random:n_spectra 10 -random:seed 42)
+add_test("TOPP_IDFilter_random_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_random_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFilter_random_output.idXML )
+set_tests_properties("TOPP_IDFilter_random_out" PROPERTIES DEPENDS "TOPP_IDFilter_random")
+add_test("TOPP_IDFilter_random_metavalue" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_random_metavalue_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_random_metavalue_output.tmp.idXML -random:n_spectra 1 -random:seed 1 -remove_peptide_hits_by_metavalue quality gt 1)
+add_test("TOPP_IDFilter_random_metavalue_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_random_metavalue_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFilter_random_metavalue_output.idXML )
+set_tests_properties("TOPP_IDFilter_random_metavalue_out" PROPERTIES DEPENDS "TOPP_IDFilter_random_metavalue")
 
 #-----------------------------------------------------------------------------
 # MapAlignerPoseClustering tests
@@ -2220,22 +2624,6 @@ set_tests_properties("TOPP_MapRTTransformer_5_out1" PROPERTIES DEPENDS "TOPP_Map
 add_test("TOPP_MapRTTransformer_6" ${TOPP_BIN_PATH}/MapRTTransformer -test -in ${DATA_DIR_TOPP}/MapRTTransformer_1_input.featureXML -trafo_in ${DATA_DIR_TOPP}/MapRTTransformer_trafo_linear.trafoXML -out ${TESTS_TEMP_DIR}/MapRTTransformer_6_output.tmp.featureXML -store_original_rt)
 add_test("TOPP_MapRTTransformer_6_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/MapRTTransformer_6_output.tmp.featureXML -in2 ${DATA_DIR_TOPP}/MapRTTransformer_6_output.featureXML )
 set_tests_properties("TOPP_MapRTTransformer_6_out1" PROPERTIES DEPENDS "TOPP_MapRTTransformer_6")
-
-#------------------------------------------------------------------------------
-# MetaProSIP tests (single SIP feature with approx. RIA of 1% and 37%)
-add_test("TOPP_MetaProSIP_1" ${TOPP_BIN_PATH}/MetaProSIP -test -in_mzML ${DATA_DIR_TOPP}/MetaProSIP_1_input.mzML -in_fasta ${DATA_DIR_TOPP}/MetaProSIP_1_input.fasta -in_featureXML ${DATA_DIR_TOPP}/MetaProSIP_1_input.featureXML -out_csv ${TESTS_TEMP_DIR}/MetaProSIP_1_output_1.tmp.csv -out_peptide_centric_csv ${TESTS_TEMP_DIR}/MetaProSIP_1_output_2.tmp.csv)
-add_test("TOPP_MetaProSIP_1_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/MetaProSIP_1_output_1.tmp.csv -in2 ${DATA_DIR_TOPP}/MetaProSIP_1_output_1.csv )
-set_tests_properties("TOPP_MetaProSIP_1_out1" PROPERTIES DEPENDS "TOPP_MetaProSIP_1")
-add_test("TOPP_MetaProSIP_1_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/MetaProSIP_1_output_2.tmp.csv -in2 ${DATA_DIR_TOPP}/MetaProSIP_1_output_2.csv )
-set_tests_properties("TOPP_MetaProSIP_1_out2" PROPERTIES DEPENDS "TOPP_MetaProSIP_1")
-# reject non-positive heat map bin counts: 0 makes the bin vector empty (out-of-bounds write) and
-# negative values wrap to a huge Size when stored as 'n_heatmap_bins' (see createBinnedPeptideRIAData_)
-add_test("TOPP_MetaProSIP_2" ${TOPP_BIN_PATH}/MetaProSIP -test -in_mzML ${DATA_DIR_TOPP}/MetaProSIP_1_input.mzML -in_fasta ${DATA_DIR_TOPP}/MetaProSIP_1_input.fasta -in_featureXML ${DATA_DIR_TOPP}/MetaProSIP_1_input.featureXML -out_csv ${TESTS_TEMP_DIR}/MetaProSIP_2_output_1.tmp.csv -out_peptide_centric_csv ${TESTS_TEMP_DIR}/MetaProSIP_2_output_2.tmp.csv -heatmap_bins 0)
-# assert the specific parse-time rejection diagnostic, not just any non-zero exit
-# (PASS_REGULAR_EXPRESSION ignores the exit code; it cannot be combined with WILL_FAIL, which would invert a regex match)
-set_tests_properties("TOPP_MetaProSIP_2" PROPERTIES PASS_REGULAR_EXPRESSION "heatmap_bins;Out of valid range") ## bins must be >= 1
-add_test("TOPP_MetaProSIP_3" ${TOPP_BIN_PATH}/MetaProSIP -test -in_mzML ${DATA_DIR_TOPP}/MetaProSIP_1_input.mzML -in_fasta ${DATA_DIR_TOPP}/MetaProSIP_1_input.fasta -in_featureXML ${DATA_DIR_TOPP}/MetaProSIP_1_input.featureXML -out_csv ${TESTS_TEMP_DIR}/MetaProSIP_3_output_1.tmp.csv -out_peptide_centric_csv ${TESTS_TEMP_DIR}/MetaProSIP_3_output_2.tmp.csv -heatmap_bins -1)
-set_tests_properties("TOPP_MetaProSIP_3" PROPERTIES PASS_REGULAR_EXPRESSION "heatmap_bins;Out of valid range") ## negative wraps to a huge Size
 
 #------------------------------------------------------------------------------
 # MetaboliteAdductDecharger tests
@@ -3061,12 +3449,6 @@ if(NOT DISABLE_OPENSWATH)
   # deliberately avoid alignment-dependent options.
   set(OPENSWATH_SHARED_INFERENCE_OSW ${OPENMS_HOST_DIRECTORY}/src/tests/class_tests/openms/data/PyProphet_inference_test.osw)
   set(OPENSWATH_SHARED_PERCOLATOR_OSWPQ ${OPENMS_HOST_DIRECTORY}/src/tests/class_tests/openms/data/OpenSwathWorkflow_tworuns_1_17.output.oswpq)
-  set(OPENDIA_INPUT_MZML ${DATA_DIR_TOPP}/OpenSwathWorkflow_23_input.mzML)
-  set(OPENDIA_TARGET_LIBRARY ${DATA_DIR_TOPP}/OpenSwathWorkflow_23_input.tsv)
-  set(OPENDIA_TRANSITION_LIST_INPUT_MZML ${DATA_DIR_TOPP}/OpenSwathWorkflow_17_input.mzML)
-  set(OPENDIA_TRANSITION_LIST_LIBRARY ${DATA_DIR_TOPP}/OpenSwathWorkflow_17_input.tsv)
-  set(OPENDIA_TRANSITION_LIST_BASENAME OpenSwathWorkflow_17_input)
-  set(OPENDIA_RESULTS_HEADER_REF ${DATA_DIR_TOPP}/OpenSwathExport_1_output.results.tsv)
 
   add_test("TOPP_OpenSwathInfer_1_prepare" ${CMAKE_COMMAND} -E copy_if_different ${OPENSWATH_SHARED_INFERENCE_OSW} ${TESTS_TEMP_DIR}/OpenSwathInfer_1_input.osw)
   add_test("TOPP_OpenSwathInfer_1" ${TOPP_BIN_PATH}/OpenSwathInfer -test -in ${TESTS_TEMP_DIR}/OpenSwathInfer_1_input.osw
@@ -3142,167 +3524,6 @@ if(NOT DISABLE_OPENSWATH)
     -out ${TESTS_TEMP_DIR}/OpenSwathPercolatorScoring_2_output.oswpq
     -level ms2)
   set_tests_properties("TOPP_OpenSwathPercolatorScoring_2" PROPERTIES DEPENDS "TOPP_OpenSwathPercolatorScoring_2_prepare")
-
-  # Positive end-to-end OpenDIA regression. Reuse the existing
-  # OpenSwathWorkflow_17 transition-list fixture and derive a temporary decoy copy
-  # at test runtime. The decoy rows keep the same extraction coordinates but use
-  # distinct precursor/transition IDs and Decoy=1. This avoids maintaining a
-  # second checked-in transition-list fixture while still yielding twelve
-  # target+decoy precursor groups (crossing numeric precursor ID 10).
-  add_test("TOPP_OpenDIA_success_prepare"
-    bash -c "rm -rf ${TESTS_TEMP_DIR}/OpenDIA_success_library.tmp.tsv ${TESTS_TEMP_DIR}/OpenDIA_success_library.tmp.pqp ${TESTS_TEMP_DIR}/OpenDIA_success_sqlite_intermediates ${TESTS_TEMP_DIR}/OpenDIA_success_sqlite_out ${TESTS_TEMP_DIR}/OpenDIA_success_parquet_intermediates ${TESTS_TEMP_DIR}/OpenDIA_success_parquet_out ${TESTS_TEMP_DIR}/OpenDIA_success_sqlite.identity.tsv ${TESTS_TEMP_DIR}/OpenDIA_success_parquet.identity.tsv && awk -F '\\t' 'BEGIN { OFS=\"\\t\" } NR==1 { for (i=1; i<=NF; ++i) h[$i]=i; print; next } { print; for (i=1; i<=NF; ++i) f[i]=$i; f[h[\"TransitionGroupId\"]]=\"DECOY_\" f[h[\"TransitionGroupId\"]]; f[h[\"TransitionId\"]]=\"DECOY_\" f[h[\"TransitionId\"]]; f[h[\"Decoy\"]]=1; out=f[1]; for (i=2; i<=NF; ++i) out=out OFS f[i]; print out }' ${OPENDIA_TRANSITION_LIST_LIBRARY} > ${TESTS_TEMP_DIR}/OpenDIA_success_library.tmp.tsv && \"${TOPP_BIN_PATH}/TargetedFileConverter\" -test -in ${TESTS_TEMP_DIR}/OpenDIA_success_library.tmp.tsv -out ${TESTS_TEMP_DIR}/OpenDIA_success_library.tmp.pqp -out_type pqp")
-
-  set(OPENDIA_SUCCESS_COMMON_ARGS
-    -test
-    -in ${OPENDIA_TRANSITION_LIST_INPUT_MZML}
-    -tr ${TESTS_TEMP_DIR}/OpenDIA_success_library.tmp.pqp
-    -workflow:library_mode prepared_pqp
-    -workflow:keep_intermediate_files false
-    -Rescoring:level ms2
-    -Inference:peptide:global false
-    -Inference:peptide:experiment_wide false
-    -Inference:peptide:run_specific false
-    -Inference:protein:global false
-    -Inference:protein:experiment_wide false
-    -Inference:protein:run_specific false
-    -Inference:gene:global false
-    -Inference:gene:experiment_wide false
-    -Inference:gene:run_specific false
-    -Export:parquet:run false
-    -Export:results:run true
-    -Export:results:format tsv
-    -Export:results:ipf disable
-    -Export:results:transition_quantification true
-    -Export:results:max_rs_peakgroup_qvalue 1.01
-    -Export:results:use_peptide_scores false
-    -Export:results:use_protein_scores false
-    -Export:results:use_gene_scores false
-    -Export:results:use_alignment false
-    -Export:results:exclude_decoys false
-    -Export:matrix:precursor false
-    -Export:matrix:peptide false
-    -Export:matrix:protein false
-    -Export:matrix:gene false
-    -TargetedDataExtraction:enable_ipf false
-    -TargetedDataExtraction:readOptions workingInMemory
-    -TargetedDataExtraction:mz_extraction_window 0.05
-    -TargetedDataExtraction:mz_extraction_window_unit Th
-    -TargetedDataExtraction:ms1_isotopes 0
-    -TargetedDataExtraction:ion_mobility_window 0.05
-    -TargetedDataExtraction:use_ms1_ion_mobility false
-    -TargetedDataExtraction:Scoring:TransitionGroupPicker:compute_peak_quality true
-    -TargetedDataExtraction:Scoring:Scores:use_ms1_mi false
-    -TargetedDataExtraction:Scoring:Scores:use_mi_score false
-    -TargetedDataExtraction:Scoring:Scores:use_ion_mobility_scores true
-    -TargetedDataExtraction:Calibration:auto_irt:enabled false
-    -TargetedDataExtraction:Calibration:windows:estimate_rt false
-    -TargetedDataExtraction:Calibration:windows:estimate_mz false
-    -TargetedDataExtraction:Calibration:windows:estimate_im false)
-
-  add_test("TOPP_OpenDIA_success_sqlite"
-    ${TOPP_BIN_PATH}/OpenDIA ${OPENDIA_SUCCESS_COMMON_ARGS}
-    -workflow:working_format sqlite
-    -workflow:intermediate_dir ${TESTS_TEMP_DIR}/OpenDIA_success_sqlite_intermediates
-    -out_dir ${TESTS_TEMP_DIR}/OpenDIA_success_sqlite_out)
-  set_tests_properties("TOPP_OpenDIA_success_sqlite" PROPERTIES DEPENDS "TOPP_OpenDIA_success_prepare")
-  add_test("TOPP_OpenDIA_success_sqlite_out"
-    bash -c "result=${TESTS_TEMP_DIR}/OpenDIA_success_sqlite_out/${OPENDIA_TRANSITION_LIST_BASENAME}.results.tsv; test -s $result && test $(wc -l < $result) -gt 1")
-  set_tests_properties("TOPP_OpenDIA_success_sqlite_out" PROPERTIES DEPENDS "TOPP_OpenDIA_success_sqlite")
-
-  add_test("TOPP_OpenDIA_success_parquet"
-    ${TOPP_BIN_PATH}/OpenDIA ${OPENDIA_SUCCESS_COMMON_ARGS}
-    -workflow:working_format parquet
-    -workflow:intermediate_dir ${TESTS_TEMP_DIR}/OpenDIA_success_parquet_intermediates
-    -out_dir ${TESTS_TEMP_DIR}/OpenDIA_success_parquet_out)
-  set_tests_properties("TOPP_OpenDIA_success_parquet" PROPERTIES DEPENDS "TOPP_OpenDIA_success_prepare")
-  add_test("TOPP_OpenDIA_success_parquet_out"
-    bash -c "result=${TESTS_TEMP_DIR}/OpenDIA_success_parquet_out/${OPENDIA_TRANSITION_LIST_BASENAME}.results.tsv; test -s $result && test $(wc -l < $result) -gt 1")
-  set_tests_properties("TOPP_OpenDIA_success_parquet_out" PROPERTIES DEPENDS "TOPP_OpenDIA_success_parquet")
-
-  # Compare stable identity/annotation columns rather than classifier floating-point
-  # scores. This catches both precursor metadata joins and canonical transition-ID
-  # joins while remaining robust to harmless cross-platform score differences.
-  add_test("TOPP_OpenDIA_success_sqlite_parquet_identity"
-    bash -c "sqlite=${TESTS_TEMP_DIR}/OpenDIA_success_sqlite_out/${OPENDIA_TRANSITION_LIST_BASENAME}.results.tsv; parquet=${TESTS_TEMP_DIR}/OpenDIA_success_parquet_out/${OPENDIA_TRANSITION_LIST_BASENAME}.results.tsv; awk -F '\\t' 'NR==1 { for (i=1;i<=NF;i++) h[$i]=i; next } { print $h[\"precursor_id\"] \"\\t\" $h[\"decoy\"] \"\\t\" $h[\"Sequence\"] \"\\t\" $h[\"FullPeptideName\"] \"\\t\" $h[\"ProteinName\"] \"\\t\" $h[\"Charge\"] \"\\t\" $h[\"mz\"] \"\\t\" $h[\"aggr_Fragment_Annotation\"] }' $sqlite | sort > ${TESTS_TEMP_DIR}/OpenDIA_success_sqlite.identity.tsv && awk -F '\\t' 'NR==1 { for (i=1;i<=NF;i++) h[$i]=i; next } { print $h[\"precursor_id\"] \"\\t\" $h[\"decoy\"] \"\\t\" $h[\"Sequence\"] \"\\t\" $h[\"FullPeptideName\"] \"\\t\" $h[\"ProteinName\"] \"\\t\" $h[\"Charge\"] \"\\t\" $h[\"mz\"] \"\\t\" $h[\"aggr_Fragment_Annotation\"] }' $parquet | sort > ${TESTS_TEMP_DIR}/OpenDIA_success_parquet.identity.tsv && test $(wc -l < ${TESTS_TEMP_DIR}/OpenDIA_success_sqlite.identity.tsv) -gt 0 && grep -q '[0-9]_' ${TESTS_TEMP_DIR}/OpenDIA_success_sqlite.identity.tsv && grep -q '[0-9]_' ${TESTS_TEMP_DIR}/OpenDIA_success_parquet.identity.tsv && diff -u ${TESTS_TEMP_DIR}/OpenDIA_success_sqlite.identity.tsv ${TESTS_TEMP_DIR}/OpenDIA_success_parquet.identity.tsv")
-  set_tests_properties("TOPP_OpenDIA_success_sqlite_parquet_identity" PROPERTIES DEPENDS "TOPP_OpenDIA_success_sqlite_out;TOPP_OpenDIA_success_parquet_out")
-
-  add_test("TOPP_OpenDIA_prepared_missing_decoys_failure"
-    bash -c "rm -rf ${TESTS_TEMP_DIR}/OpenDIA_prepared_missing_decoys_intermediates ${TESTS_TEMP_DIR}/OpenDIA_prepared_missing_decoys_out && \"${TOPP_BIN_PATH}/OpenDIA\" -test -in ${OPENDIA_INPUT_MZML} -tr ${OPENDIA_TARGET_LIBRARY} -workflow:library_mode prepared_pqp -workflow:intermediate_dir ${TESTS_TEMP_DIR}/OpenDIA_prepared_missing_decoys_intermediates -out_dir ${TESTS_TEMP_DIR}/OpenDIA_prepared_missing_decoys_out -TargetedDataExtraction:enable_ipf false -TargetedDataExtraction:readOptions workingInMemory -TargetedDataExtraction:ion_mobility_window 0.1 -TargetedDataExtraction:use_ms1_ion_mobility false -TargetedDataExtraction:Calibration:auto_irt:enabled false -TargetedDataExtraction:Calibration:windows:estimate_rt false -TargetedDataExtraction:Calibration:windows:estimate_mz false -TargetedDataExtraction:Calibration:windows:estimate_im false -TargetedDataExtraction:Scoring:Scores:use_ion_mobility_scores true -TargetedDataExtraction:pasef > ${TESTS_TEMP_DIR}/OpenDIA_prepared_missing_decoys.log 2>&1; rc=$?; test $rc -ne 0 && grep -q \"does not contain decoy transitions\" ${TESTS_TEMP_DIR}/OpenDIA_prepared_missing_decoys.log && test -d ${TESTS_TEMP_DIR}/OpenDIA_prepared_missing_decoys_intermediates || { echo \"TOPP_OpenDIA_prepared_missing_decoys_failure failed; captured log:\"; cat ${TESTS_TEMP_DIR}/OpenDIA_prepared_missing_decoys.log; exit 1; }")
-
-  add_test("TOPP_OpenDIA_help"
-    bash -c "\"${TOPP_BIN_PATH}/OpenDIA\" --help > ${TESTS_TEMP_DIR}/OpenDIA_help.log 2>&1 && grep -q \"workflow:library_mode <choice>\" ${TESTS_TEMP_DIR}/OpenDIA_help.log && grep -q \"prepared_pqp\" ${TESTS_TEMP_DIR}/OpenDIA_help.log && grep -q \"transition_list\" ${TESTS_TEMP_DIR}/OpenDIA_help.log && grep -q \"predicted\" ${TESTS_TEMP_DIR}/OpenDIA_help.log && grep -q \"PeptideQueryParameters:LibraryPrediction:enzyme\" ${TESTS_TEMP_DIR}/OpenDIA_help.log && grep -q \"workflow:working_format <choice>\" ${TESTS_TEMP_DIR}/OpenDIA_help.log && grep -q \"writes a .osw workflow\" ${TESTS_TEMP_DIR}/OpenDIA_help.log && grep -q \"parquet\" ${TESTS_TEMP_DIR}/OpenDIA_help.log && grep -q \"TargetedDataExtraction:ion_mobility_mode <choice>\" ${TESTS_TEMP_DIR}/OpenDIA_help.log && grep -q \"TargetedDataExtraction:write_debug_files\" ${TESTS_TEMP_DIR}/OpenDIA_help.log && grep -q \"TargetedDataExtraction:write_chromatograms\" ${TESTS_TEMP_DIR}/OpenDIA_help.log && grep -q \"TargetedDataExtraction:write_mobilograms\" ${TESTS_TEMP_DIR}/OpenDIA_help.log && ! grep -q \"'enabled'\" ${TESTS_TEMP_DIR}/OpenDIA_help.log && ! grep -q \"DecoyGenerator:separate\" ${TESTS_TEMP_DIR}/OpenDIA_help.log || { echo \"TOPP_OpenDIA_help failed; captured log:\"; cat ${TESTS_TEMP_DIR}/OpenDIA_help.log; exit 1; }")
-
-  # Runs without ONNX: the RT-space check precedes predicted library construction.
-  add_test("TOPP_OpenDIA_predicted_requires_rt_mapping"
-    bash -c "fasta=${TESTS_TEMP_DIR}/OpenDIA_predicted_rt_mapping.fasta; log=${TESTS_TEMP_DIR}/OpenDIA_predicted_rt_mapping.log; rm -rf \$fasta \$log ${TESTS_TEMP_DIR}/OpenDIA_predicted_rt_mapping_intermediates ${TESTS_TEMP_DIR}/OpenDIA_predicted_rt_mapping_out; printf '%s\\n' '>ProteinA' 'PEPTIDEK' > \$fasta; \"${TOPP_BIN_PATH}/OpenDIA\" -test -in ${OPENDIA_TRANSITION_LIST_INPUT_MZML} -tr \$fasta -workflow:library_mode predicted -workflow:intermediate_dir ${TESTS_TEMP_DIR}/OpenDIA_predicted_rt_mapping_intermediates -out_dir ${TESTS_TEMP_DIR}/OpenDIA_predicted_rt_mapping_out -TargetedDataExtraction:Calibration:auto_irt:enabled false > \$log 2>&1; rc=\$?; test \$rc -ne 0 && grep -q 'normalized RT coordinates, which only auto_irt maps to run RT' \$log || { echo 'OpenDIA predicted RT-mapping regression failed; captured log:'; cat \$log; exit 1; }")
-
-  # Option checks that run before any ONNX code.
-  add_test("TOPP_OpenDIA_prediction_out_requires_predicted_mode"
-    bash -c "out=${TESTS_TEMP_DIR}/OpenDIA_nonpredicted_prediction_out.pqp; log=${TESTS_TEMP_DIR}/OpenDIA_nonpredicted_prediction_out.log; rm -f \$out \$log; \"${TOPP_BIN_PATH}/OpenDIA\" -test -in ${OPENDIA_TRANSITION_LIST_INPUT_MZML} -tr ${OPENDIA_TRANSITION_LIST_LIBRARY} -workflow:library_mode transition_list -PeptideQueryParameters:LibraryPrediction:out \$out > \$log 2>&1; rc=\$?; test \$rc -ne 0 && grep -q 'LibraryPrediction:out is only valid' \$log && test ! -e \$out || { echo 'OpenDIA non-predicted LibraryPrediction:out regression failed; captured log:'; cat \$log; exit 1; }")
-  add_test("TOPP_OpenDIA_predicted_invalid_precursor_charge"
-    bash -c "fasta=${TESTS_TEMP_DIR}/OpenDIA_predicted_invalid_charge.fasta; log=${TESTS_TEMP_DIR}/OpenDIA_predicted_invalid_charge.log; rm -rf \$fasta \$log ${TESTS_TEMP_DIR}/OpenDIA_predicted_invalid_charge_intermediates ${TESTS_TEMP_DIR}/OpenDIA_predicted_invalid_charge_out; printf '%s\\n' '>ProteinA' 'PEPTIDEK' > \$fasta; \"${TOPP_BIN_PATH}/OpenDIA\" -test -in ${OPENDIA_TRANSITION_LIST_INPUT_MZML} -tr \$fasta -workflow:library_mode predicted -workflow:keep_intermediate_files true -workflow:intermediate_dir ${TESTS_TEMP_DIR}/OpenDIA_predicted_invalid_charge_intermediates -out_dir ${TESTS_TEMP_DIR}/OpenDIA_predicted_invalid_charge_out -PeptideQueryParameters:LibraryPrediction:precursor_charges '2junk' > \$log 2>&1; rc=\$?; test \$rc -ne 0 && grep -q \"Prefix of string '2junk'\" \$log || { echo 'OpenDIA malformed precursor-charge regression failed; captured log:'; cat \$log; exit 1; }")
-
-  if(NOT WITH_ONNX)
-    add_test("TOPP_OpenDIA_predicted_requires_onnx"
-      bash -c "fasta=${TESTS_TEMP_DIR}/OpenDIA_predicted_requires_onnx.fasta; log=${TESTS_TEMP_DIR}/OpenDIA_predicted_requires_onnx.log; rm -rf \$fasta \$log ${TESTS_TEMP_DIR}/OpenDIA_predicted_requires_onnx_intermediates ${TESTS_TEMP_DIR}/OpenDIA_predicted_requires_onnx_out; printf '%s\\n' '>ProteinA' 'PEPTIDEK' > \$fasta; \"${TOPP_BIN_PATH}/OpenDIA\" -test -in ${OPENDIA_TRANSITION_LIST_INPUT_MZML} -tr \$fasta -workflow:intermediate_dir ${TESTS_TEMP_DIR}/OpenDIA_predicted_requires_onnx_intermediates -out_dir ${TESTS_TEMP_DIR}/OpenDIA_predicted_requires_onnx_out -TargetedDataExtraction:rt_extraction_window -1 > \$log 2>&1; rc=\$?; test \$rc -ne 0 && grep -q 'Auto-detected predicted library mode from FASTA input.' \$log && grep -q 'requires an OpenMS build configured with WITH_ONNX=ON' \$log || { echo 'OpenDIA predicted-mode ONNX precondition regression failed; captured log:'; cat \$log; exit 1; }")
-  endif()
-
-  if(WITH_ONNX)
-    add_test("TOPP_OpenDIA_predicted_materialization"
-      bash -c "fasta=${TESTS_TEMP_DIR}/OpenDIA_predicted_input.fasta; pqp=${TESTS_TEMP_DIR}/OpenDIA_predicted_materialized.pqp; tsv=${TESTS_TEMP_DIR}/OpenDIA_predicted_materialized.tsv; log=${TESTS_TEMP_DIR}/OpenDIA_predicted_materialized.log; rm -rf \$fasta \$pqp \$tsv \$log ${TESTS_TEMP_DIR}/OpenDIA_predicted_intermediates ${TESTS_TEMP_DIR}/OpenDIA_predicted_out; printf 'existing reusable library sentinel\\n' > \$pqp; printf '%s\\n' '>ProteinA' 'PEPTIDEK' '>ProteinB' 'peptidek' '>ProteinC' 'PEPCIDEK' '>Ambiguous' 'PEPXIDEK' '>DECOY_ProteinA' 'EDITPEPK' '>DECOY_ProteinB' 'EDITPEPK' '>DECOY_ProteinC' 'EDITCPEPK' > \$fasta; \"${TOPP_BIN_PATH}/OpenDIA\" -test -in ${OPENDIA_TRANSITION_LIST_INPUT_MZML} -tr \$fasta -workflow:library_mode auto -workflow:working_format sqlite -workflow:keep_intermediate_files true -workflow:intermediate_dir ${TESTS_TEMP_DIR}/OpenDIA_predicted_intermediates -out_dir ${TESTS_TEMP_DIR}/OpenDIA_predicted_out -PeptideQueryParameters:LibraryPrediction:precursor_charges 2 -PeptideQueryParameters:LibraryPrediction:predict_ccs false -PeptideQueryParameters:LibraryPrediction:out \$pqp -PeptideQueryParameters:AssayGenerator:min_transitions 1 -PeptideQueryParameters:AssayGenerator:max_transitions 6 -PeptideQueryParameters:AssayGenerator:precursor_lower_mz_limit 0 -PeptideQueryParameters:AssayGenerator:precursor_upper_mz_limit 2000 -PeptideQueryParameters:AssayGenerator:product_lower_mz_limit 0 -PeptideQueryParameters:AssayGenerator:product_upper_mz_limit 2000 -PeptideQueryParameters:DecoyGenerator:method reverse -PeptideQueryParameters:DecoyGenerator:min_decoy_fraction 0.0 -Rescoring:level ms2 -Inference:peptide:global false -Inference:peptide:experiment_wide false -Inference:peptide:run_specific false -Inference:protein:global false -Inference:protein:experiment_wide false -Inference:protein:run_specific false -Inference:gene:global false -Inference:gene:experiment_wide false -Inference:gene:run_specific false -TargetedDataExtraction:enable_ipf false -TargetedDataExtraction:readOptions workingInMemory -TargetedDataExtraction:rt_extraction_window -1 -TargetedDataExtraction:ion_mobility_mode disabled -TargetedDataExtraction:Calibration:auto_irt:enabled false -TargetedDataExtraction:Calibration:windows:estimate_rt false -TargetedDataExtraction:Calibration:windows:estimate_mz false -TargetedDataExtraction:Calibration:windows:estimate_im false -TargetedDataExtraction:Scoring:Scores:use_ion_mobility_scores false > \$log 2>&1; rc=\$?; test -s \$pqp && ! grep -a -q 'existing reusable library sentinel' \$pqp && ! compgen -G \"\${pqp}.tmp.*\" >/dev/null && ! compgen -G \"\${pqp}.bak.*\" >/dev/null && grep -q 'Auto-detected predicted library mode from FASTA input.' \$log && grep -q 'Predicted library candidates: 2 unique precursors from 7 FASTA proteins.' \$log && grep -q 'skipped 3 decoy protein entries' \$log && grep -q 'Skipped 1 digested peptide occurrence(s)' \$log && grep -q 'Wrote reusable prepared predicted library:' \$log && { test \$rc -eq 0 || grep -q 'Targeted extraction produced zero OpenSWATH feature rows' \$log; } && \"${TOPP_BIN_PATH}/TargetedFileConverter\" -test -in \$pqp -in_type pqp -out \$tsv -out_type tsv >/dev/null 2>&1 && grep -q 'PEPTIDEK' \$tsv && grep -q 'UniMod:4' \$tsv && grep -q 'DECOY_' \$tsv && ! grep -q 'DECOY_DECOY_' \$tsv && ! grep -q 'PEPXIDEK' \$tsv && grep -q 'ProteinA' \$tsv && grep -q 'ProteinB' \$tsv && grep -q 'ProteinC' \$tsv || { echo 'OpenDIA predicted materialization regression failed; captured log:'; cat \$log; exit 1; }")
-    add_test("TOPP_OpenDIA_predicted_end_to_end"
-      bash -c "fasta=${TESTS_TEMP_DIR}/OpenDIA_predicted_e2e.fasta; log=${TESTS_TEMP_DIR}/OpenDIA_predicted_e2e.log; out=${TESTS_TEMP_DIR}/OpenDIA_predicted_e2e_out; work=${TESTS_TEMP_DIR}/OpenDIA_predicted_e2e_intermediates; result=\$out/${OPENDIA_TRANSITION_LIST_BASENAME}.results.tsv; rm -rf \$fasta \$log \$out \$work; printf '%s\\n' '>P1' 'SDMTENK' '>P2' 'SDVEEQK' '>P3' 'EGDAMDMR' '>P4' 'YPELLANR' '>P5' 'MGITTQQLK' '>P6' 'VPDPSPMEK' > \$fasta; \"${TOPP_BIN_PATH}/OpenDIA\" -test -in ${OPENDIA_TRANSITION_LIST_INPUT_MZML} -tr \$fasta -workflow:library_mode predicted -workflow:working_format sqlite -workflow:keep_intermediate_files false -workflow:intermediate_dir \$work -out_dir \$out -PeptideQueryParameters:LibraryPrediction:precursor_charges 2 -PeptideQueryParameters:LibraryPrediction:clip_nterm_methionine false -PeptideQueryParameters:LibraryPrediction:predict_ccs false -PeptideQueryParameters:AssayGenerator:min_transitions 1 -PeptideQueryParameters:AssayGenerator:max_transitions 100 -PeptideQueryParameters:AssayGenerator:precursor_lower_mz_limit 0 -PeptideQueryParameters:AssayGenerator:precursor_upper_mz_limit 2000 -PeptideQueryParameters:AssayGenerator:product_lower_mz_limit 0 -PeptideQueryParameters:AssayGenerator:product_upper_mz_limit 2000 -PeptideQueryParameters:DecoyGenerator:method reverse -PeptideQueryParameters:DecoyGenerator:min_decoy_fraction 0.0 -Rescoring:level ms2 -Inference:peptide:global false -Inference:peptide:experiment_wide false -Inference:peptide:run_specific false -Inference:protein:global false -Inference:protein:experiment_wide false -Inference:protein:run_specific false -Inference:gene:global false -Inference:gene:experiment_wide false -Inference:gene:run_specific false -Export:parquet:run false -Export:results:run true -Export:results:format tsv -Export:results:ipf disable -Export:results:transition_quantification true -Export:results:max_rs_peakgroup_qvalue 1.01 -Export:results:use_peptide_scores false -Export:results:use_protein_scores false -Export:results:use_gene_scores false -Export:results:use_alignment false -Export:results:exclude_decoys false -Export:matrix:precursor false -Export:matrix:peptide false -Export:matrix:protein false -Export:matrix:gene false -TargetedDataExtraction:enable_ipf false -TargetedDataExtraction:readOptions workingInMemory -TargetedDataExtraction:mz_extraction_window 1000 -TargetedDataExtraction:mz_extraction_window_unit Th -TargetedDataExtraction:ms1_isotopes 0 -TargetedDataExtraction:rt_extraction_window -1 -TargetedDataExtraction:ion_mobility_mode disabled -TargetedDataExtraction:use_ms1_ion_mobility false -TargetedDataExtraction:Calibration:auto_irt:enabled false -TargetedDataExtraction:Calibration:windows:estimate_rt false -TargetedDataExtraction:Calibration:windows:estimate_mz false -TargetedDataExtraction:Calibration:windows:estimate_im false -TargetedDataExtraction:Scoring:TransitionGroupPicker:compute_peak_quality true -TargetedDataExtraction:Scoring:Scores:use_ms1_mi false -TargetedDataExtraction:Scoring:Scores:use_mi_score false -TargetedDataExtraction:Scoring:Scores:use_ion_mobility_scores false > \$log 2>&1; rc=\$?; test \$rc -eq 0 && test -s \$result && test \$(wc -l < \$result) -gt 1 || { echo 'OpenDIA predicted end-to-end regression failed; captured log:'; cat \$log; exit 1; }")
-  endif()
-
-  add_test("TOPP_OpenDIA_write_ini_massim_defaults"
-    bash -c "\"${TOPP_BIN_PATH}/OpenDIA\" -test -write_ini ${TESTS_TEMP_DIR}/OpenDIA_massim_defaults.ini > /dev/null 2>&1 && grep -q '<ITEM name=\"mz_correction_function\" value=\"quadratic_regression_delta_ppm\"' ${TESTS_TEMP_DIR}/OpenDIA_massim_defaults.ini && grep -q '<ITEM name=\"ion_mobility_mode\" value=\"auto\"' ${TESTS_TEMP_DIR}/OpenDIA_massim_defaults.ini && grep -q 'name=\"Rescoring\"' ${TESTS_TEMP_DIR}/OpenDIA_massim_defaults.ini && grep -q 'min_log_sn' ${TESTS_TEMP_DIR}/OpenDIA_massim_defaults.ini")
-
-  add_test("TOPP_OpenDIA_auto_pasef_im_defaults"
-    bash -c "rm -rf ${TESTS_TEMP_DIR}/OpenDIA_auto_pasef_im_defaults_intermediates ${TESTS_TEMP_DIR}/OpenDIA_auto_pasef_im_defaults_out && \"${TOPP_BIN_PATH}/OpenDIA\" -test -in ${OPENDIA_INPUT_MZML} -tr ${DATA_DIR_TOPP}/OpenSwathDecoyGenerator_output_6_light.tsv -workflow:library_mode auto -workflow:working_format sqlite -workflow:keep_intermediate_files true -workflow:intermediate_dir ${TESTS_TEMP_DIR}/OpenDIA_auto_pasef_im_defaults_intermediates -out_dir ${TESTS_TEMP_DIR}/OpenDIA_auto_pasef_im_defaults_out -TargetedDataExtraction:readOptions workingInMemory -TargetedDataExtraction:Calibration:auto_irt:enabled false -TargetedDataExtraction:Calibration:windows:estimate_rt false -TargetedDataExtraction:Calibration:windows:estimate_mz false -TargetedDataExtraction:Calibration:windows:estimate_im false > ${TESTS_TEMP_DIR}/OpenDIA_auto_pasef_im_defaults.log 2>&1; rc=$?; test $rc -ne 0 && grep -q \"Auto-detected prepared_pqp library input because decoy transitions are already present.\" ${TESTS_TEMP_DIR}/OpenDIA_auto_pasef_im_defaults.log && grep -q \"Auto-detected ion mobility (PASEF) data from SWATH windows. Enabling PASEF mode automatically.\" ${TESTS_TEMP_DIR}/OpenDIA_auto_pasef_im_defaults.log && grep -q \"Auto-applying MS2 ion mobility extraction window of 0.06 1/K0\" ${TESTS_TEMP_DIR}/OpenDIA_auto_pasef_im_defaults.log && grep -q \"Auto-applying iRT ion mobility extraction window of 0.06 1/K0\" ${TESTS_TEMP_DIR}/OpenDIA_auto_pasef_im_defaults.log && grep -q \"Auto-applying MS1 ion mobility extraction window of 0.06 1/K0\" ${TESTS_TEMP_DIR}/OpenDIA_auto_pasef_im_defaults.log && grep -q \"does not have a valid precursor ion mobility value required for PASEF extraction\" ${TESTS_TEMP_DIR}/OpenDIA_auto_pasef_im_defaults.log || { echo \"TOPP_OpenDIA_auto_pasef_im_defaults failed; captured log:\"; cat ${TESTS_TEMP_DIR}/OpenDIA_auto_pasef_im_defaults.log; exit 1; }")
-
-  add_test("TOPP_OpenDIA_ion_mobility_mode_disabled"
-    bash -c "rm -rf ${TESTS_TEMP_DIR}/OpenDIA_ion_mobility_mode_disabled_intermediates ${TESTS_TEMP_DIR}/OpenDIA_ion_mobility_mode_disabled_out && \"${TOPP_BIN_PATH}/OpenDIA\" -test -in ${OPENDIA_INPUT_MZML} -tr ${DATA_DIR_TOPP}/OpenSwathDecoyGenerator_output_6_light.tsv -workflow:library_mode auto -workflow:working_format sqlite -workflow:keep_intermediate_files true -workflow:intermediate_dir ${TESTS_TEMP_DIR}/OpenDIA_ion_mobility_mode_disabled_intermediates -out_dir ${TESTS_TEMP_DIR}/OpenDIA_ion_mobility_mode_disabled_out -TargetedDataExtraction:readOptions workingInMemory -TargetedDataExtraction:write_debug_files true -TargetedDataExtraction:write_mobilograms true -TargetedDataExtraction:ion_mobility_mode disabled -TargetedDataExtraction:Calibration:auto_irt:enabled false -TargetedDataExtraction:Calibration:windows:estimate_rt false -TargetedDataExtraction:Calibration:windows:estimate_mz false -TargetedDataExtraction:Calibration:windows:estimate_im false > ${TESTS_TEMP_DIR}/OpenDIA_ion_mobility_mode_disabled.log 2>&1; rc=$?; test $rc -ne 0 && grep -q \"Auto-detected prepared_pqp library input because decoy transitions are already present.\" ${TESTS_TEMP_DIR}/OpenDIA_ion_mobility_mode_disabled.log && grep -q \"TargetedDataExtraction:ion_mobility_mode=disabled: disabling ion mobility extraction, calibration, and scoring for this run.\" ${TESTS_TEMP_DIR}/OpenDIA_ion_mobility_mode_disabled.log && grep -q \"Overriding TargetedDataExtraction:Scoring:Scores:use_ion_mobility_scores to false because ion mobility mode is disabled.\" ${TESTS_TEMP_DIR}/OpenDIA_ion_mobility_mode_disabled.log && grep -q \"Ion mobility mode is disabled; suppressing ion mobility calibration debug output for this run.\" ${TESTS_TEMP_DIR}/OpenDIA_ion_mobility_mode_disabled.log && grep -q \"Ion mobility mode is disabled; suppressing mobilogram output for this run.\" ${TESTS_TEMP_DIR}/OpenDIA_ion_mobility_mode_disabled.log && ! grep -q \"Auto-applying MS2 ion mobility extraction window of 0.06 1/K0\" ${TESTS_TEMP_DIR}/OpenDIA_ion_mobility_mode_disabled.log && grep -q \"Targeted extraction produced zero OpenSWATH feature rows across all runs\" ${TESTS_TEMP_DIR}/OpenDIA_ion_mobility_mode_disabled.log || { echo \"OpenDIA ion-mobility-disabled regression failed (exit=$rc); captured log:\"; cat ${TESTS_TEMP_DIR}/OpenDIA_ion_mobility_mode_disabled.log; exit 1; }")
-  # OpenDIA variant of TOPP_OpenSwathWorkflow_im_runs: two copies of one synthetic diaPASEF run must
-  # give the same chromatograms, compared without the run-specific columns (run_id, source_file).
-  # Inference and exports are switched off: eight peptides are too few for them.
-  add_test("TOPP_OpenDIA_im_runs"
-    bash -c "rm -rf ${TESTS_TEMP_DIR}/OpenDIA_im_runs_intermediates ${TESTS_TEMP_DIR}/OpenDIA_im_runs_out && \"${TOPP_BIN_PATH}/OpenDIA\" -test -debug 1 -in ${DATA_DIR_TOPP_BIN}/OpenSwathWorkflow_im_runs_A.mzML ${DATA_DIR_TOPP_BIN}/OpenSwathWorkflow_im_runs_B.mzML -tr ${DATA_DIR_TOPP}/OpenSwathWorkflow_im_runs_input.tsv -workflow:library_mode transition_list -workflow:working_format parquet -workflow:intermediate_dir ${TESTS_TEMP_DIR}/OpenDIA_im_runs_intermediates -out_dir ${TESTS_TEMP_DIR}/OpenDIA_im_runs_out -Inference:peptide:global false -Inference:peptide:experiment_wide false -Inference:peptide:run_specific false -Inference:protein:global false -Inference:protein:experiment_wide false -Inference:protein:run_specific false -Inference:gene:global false -Inference:gene:experiment_wide false -Inference:gene:run_specific false -Export:parquet:run false -Export:matrix:precursor false -Export:matrix:peptide false -Export:matrix:protein false -Export:matrix:gene false -TargetedDataExtraction:readOptions workingInMemory -TargetedDataExtraction:ion_mobility_window 0.06 -TargetedDataExtraction:irt_im_extraction_window 0.1 -TargetedDataExtraction:Calibration:files:linear_irt_file ${DATA_DIR_TOPP}/OpenSwathWorkflow_im_runs_input.tsv -TargetedDataExtraction:Calibration:auto_irt:enabled false -TargetedDataExtraction:Calibration:windows:estimate_rt false -TargetedDataExtraction:Calibration:windows:estimate_mz false -TargetedDataExtraction:Calibration:windows:estimate_im false -TargetedDataExtraction:write_chromatograms true > ${TESTS_TEMP_DIR}/OpenDIA_im_runs.log 2>&1 && grep -q \"Applying ion mobility correction to target library\" ${TESTS_TEMP_DIR}/OpenDIA_im_runs.log && for run in A B; do \"${TOPP_BIN_PATH}/TextExporter\" -test -in ${TESTS_TEMP_DIR}/OpenDIA_im_runs_out/OpenSwathWorkflow_im_runs_$run.chrom.xic -out ${TESTS_TEMP_DIR}/OpenDIA_im_runs_$run.tmp.tsv -out_type tsv -xic:mode explode > /dev/null && cut -f3- ${TESTS_TEMP_DIR}/OpenDIA_im_runs_$run.tmp.tsv > ${TESTS_TEMP_DIR}/OpenDIA_im_runs_$run.tmp.cut.tsv || exit 1; done && cmp ${TESTS_TEMP_DIR}/OpenDIA_im_runs_A.tmp.cut.tsv ${TESTS_TEMP_DIR}/OpenDIA_im_runs_B.tmp.cut.tsv || { echo \"TOPP_OpenDIA_im_runs failed; captured log:\"; cat ${TESTS_TEMP_DIR}/OpenDIA_im_runs.log; exit 1; }")
-
-  add_test("TOPP_OpenDIA_cache_working_in_memory_temp_directory"
-    bash -c "rm -rf ${TESTS_TEMP_DIR}/OpenDIA_cache_working_in_memory_cache ${TESTS_TEMP_DIR}/OpenDIA_cache_working_in_memory_intermediates ${TESTS_TEMP_DIR}/OpenDIA_cache_working_in_memory_out && mkdir -p ${TESTS_TEMP_DIR}/OpenDIA_cache_working_in_memory_cache && \"${TOPP_BIN_PATH}/OpenDIA\" -test -in ${OPENDIA_INPUT_MZML} -tr ${DATA_DIR_TOPP}/OpenSwathDecoyGenerator_output_6_light.tsv -workflow:library_mode prepared_pqp -workflow:working_format sqlite -workflow:keep_intermediate_files true -workflow:intermediate_dir ${TESTS_TEMP_DIR}/OpenDIA_cache_working_in_memory_intermediates -out_dir ${TESTS_TEMP_DIR}/OpenDIA_cache_working_in_memory_out -TargetedDataExtraction:readOptions cacheWorkingInMemory -TargetedDataExtraction:tempDirectory ${TESTS_TEMP_DIR}/OpenDIA_cache_working_in_memory_cache -TargetedDataExtraction:keep_cached_files -TargetedDataExtraction:ion_mobility_mode disabled -TargetedDataExtraction:Calibration:auto_irt:enabled false -TargetedDataExtraction:Calibration:windows:estimate_rt false -TargetedDataExtraction:Calibration:windows:estimate_mz false -TargetedDataExtraction:Calibration:windows:estimate_im false > ${TESTS_TEMP_DIR}/OpenDIA_cache_working_in_memory.log 2>&1; rc=$?; test $rc -ne 0 && grep -q \"Targeted extraction produced zero OpenSWATH feature rows across all runs\" ${TESTS_TEMP_DIR}/OpenDIA_cache_working_in_memory.log && test $(find ${TESTS_TEMP_DIR}/OpenDIA_cache_working_in_memory_cache -mindepth 1 -maxdepth 1 -type d | wc -l) -ge 1 || { echo \"OpenDIA cacheWorkingInMemory temp-directory regression failed (exit=$rc); captured log:\"; cat ${TESTS_TEMP_DIR}/OpenDIA_cache_working_in_memory.log; exit 1; }")
-
-  add_test("TOPP_OpenDIA_tr_type_mismatch_failure"
-    bash -c "\"${TOPP_BIN_PATH}/OpenDIA\" -test -in ${OPENDIA_INPUT_MZML} -tr ${DATA_DIR_TOPP}/OpenSwathDecoyGenerator_output_6_light.tsv -tr_type pqp -workflow:library_mode auto -workflow:intermediate_dir ${TESTS_TEMP_DIR}/OpenDIA_tr_type_mismatch_intermediates -out_dir ${TESTS_TEMP_DIR}/OpenDIA_tr_type_mismatch_out > ${TESTS_TEMP_DIR}/OpenDIA_tr_type_mismatch.log 2>&1; rc=$?; test $rc -ne 0 && grep -q \"Explicit library type '-tr_type pqp' does not match the detected file type 'tsv'\" ${TESTS_TEMP_DIR}/OpenDIA_tr_type_mismatch.log || { echo \"TOPP_OpenDIA_tr_type_mismatch_failure failed; captured log:\"; cat ${TESTS_TEMP_DIR}/OpenDIA_tr_type_mismatch.log; exit 1; }")
-
-  add_test("TOPP_OpenDIA_auto_transition_list_sqlite"
-    bash -c "rm -rf ${TESTS_TEMP_DIR}/OpenDIA_auto_transition_list_sqlite_intermediates ${TESTS_TEMP_DIR}/OpenDIA_auto_transition_list_sqlite_out && \"${TOPP_BIN_PATH}/OpenDIA\" -test -in ${OPENDIA_TRANSITION_LIST_INPUT_MZML} -tr ${OPENDIA_TRANSITION_LIST_LIBRARY} -workflow:library_mode auto -workflow:working_format sqlite -workflow:keep_intermediate_files false -workflow:intermediate_dir ${TESTS_TEMP_DIR}/OpenDIA_auto_transition_list_sqlite_intermediates -out_dir ${TESTS_TEMP_DIR}/OpenDIA_auto_transition_list_sqlite_out -PeptideQueryParameters:DecoyGenerator:min_decoy_fraction 0.0 -TargetedDataExtraction:readOptions workingInMemory -TargetedDataExtraction:ion_mobility_window 0.05 -TargetedDataExtraction:use_ms1_ion_mobility false -TargetedDataExtraction:Scoring:Scores:use_ion_mobility_scores true -TargetedDataExtraction:Calibration:auto_irt:enabled false -TargetedDataExtraction:Calibration:windows:estimate_rt false -TargetedDataExtraction:Calibration:windows:estimate_mz false -TargetedDataExtraction:Calibration:windows:estimate_im false > ${TESTS_TEMP_DIR}/OpenDIA_auto_transition_list_sqlite.log 2>&1; rc=$?; test $rc -ne 0 && grep -q \"Auto-detected transition_list library input\" ${TESTS_TEMP_DIR}/OpenDIA_auto_transition_list_sqlite.log && grep -q \"Reusing the normalized PQP from AUTO library detection for empirical assay preparation.\" ${TESTS_TEMP_DIR}/OpenDIA_auto_transition_list_sqlite.log && grep -q \"Using transition_list library mode: running peptide query preparation.\" ${TESTS_TEMP_DIR}/OpenDIA_auto_transition_list_sqlite.log && grep -q \"Assay preparation produced zero transitions. Refusing to bypass the configured assay filters\" ${TESTS_TEMP_DIR}/OpenDIA_auto_transition_list_sqlite.log && test $(find ${TESTS_TEMP_DIR}/OpenDIA_auto_transition_list_sqlite_intermediates -mindepth 2 -maxdepth 2 -type f -name prepared_library.pqp | wc -l) -eq 1 || { echo \"TOPP_OpenDIA_auto_transition_list_sqlite failed; captured log:\"; cat ${TESTS_TEMP_DIR}/OpenDIA_auto_transition_list_sqlite.log; exit 1; }")
-
-  add_test("TOPP_OpenDIA_auto_prepared_detection_failure"
-    bash -c "rm -rf ${TESTS_TEMP_DIR}/OpenDIA_auto_prepared_intermediates ${TESTS_TEMP_DIR}/OpenDIA_auto_prepared_out && \"${TOPP_BIN_PATH}/OpenDIA\" -test -in ${OPENDIA_INPUT_MZML} -tr ${DATA_DIR_TOPP}/OpenSwathDecoyGenerator_output_6_light.tsv -workflow:intermediate_dir ${TESTS_TEMP_DIR}/OpenDIA_auto_prepared_intermediates -out_dir ${TESTS_TEMP_DIR}/OpenDIA_auto_prepared_out -Inference:peptidoform:run true > ${TESTS_TEMP_DIR}/OpenDIA_auto_prepared.log 2>&1; rc=$?; test $rc -ne 0 && grep -q \"Auto-detected prepared_pqp library input\" ${TESTS_TEMP_DIR}/OpenDIA_auto_prepared.log && grep -q \"does not contain identifying/IPF transitions\" ${TESTS_TEMP_DIR}/OpenDIA_auto_prepared.log && test -d ${TESTS_TEMP_DIR}/OpenDIA_auto_prepared_intermediates || { echo \"TOPP_OpenDIA_auto_prepared_detection_failure failed; captured log:\"; cat ${TESTS_TEMP_DIR}/OpenDIA_auto_prepared.log; exit 1; }")
-
-  add_test("TOPP_OpenDIA_transition_list_parquet"
-    bash -c "rm -rf ${TESTS_TEMP_DIR}/OpenDIA_transition_list_parquet_intermediates ${TESTS_TEMP_DIR}/OpenDIA_transition_list_parquet_out && \"${TOPP_BIN_PATH}/OpenDIA\" -test -in ${DATA_DIR_TOPP}/OpenSwathWorkflow_1_input.mzML -tr ${DATA_DIR_TOPP}/OpenSwathWorkflow_1_input.TraML -workflow:library_mode transition_list -workflow:working_format parquet -workflow:keep_intermediate_files false -workflow:intermediate_dir ${TESTS_TEMP_DIR}/OpenDIA_transition_list_parquet_intermediates -out_dir ${TESTS_TEMP_DIR}/OpenDIA_transition_list_parquet_out -PeptideQueryParameters:AssayGenerator:min_transitions 1 -PeptideQueryParameters:DecoyGenerator:min_decoy_fraction 0.0 -TargetedDataExtraction:readOptions workingInMemory -TargetedDataExtraction:Calibration:rt_norm ${DATA_DIR_TOPP}/OpenSwathWorkflow_1_input.trafoXML -TargetedDataExtraction:Calibration:auto_irt:enabled false -TargetedDataExtraction:Calibration:windows:estimate_rt false -TargetedDataExtraction:Calibration:windows:estimate_mz false -TargetedDataExtraction:Calibration:windows:estimate_im false > ${TESTS_TEMP_DIR}/OpenDIA_transition_list_parquet.log 2>&1; rc=$?; test $rc -ne 0 && grep -q \"Using transition_list library mode: running peptide query preparation.\" ${TESTS_TEMP_DIR}/OpenDIA_transition_list_parquet.log && grep -q \"Assay preparation produced zero transitions. Refusing to bypass the configured assay filters\" ${TESTS_TEMP_DIR}/OpenDIA_transition_list_parquet.log && ! grep -q \"falling back to direct decoy generation\" ${TESTS_TEMP_DIR}/OpenDIA_transition_list_parquet.log && test $(find ${TESTS_TEMP_DIR}/OpenDIA_transition_list_parquet_intermediates -mindepth 2 -maxdepth 2 -type f -name prepared_library.pqp | wc -l) -eq 0 || { echo \"TOPP_OpenDIA_transition_list_parquet failed; captured log:\"; cat ${TESTS_TEMP_DIR}/OpenDIA_transition_list_parquet.log; exit 1; }")
-
-  add_test("TOPP_OpenDIA_parquet_peptidoform_precondition_failure"
-    bash -c "rm -rf ${TESTS_TEMP_DIR}/OpenDIA_parquet_ipf_early_intermediates ${TESTS_TEMP_DIR}/OpenDIA_parquet_ipf_early_out && \"${TOPP_BIN_PATH}/OpenDIA\" -test -in ${OPENDIA_INPUT_MZML} -tr ${DATA_DIR_TOPP}/OpenSwathDecoyGenerator_output_6_light.tsv -workflow:library_mode prepared_pqp -workflow:working_format parquet -workflow:intermediate_dir ${TESTS_TEMP_DIR}/OpenDIA_parquet_ipf_early_intermediates -out_dir ${TESTS_TEMP_DIR}/OpenDIA_parquet_ipf_early_out -Inference:peptidoform:run true > ${TESTS_TEMP_DIR}/OpenDIA_parquet_ipf_early.log 2>&1; rc=$?; test $rc -ne 0 && grep -q \"workflow:working_format parquet does not support peptidoform/IPF inference\" ${TESTS_TEMP_DIR}/OpenDIA_parquet_ipf_early.log && test ! -e ${TESTS_TEMP_DIR}/OpenDIA_parquet_ipf_early_intermediates/workflow.oswpq || { echo \"TOPP_OpenDIA_parquet_peptidoform_precondition_failure failed; captured log:\"; cat ${TESTS_TEMP_DIR}/OpenDIA_parquet_ipf_early.log; exit 1; }")
-
-  add_test("TOPP_OpenDIA_parquet_alignment_precondition_failure"
-    bash -c "rm -rf ${TESTS_TEMP_DIR}/OpenDIA_parquet_alignment_early_intermediates ${TESTS_TEMP_DIR}/OpenDIA_parquet_alignment_early_out && \"${TOPP_BIN_PATH}/OpenDIA\" -test -in ${OPENDIA_INPUT_MZML} -tr ${DATA_DIR_TOPP}/OpenSwathDecoyGenerator_output_6_light.tsv -workflow:library_mode prepared_pqp -workflow:working_format parquet -workflow:intermediate_dir ${TESTS_TEMP_DIR}/OpenDIA_parquet_alignment_early_intermediates -out_dir ${TESTS_TEMP_DIR}/OpenDIA_parquet_alignment_early_out -Export:results:use_alignment true > ${TESTS_TEMP_DIR}/OpenDIA_parquet_alignment_early.log 2>&1; rc=$?; test $rc -ne 0 && grep -Fq \"workflow:working_format parquet does not support Export:*:use_alignment\" ${TESTS_TEMP_DIR}/OpenDIA_parquet_alignment_early.log && test ! -e ${TESTS_TEMP_DIR}/OpenDIA_parquet_alignment_early_intermediates/workflow.oswpq || { echo \"OpenDIA parquet-alignment precondition regression failed (exit=$rc); captured log:\"; cat ${TESTS_TEMP_DIR}/OpenDIA_parquet_alignment_early.log; exit 1; }")
-
-  add_test("TOPP_OpenDIA_ipf_precondition_failure"
-    bash -c "rm -rf ${TESTS_TEMP_DIR}/OpenDIA_ipf_failure_intermediates ${TESTS_TEMP_DIR}/OpenDIA_ipf_failure_out && \"${TOPP_BIN_PATH}/OpenDIA\" -test -in ${OPENDIA_INPUT_MZML} -tr ${OPENDIA_TARGET_LIBRARY} -workflow:library_mode transition_list -workflow:intermediate_dir ${TESTS_TEMP_DIR}/OpenDIA_ipf_failure_intermediates -out_dir ${TESTS_TEMP_DIR}/OpenDIA_ipf_failure_out -Inference:peptidoform:run true > ${TESTS_TEMP_DIR}/OpenDIA_ipf_failure.log 2>&1; rc=$?; test $rc -ne 0 && grep -q \"Peptidoform inference was requested\" ${TESTS_TEMP_DIR}/OpenDIA_ipf_failure.log && test -d ${TESTS_TEMP_DIR}/OpenDIA_ipf_failure_intermediates || { echo \"TOPP_OpenDIA_ipf_precondition_failure failed; captured log:\"; cat ${TESTS_TEMP_DIR}/OpenDIA_ipf_failure.log; exit 1; }")
-
-  add_test("TOPP_OpenDIA_oswpq_prepared_no_rows_failure"
-    bash -c "rm -rf ${TESTS_TEMP_DIR}/OpenDIA_oswpq_no_rows_intermediates ${TESTS_TEMP_DIR}/OpenDIA_oswpq_no_rows_out && \"${TOPP_BIN_PATH}/OpenDIA\" -test -in ${DATA_DIR_TOPP}/OpenSwathWorkflow_17_input.mzML -tr ${DATA_DIR_TOPP}/OpenSwathDecoyGenerator_output_6_light.tsv -workflow:library_mode prepared_pqp -workflow:working_format parquet -workflow:keep_intermediate_files true -workflow:intermediate_dir ${TESTS_TEMP_DIR}/OpenDIA_oswpq_no_rows_intermediates -out_dir ${TESTS_TEMP_DIR}/OpenDIA_oswpq_no_rows_out -Inference:peptide:global false -Inference:peptide:experiment_wide false -Inference:peptide:run_specific false -Inference:protein:global false -Inference:protein:experiment_wide false -Inference:protein:run_specific false -Inference:gene:global true -Inference:gene:experiment_wide false -Inference:gene:run_specific false -TargetedDataExtraction:readOptions workingInMemory -TargetedDataExtraction:ion_mobility_window 0.1 -TargetedDataExtraction:use_ms1_ion_mobility false -TargetedDataExtraction:disable_features no_IM_windowing -TargetedDataExtraction:Calibration:auto_irt:enabled false -TargetedDataExtraction:Calibration:windows:estimate_rt false -TargetedDataExtraction:Calibration:windows:estimate_mz false -TargetedDataExtraction:Calibration:windows:estimate_im false -TargetedDataExtraction:Scoring:Scores:use_ion_mobility_scores false > ${TESTS_TEMP_DIR}/OpenDIA_oswpq_no_rows.log 2>&1; rc=$?; test $rc -ne 0 && grep -q \"Targeted extraction produced zero OpenSWATH feature rows\" ${TESTS_TEMP_DIR}/OpenDIA_oswpq_no_rows.log && test -s ${TESTS_TEMP_DIR}/OpenDIA_oswpq_no_rows_intermediates/workflow.oswpq && test -s ${TESTS_TEMP_DIR}/OpenDIA_oswpq_no_rows_intermediates/prepared_library.pqp || { echo \"TOPP_OpenDIA_oswpq_prepared_no_rows_failure failed; captured log:\"; cat ${TESTS_TEMP_DIR}/OpenDIA_oswpq_no_rows.log; exit 1; }")
-
-  add_test("TOPP_OpenDIA_shared_out_and_intermediate_cleanup"
-    bash -c "rm -rf ${TESTS_TEMP_DIR}/OpenDIA_shared_dir && mkdir -p ${TESTS_TEMP_DIR}/OpenDIA_shared_dir && echo 'must survive' > ${TESTS_TEMP_DIR}/OpenDIA_shared_dir/unrelated_input.txt && \"${TOPP_BIN_PATH}/OpenDIA\" -test -in ${OPENDIA_TRANSITION_LIST_INPUT_MZML} -tr ${OPENDIA_TRANSITION_LIST_LIBRARY} -workflow:library_mode transition_list -workflow:working_format parquet -workflow:keep_intermediate_files false -workflow:intermediate_dir ${TESTS_TEMP_DIR}/OpenDIA_shared_dir -out_dir ${TESTS_TEMP_DIR}/OpenDIA_shared_dir -PeptideQueryParameters:DecoyGenerator:min_decoy_fraction 0.0 -TargetedDataExtraction:readOptions workingInMemory -TargetedDataExtraction:ion_mobility_window 0.05 -TargetedDataExtraction:use_ms1_ion_mobility false -TargetedDataExtraction:Scoring:Scores:use_ion_mobility_scores true -TargetedDataExtraction:Calibration:auto_irt:enabled false -TargetedDataExtraction:Calibration:windows:estimate_rt false -TargetedDataExtraction:Calibration:windows:estimate_mz false -TargetedDataExtraction:Calibration:windows:estimate_im false > ${TESTS_TEMP_DIR}/OpenDIA_shared_dir.log 2>&1; rc=$?; test $rc -ne 0 && grep -q \"Using run-owned intermediate directory\" ${TESTS_TEMP_DIR}/OpenDIA_shared_dir.log && grep -q \"Assay preparation produced zero transitions. Refusing to bypass the configured assay filters\" ${TESTS_TEMP_DIR}/OpenDIA_shared_dir.log && test -f ${TESTS_TEMP_DIR}/OpenDIA_shared_dir/unrelated_input.txt && grep -q \"must survive\" ${TESTS_TEMP_DIR}/OpenDIA_shared_dir/unrelated_input.txt && test $(find ${TESTS_TEMP_DIR}/OpenDIA_shared_dir -mindepth 2 -maxdepth 2 -type f -name prepared_library.pqp | wc -l) -eq 0 && test ! -e ${TESTS_TEMP_DIR}/OpenDIA_shared_dir/${OPENDIA_TRANSITION_LIST_BASENAME}.results.tsv || { echo \"TOPP_OpenDIA_shared_out_and_intermediate_cleanup failed; captured log:\"; cat ${TESTS_TEMP_DIR}/OpenDIA_shared_dir.log; exit 1; }")
-
-  add_test("TOPP_OpenDIA_intermediate_parent_ownership_failure"
-    bash -c "rm -rf ${TESTS_TEMP_DIR}/OpenDIA_parent_ownership && mkdir -p ${TESTS_TEMP_DIR}/OpenDIA_parent_ownership/results && echo 'unrelated' > ${TESTS_TEMP_DIR}/OpenDIA_parent_ownership/unrelated_input.txt && echo 'final export' > ${TESTS_TEMP_DIR}/OpenDIA_parent_ownership/results/final.results.tsv && \"${TOPP_BIN_PATH}/OpenDIA\" -test -in ${OPENDIA_TRANSITION_LIST_INPUT_MZML} -tr ${OPENDIA_TRANSITION_LIST_LIBRARY} -workflow:library_mode transition_list -workflow:working_format parquet -workflow:keep_intermediate_files false -workflow:intermediate_dir ${TESTS_TEMP_DIR}/OpenDIA_parent_ownership -out_dir ${TESTS_TEMP_DIR}/OpenDIA_parent_ownership/results -PeptideQueryParameters:DecoyGenerator:min_decoy_fraction 0.0 -TargetedDataExtraction:readOptions workingInMemory -TargetedDataExtraction:ion_mobility_window 0.05 -TargetedDataExtraction:use_ms1_ion_mobility false -TargetedDataExtraction:Scoring:Scores:use_ion_mobility_scores true -TargetedDataExtraction:Calibration:auto_irt:enabled false -TargetedDataExtraction:Calibration:windows:estimate_rt false -TargetedDataExtraction:Calibration:windows:estimate_mz false -TargetedDataExtraction:Calibration:windows:estimate_im false > ${TESTS_TEMP_DIR}/OpenDIA_parent_ownership.log 2>&1; rc=$?; test $rc -ne 0 && grep -q \"Using run-owned intermediate directory\" ${TESTS_TEMP_DIR}/OpenDIA_parent_ownership.log && grep -q \"Assay preparation produced zero transitions. Refusing to bypass the configured assay filters\" ${TESTS_TEMP_DIR}/OpenDIA_parent_ownership.log && grep -q \"unrelated\" ${TESTS_TEMP_DIR}/OpenDIA_parent_ownership/unrelated_input.txt && grep -q \"final export\" ${TESTS_TEMP_DIR}/OpenDIA_parent_ownership/results/final.results.tsv && test $(find ${TESTS_TEMP_DIR}/OpenDIA_parent_ownership -mindepth 2 -maxdepth 2 -type f -name prepared_library.pqp | wc -l) -eq 0 || { echo \"TOPP_OpenDIA_intermediate_parent_ownership_failure failed; captured log:\"; cat ${TESTS_TEMP_DIR}/OpenDIA_parent_ownership.log; exit 1; }")
-
-  add_test("TOPP_OpenDIA_default_out_dir_backed_workdirs"
-    bash -c "rm -rf ${TESTS_TEMP_DIR}/OpenDIA_default_workdirs_out && \"${TOPP_BIN_PATH}/OpenDIA\" -test -in ${DATA_DIR_TOPP}/OpenSwathWorkflow_17_input.mzML -tr ${DATA_DIR_TOPP}/OpenSwathDecoyGenerator_output_6_light.tsv -workflow:library_mode prepared_pqp -workflow:working_format parquet -workflow:keep_intermediate_files false -out_dir ${TESTS_TEMP_DIR}/OpenDIA_default_workdirs_out -Inference:peptide:global false -Inference:peptide:experiment_wide false -Inference:peptide:run_specific false -Inference:protein:global false -Inference:protein:experiment_wide false -Inference:protein:run_specific false -Inference:gene:global true -Inference:gene:experiment_wide false -Inference:gene:run_specific false -TargetedDataExtraction:readOptions cache -TargetedDataExtraction:ion_mobility_window 0.1 -TargetedDataExtraction:use_ms1_ion_mobility false -TargetedDataExtraction:disable_features no_IM_windowing -TargetedDataExtraction:Calibration:auto_irt:enabled false -TargetedDataExtraction:Calibration:windows:estimate_rt false -TargetedDataExtraction:Calibration:windows:estimate_mz false -TargetedDataExtraction:Calibration:windows:estimate_im false -TargetedDataExtraction:Scoring:Scores:use_ion_mobility_scores false > ${TESTS_TEMP_DIR}/OpenDIA_default_workdirs.log 2>&1; rc=$?; test $rc -ne 0 && grep -q \"workflow:intermediate_dir not set; using run-owned intermediate directory\" ${TESTS_TEMP_DIR}/OpenDIA_default_workdirs.log && grep -q \"TargetedDataExtraction:tempDirectory not set; using out_dir as the base directory for cached SWATH input files.\" ${TESTS_TEMP_DIR}/OpenDIA_default_workdirs.log && grep -q \"Targeted extraction produced zero OpenSWATH feature rows\" ${TESTS_TEMP_DIR}/OpenDIA_default_workdirs.log && test -d ${TESTS_TEMP_DIR}/OpenDIA_default_workdirs_out/OpenDIA_intermediates && test $(find ${TESTS_TEMP_DIR}/OpenDIA_default_workdirs_out/OpenDIA_intermediates -mindepth 2 -maxdepth 2 -type f -name workflow.oswpq | wc -l) -eq 1 && test $(find ${TESTS_TEMP_DIR}/OpenDIA_default_workdirs_out/OpenDIA_intermediates -mindepth 2 -maxdepth 2 -type f -name prepared_library.pqp | wc -l) -eq 1 || { echo \"TOPP_OpenDIA_default_out_dir_backed_workdirs failed; captured log:\"; cat ${TESTS_TEMP_DIR}/OpenDIA_default_workdirs.log; exit 1; }")
 endif(NOT DISABLE_OPENSWATH)
 
 #------------------------------------------------------------------------------
@@ -3421,15 +3642,26 @@ set_tests_properties("TOPP_Resampler_1_out1" PROPERTIES DEPENDS "TOPP_Resampler_
 add_test("TOPP_Resampler_2" ${TOPP_BIN_PATH}/Resampler -test -in ${DATA_DIR_TOPP}/Resampler_1_input.mzML -out ${TESTS_TEMP_DIR}/Resampler2_ppm.mzML -ppm -sampling_rate 2000 -min_int_cutoff 3900)
 add_test("TOPP_Resampler_2_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/Resampler2_ppm.mzML -in2 ${DATA_DIR_TOPP}/Resampler_2_output.mzML )
 set_tests_properties("TOPP_Resampler_2_out1" PROPERTIES DEPENDS "TOPP_Resampler_2")
+# -align_sampling: spectrum 2 of the input is shifted to m/z 939.15-952.15, the others span 932-945; all output spectra
+# must share one grid from floor(932) over the union (per-spectrum resampling would start spectrum 2 at 939.15)
+add_test("TOPP_Resampler_3" ${TOPP_BIN_PATH}/Resampler -test -in ${DATA_DIR_TOPP}/Resampler_3_input.mzML -out ${TESTS_TEMP_DIR}/Resampler3_align.mzML -sampling_rate 0.3 -align_sampling)
+add_test("TOPP_Resampler_3_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/Resampler3_align.mzML -in2 ${DATA_DIR_TOPP}/Resampler_3_output.mzML )
+set_tests_properties("TOPP_Resampler_3_out1" PROPERTIES DEPENDS "TOPP_Resampler_3")
+# -align_sampling -ppm with m/z from 0.5: the ppm grid must start at the measured minimum, not at floor(0.5) = 0
+add_test("TOPP_Resampler_4" ${TOPP_BIN_PATH}/Resampler -test -in ${DATA_DIR_TOPP}/Resampler_4_input.mzML -out ${TESTS_TEMP_DIR}/Resampler4_align_ppm.mzML -sampling_rate 100000 -ppm -align_sampling)
+add_test("TOPP_Resampler_4_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/Resampler4_align_ppm.mzML -in2 ${DATA_DIR_TOPP}/Resampler_4_output.mzML )
+set_tests_properties("TOPP_Resampler_4_out1" PROPERTIES DEPENDS "TOPP_Resampler_4")
 
 #------------------------------------------------------------------------------
 # OpenNuXL
+# TOPP_OpenNuXL_1 to _6 (and _10, which compares with the output of _2) localize with NuXL:localization fragments,
+# the default before loss_aware; TOPP_OpenNuXL_11 runs the default
 
 if (NOT MSVC) # currently some minor numeric differences on windows. needs fixing
   # Disabled on macOS ARM64 due to test failures (see GitHub issue)
   if (NOT (APPLE AND CMAKE_HOST_SYSTEM_PROCESSOR STREQUAL "arm64"))
     add_test("TOPP_OpenNuXL_1" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
-    ${DATA_DIR_TOPP}/OpenNuXL_1_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_1_output.tmp.idXML -out_tsv ${TESTS_TEMP_DIR}/OpenNuXL_1_output_tsv.tmp -NuXL:decoys "false" )
+    ${DATA_DIR_TOPP}/OpenNuXL_1_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_1_output.tmp.idXML -out_tsv ${TESTS_TEMP_DIR}/OpenNuXL_1_output_tsv.tmp -NuXL:decoys "false" -NuXL:localization fragments)
     add_test("TOPP_OpenNuXL_1_out1" ${DIFF} -whitelist "IdentificationRun date"
     "db=" -in1 ${TESTS_TEMP_DIR}/OpenNuXL_1_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/OpenNuXL_1_output.idXML )
     set_tests_properties("TOPP_OpenNuXL_1_out1" PROPERTIES DEPENDS "TOPP_OpenNuXL_1")
@@ -3442,7 +3674,7 @@ if (NOT MSVC) # currently some minor numeric differences on windows. needs fixin
   # Disabled on macOS due to floating-point accuracy issues (see GitHub issue)
   if (NOT APPLE)
     add_test("TOPP_OpenNuXL_2" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
-    ${DATA_DIR_TOPP}/OpenNuXL_1_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_2_output.tmp.idXML -NuXL:decoys "true" )
+    ${DATA_DIR_TOPP}/OpenNuXL_1_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_2_output.tmp.idXML -NuXL:decoys "true" -NuXL:localization fragments)
     add_test("TOPP_OpenNuXL_2_out1" ${DIFF} -whitelist "IdentificationRun date"
     "db=" -in1 ${TESTS_TEMP_DIR}/OpenNuXL_2_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/OpenNuXL_2_output.idXML )
     set_tests_properties("TOPP_OpenNuXL_2_out1" PROPERTIES DEPENDS "TOPP_OpenNuXL_2")
@@ -3452,7 +3684,7 @@ if (NOT MSVC) # currently some minor numeric differences on windows. needs fixin
   # Disabled on macOS due to floating-point accuracy issues (see GitHub issue)
   if (NOT APPLE)
     add_test("TOPP_OpenNuXL_3" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
-    ${DATA_DIR_TOPP}/OpenNuXL_1_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_3_output.tmp.idXML -report:top_hits 3 -out_tsv ${TESTS_TEMP_DIR}/OpenNuXL_3_output2.tmp.tsv -NuXL:scoring fast)
+    ${DATA_DIR_TOPP}/OpenNuXL_1_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_3_output.tmp.idXML -report:top_hits 3 -out_tsv ${TESTS_TEMP_DIR}/OpenNuXL_3_output2.tmp.tsv -NuXL:scoring fast -NuXL:localization fragments)
     add_test("TOPP_OpenNuXL_3_out1" ${DIFF} -whitelist "IdentificationRun date"
     "db=" -in1 ${TESTS_TEMP_DIR}/OpenNuXL_3_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/OpenNuXL_3_output.idXML )
     add_test("TOPP_OpenNuXL_3_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/OpenNuXL_3_output2.tmp.tsv -in2 ${DATA_DIR_TOPP}/OpenNuXL_3_output2.tsv )
@@ -3464,7 +3696,7 @@ if (NOT MSVC) # currently some minor numeric differences on windows. needs fixin
   # Disabled on macOS due to floating-point accuracy issues (see GitHub issue)
   if (NOT APPLE)
     add_test("TOPP_OpenNuXL_4" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
-    ${DATA_DIR_TOPP}/OpenNuXL_1_input.mzML -NuXL:decoys "true" -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_4_output.tmp.idXML -report:top_hits 2 -out_tsv ${TESTS_TEMP_DIR}/OpenNuXL_4_output2.tmp.tsv -NuXL:scoring fast)
+    ${DATA_DIR_TOPP}/OpenNuXL_1_input.mzML -NuXL:decoys "true" -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_4_output.tmp.idXML -report:top_hits 2 -out_tsv ${TESTS_TEMP_DIR}/OpenNuXL_4_output2.tmp.tsv -NuXL:scoring fast -NuXL:localization fragments)
     add_test("TOPP_OpenNuXL_4_out1" ${DIFF} -whitelist "IdentificationRun date"
     "db=" -in1 ${TESTS_TEMP_DIR}/OpenNuXL_4_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/OpenNuXL_4_output.idXML )
     add_test("TOPP_OpenNuXL_4_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/OpenNuXL_4_output2.tmp.tsv -in2 ${DATA_DIR_TOPP}/OpenNuXL_4_output2.tsv )
@@ -3476,7 +3708,7 @@ if (NOT MSVC) # currently some minor numeric differences on windows. needs fixin
   # Disabled on macOS due to floating-point accuracy issues (see GitHub issue)
   if (NOT APPLE)
     add_test("TOPP_OpenNuXL_5" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
-    ${DATA_DIR_TOPP}/OpenNuXL_1_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_5_output.tmp.idXML -NuXL:decoys "true" -NuXL:scoring slow)
+    ${DATA_DIR_TOPP}/OpenNuXL_1_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_5_output.tmp.idXML -NuXL:decoys "true" -NuXL:scoring slow -NuXL:localization fragments)
     add_test("TOPP_OpenNuXL_5_out1" ${DIFF} -whitelist "IdentificationRun date"
     "db=" -in1 ${TESTS_TEMP_DIR}/OpenNuXL_5_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/OpenNuXL_5_output.idXML )
     set_tests_properties("TOPP_OpenNuXL_5_out1" PROPERTIES DEPENDS "TOPP_OpenNuXL_5")
@@ -3486,12 +3718,22 @@ if (NOT MSVC) # currently some minor numeric differences on windows. needs fixin
   # Disabled on macOS due to floating-point accuracy issues (see GitHub issue)
   if (NOT APPLE)
     add_test("TOPP_OpenNuXL_6" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 1e9 -in
-    ${DATA_DIR_TOPP}/OpenNuXL_1_input.mzML -NuXL:decoys "true" -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_6_output.tmp.idXML -report:top_hits 2 -out_tsv ${TESTS_TEMP_DIR}/OpenNuXL_6_output2.tmp.tsv -NuXL:scoring slow)
+    ${DATA_DIR_TOPP}/OpenNuXL_1_input.mzML -NuXL:decoys "true" -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_6_output.tmp.idXML -report:top_hits 2 -out_tsv ${TESTS_TEMP_DIR}/OpenNuXL_6_output2.tmp.tsv -NuXL:scoring slow -NuXL:localization fragments)
     add_test("TOPP_OpenNuXL_6_out1" ${DIFF} -whitelist "IdentificationRun date"
     "db=" -in1 ${TESTS_TEMP_DIR}/OpenNuXL_6_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/OpenNuXL_6_output.idXML )
     add_test("TOPP_OpenNuXL_6_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/OpenNuXL_6_output2.tmp.tsv -in2 ${DATA_DIR_TOPP}/OpenNuXL_6_output2.tsv )
     set_tests_properties("TOPP_OpenNuXL_6_out1" PROPERTIES DEPENDS "TOPP_OpenNuXL_6")
     set_tests_properties("TOPP_OpenNuXL_6_out2" PROPERTIES DEPENDS "TOPP_OpenNuXL_6")
+  endif()
+
+  # the default localization (loss_aware): ties, NuXL:localization_range and _delta, the secondary site
+  # Disabled on macOS due to floating-point accuracy issues (see GitHub issue)
+  if (NOT APPLE)
+    add_test("TOPP_OpenNuXL_11" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
+    ${DATA_DIR_TOPP}/OpenNuXL_1_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_11_output.tmp.idXML -NuXL:decoys "false")
+    add_test("TOPP_OpenNuXL_11_out1" ${DIFF} -whitelist "IdentificationRun date"
+    "db=" -in1 ${TESTS_TEMP_DIR}/OpenNuXL_11_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/OpenNuXL_11_output.idXML )
+    set_tests_properties("TOPP_OpenNuXL_11_out1" PROPERTIES DEPENDS "TOPP_OpenNuXL_11")
   endif()
 
   # adducts with the same sum formula and adducts with several cross-linkable nucleotides (RNA-UV (UCGA) preset)
@@ -3514,6 +3756,46 @@ if (NOT MSVC) # currently some minor numeric differences on windows. needs fixin
     -P ${DATA_DIR_TOPP}/OpenNuXL_8_rescoring_features_test.cmake)
   set_tests_properties("TOPP_OpenNuXL_8_rescoring_features" PROPERTIES DEPENDS "TOPP_OpenNuXL_8")
 
+  # isobaric:type: the reporter ion intensities on every PSM (OpenNuXL_1_input.mzML with TMT 6-plex reporter ions added)
+  # and as TSV columns (structural checks, see above)
+  add_test("TOPP_OpenNuXL_isobaric" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
+  ${DATA_DIR_TOPP}/OpenNuXL_isobaric_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_output.tmp.idXML -out_tsv ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_output.tmp.tsv -NuXL:decoys "false" -isobaric:type tmt6plex -isobaric:isotope_correction false)
+  add_test("TOPP_OpenNuXL_isobaric_quantification" ${CMAKE_COMMAND}
+    -DIDXML_FILE=${TESTS_TEMP_DIR}/OpenNuXL_isobaric_output.tmp.idXML
+    -DTSV_FILE=${TESTS_TEMP_DIR}/OpenNuXL_isobaric_output.tmp.tsv
+    -P ${DATA_DIR_TOPP}/OpenNuXL_isobaric_test.cmake)
+  set_tests_properties("TOPP_OpenNuXL_isobaric_quantification" PROPERTIES DEPENDS "TOPP_OpenNuXL_isobaric")
+  # the reporter ion S/N: OpenNuXL_isobaric_noise_input.mzML is OpenNuXL_isobaric_input.mzML (not indexed) with the noise
+  # sampled by the instrument (MS:1002743-MS:1002745) in every spectrum: noise 100 and baseline 50 from 100 to 200 Th, so
+  # S/N = (I - 50) / 100, i.e. 9.5 (126) to 59.5 (131), and I / 100 without baseline subtraction
+  add_test("TOPP_OpenNuXL_isobaric_sn" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
+  ${DATA_DIR_TOPP}/OpenNuXL_isobaric_noise_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_sn_output.tmp.idXML -out_tsv ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_sn_output.tmp.tsv -NuXL:decoys "false" -isobaric:type tmt6plex -isobaric:isotope_correction false)
+  add_test("TOPP_OpenNuXL_isobaric_sn_quantification" ${CMAKE_COMMAND}
+    -DIDXML_FILE=${TESTS_TEMP_DIR}/OpenNuXL_isobaric_sn_output.tmp.idXML
+    -DTSV_FILE=${TESTS_TEMP_DIR}/OpenNuXL_isobaric_sn_output.tmp.tsv
+    "-DSN_VALUES=9.5;19.5;29.5;39.5;49.5;59.5"
+    -P ${DATA_DIR_TOPP}/OpenNuXL_isobaric_test.cmake)
+  set_tests_properties("TOPP_OpenNuXL_isobaric_sn_quantification" PROPERTIES DEPENDS "TOPP_OpenNuXL_isobaric_sn")
+  add_test("TOPP_OpenNuXL_isobaric_sn_no_baseline" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
+  ${DATA_DIR_TOPP}/OpenNuXL_isobaric_noise_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_sn_no_baseline_output.tmp.idXML -out_tsv ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_sn_no_baseline_output.tmp.tsv -NuXL:decoys "false" -isobaric:type tmt6plex -isobaric:isotope_correction false -isobaric:sn_subtract_baseline false)
+  add_test("TOPP_OpenNuXL_isobaric_sn_no_baseline_quantification" ${CMAKE_COMMAND}
+    -DIDXML_FILE=${TESTS_TEMP_DIR}/OpenNuXL_isobaric_sn_no_baseline_output.tmp.idXML
+    -DTSV_FILE=${TESTS_TEMP_DIR}/OpenNuXL_isobaric_sn_no_baseline_output.tmp.tsv
+    "-DSN_VALUES=10;20;30;40;50;60"
+    -P ${DATA_DIR_TOPP}/OpenNuXL_isobaric_test.cmake)
+  set_tests_properties("TOPP_OpenNuXL_isobaric_sn_no_baseline_quantification" PROPERTIES DEPENDS "TOPP_OpenNuXL_isobaric_sn_no_baseline")
+
+  # lfq:enabled: the MS1 intensity of the precursor on the PSMs (OpenNuXL_1_input.mzML with MS1 spectra added in which
+  # the precursors elute) and as a TSV column (structural checks, see above)
+  add_test("TOPP_OpenNuXL_lfq" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
+  ${DATA_DIR_TOPP}/OpenNuXL_lfq_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_lfq_output.tmp.idXML -out_tsv ${TESTS_TEMP_DIR}/OpenNuXL_lfq_output.tmp.tsv -NuXL:decoys "false" -lfq:enabled true -lfq:peak_width 10)
+  add_test("TOPP_OpenNuXL_lfq_quantification" ${CMAKE_COMMAND}
+    -DIDXML_FILE=${TESTS_TEMP_DIR}/OpenNuXL_lfq_output.tmp.idXML
+    -DTSV_FILE=${TESTS_TEMP_DIR}/OpenNuXL_lfq_output.tmp.tsv
+    -DMIN_QUANTIFIED=15
+    -P ${DATA_DIR_TOPP}/OpenNuXL_lfq_test.cmake)
+  set_tests_properties("TOPP_OpenNuXL_lfq_quantification" PROPERTIES DEPENDS "TOPP_OpenNuXL_lfq")
+
   # report:xl_fdr_groups on: the test data have no cross-link decoys, and a group without decoys would get q-value 0
   # for all its targets, so the cross-links keep one FDR (no NuXL:fdr_group in -out_xls)
   add_test("TOPP_OpenNuXL_9" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
@@ -3523,6 +3805,15 @@ if (NOT MSVC) # currently some minor numeric differences on windows. needs fixin
     -P ${DATA_DIR_TOPP}/OpenNuXL_9_xl_fdr_groups_test.cmake)
   set_tests_properties("TOPP_OpenNuXL_9_xl_fdr_groups" PROPERTIES DEPENDS "TOPP_OpenNuXL_9")
 
+  # NuXL:oligo_fragment_adducts overrides the preset and only takes nucleotides that can cross-link: C under RNA-UV (U)
+  # would get none of its forms, so the search is refused before it starts (ILLEGAL_PARAMETERS)
+  add_test(NAME "TOPP_OpenNuXL_oligo_fragment_adducts_not_xl" COMMAND ${CMAKE_COMMAND}
+    "-DCOMMAND=${TOPP_BIN_PATH}/OpenNuXL;-test;-in;${DATA_DIR_TOPP}/OpenNuXL_1_input.mzML;-database;${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta;-out;${TESTS_TEMP_DIR}/OpenNuXL_oligo_not_xl.tmp.idXML;-NuXL:presets;RNA-UV (U);-NuXL:oligo_fragment_adducts;C"
+    -DEXPECTED_CODE=6
+    "-DEXPECTED_OUTPUT_REGEX=NuXL:oligo_fragment_adducts: 'C' is not one of the nucleotides that can cross-link"
+    -DABSENT_FILE=${TESTS_TEMP_DIR}/OpenNuXL_oligo_not_xl.tmp.idXML
+    -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+
   # -out_qpx: the QPX mz view of the spectra of the PSMs of -out (runs/<basename>.mz.parquet). The search of
   # TOPP_OpenNuXL_2 with -out_qpx and a small peak filter: its -out is that of TOPP_OpenNuXL_2 (compared where that one
   # is), the stale file of an earlier run in the place of the view is replaced, the log has the phase lines, and
@@ -3530,7 +3821,7 @@ if (NOT MSVC) # currently some minor numeric differences on windows. needs fixin
   # kept, the peaks filtered, the footer keys of the filter).
   set(_f OpenNuXL_10)
   set(_nuxl10_args -test -precursor:mass_tolerance 10.0 -in ${DATA_DIR_TOPP}/OpenNuXL_1_input.mzML
-    -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -NuXL:decoys true)
+    -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -NuXL:decoys true -NuXL:localization fragments)
   set(_nuxl10_view ${TESTS_TEMP_DIR}/${_f}_qpx/runs/OpenNuXL_1_input.mz.parquet)
   # (fixtures, not DEPENDS: the run needs the stale file also when it is run alone)
   add_test(NAME "TOPP_${_f}_clean" COMMAND ${CMAKE_COMMAND} -E rm -rf ${TESTS_TEMP_DIR}/${_f}_qpx)
@@ -3741,12 +4032,23 @@ set_tests_properties("TOPP_SeedListGenerator_3_out2" PROPERTIES DEPENDS "TOPP_Se
 
 #------------------------------------------------------------------------------
 # SpectraFilter tests
-add_test("TOPP_SpectraFilterWindowMower_1" ${TOPP_BIN_PATH}/SpectraFilterWindowMower -test -in ${DATA_DIR_TOPP}/SpectraFilterWindowMower_1_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilterWindowMower_1.tmp.mzML)
-add_test("TOPP_SpectraFilterWindowMower_1_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilterWindowMower_1.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilterWindowMower_1_output.mzML )
-set_tests_properties("TOPP_SpectraFilterWindowMower_1_out1" PROPERTIES DEPENDS "TOPP_SpectraFilterWindowMower_1")
-add_test("TOPP_SpectraFilterWindowMower_2" ${TOPP_BIN_PATH}/SpectraFilterWindowMower -test -in ${DATA_DIR_TOPP}/SpectraFilterWindowMower_2_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilterWindowMower_2.tmp.mzML -ini ${DATA_DIR_TOPP}/SpectraFilterWindowMower_2_parameters.ini)
-add_test("TOPP_SpectraFilterWindowMower_2_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilterWindowMower_2.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilterWindowMower_2_output.mzML )
-set_tests_properties("TOPP_SpectraFilterWindowMower_2_out1" PROPERTIES DEPENDS "TOPP_SpectraFilterWindowMower_2")
+add_test("TOPP_SpectraFilter_WindowMower_1" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_WindowMower_1.tmp.mzML -filter WindowMower)
+add_test("TOPP_SpectraFilter_WindowMower_1_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilter_WindowMower_1.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilter_WindowMower_1_output.mzML )
+set_tests_properties("TOPP_SpectraFilter_WindowMower_1_out1" PROPERTIES DEPENDS "TOPP_SpectraFilter_WindowMower_1")
+add_test("TOPP_SpectraFilter_WindowMower_2" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_WindowMower_2.tmp.mzML -ini ${DATA_DIR_TOPP}/SpectraFilter_WindowMower_2_parameters.ini)
+add_test("TOPP_SpectraFilter_WindowMower_2_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilter_WindowMower_2.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilter_WindowMower_2_output.mzML )
+set_tests_properties("TOPP_SpectraFilter_WindowMower_2_out1" PROPERTIES DEPENDS "TOPP_SpectraFilter_WindowMower_2")
+add_test("TOPP_SpectraFilter_NLargest" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_NLargest.tmp.mzML -filter NLargest -NLargest:n 2)
+add_test("TOPP_SpectraFilter_NLargest_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilter_NLargest.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilter_NLargest_output.mzML )
+set_tests_properties("TOPP_SpectraFilter_NLargest_out1" PROPERTIES DEPENDS "TOPP_SpectraFilter_NLargest")
+add_test("TOPP_SpectraFilter_ThresholdMower" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_ThresholdMower.tmp.mzML -filter ThresholdMower -ThresholdMower:threshold 150)
+add_test("TOPP_SpectraFilter_ThresholdMower_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilter_ThresholdMower.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilter_ThresholdMower_output.mzML )
+set_tests_properties("TOPP_SpectraFilter_ThresholdMower_out1" PROPERTIES DEPENDS "TOPP_SpectraFilter_ThresholdMower")
+add_test("TOPP_SpectraFilter_Normalizer" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_Normalizer.tmp.mzML -filter Normalizer -Normalizer:method to_TIC)
+add_test("TOPP_SpectraFilter_Normalizer_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/SpectraFilter_Normalizer.tmp.mzML -in2 ${DATA_DIR_TOPP}/SpectraFilter_Normalizer_output.mzML )
+set_tests_properties("TOPP_SpectraFilter_Normalizer_out1" PROPERTIES DEPENDS "TOPP_SpectraFilter_Normalizer")
+add_test("TOPP_SpectraFilter_no_filter" ${TOPP_BIN_PATH}/SpectraFilter -test -in ${DATA_DIR_TOPP}/SpectraFilter_input.mzML -out ${TESTS_TEMP_DIR}/SpectraFilter_no_filter.tmp.mzML)
+set_tests_properties("TOPP_SpectraFilter_no_filter" PROPERTIES WILL_FAIL 1)
 
 #------------------------------------------------------------------------------
 # InternalCalibration tests
@@ -4019,6 +4321,10 @@ set_tests_properties("TOPP_FalseDiscoveryRate_7_out1" PROPERTIES DEPENDS "TOPP_F
 add_test("TOPP_FalseDiscoveryRate_8" ${TOPP_BIN_PATH}/FalseDiscoveryRate -test -in ${DATA_DIR_TOPP}/FalseDiscoveryRate_OMSSA.idXML -out ${TESTS_TEMP_DIR}/FalseDiscoveryRate_8_output.tmp.idXML -PSM true -protein false -PSM_class modification -FDR:PSM 0.05)
 add_test("TOPP_FalseDiscoveryRate_8_out1" ${DIFF} -whitelist "?xml-stylesheet" -in1 ${TESTS_TEMP_DIR}/FalseDiscoveryRate_8_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/FalseDiscoveryRate_8_output.idXML)
 set_tests_properties("TOPP_FalseDiscoveryRate_8_out1" PROPERTIES DEPENDS "TOPP_FalseDiscoveryRate_8")
+# protein groups whose q-values were filtered before: recalculating them removes the recorded cutoff (it applied to the old values)
+add_test("TOPP_FalseDiscoveryRate_9" ${TOPP_BIN_PATH}/FalseDiscoveryRate -test -in ${DATA_DIR_TOPP}/FalseDiscoveryRate_9_input.idXML -out ${TESTS_TEMP_DIR}/FalseDiscoveryRate_9_output.tmp.idXML -PSM false -protein false -proteingroup true -algorithm:add_decoy_proteins)
+add_test("TOPP_FalseDiscoveryRate_9_out1" ${DIFF} -whitelist "?xml-stylesheet" -in1 ${TESTS_TEMP_DIR}/FalseDiscoveryRate_9_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/FalseDiscoveryRate_9_output.idXML)
+set_tests_properties("TOPP_FalseDiscoveryRate_9_out1" PROPERTIES DEPENDS "TOPP_FalseDiscoveryRate_9")
 
 
 #------------------------------------------------------------------------------
@@ -4163,8 +4469,9 @@ add_test("TOPP_ProteinQuantifier_14_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/Protein
 set_tests_properties("TOPP_ProteinQuantifier_14_out1" PROPERTIES DEPENDS "TOPP_ProteinQuantifier_14")
 add_test("TOPP_ProteinQuantifier_14_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProteinQuantifier_14_output2.tmp.csv -in2 ${DATA_DIR_TOPP}/ProteinQuantifier_14_output2.txt -whitelist "computed from file" )
 set_tests_properties("TOPP_ProteinQuantifier_14_out2" PROPERTIES DEPENDS "TOPP_ProteinQuantifier_14")
-# iBAQ
-add_test("TOPP_ProteinQuantifier_15" ${TOPP_BIN_PATH}/ProteinQuantifier -test -in ${DATA_DIR_TOPP}/ProteinQuantifier_input.consensusXML -out ${TESTS_TEMP_DIR}/ProteinQuantifier_15_output.tmp.csv -method iBAQ)
+# iBAQ; the tryptic peptides of the protein in this file have 3 or 4 amino acids, none in the
+# default 'ibaq' length range (6 to 30): count all of them (TOPP_ProteinQuantifier_24 uses the range)
+add_test("TOPP_ProteinQuantifier_15" ${TOPP_BIN_PATH}/ProteinQuantifier -test -in ${DATA_DIR_TOPP}/ProteinQuantifier_input.consensusXML -out ${TESTS_TEMP_DIR}/ProteinQuantifier_15_output.tmp.csv -method iBAQ -ibaq:min_length 1 -ibaq:max_length 0)
 add_test("TOPP_ProteinQuantifier_15_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProteinQuantifier_15_output.tmp.csv -in2 ${DATA_DIR_TOPP}/ProteinQuantifier_15_output.txt -whitelist "computed from file" )
 set_tests_properties("TOPP_ProteinQuantifier_15_out1" PROPERTIES DEPENDS "TOPP_ProteinQuantifier_15")
 # fractionated, TMT example
@@ -4211,6 +4518,23 @@ set_tests_properties("TOPP_ProteinQuantifier_19_qpx_feature_exists" PROPERTIES D
 add_test("TOPP_ProteinQuantifier_19_qpx_pg_exists" ${TOPP_BIN_PATH}/ParquetDiff
   -in1 ${TESTS_TEMP_DIR}/ProteinQuantifier_19_qpx_dir/quantms.pg.parquet -schema pg -min_rows 48)
 set_tests_properties("TOPP_ProteinQuantifier_19_qpx_pg_exists" PROPERTIES DEPENDS "TOPP_ProteinQuantifier_19_qpx")
+
+# No protein is quantified here (none has 50 peptides), so no protein group is left for the QPX
+# protein-group view: the export is refused and the tool ends with an error that says so. The
+# protein and the peptide table have to be written all the same. The export used to run before
+# them, so its refusal suppressed both. The tables are removed first for the reason given above.
+add_test(NAME "TOPP_ProteinQuantifier_35_clean" COMMAND ${CMAKE_COMMAND} -E rm -rf ${TESTS_TEMP_DIR}/ProteinQuantifier_35_qpx_dir ${TESTS_TEMP_DIR}/ProteinQuantifier_35_output.tmp ${TESTS_TEMP_DIR}/ProteinQuantifier_35_peptides.tmp)
+add_test(NAME "TOPP_ProteinQuantifier_35" COMMAND ${CMAKE_COMMAND}
+  "-DCOMMAND=${TOPP_BIN_PATH}/ProteinQuantifier;-test;-in;${DATA_DIR_TOPP}/ProteinQuantifier_input.consensusXML;-out;${TESTS_TEMP_DIR}/ProteinQuantifier_35_output.tmp;-peptide_out;${TESTS_TEMP_DIR}/ProteinQuantifier_35_peptides.tmp;-out_qpx;${TESTS_TEMP_DIR}/ProteinQuantifier_35_qpx_dir;-top:N;50"
+  -DEXPECTED_CODE=5
+  "-DEXPECTED_OUTPUT_REGEX=no protein was quantified"
+  -DABSENT_FILE=${TESTS_TEMP_DIR}/ProteinQuantifier_35_qpx_dir/quantms.feature.parquet
+  -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+set_tests_properties("TOPP_ProteinQuantifier_35" PROPERTIES DEPENDS "TOPP_ProteinQuantifier_35_clean")
+add_test("TOPP_ProteinQuantifier_35_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProteinQuantifier_35_output.tmp -in2 ${DATA_DIR_TOPP}/ProteinQuantifier_35_output.txt -whitelist "computed from file" )
+set_tests_properties("TOPP_ProteinQuantifier_35_out1" PROPERTIES DEPENDS "TOPP_ProteinQuantifier_35")
+add_test("TOPP_ProteinQuantifier_35_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProteinQuantifier_35_peptides.tmp -in2 ${DATA_DIR_TOPP}/ProteinQuantifier_35_peptides.txt -whitelist "computed from file" )
+set_tests_properties("TOPP_ProteinQuantifier_35_out2" PROPERTIES DEPENDS "TOPP_ProteinQuantifier_35")
 # NOTE: numbering continues at 23 - 18 and 19 are already taken by the "_qpx" tests above,
 # which write ${TESTS_TEMP_DIR}/ProteinQuantifier_18_output.tmp.csv and
 # ${TESTS_TEMP_DIR}/ProteinQuantifier_19_output.tmp. ctest runs in parallel, so reusing a temp
@@ -4226,7 +4550,8 @@ add_test("TOPP_ProteinQuantifier_23_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/Protein
 set_tests_properties("TOPP_ProteinQuantifier_23_out1" PROPERTIES DEPENDS "TOPP_ProteinQuantifier_23")
 
 # same input under iBAQ: the file+channel level values must be normalized by the number of
-# theoretically observable peptides, just like the sample-level ones
+# theoretically observable peptides, just like the sample-level ones (here all three tryptic
+# peptides, of 6 to 15 amino acids, are in the default 'ibaq' length range)
 add_test("TOPP_ProteinQuantifier_24" ${TOPP_BIN_PATH}/ProteinQuantifier -test -in ${DATA_DIR_TOPP}/ProteinQuantifier_23_input.consensusXML -design ${DATA_DIR_TOPP}/ProteinQuantifier_23_input.tsv -file_and_channel_level_output "true" -out ${TESTS_TEMP_DIR}/ProteinQuantifier_24_output.tmp -method iBAQ)
 add_test("TOPP_ProteinQuantifier_24_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProteinQuantifier_24_output.tmp -in2 ${DATA_DIR_TOPP}/ProteinQuantifier_24_output.txt -whitelist "computed from file" )
 set_tests_properties("TOPP_ProteinQuantifier_24_out1" PROPERTIES DEPENDS "TOPP_ProteinQuantifier_24")
@@ -4258,6 +4583,18 @@ add_test("TOPP_ProteinQuantifier_28" ${TOPP_BIN_PATH}/ProteinQuantifier -test -i
 add_test("TOPP_ProteinQuantifier_28_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProteinQuantifier_28_output.tmp -in2 ${DATA_DIR_TOPP}/ProteinQuantifier_28_output.txt -whitelist "computed from file" )
 set_tests_properties("TOPP_ProteinQuantifier_28_out1" PROPERTIES DEPENDS "TOPP_ProteinQuantifier_28")
 
+# 34: quantities stored in the input must not be reported for proteins that this run does not
+#     quantify. The input is a consensusXML written by IsobaricWorkflow (a copy of
+#     IsobaricWorkflow_1_out.consensusXML), whose protein groups carry the quantities of that run.
+#     With 'top:N 5' no protein is quantified: the protein table is empty, and the mzTab file must
+#     not list a protein group with the abundances of the earlier run.
+#     (30-33 are left to the tests of 'modifications:exclude'.)
+add_test("TOPP_ProteinQuantifier_34" ${TOPP_BIN_PATH}/ProteinQuantifier -test -in ${DATA_DIR_TOPP}/ProteinQuantifier_34_input.consensusXML -out ${TESTS_TEMP_DIR}/ProteinQuantifier_34_output.tmp -mztab ${TESTS_TEMP_DIR}/ProteinQuantifier_34_output_mztab.tmp.mzTab -top:N 5 -top:aggregate sum)
+add_test("TOPP_ProteinQuantifier_34_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProteinQuantifier_34_output.tmp -in2 ${DATA_DIR_TOPP}/ProteinQuantifier_34_output.txt -whitelist "computed from file" )
+set_tests_properties("TOPP_ProteinQuantifier_34_out1" PROPERTIES DEPENDS "TOPP_ProteinQuantifier_34")
+add_test("TOPP_ProteinQuantifier_34_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProteinQuantifier_34_output_mztab.tmp.mzTab -in2 ${DATA_DIR_TOPP}/ProteinQuantifier_34_output_mztab.mzTab -whitelist "software")
+set_tests_properties("TOPP_ProteinQuantifier_34_out2" PROPERTIES DEPENDS "TOPP_ProteinQuantifier_34")
+
 # 29: 'fractions:aggregate best' on the same fractionated design, against _26, which is the same
 #     command line at the default 'sum'. AAAAAK (fraction 1 only) and CCCCCK (fraction 2 only) are
 #     unaffected; PEPTIDEK, seen in both at 100/10 and 50/5, has equal label prevalence in the two,
@@ -4266,6 +4603,38 @@ set_tests_properties("TOPP_ProteinQuantifier_28_out1" PROPERTIES DEPENDS "TOPP_P
 add_test("TOPP_ProteinQuantifier_29" ${TOPP_BIN_PATH}/ProteinQuantifier -test -in ${DATA_DIR_TOPP}/ProteinQuantifier_25_input.consensusXML -design ${DATA_DIR_TOPP}/ProteinQuantifier_25_input.tsv -out ${TESTS_TEMP_DIR}/ProteinQuantifier_29_output.tmp -top:N 0 -top:aggregate sum -fractions:aggregate best)
 add_test("TOPP_ProteinQuantifier_29_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProteinQuantifier_29_output.tmp -in2 ${DATA_DIR_TOPP}/ProteinQuantifier_29_output.txt -whitelist "computed from file" )
 set_tests_properties("TOPP_ProteinQuantifier_29_out1" PROPERTIES DEPENDS "TOPP_ProteinQuantifier_29")
+
+# 30-32: 'modifications:exclude' on the peptidoform input of _23. In sample1 PEPTIDEMK is measured
+#     unmodified (100) and oxidized (900) next to AAAAAK (500) and CCCCCK (300); sample2 has
+#     AAAAAK (20) only. Summing everything gives 1800 for sample1.
+# 30: leaving out 'Oxidation (M)' takes PEPTIDEMK out with both forms (the default
+#     'modifications:exclude_counterparts'): 800, from 2 instead of 3 peptides. The header names
+#     the setting. The peptide table is unaffected and still lists both forms.
+add_test("TOPP_ProteinQuantifier_30" ${TOPP_BIN_PATH}/ProteinQuantifier -test -in ${DATA_DIR_TOPP}/ProteinQuantifier_23_input.consensusXML -design ${DATA_DIR_TOPP}/ProteinQuantifier_23_input.tsv -out ${TESTS_TEMP_DIR}/ProteinQuantifier_30_output1.tmp -peptide_out ${TESTS_TEMP_DIR}/ProteinQuantifier_30_output2.tmp -top:N 0 -top:aggregate sum -modifications:exclude "Oxidation (M)")
+add_test("TOPP_ProteinQuantifier_30_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProteinQuantifier_30_output1.tmp -in2 ${DATA_DIR_TOPP}/ProteinQuantifier_30_output1.txt -whitelist "computed from file" )
+set_tests_properties("TOPP_ProteinQuantifier_30_out1" PROPERTIES DEPENDS "TOPP_ProteinQuantifier_30")
+add_test("TOPP_ProteinQuantifier_30_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProteinQuantifier_30_output2.tmp -in2 ${DATA_DIR_TOPP}/ProteinQuantifier_30_output2.txt -whitelist "computed from file" )
+set_tests_properties("TOPP_ProteinQuantifier_30_out2" PROPERTIES DEPENDS "TOPP_ProteinQuantifier_30")
+
+# 31: the same decision at the file+channel level
+add_test("TOPP_ProteinQuantifier_31" ${TOPP_BIN_PATH}/ProteinQuantifier -test -in ${DATA_DIR_TOPP}/ProteinQuantifier_23_input.consensusXML -design ${DATA_DIR_TOPP}/ProteinQuantifier_23_input.tsv -file_and_channel_level_output "true" -out ${TESTS_TEMP_DIR}/ProteinQuantifier_31_output.tmp -top:N 0 -top:aggregate sum -modifications:exclude "Oxidation (M)")
+add_test("TOPP_ProteinQuantifier_31_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProteinQuantifier_31_output.tmp -in2 ${DATA_DIR_TOPP}/ProteinQuantifier_31_output.txt -whitelist "computed from file" )
+set_tests_properties("TOPP_ProteinQuantifier_31_out1" PROPERTIES DEPENDS "TOPP_ProteinQuantifier_31")
+
+# 32: without the counterparts only the oxidized form (900) is left out: 900, from 3 peptides
+add_test("TOPP_ProteinQuantifier_32" ${TOPP_BIN_PATH}/ProteinQuantifier -test -in ${DATA_DIR_TOPP}/ProteinQuantifier_23_input.consensusXML -design ${DATA_DIR_TOPP}/ProteinQuantifier_23_input.tsv -out ${TESTS_TEMP_DIR}/ProteinQuantifier_32_output.tmp -top:N 0 -top:aggregate sum -modifications:exclude "Oxidation (M)" -modifications:exclude_counterparts false)
+add_test("TOPP_ProteinQuantifier_32_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProteinQuantifier_32_output.tmp -in2 ${DATA_DIR_TOPP}/ProteinQuantifier_32_output.txt -whitelist "computed from file" )
+set_tests_properties("TOPP_ProteinQuantifier_32_out1" PROPERTIES DEPENDS "TOPP_ProteinQuantifier_32")
+
+# 33: a protein that loses ALL of its peptides. The input adds "Protein2" to that of _23, whose
+#     single peptide is observed oxidized only. With 'Oxidation (M)' left out it is not quantified:
+#     it is absent from the protein table and from the protein group rows of the mzTab file, while
+#     its protein row and the peptide and PSM sections (the identifications) stay as they are.
+add_test("TOPP_ProteinQuantifier_33" ${TOPP_BIN_PATH}/ProteinQuantifier -test -in ${DATA_DIR_TOPP}/ProteinQuantifier_33_input.consensusXML -design ${DATA_DIR_TOPP}/ProteinQuantifier_23_input.tsv -out ${TESTS_TEMP_DIR}/ProteinQuantifier_33_output.tmp -mztab ${TESTS_TEMP_DIR}/ProteinQuantifier_33_output_mztab.tmp.mzTab -top:N 0 -top:aggregate sum -modifications:exclude "Oxidation (M)")
+add_test("TOPP_ProteinQuantifier_33_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProteinQuantifier_33_output.tmp -in2 ${DATA_DIR_TOPP}/ProteinQuantifier_33_output.txt -whitelist "computed from file" )
+set_tests_properties("TOPP_ProteinQuantifier_33_out1" PROPERTIES DEPENDS "TOPP_ProteinQuantifier_33")
+add_test("TOPP_ProteinQuantifier_33_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProteinQuantifier_33_output_mztab.tmp.mzTab -in2 ${DATA_DIR_TOPP}/ProteinQuantifier_33_output_mztab.mzTab -whitelist "software")
+set_tests_properties("TOPP_ProteinQuantifier_33_out2" PROPERTIES DEPENDS "TOPP_ProteinQuantifier_33")
 
 #------------------------------------------------------------------------------
 # QPX value references (#9864 Phase 0.1, phases 1-2)
@@ -5162,6 +5531,97 @@ set_tests_properties("TOPP_MS1LabeledWorkflow_10_join_channels" PROPERTIES PASS_
 add_test("TOPP_MS1LabeledWorkflow_10_join_channels_out1" ${DIFF} -whitelist "spectra_data" "map id=" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/MS1LabeledWorkflow_10_join_channels.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/MS1LabeledWorkflow_10_out.consensusXML )
 set_tests_properties("TOPP_MS1LabeledWorkflow_10_join_channels_out1" PROPERTIES DEPENDS "TOPP_MS1LabeledWorkflow_10_join_channels")
 
+# -requantify_vetoed: a missing channel that is not quantifiable because an unidentified multiplet that can be the peptide reserved
+# peaks at its position is measured from that multiplet's peaks too.
+# MS1LabeledWorkflow_8 without the join: LVNELTEFAK's heavy dummy lies on the peaks of the unidentified heavy multiplet. With 'false'
+# it stays not quantifiable; with 'true' it is measured from them, H/L ~1 as with the join. YVNDLAGHEK is unchanged.
+add_test("TOPP_MS1LabeledWorkflow_8_vetoed_false" ${TOPP_BIN_PATH}/MS1LabeledWorkflow -test
+  -in ${DATA_DIR_TOPP}/MS1LabeledWorkflow_8_input.mzML
+  -ids ${DATA_DIR_TOPP}/MS1LabeledWorkflow_8.idXML
+  -fasta ${DATA_DIR_TOPP}/MS1LabeledWorkflow_8.fasta
+  -labels "[][Lys8,Arg10]"
+  -proteinFDR 1.0
+  -ratios:min_ratio_count 1
+  -join_channels false
+  -requantify_vetoed false
+  -out_cxml ${TESTS_TEMP_DIR}/MS1LabeledWorkflow_8_vetoed_false.tmp.consensusXML)
+set_tests_properties("TOPP_MS1LabeledWorkflow_8_vetoed_false" PROPERTIES PASS_REGULAR_EXPRESSION "1 channel value.s. of completed multiplets are not quantifiable")
+add_test("TOPP_MS1LabeledWorkflow_8_vetoed" ${TOPP_BIN_PATH}/MS1LabeledWorkflow -test
+  -in ${DATA_DIR_TOPP}/MS1LabeledWorkflow_8_input.mzML
+  -ids ${DATA_DIR_TOPP}/MS1LabeledWorkflow_8.idXML
+  -fasta ${DATA_DIR_TOPP}/MS1LabeledWorkflow_8.fasta
+  -labels "[][Lys8,Arg10]"
+  -proteinFDR 1.0
+  -ratios:min_ratio_count 1
+  -join_channels false
+  -requantify_vetoed true
+  -out_cxml ${TESTS_TEMP_DIR}/MS1LabeledWorkflow_8_vetoed.tmp.consensusXML)
+set_tests_properties("TOPP_MS1LabeledWorkflow_8_vetoed" PROPERTIES PASS_REGULAR_EXPRESSION "Of 1 channel.s. not quantifiable because another multiplet reserved peaks at their position, 1 were measured from the peaks of unidentified multiplets that can be the peptide")
+add_test("TOPP_MS1LabeledWorkflow_8_vetoed_out1" ${DIFF} -whitelist "spectra_data" "map id=" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/MS1LabeledWorkflow_8_vetoed.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/MS1LabeledWorkflow_8_vetoed_out.consensusXML )
+set_tests_properties("TOPP_MS1LabeledWorkflow_8_vetoed_out1" PROPERTIES DEPENDS "TOPP_MS1LabeledWorkflow_8_vetoed")
+# MS1LabeledWorkflow_10: the join examined VSFELFADK's heavy multiplet and did not join it (five common spectra), so its heavy channel
+# stays not quantifiable. (Measured from that multiplet's peaks in the spectra it shares with the light channel, it would give H/L ~0.46,
+# although the peptide is 1:1: the two channels elute 10 s apart.)
+add_test("TOPP_MS1LabeledWorkflow_10_vetoed" ${TOPP_BIN_PATH}/MS1LabeledWorkflow -test
+  -in ${DATA_DIR_TOPP}/MS1LabeledWorkflow_10_input.mzML
+  -ids ${DATA_DIR_TOPP}/MS1LabeledWorkflow_10.idXML
+  -fasta ${DATA_DIR_TOPP}/MS1LabeledWorkflow_10.fasta
+  -labels "[][Lys8,Arg10]"
+  -proteinFDR 1.0
+  -ratios:min_ratio_count 1
+  -join_channels true
+  -requantify_vetoed true
+  -out_cxml ${TESTS_TEMP_DIR}/MS1LabeledWorkflow_10_vetoed.tmp.consensusXML)
+set_tests_properties("TOPP_MS1LabeledWorkflow_10_vetoed" PROPERTIES PASS_REGULAR_EXPRESSION "0 were measured from the peaks of unidentified multiplets that can be the peptide and 0 gave no value there .'-requantify_vetoed'.. left as they are: 0 on another identified peptide, 0 on another multiplet of the same peptide, 0 on an unidentified multiplet that cannot be the peptide, 1 on a multiplet the join did not join")
+add_test("TOPP_MS1LabeledWorkflow_10_vetoed_out1" ${DIFF} -whitelist "spectra_data" "map id=" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/MS1LabeledWorkflow_10_vetoed.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/MS1LabeledWorkflow_10_out.consensusXML )
+set_tests_properties("TOPP_MS1LabeledWorkflow_10_vetoed_out1" PROPERTIES DEPENDS "TOPP_MS1LabeledWorkflow_10_vetoed")
+# MS1LabeledWorkflow_24 (triple SILAC, written by MS1LabeledWorkflow_24_input_generate.py): LVNELTEFAK 1:1:1 is detected as three
+# separate channels, the light and the medium one identified. Without the join, both identified multiplets lack the heavy channel,
+# which only the unidentified heavy multiplet occupies: both values would read the same peaks, so the signal would count twice in the
+# peptide's heavy abundance; neither keeps it. With the join (default), the three channels form one multiplet, H/L and M/L ~1.
+add_test("TOPP_MS1LabeledWorkflow_24_vetoed_shared" ${TOPP_BIN_PATH}/MS1LabeledWorkflow -test
+  -in ${DATA_DIR_TOPP}/MS1LabeledWorkflow_24_input.mzML
+  -ids ${DATA_DIR_TOPP}/MS1LabeledWorkflow_24.idXML
+  -fasta ${DATA_DIR_TOPP}/MS1LabeledWorkflow_8.fasta
+  -labels "[][Lys4,Arg6][Lys8,Arg10]"
+  -proteinFDR 1.0
+  -ratios:min_ratio_count 1
+  -join_channels false
+  -requantify_vetoed true
+  -out_cxml ${TESTS_TEMP_DIR}/MS1LabeledWorkflow_24_vetoed_shared.tmp.consensusXML)
+set_tests_properties("TOPP_MS1LabeledWorkflow_24_vetoed_shared" PROPERTIES PASS_REGULAR_EXPRESSION "Of 4 channel.s. not quantifiable because another multiplet reserved peaks at their position, 0 were measured from the peaks of unidentified multiplets that can be the peptide and 0 gave no value there .'-requantify_vetoed'.. left as they are: 0 on another identified peptide, 2 on another multiplet of the same peptide, 0 on an unidentified multiplet that cannot be the peptide, 0 on a multiplet the join did not join, 0 on another channel's isotopes of an unidentified multiplet, 2 whose value read the same unidentified multiplet's peaks as another channel's")
+add_test("TOPP_MS1LabeledWorkflow_24_vetoed_shared_out1" ${DIFF} -whitelist "spectra_data" "map id=" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/MS1LabeledWorkflow_24_vetoed_shared.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/MS1LabeledWorkflow_24_shared_out.consensusXML )
+set_tests_properties("TOPP_MS1LabeledWorkflow_24_vetoed_shared_out1" PROPERTIES DEPENDS "TOPP_MS1LabeledWorkflow_24_vetoed_shared")
+add_test("TOPP_MS1LabeledWorkflow_24_join" ${TOPP_BIN_PATH}/MS1LabeledWorkflow -test
+  -in ${DATA_DIR_TOPP}/MS1LabeledWorkflow_24_input.mzML
+  -ids ${DATA_DIR_TOPP}/MS1LabeledWorkflow_24.idXML
+  -fasta ${DATA_DIR_TOPP}/MS1LabeledWorkflow_8.fasta
+  -labels "[][Lys4,Arg6][Lys8,Arg10]"
+  -proteinFDR 1.0
+  -ratios:min_ratio_count 1
+  -out_cxml ${TESTS_TEMP_DIR}/MS1LabeledWorkflow_24_join.tmp.consensusXML)
+set_tests_properties("TOPP_MS1LabeledWorkflow_24_join" PROPERTIES PASS_REGULAR_EXPRESSION "2 partial multiplet.s. were found to be other channels of an identified partial multiplet and were joined to it, re-measured over common spectra. 0 such candidate.s. were not joined")
+add_test("TOPP_MS1LabeledWorkflow_24_join_out1" ${DIFF} -whitelist "spectra_data" "map id=" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/MS1LabeledWorkflow_24_join.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/MS1LabeledWorkflow_24_join_out.consensusXML )
+set_tests_properties("TOPP_MS1LabeledWorkflow_24_join_out1" PROPERTIES DEPENDS "TOPP_MS1LabeledWorkflow_24_join")
+# MS1LabeledWorkflow_26 (generator MS1LabeledWorkflow_26_input_generate.py): SVEDLAFGNYQGEDVTALFEK 1:0:1, light and heavy detected
+# separately, the heavy identified, the medium absent; the light M+4 and M+5 lie 5 ppm below the Lys4 channel's M0 and M+1. Without the
+# join, both missing channels of the heavy multiplet lie on the unidentified light multiplet's reserved peaks: the light is measured
+# from them (L = H), the medium is not, since the light multiplet's peaks there are its isotopes, not a medium channel (before:
+# medium measured from the light M+4/M+5, and both values then dropped as reading the same multiplet's peaks).
+add_test("TOPP_MS1LabeledWorkflow_26_vetoed" ${TOPP_BIN_PATH}/MS1LabeledWorkflow -test
+  -in ${DATA_DIR_TOPP}/MS1LabeledWorkflow_26_input.mzML
+  -ids ${DATA_DIR_TOPP}/MS1LabeledWorkflow_26.idXML
+  -fasta ${DATA_DIR_TOPP}/MS1LabeledWorkflow_26.fasta
+  -labels "[][Lys4,Arg6][Lys8,Arg10]"
+  -proteinFDR 1.0
+  -ratios:min_ratio_count 1
+  -join_channels false
+  -requantify_vetoed true
+  -out_cxml ${TESTS_TEMP_DIR}/MS1LabeledWorkflow_26_vetoed.tmp.consensusXML)
+set_tests_properties("TOPP_MS1LabeledWorkflow_26_vetoed" PROPERTIES PASS_REGULAR_EXPRESSION "Of 2 channel.s. not quantifiable because another multiplet reserved peaks at their position, 1 were measured from the peaks of unidentified multiplets that can be the peptide and 0 gave no value there .'-requantify_vetoed'.. left as they are: 0 on another identified peptide, 0 on another multiplet of the same peptide, 0 on an unidentified multiplet that cannot be the peptide, 0 on a multiplet the join did not join, 1 on another channel's isotopes of an unidentified multiplet, 0 whose value read")
+add_test("TOPP_MS1LabeledWorkflow_26_vetoed_out1" ${DIFF} -whitelist "spectra_data" "map id=" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/MS1LabeledWorkflow_26_vetoed.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/MS1LabeledWorkflow_26_vetoed_out.consensusXML )
+set_tests_properties("TOPP_MS1LabeledWorkflow_26_vetoed_out1" PROPERTIES DEPENDS "TOPP_MS1LabeledWorkflow_26_vetoed")
+
 # -targeted_quantification: identified peptides without a multiplet. MS1LabeledWorkflow_11 is a synthetic SILAC duplex (2+, one MS1
 # spectrum per second, Gaussian elution):
 #   YVNDLAGHEK 1:1, detected; its heavy identification loses to the light one and stays unassigned, but the peptide is quantified in
@@ -5494,7 +5954,7 @@ set_tests_properties("TOPP_MS1LabeledWorkflow_14_join_out1" PROPERTIES DEPENDS "
 
 # -targeted_quantification with triple Dimethyl: MS1LabeledWorkflow_15 (2+, one MS1 spectrum per second, Gaussian elution; isotopes
 # closer than the FWHM at a resolution of 120,000 at m/z 200 (14-21 ppm here) are merged into one peak, unresolved). Another channel's
-# isotope in a channel's peak is subtracted (left out at >= 20 %), estimated from that channel's monoisotopic peak without the
+# isotope in a channel's peak is subtracted (left out at >= 50 %), estimated from that channel's monoisotopic peak without the
 # isotopes of the channels below it. Light identifications:
 #   SVEDLAFGNYQR 1:1:1, two isotopes per channel, missed by the detection. Its heavy M0/M1 hold the medium's M+4/M+5 (4 ppm;
 #     Dimethyl8 - Dimethyl4 = 4.0193 Da vs 4 x 13C), its medium M0/M1 the light M+4/M+5 (8 ppm; Dimethyl4 - Dimethyl0 = 4.0251 Da),
@@ -5503,11 +5963,11 @@ set_tests_properties("TOPP_MS1LabeledWorkflow_14_join_out1" PROPERTIES DEPENDS "
 #   FTDNTDLFR, light only (two isotopes), co-eluting with GDVTALFEQR: its heavy m/z lies at GDVTALFEQR's light M+1, which that
 #     identified peptide's multiplet reserved: heavy not quantifiable (no value), not measured from those peaks. Medium absent (0).
 #   SVEDLAFGNYQSVEDLAFGNYR (2.5 kDa) 1:1:1, two isotopes per channel: the medium M0 holds 17 % light M+4, the heavy M0 17 % medium
-#     M+4; the medium's part in the heavy is estimated from the medium without the light M+4 (with it: 21 %, heavy left out).
+#     M+4; the medium's part in the heavy is estimated from the medium without the light M+4 (with it, 21 % would be subtracted).
 #   SVEDLAFGNYQGEDVTALFEQLR (2.6 kDa) 1:0:0.25 and SVEDLAFGNYQGEDVTALFEQR (2.5 kDa) 1:0:0.5, the light's M+4 visible at the
 #     medium's m/z: medium not quantifiable (its peak is the light M+4), heavy measured without a medium M+4 (H/L 0.251, 0.501: the
 #     light M+8 in the heavy M0 is beyond the isotopes considered).
-#   TALFEQLSVEDLAFGNYQGDR (2.4 kDa) 1:2:1: the medium M+4 makes up 26 % of the heavy M0 (heavy not quantifiable), M/L 2.
+#   TALFEQLSVEDLAFGNYQGDR (2.4 kDa) 1:2:1: the medium M+4 makes up 26 % of the heavy M0, subtracted: M/L 2, H/L 1.000.
 #   SVEDLAFGNYQGEDVTALR (2.1 kDa) 1:0:1, with an unrelated co-eluting peak at the absent medium's m/z (50 x the channel height),
 #     taken for the medium: its "M+4" and "M+5" would be more than the heavy M0 and M1, heavy not quantifiable; medium not
 #     quantifiable (the unrelated peak occupies its position, so its absence cannot be told).
@@ -5520,17 +5980,17 @@ add_test("TOPP_MS1LabeledWorkflow_15_targeted" ${TOPP_BIN_PATH}/MS1LabeledWorkfl
   -ratios:min_ratio_count 1
   -targeted_quantification true
   -out_cxml ${TESTS_TEMP_DIR}/MS1LabeledWorkflow_15_targeted.tmp.consensusXML)
-set_tests_properties("TOPP_MS1LabeledWorkflow_15_targeted" PROPERTIES PASS_REGULAR_EXPRESSION "Targeted quantification: 7 feature.s. for 7 identification.s. of peptides without a multiplet in this run .7 other channel.s. measured against the identified one, 1 absent, 6 not quantifiable.")
+set_tests_properties("TOPP_MS1LabeledWorkflow_15_targeted" PROPERTIES PASS_REGULAR_EXPRESSION "Targeted quantification: 7 feature.s. for 7 identification.s. of peptides without a multiplet in this run .8 other channel.s. measured against the identified one, 1 absent, 5 not quantifiable.")
 add_test("TOPP_MS1LabeledWorkflow_15_targeted_out1" ${DIFF} -whitelist "spectra_data" "map id=" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/MS1LabeledWorkflow_15_targeted.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/MS1LabeledWorkflow_15_out.consensusXML )
 set_tests_properties("TOPP_MS1LabeledWorkflow_15_targeted_out1" PROPERTIES DEPENDS "TOPP_MS1LabeledWorkflow_15_targeted")
 # the same data with SVEDLAFGNYQR, TALFEQLSVEDLAFGNYQGDR and SVEDLAFGNYQGEDVTALR identified as heavy: the identified channel is
-# corrected as well, so the values are those of the light identifications (SVEDLAFGNYQR H/L 1.0015 vs 0.99997: the isotope
-# distribution is the heavy sequence's, with two 12C fewer); TALFEQLSVEDLAFGNYQGDR's heavy (26 % medium M+4) stays the reference,
-# but is reported not quantifiable, M/L 2. SVEDLAFGNYQGEDVTALR: the subtraction would leave the identified heavy no peaks, so it
+# corrected as well, and every lower channel's isotopes are estimated from that channel's own isotope distribution (the Dimethyl8
+# peptidoform has two natural carbons fewer than the light), so the values are those of the light identifications (with the
+# heavy peptidoform's distribution for all channels: SVEDLAFGNYQR H/L 1.0015, TALFEQLSVEDLAFGNYQGDR H/L 1.011 and M/L 2.006,
+# instead of 1.0000, 1.0002 and 1.9997). SVEDLAFGNYQGEDVTALR: the subtraction would leave the identified heavy no peaks, so it
 # is used as measured (not quantifiable itself) and the light is measured against it, as with the light identification (not
 # dropped for want of a clean elution peak). Plus the isomer TALFEQLSVEDLAFGNYQDGR, identified as heavy at TALFEQLSVEDLAFGNYQGDR's
-# apex with a worse score: its heavy is that identification's (whose heavy is not quantifiable but read as the reference), so it
-# is not quantified (one signal, one peptide).
+# apex with a worse score: its heavy is that identification's reference, so it is not quantified (one signal, one peptide).
 add_test("TOPP_MS1LabeledWorkflow_15_heavy_id" ${TOPP_BIN_PATH}/MS1LabeledWorkflow -test
   -in ${DATA_DIR_TOPP}/MS1LabeledWorkflow_15_input.mzML
   -ids ${DATA_DIR_TOPP}/MS1LabeledWorkflow_15_heavy.idXML
@@ -5554,7 +6014,7 @@ add_test("TOPP_MS1LabeledWorkflow_15_medium_id" ${TOPP_BIN_PATH}/MS1LabeledWorkf
   -ratios:min_ratio_count 1
   -targeted_quantification true
   -out_cxml ${TESTS_TEMP_DIR}/MS1LabeledWorkflow_15_medium_id.tmp.consensusXML)
-set_tests_properties("TOPP_MS1LabeledWorkflow_15_medium_id" PROPERTIES PASS_REGULAR_EXPRESSION "Targeted quantification: 7 feature.s. for 7 identification.s. of peptides without a multiplet in this run .7 other channel.s. measured against the identified one, 1 absent, 6 not quantifiable.")
+set_tests_properties("TOPP_MS1LabeledWorkflow_15_medium_id" PROPERTIES PASS_REGULAR_EXPRESSION "Targeted quantification: 7 feature.s. for 7 identification.s. of peptides without a multiplet in this run .8 other channel.s. measured against the identified one, 1 absent, 5 not quantifiable.")
 add_test("TOPP_MS1LabeledWorkflow_15_medium_id_out1" ${DIFF} -whitelist "spectra_data" "map id=" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/MS1LabeledWorkflow_15_medium_id.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/MS1LabeledWorkflow_15_medium_out.consensusXML )
 set_tests_properties("TOPP_MS1LabeledWorkflow_15_medium_id_out1" PROPERTIES DEPENDS "TOPP_MS1LabeledWorkflow_15_medium_id")
 
@@ -6025,6 +6485,56 @@ set_tests_properties("TOPP_MS1LabeledWorkflow_23" PROPERTIES PASS_REGULAR_EXPRES
 add_test("TOPP_MS1LabeledWorkflow_23_out1" ${DIFF} -whitelist "spectra_data" "map id=" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/MS1LabeledWorkflow_23.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/MS1LabeledWorkflow_23_out.consensusXML )
 set_tests_properties("TOPP_MS1LabeledWorkflow_23_out1" PROPERTIES DEPENDS "TOPP_MS1LabeledWorkflow_23")
 
+# Targeted quantification with triple SILAC Lys4: MS1LabeledWorkflow_25 (generator MS1LabeledWorkflow_25_input_generate.py; 2+, one
+# MS1 spectrum per second, Gaussian elution, light identifications, two isotopes per channel, so the detection finds no multiplet;
+# another channel's isotope closer than the FWHM at a resolution of 120,000 at m/z 200 adds to a channel's peak, unresolved):
+#   SVEDLAFGNYQGEDVTALFEK 2.7:1:1: the light M+4 makes up 30 % of the medium M0 (Lys4 - 4 x 13C = 0.0117 Da): subtracted, M/L 0.370
+#     (1/2.7; not quantifiable with a leave-out at 20 %).
+#   TALFEQLSVEDLAFGNYQGDK 11.6:1:1: the light M+4 makes up 65 % of the medium M0, more than is left of it: medium not quantifiable.
+#   LVNELTEFAK 1:2:2, weak: the identified light shows its first two isotopes in two spectra only (its M+1 is below the floor in the
+#     others), as many as a channel measured against it needs: M/L and H/L 2.000 (not quantified with three).
+#   YVNDLAGHEK 4:1:1, identified in its weak medium (first two isotopes in two spectra) 3 s before the apex and in the light 2 s
+#     after it: the light identification, measured first with three spectra, gives the feature (L 4.59e7, M/L 0.25), not the earlier
+#     medium one from two spectra (L 6.97e6).
+#   SAGLDFVEEK 1:0:0, weak like LVNELTEFAK, nothing at the medium and heavy m/z: both not quantifiable, not absent (a reference from
+#     two spectra cannot tell a weaker channel's absence).
+#   ADLTVEFGNK 1:0:6, the light weak, the heavy strong, identified in the light (PEP 1e-4) and as its isomer DALTVEFGNK in the heavy
+#     (PEP 1e-3): one signal; the heavy identification's peak, from more spectra, is kept despite its worse score (H/L 6.0,
+#     L 1.23e7; the light one's from two spectra: L 1.74e6), medium absent.
+#   GSAEVTLDFK 1:1:1 in the two spectra at 700 and 701 s only (none other within 'algorithm:rt_typical'), apex at 700.3 s: the light
+#     is measured from two spectra (second pass); medium and heavy are not quantifiable, since the correlation of two spectra is 1
+#     whatever their course (accepted at 1:1:1 without the three-spectra condition on co-elution).
+#   NEFLGSVDYK 1:1:1, all its peaks in the two spectra at 580 and 581 s only, amid spectra every second, plus one low peak (4 % of
+#     the apex) at the light M0 at 582 s: as GSAEVTLDFK (light L 9.88e6, medium and heavy not quantifiable), although the smoothed
+#     elution peak spans more spectra than the two with signal and a third one holds a peak of the light (accepted at 1:1:1 if the
+#     condition counts the spectra of the elution peak, or those with any peak of the identified channel, instead of those where it
+#     reaches 10 % of its height).
+add_test("TOPP_MS1LabeledWorkflow_25" ${TOPP_BIN_PATH}/MS1LabeledWorkflow -test
+  -in ${DATA_DIR_TOPP}/MS1LabeledWorkflow_25_input.mzML
+  -ids ${DATA_DIR_TOPP}/MS1LabeledWorkflow_25.idXML
+  -fasta ${DATA_DIR_TOPP}/MS1LabeledWorkflow_25.fasta
+  -labels "[][Lys4,Arg6][Lys8,Arg10]"
+  -proteinFDR 1.0
+  -ratios:min_ratio_count 1
+  -out_cxml ${TESTS_TEMP_DIR}/MS1LabeledWorkflow_25.tmp.consensusXML)
+set_tests_properties("TOPP_MS1LabeledWorkflow_25" PROPERTIES PASS_REGULAR_EXPRESSION "Targeted quantification: 8 feature.s. for 9 identification.s. of peptides without a multiplet in this run .8 other channel.s. measured against the identified one, 1 absent, 7 not quantifiable.. not quantified: 0 identification.s. of peptides quantified in this run, 0 on a channel of another peptide's multiplet, 1 on the signal of a better identification of another peptide, 0 without a clean elution peak")
+add_test("TOPP_MS1LabeledWorkflow_25_out1" ${DIFF} -whitelist "spectra_data" "map id=" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/MS1LabeledWorkflow_25.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/MS1LabeledWorkflow_25_out.consensusXML )
+set_tests_properties("TOPP_MS1LabeledWorkflow_25_out1" PROPERTIES DEPENDS "TOPP_MS1LabeledWorkflow_25")
+# ... with SVEDLAFGNYQGEDVTALFEK identified in its heavy (Lys8) channel (MS1LabeledWorkflow_25_heavy_id.idXML): the light M+4 in the
+# medium M0 is estimated from the light channel's isotope distribution, which has six natural carbons more than the Lys8
+# peptidoform's, so M/L 0.370 and H/L 0.371 as with the light identification (0.387 and 0.375 with the identified peptidoform's).
+add_test("TOPP_MS1LabeledWorkflow_25_heavy_id" ${TOPP_BIN_PATH}/MS1LabeledWorkflow -test
+  -in ${DATA_DIR_TOPP}/MS1LabeledWorkflow_25_input.mzML
+  -ids ${DATA_DIR_TOPP}/MS1LabeledWorkflow_25_heavy_id.idXML
+  -fasta ${DATA_DIR_TOPP}/MS1LabeledWorkflow_25.fasta
+  -labels "[][Lys4,Arg6][Lys8,Arg10]"
+  -proteinFDR 1.0
+  -ratios:min_ratio_count 1
+  -out_cxml ${TESTS_TEMP_DIR}/MS1LabeledWorkflow_25_heavy_id.tmp.consensusXML)
+set_tests_properties("TOPP_MS1LabeledWorkflow_25_heavy_id" PROPERTIES PASS_REGULAR_EXPRESSION "Targeted quantification: 8 feature.s. for 9 identification.s. of peptides without a multiplet in this run .8 other channel.s. measured against the identified one, 1 absent, 7 not quantifiable..")
+add_test("TOPP_MS1LabeledWorkflow_25_heavy_id_out1" ${DIFF} -whitelist "spectra_data" "map id=" "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/MS1LabeledWorkflow_25_heavy_id.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/MS1LabeledWorkflow_25_heavy_out.consensusXML )
+set_tests_properties("TOPP_MS1LabeledWorkflow_25_heavy_id_out1" PROPERTIES DEPENDS "TOPP_MS1LabeledWorkflow_25_heavy_id")
+
 
 # INIUpdater:
 add_test("TOPP_INIUpdater_1" ${TOPP_BIN_PATH}/INIUpdater -test -in ${DATA_DIR_TOPP}/INIUpdater_1_noupdate.toppas -out ${TESTS_TEMP_DIR}/INIUpdater_1_noupdate.tmp.toppas)
@@ -6102,6 +6612,38 @@ set_tests_properties("TOPP_EntrapmentEvaluator_1_out" PROPERTIES DEPENDS "TOPP_E
 add_test("TOPP_EntrapmentEvaluator_2" ${TOPP_BIN_PATH}/EntrapmentEvaluator -test -in ${DATA_DIR_TOPP}/EntrapmentEvaluator_2_input.idXML -database ${DATA_DIR_TOPP}/DecoyDatabase_10_out.fasta -out ${TESTS_TEMP_DIR}/EntrapmentEvaluator_2.tmp.tsv -q_value 0.005 0.01)
 add_test("TOPP_EntrapmentEvaluator_2_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/EntrapmentEvaluator_2.tmp.tsv -in2 ${DATA_DIR_TOPP}/EntrapmentEvaluator_2_output.tsv )
 set_tests_properties("TOPP_EntrapmentEvaluator_2_out" PROPERTIES DEPENDS "TOPP_EntrapmentEvaluator_2")
+# protein and protein-group levels from protein q-values (as Epifany -protein_fdr true writes them)
+add_test("TOPP_EntrapmentEvaluator_3" ${TOPP_BIN_PATH}/EntrapmentEvaluator -test -in ${DATA_DIR_TOPP}/EntrapmentEvaluator_3_input.idXML -database ${DATA_DIR_TOPP}/DecoyDatabase_10_out.fasta -out ${TESTS_TEMP_DIR}/EntrapmentEvaluator_3.tmp.tsv -q_value 0.01 0.05)
+add_test("TOPP_EntrapmentEvaluator_3_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/EntrapmentEvaluator_3.tmp.tsv -in2 ${DATA_DIR_TOPP}/EntrapmentEvaluator_3_output.tsv )
+set_tests_properties("TOPP_EntrapmentEvaluator_3_out" PROPERTIES DEPENDS "TOPP_EntrapmentEvaluator_3")
+
+# ... RNA reverse with keep_terminal_nucleotides
+add_test("TOPP_DecoyDatabase_rna_terminal" ${TOPP_BIN_PATH}/DecoyDatabase -test -type RNA -in ${DATA_DIR_TOPP}/DecoyDatabase_4.fasta -out ${TESTS_TEMP_DIR}/DecoyDatabase_rna_terminal.tmp.fasta -decoy_string "DECOY_SEQ_" -decoy_string_position "prefix" -method reverse -seed 42 -keep_terminal_nucleotides)
+add_test("TOPP_DecoyDatabase_rna_terminal_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/DecoyDatabase_rna_terminal.tmp.fasta -in2 ${DATA_DIR_TOPP}/DecoyDatabase_rna_terminal_out.fasta )
+set_tests_properties("TOPP_DecoyDatabase_rna_terminal_out" PROPERTIES DEPENDS "TOPP_DecoyDatabase_rna_terminal")
+# ... RNA reverse with RNase_T1 digestion
+add_test("TOPP_DecoyDatabase_rna_rnase_reverse" ${TOPP_BIN_PATH}/DecoyDatabase -test -type RNA -in ${DATA_DIR_TOPP}/DecoyDatabase_4.fasta -out ${TESTS_TEMP_DIR}/DecoyDatabase_rna_rnase_reverse.tmp.fasta -decoy_string "DECOY_SEQ_" -decoy_string_position "prefix" -method reverse -seed 42 -rnase RNase_T1)
+add_test("TOPP_DecoyDatabase_rna_rnase_reverse_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/DecoyDatabase_rna_rnase_reverse.tmp.fasta -in2 ${DATA_DIR_TOPP}/DecoyDatabase_rna_rnase_reverse_out.fasta )
+set_tests_properties("TOPP_DecoyDatabase_rna_rnase_reverse_out" PROPERTIES DEPENDS "TOPP_DecoyDatabase_rna_rnase_reverse")
+# ... RNA shuffle with RNase_T1 digestion and fixed terminal nucleotides
+add_test("TOPP_DecoyDatabase_rna_rnase_shuffle" ${TOPP_BIN_PATH}/DecoyDatabase -test -type RNA -in ${DATA_DIR_TOPP}/DecoyDatabase_4.fasta -out ${TESTS_TEMP_DIR}/DecoyDatabase_rna_rnase_shuffle.tmp.fasta -decoy_string "DECOY_SEQ_" -decoy_string_position "prefix" -method shuffle -seed 42 -rnase RNase_T1 -keep_terminal_nucleotides)
+add_test("TOPP_DecoyDatabase_rna_rnase_shuffle_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/DecoyDatabase_rna_rnase_shuffle.tmp.fasta -in2 ${DATA_DIR_TOPP}/DecoyDatabase_rna_rnase_shuffle_out.fasta )
+set_tests_properties("TOPP_DecoyDatabase_rna_rnase_shuffle_out" PROPERTIES DEPENDS "TOPP_DecoyDatabase_rna_rnase_shuffle")
+# ... overlapping RNase products must fail cleanly before an output is created.
+foreach(method reverse shuffle)
+  add_test(NAME "TOPP_DecoyDatabase_rna_reject_overlaps_${method}" COMMAND ${CMAKE_COMMAND}
+    "-DCOMMAND=${TOPP_BIN_PATH}/DecoyDatabase;-test;-type;RNA;-in;${DATA_DIR_TOPP}/DecoyDatabase_4.fasta;-out;${TESTS_TEMP_DIR}/DecoyDatabase_rna_reject_overlaps_${method}.tmp.fasta;-rnase;unspecific cleavage;-method;${method}"
+    -DEXPECTED_CODE=6
+    "-DEXPECTED_OUTPUT_REGEX=Invalid string parameter value 'unspecific cleavage' for parameter 'rnase'"
+    "-DABSENT_FILE=${TESTS_TEMP_DIR}/DecoyDatabase_rna_reject_overlaps_${method}.tmp.fasta"
+    -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+  # ... an RNase that cuts at every site must report that its decoy is unchanged.
+  add_test(NAME "TOPP_DecoyDatabase_rna_single_residue_${method}" COMMAND ${CMAKE_COMMAND}
+    "-DCOMMAND=${TOPP_BIN_PATH}/DecoyDatabase;-test;-type;RNA;-in;${DATA_DIR_TOPP}/DecoyDatabase_4.fasta;-out;${TESTS_TEMP_DIR}/DecoyDatabase_rna_single_residue_${method}.tmp.fasta;-rnase;RNase_H;-method;${method}"
+    -DEXPECTED_CODE=0
+    "-DEXPECTED_OUTPUT_REGEX=single-nucleotide fragments.*the decoy is identical to the target"
+    -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+endforeach()
 
 
 # SimpleSearchEngine:
@@ -9272,6 +9814,9 @@ set_tests_properties("TOPP_Digestor_1_out" PROPERTIES DEPENDS "TOPP_Digestor_1")
 add_test("TOPP_Digestor_2" ${TOPP_BIN_PATH}/Digestor -test -in ${DATA_DIR_TOPP}/Digestor_1_input.fasta -out ${TESTS_TEMP_DIR}/Digestor_2_output.tmp.fasta -min_length 1 -missed_cleavages 0 -replace_ambiguous)
 add_test("TOPP_Digestor_2_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/Digestor_2_output.tmp.fasta -in2 ${DATA_DIR_TOPP}/Digestor_2_output.fasta)
 set_tests_properties("TOPP_Digestor_2_out" PROPERTIES DEPENDS "TOPP_Digestor_2")
+add_test("TOPP_Digestor_3" ${TOPP_BIN_PATH}/Digestor -test -in ${DATA_DIR_TOPP}/Digestor_1_input.fasta -out ${TESTS_TEMP_DIR}/Digestor_3_output.tmp.fasta -min_length 1 -missed_cleavages 0 -motif gR -FASTA:ID both)
+add_test("TOPP_Digestor_3_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/Digestor_3_output.tmp.fasta -in2 ${DATA_DIR_TOPP}/Digestor_3_output.fasta)
+set_tests_properties("TOPP_Digestor_3_out" PROPERTIES DEPENDS "TOPP_Digestor_3")
 
 
 #------------------------------------------------------------------------------
@@ -9302,6 +9847,33 @@ set_tests_properties("TOPP_Epifany_4_out" PROPERTIES DEPENDS "TOPP_Epifany_4")
 add_test("TOPP_Epifany_5" ${TOPP_BIN_PATH}/Epifany -test -in ${DATA_DIR_TOPP}/THIRDPARTY/FidoAdapter_1_input_singlerun.idXML -algorithm:model_parameters:prot_prior 0.7 -algorithm:model_parameters:pep_spurious_emission 0.001 -algorithm:model_parameters:pep_emission 0.1 -greedy_group_resolution remove_proteins_wo_evidence -protein_fdr true -picked_fdr false -out ${TESTS_TEMP_DIR}/Epifany_5_out.tmp.idXML)
 add_test("TOPP_Epifany_5_out" ${DIFF} -whitelist "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/Epifany_5_out.tmp.idXML -in2 ${DATA_DIR_TOPP}/Epifany_4_out_singlerun_fdr.idXML)
 set_tests_properties("TOPP_Epifany_5_out" PROPERTIES DEPENDS "TOPP_Epifany_5")
+# protein q-values from the posteriors (no decoys needed)
+add_test("TOPP_Epifany_6" ${TOPP_BIN_PATH}/Epifany -test -in ${DATA_DIR_TOPP}/THIRDPARTY/FidoAdapter_1_input_singlerun.idXML -algorithm:model_parameters:prot_prior 0.7 -algorithm:model_parameters:pep_spurious_emission 0.001 -algorithm:model_parameters:pep_emission 0.1 -greedy_group_resolution remove_proteins_wo_evidence -protein_fdr true -protein_fdr_method posterior -out ${TESTS_TEMP_DIR}/Epifany_6_out.tmp.idXML)
+add_test("TOPP_Epifany_6_out" ${DIFF} -whitelist "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/Epifany_6_out.tmp.idXML -in2 ${DATA_DIR_TOPP}/Epifany_6_out.idXML)
+set_tests_properties("TOPP_Epifany_6_out" PROPERTIES DEPENDS "TOPP_Epifany_6")
+# unobserved peptides: Epifany_7_input.fasta is synthetic (the observed peptides of each protein of the input, plus one
+# unobserved tryptic peptide for every second protein); the input itself serves as the reference run
+add_test("TOPP_Epifany_7" ${TOPP_BIN_PATH}/Epifany -test -in ${DATA_DIR_TOPP}/THIRDPARTY/FidoAdapter_1_input_singlerun.idXML -algorithm:model_parameters:prot_prior 0.7 -algorithm:model_parameters:pep_spurious_emission 0.001 -algorithm:model_parameters:pep_emission 0.1 -greedy_group_resolution remove_proteins_wo_evidence -missing_peptides:fasta ${DATA_DIR_TOPP}/Epifany_7_input.fasta -missing_peptides:reference ${DATA_DIR_TOPP}/THIRDPARTY/FidoAdapter_1_input_singlerun.idXML -out ${TESTS_TEMP_DIR}/Epifany_7_out.tmp.idXML)
+add_test("TOPP_Epifany_7_out" ${DIFF} -whitelist "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/Epifany_7_out.tmp.idXML -in2 ${DATA_DIR_TOPP}/Epifany_7_out.idXML)
+set_tests_properties("TOPP_Epifany_7_out" PROPERTIES DEPENDS "TOPP_Epifany_7")
+# parameters chosen by the marginal likelihood (grid search without decoys), small components solved exactly, undamped trees
+add_test("TOPP_Epifany_8" ${TOPP_BIN_PATH}/Epifany -test -in ${DATA_DIR_TOPP}/THIRDPARTY/FidoAdapter_1_input_singlerun.idXML -algorithm:param_optimize:objective marginal_likelihood -algorithm:exact_inference:max_proteins 12 -algorithm:exact_inference:undamped_trees true -greedy_group_resolution remove_proteins_wo_evidence -out ${TESTS_TEMP_DIR}/Epifany_8_out.tmp.idXML)
+add_test("TOPP_Epifany_8_out" ${DIFF} -whitelist "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/Epifany_8_out.tmp.idXML -in2 ${DATA_DIR_TOPP}/Epifany_8_out.idXML)
+set_tests_properties("TOPP_Epifany_8_out" PROPERTIES DEPENDS "TOPP_Epifany_8")
+# pep_prior estimated from the PSMs (1 - mean probability of the target PSMs)
+add_test("TOPP_Epifany_9" ${TOPP_BIN_PATH}/Epifany -test -in ${DATA_DIR_TOPP}/THIRDPARTY/FidoAdapter_1_input_singlerun.idXML -algorithm:model_parameters:prot_prior 0.7 -algorithm:model_parameters:pep_spurious_emission 0.001 -algorithm:model_parameters:pep_emission 0.1 -algorithm:model_parameters:pep_prior_from_data true -greedy_group_resolution remove_proteins_wo_evidence -out ${TESTS_TEMP_DIR}/Epifany_9_out.tmp.idXML)
+add_test("TOPP_Epifany_9_out" ${DIFF} -whitelist "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/Epifany_9_out.tmp.idXML -in2 ${DATA_DIR_TOPP}/Epifany_9_out.idXML)
+set_tests_properties("TOPP_Epifany_9_out" PROPERTIES DEPENDS "TOPP_Epifany_9")
+# detectabilities scaled by MS1 intensity: Epifany_10_input.idXML holds the first 50 spectra of
+# FidoAdapter_1_input_singlerun.idXML with spectrum references, Epifany_10_input.mzML their spectra (precursors only, with
+# synthetic intensities: low if a protein of the spectrum has an unobserved theoretical peptide, else high); the input
+# serves as the reference run
+add_test("TOPP_Epifany_10" ${TOPP_BIN_PATH}/Epifany -test -in ${DATA_DIR_TOPP}/Epifany_10_input.idXML -algorithm:model_parameters:prot_prior 0.7 -algorithm:model_parameters:pep_spurious_emission 0.001 -algorithm:model_parameters:pep_emission 0.1 -greedy_group_resolution remove_proteins_wo_evidence -missing_peptides:fasta ${DATA_DIR_TOPP}/Epifany_7_input.fasta -missing_peptides:reference ${DATA_DIR_TOPP}/Epifany_10_input.idXML -missing_peptides:reference_spectra ${DATA_DIR_TOPP}/Epifany_10_input.mzML -missing_peptides:spectra ${DATA_DIR_TOPP}/Epifany_10_input.mzML -missing_peptides:intensity_bins 3 -out ${TESTS_TEMP_DIR}/Epifany_10_out.tmp.idXML)
+add_test("TOPP_Epifany_10_out" ${DIFF} -whitelist "InferenceEngineVersion" -in1 ${TESTS_TEMP_DIR}/Epifany_10_out.tmp.idXML -in2 ${DATA_DIR_TOPP}/Epifany_10_out.idXML)
+set_tests_properties("TOPP_Epifany_10_out" PROPERTIES DEPENDS "TOPP_Epifany_10")
+# reference spectra need one mzML per reference run
+add_test("TOPP_Epifany_10_wrong_reference_spectra" ${TOPP_BIN_PATH}/Epifany -test -in ${DATA_DIR_TOPP}/Epifany_10_input.idXML -missing_peptides:fasta ${DATA_DIR_TOPP}/Epifany_7_input.fasta -missing_peptides:reference ${DATA_DIR_TOPP}/Epifany_10_input.idXML -missing_peptides:reference_spectra ${DATA_DIR_TOPP}/Epifany_10_input.mzML ${DATA_DIR_TOPP}/Epifany_10_input.mzML -out ${TESTS_TEMP_DIR}/Epifany_10_wrong.tmp.idXML)
+set_tests_properties("TOPP_Epifany_10_wrong_reference_spectra" PROPERTIES WILL_FAIL 1)
 
 #------------------------------------------------------------------------------
 # QCCalculator:

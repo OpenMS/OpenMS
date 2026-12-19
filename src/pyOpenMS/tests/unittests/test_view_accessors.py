@@ -200,3 +200,105 @@ def test_mrm_transition_group_views():
     assert len(group.chromatogram_views()) == 1
     with pytest.raises(IndexError):
         group.feature_view(99)
+
+
+def _imaging_experiment(rts: tuple[float, ...] = (1.0, 2.0, 3.0)) -> pyopenms.MSImagingExperiment:
+    """Spectra 0, 1, 2 at pixels (0, 0), (1, 0), (0, 1) of a 2x2 grid."""
+    cells = [(0, 0), (1, 0), (0, 1)][:len(rts)]
+    geom = pyopenms.MSImagingGeometry.fromPixels([x for x, _ in cells], [y for _, y in cells], list(range(len(cells))), width=2, height=2)
+    return pyopenms.MSImagingExperiment(_experiment(rts), geom)
+
+
+def test_imaging_spectrum_view_edit_lands_without_write_back():
+    mie = _imaging_experiment()
+    mie.spectrum_view(0).setRT(50.0)
+    assert mie[0].getRT() == 50.0
+    mie.spectrum_view(x=0, y=1).setRT(60.0)
+    assert mie.getSpectrum(x=0, y=1).getRT() == 60.0
+    assert mie[2].getRT() == 60.0                     # pixel (0, 1) is spectrum 2
+    assert mie[1].getRT() == 2.0
+
+
+def test_imaging_spectrum_view_identity_is_stable():
+    mie = _imaging_experiment()
+    view = mie.spectrum_view(0)
+    assert mie.spectrum_view(0) is view
+    assert mie.spectrum_view(x=0, y=0) is view
+
+
+def test_imaging_spectrum_view_keeps_parent_alive():
+    mie = _imaging_experiment(rts=(7.0,))
+    view = mie.spectrum_view(0)
+    pixel_view = mie.spectrum_view(x=0, y=0)
+    del mie
+    gc.collect()
+    assert view.getRT() == 7.0
+    assert pixel_view.getRT() == 7.0
+
+
+def test_imaging_spectrum_view_bounds_checked():
+    mie = _imaging_experiment()
+    with pytest.raises(IndexError):
+        mie.spectrum_view(99)
+    for i in (-1, -4):
+        with pytest.raises(IndexError):
+            mie.spectrum_view(i)                     # a spectrum index is not counted from the end
+    assert mie.spectrum_view(x=1, y=1) is None       # nothing acquired at (1, 1)
+    with pytest.raises(IndexError):
+        mie.spectrum_view(x=2, y=0)                  # outside the raster
+    with pytest.raises(TypeError):
+        mie.spectrum_view(0, 0)                      # x and y are keyword-only
+
+
+def test_imaging_spectrum_views_follow_the_spectrum_index():
+    mie = _imaging_experiment()
+    geom = pyopenms.MSImagingGeometry.fromPixels([0, 1], [0, 0], [2, 0])   # pixel (0, 0) -> spectrum 2, (1, 0) -> 0
+    mie.setGeometry(geom)
+
+    assert [view.getRT() for view in mie.spectrum_views()] == [1.0, 2.0, 3.0]
+    mie.spectrum_view(2).setRT(30.0)
+    assert mie.getMSExperiment().getSpectrum(2).getRT() == 30.0
+    assert mie.spectrum_view(2) is mie.spectrum_view(x=0, y=0)
+    with pytest.raises(IndexError):
+        mie.spectrum_view(3)
+
+
+def test_imaging_spectra_view_and_iterator_edit_all_elements():
+    mie = _imaging_experiment()
+    for view in mie.spectrum_views():
+        view.setRT(view.getRT() + 1.0)
+    assert [mie[i].getRT() for i in range(3)] == [2.0, 3.0, 4.0]
+
+    for view in mie.iter_spectrum_views():
+        view.setRT(0.0)
+    assert [mie[i].getRT() for i in range(3)] == [0.0, 0.0, 0.0]
+
+
+def test_imaging_experiment_view():
+    mie = _imaging_experiment()
+
+    exp = mie.experiment_view()
+    exp.setComment("edited")
+    exp.spectrum_view(0).setRT(50.0)
+    assert mie.getMSExperiment().getComment() == "edited"
+    assert mie[0].getRT() == 50.0
+    assert not hasattr(mie, "geometry_view")
+
+    del mie
+    gc.collect()
+    assert exp.getComment() == "edited"
+
+
+def test_imaging_views_do_not_change_the_copy_getters():
+    mie = _imaging_experiment()
+    held = mie[0]
+    held.setRT(999.0)
+    assert mie[0].getRT() == 1.0
+    held = mie.getSpectrum(x=0, y=0)
+    held.setRT(999.0)
+    assert mie.getSpectrum(x=0, y=0).getRT() == 1.0
+    mie.getMSExperiment().setComment("lost")
+    assert mie.getMSExperiment().getComment() == ""
+    geom = mie.getGeometry()
+    for setter in ("setDimensions", "setPixelSize", "addPixel", "clear", "addRegion"):
+        assert not hasattr(geom, setter)              # the returned geometry cannot be changed

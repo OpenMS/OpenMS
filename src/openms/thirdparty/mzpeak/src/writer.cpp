@@ -176,6 +176,7 @@ spectra_index_json(bool with_data,
        {{"ms level", "ms_level", "MS:1000511", ""},
         {"scan polarity", "scan_polarity", "MS:1000465", ""},
         {"spectrum representation", "spectrum_representation", "MS:1000525", ""},
+        {"spectrum type", "spectrum_type", "MS:1000559", ""},
         {"number of data points", "number_of_data_points", "MS:1003060", ""},
         {"number of peaks", "number_of_peaks", "MS:1003059", ""}}});
   for (auto& facet : spectra_facet_entries()) files.push_back(std::move(facet));
@@ -212,7 +213,9 @@ Util::SpectrumMetaRow metadata_row(std::size_t i, const SpectrumData& s)
           /*representation=*/s.centroid ? "MS:1000127" : "MS:1000128",
           /*precursors=*/s.precursors,
           /*ion_mobility=*/s.ion_mobility,
-          /*ion_mobility_type=*/s.ion_mobility_type};
+          /*ion_mobility_type=*/s.ion_mobility_type,
+          /*filter_string=*/s.filter_string,
+          /*spectrum_type=*/s.spectrum_type};
 }
 
 std::vector<Util::SpectrumMetaRow>
@@ -517,6 +520,7 @@ std::vector<Member> build_run_members(const RunContents& contents,
          {{"ms level", "ms_level", "MS:1000511", ""},
           {"scan polarity", "scan_polarity", "MS:1000465", ""},
           {"spectrum representation", "spectrum_representation", "MS:1000525", ""},
+          {"spectrum type", "spectrum_type", "MS:1000559", ""},
           {"number of data points", "number_of_data_points", "MS:1003060", ""},
           {"number of peaks", "number_of_peaks", "MS:1003059", ""}}});
 

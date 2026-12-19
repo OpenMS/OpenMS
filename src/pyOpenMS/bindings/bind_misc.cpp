@@ -64,6 +64,7 @@
 #include <OpenMS/ANALYSIS/QUANTITATION/AbsoluteQuantitation.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/AbsoluteQuantitationMethod.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/IsobaricChannelExtractor.h>
+#include <OpenMS/ANALYSIS/QUANTITATION/IsobaricSpectrumQuantifier.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/IsobaricQuantifier.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/IsobaricQuantitationMethod.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/IsotopeLabelingMDVs.h>
@@ -192,6 +193,7 @@
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/set.h>
 #include <nanobind/stl/shared_ptr.h>
+#include <nanobind/stl/unordered_map.h>
 #include <nanobind/stl/vector.h>
 #include <sstream>
 #include "binding_utils.h"
@@ -556,7 +558,8 @@ Calculates false discovery rates (FDR) from identifications
         .def("applyBasic", [](OpenMS::FalseDiscoveryRate& self, OpenMS::ProteinIdentification& id, bool groups_too) { self.applyBasic(id, groups_too); }, "id"_a, "groups_too"_a = true, "Applies basic FDR calculation on protein level")
         .def("applyBasicPeptideLevel", [](OpenMS::FalseDiscoveryRate& self, OpenMS::PeptideIdentificationList& ids) { self.applyBasicPeptideLevel(ids); }, "ids"_a, "Applies basic peptide-level FDR calculation")
         .def("applyBasicPeptideLevel", [](OpenMS::FalseDiscoveryRate& self, OpenMS::ConsensusMap& cmap, bool use_unassigned_peptides) { self.applyBasicPeptideLevel(cmap, use_unassigned_peptides); }, "cmap"_a, "use_unassigned_peptides"_a = true, "Applies basic peptide-level FDR calculation on ConsensusMap")
-        .def("applyEstimated", [](const OpenMS::FalseDiscoveryRate& self, std::vector<OpenMS::ProteinIdentification> ids) { self.applyEstimated(ids); return ids; }, "ids"_a, "Applies estimated FDR calculation on protein IDs")
+        .def("applyEstimated", [](const OpenMS::FalseDiscoveryRate& self, std::vector<OpenMS::ProteinIdentification> ids) { self.applyEstimated(ids); return ids; }, "ids"_a, "Protein q-values from the posteriors (mean PEP of the accepted targets) on the first run, with groups; returns the runs")
+        .def("applyEstimated", [](const OpenMS::FalseDiscoveryRate& self, OpenMS::ProteinIdentification& id, bool groups_too) { self.applyEstimated(id, groups_too); }, "id"_a, "groups_too"_a = true, "Protein (and group) q-values from the posteriors (mean PEP of the accepted targets), in place; no decoys needed")
         .def("rocN", [](const OpenMS::FalseDiscoveryRate& self, const OpenMS::PeptideIdentificationList& ids, size_t fp_cutoff) { return self.rocN(ids, fp_cutoff); }, "ids"_a, "fp_cutoff"_a, "Calculates the ROC-N value (AUC) for peptide IDs")
         .def("rocN", [](const OpenMS::FalseDiscoveryRate& self, const OpenMS::PeptideIdentificationList& ids, size_t fp_cutoff, const std::string& identifier) { return self.rocN(ids, fp_cutoff, identifier); }, "ids"_a, "fp_cutoff"_a, "identifier"_a, "Calculates the ROC-N value for a specific identifier")
         ;
@@ -1308,6 +1311,14 @@ allows them learn this
         .def("__deepcopy__", [](const OpenMS::IMTypes& self, nb::dict) { return OpenMS::IMTypes(self); }, "memo"_a)
         .def_static("determineIMFormat", [](const OpenMS::MSExperiment& exp, int ms_level) { return OpenMS::IMTypes::determineIMFormat(exp, ms_level); }, "exp"_a, "ms_level"_a)
         .def_static("determineIMFormat", [](const OpenMS::MSSpectrum& spec) { return OpenMS::IMTypes::determineIMFormat(spec); }, "spec"_a)
+        .def_static("oneOverK0ToCCS", [](double one_over_k0, double mz, int charge, double buffer_gas_mass) {
+            return OpenMS::IMTypes::oneOverK0ToCCS(one_over_k0, mz, charge, buffer_gas_mass);
+        }, "one_over_k0"_a, "mz"_a, "charge"_a, "buffer_gas_mass"_a = OpenMS::IMTypes::N2_BUFFER_GAS_MASS,
+        "Collision cross section (CCS, Å²) of an ion with reduced inverse ion mobility one_over_k0 (V*s/cm²), m/z and charge (Mason-Schamp, N2 buffer gas by default)")
+        .def_static("ccsToOneOverK0", [](double ccs, double mz, int charge, double buffer_gas_mass) {
+            return OpenMS::IMTypes::ccsToOneOverK0(ccs, mz, charge, buffer_gas_mass);
+        }, "ccs"_a, "mz"_a, "charge"_a, "buffer_gas_mass"_a = OpenMS::IMTypes::N2_BUFFER_GAS_MASS,
+        "Reduced inverse ion mobility (1/K0, V*s/cm²) of an ion with collision cross section ccs (Å²), m/z and charge: the inverse of oneOverK0ToCCS()")
 
         .def_static("toDriftTimeUnit", [](const std::string& dtu_string) {
             return OpenMS::toDriftTimeUnit(dtu_string);
@@ -2495,6 +2506,66 @@ referring to it. For inference across several runs or files, merge the runs firs
 :param greedy_group_resolution: Keep only the best protein association of each "razor" peptide
 :param exp_des: Experimental design, to build an extended graph with replicate information (experimental)
 )doc")
+        .def("setTheoreticalPeptides", &OpenMS::BayesianProteinInferenceAlgorithm::setTheoreticalPeptides, "peptides_by_accession"_a,
+            R"doc(
+Sets the theoretical peptides of proteins for modelling unobserved peptides
+
+A theoretical peptide of a protein that is not part of the sequence of one of the protein's
+PSMs used in the inference (I/L-insensitive) is unobserved. Each one multiplies the protein's
+weight of being present by (1 - pep_emission * detectability), its probability of not being
+observed in the noisy-OR model. Observed peptides that are theoretical peptides get the emission
+probability pep_emission * detectability, too. Proteins without an entry get no such term, so give
+all proteins (including decoys) theoretical peptides. An empty dict turns the model off.
+
+:param peptides_by_accession: Per protein accession, a list of (peptide sequence, detectability)
+)doc")
+        .def_static("computeTheoreticalPeptides", &OpenMS::BayesianProteinInferenceAlgorithm::computeTheoreticalPeptides,
+            "accessions_and_sequences"_a, "enzyme"_a, "min_length"_a, "max_length"_a, "detectability"_a,
+            "reference_runs"_a = std::vector<std::vector<std::string>>(), "pseudo_count"_a = 3.0,
+            R"doc(
+Computes theoretical peptides for setTheoreticalPeptides
+
+Digests each protein without missed cleavages and keeps the peptides with a length in
+[min_length, max_length] (with I replaced by L). Their detectability is ``detectability``, or it
+is learned from reference runs (the observed peptide sequences of other runs or samples): with the
+number m of reference runs in which another theoretical peptide of the protein was observed (one
+unique to it among the given proteins, if it has another one) and the
+number n of those in which the peptide was observed, too (as a cleavage product of an observed
+sequence), e = (n + pseudo_count * f) / (m + pseudo_count) is shrunk towards the pooled fraction
+f = sum(n) / sum(m), and the detectability (relative to pep_emission) is
+min(1, e * detectability / f).
+
+:param accessions_and_sequences: List of (accession, protein sequence)
+:param enzyme: Name of the enzyme, e.g. "Trypsin"
+:param min_length: Minimal peptide length
+:param max_length: Maximal peptide length
+:param detectability: Detectability (the typical value with reference runs)
+:param reference_runs: Per reference run, the observed peptide sequences
+:param pseudo_count: Weight of the pooled fraction in the estimate, in runs
+:returns: Per accession, a list of (peptide sequence, detectability)
+)doc")
+        .def("setIntensityCalibration", &OpenMS::BayesianProteinInferenceAlgorithm::setIntensityCalibration,
+            "reference_runs"_a, "enzyme"_a, "nr_bins"_a = 10,
+            R"doc(
+Scales the detectabilities of each protein by its abundance, from the MS1 intensities of its PSMs
+
+Learns from reference runs how the fraction of observed theoretical peptides of a present protein
+(at least two of its unique theoretical peptides observed, as cleavage products of a PSM's sequence)
+depends on the log10 of the highest precursor intensity A among its other observed peptides: the
+pairs (A, observed) are split into nr_bins bins of equal size; the observed fraction per bin, made
+non-decreasing by isotonic regression, gives f(A) (linearly interpolated, constant beyond the bins), with the pooled
+fraction f. In the inference, A of a protein is the highest log10 precursor intensity (meta value
+``BayesianProteinInferenceAlgorithm.PRECURSOR_INTENSITY`` of the PeptideIdentification) of its
+PSMs with a posterior probability of at least 0.5; proteins without one get the 10% quantile of the
+calibration's A. Its detectabilities d become min(1, d * f(A) / f). Call setTheoreticalPeptides
+first. An empty list (or one without a present protein) turns the scaling off.
+
+:param reference_runs: Per reference run, a list of (peptide sequence, precursor intensity; 0 if unknown)
+:param enzyme: Name of the enzyme of the theoretical peptides, e.g. "Trypsin"
+:param nr_bins: Number of bins of the calibration
+)doc")
+        .def_ro_static("PRECURSOR_INTENSITY", &OpenMS::BayesianProteinInferenceAlgorithm::PRECURSOR_INTENSITY,
+            "Meta value of a PeptideIdentification with the precursor intensity of its spectrum")
         ;
     def_ProgressLogger<OpenMS::BayesianProteinInferenceAlgorithm>(bayesianproteininferencealgorithm_class);
 
@@ -5976,6 +6047,130 @@ Load the content of the xquest.xml file into the provided data structures
         .def(nb::init<const OpenMS::TMTSixPlexQuantitationMethod*>(), "quant_method"_a, nb::keep_alive<1, 2>())
         .def(nb::init<const OpenMS::TMTTenPlexQuantitationMethod*>(), "quant_method"_a, nb::keep_alive<1, 2>())
         .def("extractChannels", &OpenMS::IsobaricChannelExtractor::extractChannels, "ms_exp_data"_a, "consensus_map"_a, "Extract isobaric channels")
+        ;
+
+    // -----------------------------------------------------------------------
+    // ChannelQC
+    // -----------------------------------------------------------------------
+    nb::class_<OpenMS::ChannelQC>(m, "ChannelQC",
+        "Reporter ion statistics of one isobaric channel")
+        .def(nb::init<>())
+        .def(nb::init<const OpenMS::ChannelQC&>(), "Copy constructor")
+        .def("__copy__", [](const OpenMS::ChannelQC& self) { return OpenMS::ChannelQC(self); })
+        .def("__deepcopy__", [](const OpenMS::ChannelQC& self, nb::dict) { return OpenMS::ChannelQC(self); }, "memo"_a)
+        .def_rw("mz_deltas", &OpenMS::ChannelQC::mz_deltas,
+            "m/z deviation of the observed reporter ion from its theoretical m/z, per spectrum (NaN: none found)")
+        .def_rw("signal_not_unique", &OpenMS::ChannelQC::signal_not_unique,
+            "How often more than one peak was found within the search window of the reporter ion")
+        ;
+
+    // -----------------------------------------------------------------------
+    // IsobaricSpectrumQuantifier
+    // -----------------------------------------------------------------------
+    auto isobaric_spectrum_quantifier_class = nb::class_<OpenMS::IsobaricSpectrumQuantifier, OpenMS::DefaultParamHandler>(m, "IsobaricSpectrumQuantifier",
+        R"doc(
+Quantifies single MS2 spectra of an isobaric labeling experiment.
+
+For each MS2 spectrum, the reporter ion intensities are read from its MS3
+spectrum (SPS-MS3) if the experiment has MS3 spectra, else from the MS2
+spectrum itself. The precursor purity is computed, and the intensities are
+corrected for isotope impurities (parameter ``isotope_correction``) by
+non-negative least squares with the correction matrix of the quantitation
+method. The results are per spectrum: no identifications and no
+ConsensusMap are needed.
+)doc");
+
+    nb::enum_<OpenMS::IsobaricSpectrumQuantifier::Status>(isobaric_spectrum_quantifier_class, "Status", "What became of an MS2 spectrum")
+        .value("QUANTIFIED", OpenMS::IsobaricSpectrumQuantifier::Status::QUANTIFIED, "The reporter intensities are set (all zero if no reporter ion was found)")
+        .value("NOT_MS2", OpenMS::IsobaricSpectrumQuantifier::Status::NOT_MS2, "The index is not that of an MS2 spectrum of the experiment")
+        .value("NO_MS3", OpenMS::IsobaricSpectrumQuantifier::Status::NO_MS3, "The experiment has MS3 spectra, but this MS2 spectrum has no MS3 product spectrum")
+        .value("SCAN_WINDOW_INCOMPLETE", OpenMS::IsobaricSpectrumQuantifier::Status::SCAN_WINDOW_INCOMPLETE, "The scan window of the quantification spectrum does not reach all reporter ions")
+        ;
+
+    nb::class_<OpenMS::IsobaricSpectrumQuantifier::Result>(isobaric_spectrum_quantifier_class, "Result", "The quantification of one MS2 spectrum")
+        .def(nb::init<>())
+        .def(nb::init<const OpenMS::IsobaricSpectrumQuantifier::Result&>(), "Copy constructor")
+        .def("__copy__", [](const OpenMS::IsobaricSpectrumQuantifier::Result& self) { return OpenMS::IsobaricSpectrumQuantifier::Result(self); })
+        .def("__deepcopy__", [](const OpenMS::IsobaricSpectrumQuantifier::Result& self, nb::dict) { return OpenMS::IsobaricSpectrumQuantifier::Result(self); }, "memo"_a)
+        .def_rw("status", &OpenMS::IsobaricSpectrumQuantifier::Result::status, "What became of the spectrum")
+        .def_rw("id_index", &OpenMS::IsobaricSpectrumQuantifier::Result::id_index, "The MS2 spectrum, as passed")
+        .def_rw("quant_index", &OpenMS::IsobaricSpectrumQuantifier::Result::quant_index,
+            "The spectrum the reporter ions were read from (the MS2 or its MS3 spectrum); -1: none")
+        .def_rw("intensities", &OpenMS::IsobaricSpectrumQuantifier::Result::intensities,
+            "Per channel, in the order of IsobaricQuantitationMethod.getChannelInformation(), isotope-corrected, channels below min_reporter_intensity zero; empty unless QUANTIFIED")
+        .def_rw("uncorrected_intensities", &OpenMS::IsobaricSpectrumQuantifier::Result::uncorrected_intensities,
+            "Per channel: the extracted reporter intensities, before isotope correction and min_reporter_intensity; empty unless QUANTIFIED")
+        .def_rw("noise", &OpenMS::IsobaricSpectrumQuantifier::Result::noise,
+            "Per channel: the noise amplitude N at the reporter m/z; empty if the spectrum has no S/N")
+        .def_rw("baseline", &OpenMS::IsobaricSpectrumQuantifier::Result::baseline,
+            "Per channel: the baseline B at the reporter m/z (NaN without baseline array); empty if the spectrum has no S/N")
+        .def_rw("uncorrected_sn", &OpenMS::IsobaricSpectrumQuantifier::Result::uncorrected_sn,
+            "Per channel: the signal-to-noise ratio of the uncorrected intensities; empty if the spectrum has no S/N")
+        .def_rw("sn", &OpenMS::IsobaricSpectrumQuantifier::Result::sn,
+            "Per channel: the signal-to-noise ratio, isotope-corrected like intensities (by its own NNLS: not proportional to them), zero for channels below min_reporter_intensity; empty if the spectrum has no S/N")
+        .def_rw("quant_purity", &OpenMS::IsobaricSpectrumQuantifier::Result::quant_purity,
+            "Precursor purity of the quantification spectrum; -1: unknown (e.g. no survey scan); 0: no precursor signal in the isolation window (only interference, or no signal at all)")
+        .def_rw("id_purity", &OpenMS::IsobaricSpectrumQuantifier::Result::id_purity,
+            "MS1 precursor purity of the MS2 spectrum; -1, 0: as for quant_purity (for SPS-MS3: only with calculate_id_purity)")
+        ;
+
+    nb::class_<OpenMS::IsobaricSpectrumQuantifier::Summary>(isobaric_spectrum_quantifier_class, "Summary", "Counts and reporter ion statistics of one or more calls of quantify()")
+        .def(nb::init<>())
+        .def(nb::init<const OpenMS::IsobaricSpectrumQuantifier::Summary&>(), "Copy constructor")
+        .def("__copy__", [](const OpenMS::IsobaricSpectrumQuantifier::Summary& self) { return OpenMS::IsobaricSpectrumQuantifier::Summary(self); })
+        .def("__deepcopy__", [](const OpenMS::IsobaricSpectrumQuantifier::Summary& self, nb::dict) { return OpenMS::IsobaricSpectrumQuantifier::Summary(self); }, "memo"_a)
+        .def_rw("has_ms3", &OpenMS::IsobaricSpectrumQuantifier::Summary::has_ms3, "Whether the (last) experiment has MS3 spectra")
+        .def_rw("quantified", &OpenMS::IsobaricSpectrumQuantifier::Summary::quantified, "Spectra with status QUANTIFIED")
+        .def_rw("not_ms2", &OpenMS::IsobaricSpectrumQuantifier::Summary::not_ms2, "Spectra with status NOT_MS2")
+        .def_rw("no_ms3", &OpenMS::IsobaricSpectrumQuantifier::Summary::no_ms3, "Spectra with status NO_MS3")
+        .def_rw("scan_window_incomplete", &OpenMS::IsobaricSpectrumQuantifier::Summary::scan_window_incomplete, "Spectra with status SCAN_WINDOW_INCOMPLETE")
+        .def_rw("with_sn", &OpenMS::IsobaricSpectrumQuantifier::Summary::with_sn, "Spectra with status QUANTIFIED that have signal-to-noise ratios")
+        .def_rw("sn_no_noise_data", &OpenMS::IsobaricSpectrumQuantifier::Summary::sn_no_noise_data, "Quantified spectra without S/N: no usable noise arrays")
+        .def_rw("sn_outside_noise_grid", &OpenMS::IsobaricSpectrumQuantifier::Summary::sn_outside_noise_grid, "Quantified spectra without S/N: a reporter ion outside the m/z range of the sampled noise")
+        .def_rw("sn_nonpositive_noise", &OpenMS::IsobaricSpectrumQuantifier::Summary::sn_nonpositive_noise, "Quantified spectra without S/N: a noise of zero (or less) at a reporter ion")
+        .def_rw("sn_no_baseline", &OpenMS::IsobaricSpectrumQuantifier::Summary::sn_no_baseline, "Quantified spectra without S/N: no usable baseline array, with sn_subtract_baseline")
+        .def_rw("channel_qc", &OpenMS::IsobaricSpectrumQuantifier::Summary::channel_qc,
+            "Per channel: reporter ion statistics of the spectra passed (a copy: assign the whole list to change it)")
+        ;
+
+    isobaric_spectrum_quantifier_class
+        // The quantitation method is stored by reference (IsobaricSpectrumQuantifier.h), so the
+        // new object has to keep it alive. Copying is not exposed for the same reason as for
+        // IsobaricQuantifier: a C++ copy would not carry the keep-alive edge along.
+        .def(nb::init<const OpenMS::IsobaricQuantitationMethod&>(), "method"_a, nb::keep_alive<1, 2>(),
+            "Constructor for the quantitation method; its correction matrix is read on the first quantify() call")
+        .def("quantify", [](OpenMS::IsobaricSpectrumQuantifier& self, const OpenMS::MSExperiment& exp, const std::vector<OpenMS::Size>& ms2_indices, OpenMS::IsobaricSpectrumQuantifier::Summary* summary) {
+                return self.quantify(exp, ms2_indices, summary);
+            }, "exp"_a, "ms2_indices"_a, "summary"_a.none() = nb::none(),
+            "Quantifies the MS2 spectra ms2_indices of exp; returns one Result per index, in the same order. If summary is given, the counts are added to it and its channel statistics replaced.")
+        .def("quantifyPairs", [](OpenMS::IsobaricSpectrumQuantifier& self, const OpenMS::MSExperiment& exp, const std::vector<std::pair<OpenMS::Size, OpenMS::Size>>& spectrum_pairs, OpenMS::IsobaricSpectrumQuantifier::Summary* summary) {
+                return self.quantifyPairs(exp, spectrum_pairs, summary);
+            }, "exp"_a, "spectrum_pairs"_a, "summary"_a.none() = nb::none(),
+            "Quantifies MS2 spectra of exp from the given quantification spectra: spectrum_pairs holds (MS2 index, quantification index) tuples, the quantification spectrum being the MS2 spectrum itself or one of its MS3 product spectra; returns one Result per pair, in the same order. Raises if a quantification spectrum is neither.")
+        .def("quantifyAll", [](OpenMS::IsobaricSpectrumQuantifier& self, const OpenMS::MSExperiment& exp, OpenMS::IsobaricSpectrumQuantifier::Summary* summary) {
+                return self.quantifyAll(exp, summary);
+            }, "exp"_a, "summary"_a.none() = nb::none(),
+            "Quantifies every MS2 spectrum of exp (see quantify())")
+        // the copy methods inherited from DefaultParamHandler would return a plain DefaultParamHandler
+        .def("__copy__", [](const OpenMS::IsobaricSpectrumQuantifier&) -> nb::object {
+                throw nb::type_error("IsobaricSpectrumQuantifier cannot be copied: create a new one for the quantitation method");
+            })
+        .def("__deepcopy__", [](const OpenMS::IsobaricSpectrumQuantifier&, nb::dict) -> nb::object {
+                throw nb::type_error("IsobaricSpectrumQuantifier cannot be copied: create a new one for the quantitation method");
+            }, "memo"_a)
+        .def("printStats", [](const OpenMS::IsobaricSpectrumQuantifier& self, const OpenMS::IsobaricSpectrumQuantifier::Summary& summary) { self.printStats(summary); }, "summary"_a,
+            "Logs the reporter ion statistics of summary (median m/z deviation per channel and ambiguous reporter ions)")
+        .def_static("hasMS3", &OpenMS::IsobaricSpectrumQuantifier::hasMS3, "exp"_a,
+            "Whether exp has MS3 spectra (and is thus quantified from them)")
+        .def_static("interpolateSampledNoise", [](const OpenMS::MSSpectrum& spec, const std::vector<double>& mzs) {
+                std::vector<double> noise, baseline;
+                const bool ok = OpenMS::IsobaricSpectrumQuantifier::interpolateSampledNoise(spec, mzs, noise, baseline);
+                return nb::make_tuple(ok, noise, baseline);
+            }, "spec"_a, "mzs"_a,
+            "Interpolates the noise sampled by the instrument (the spectrum meta values 'sampled noise m/z array', "
+            "'sampled noise intensity array' and 'sampled noise baseline array') at mzs. Returns (ok, noise, baseline): "
+            "linearly interpolated, NaN outside the sampled grid and for a non-finite m/z (baseline also without baseline array); ok is False "
+            "(and both lists empty) without usable noise arrays.")
         ;
 
 

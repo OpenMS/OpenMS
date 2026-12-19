@@ -14,6 +14,7 @@
 #include <OpenMS/FORMAT/FeatureMapArrowIO.h>
 #include <OpenMS/KERNEL/ConsensusMap.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <filesystem>
 
@@ -93,11 +94,11 @@ protected:
     // Detect direction based on input
     namespace fs = std::filesystem;
 
-    if (fs::is_directory(fs::path(std::string(in))))
+    if (fs::is_directory(to_path(in)))
     {
       // Verify directory contains parquet files before treating as import source
       bool has_parquet = false;
-      for (const auto& entry : fs::directory_iterator(fs::path(std::string(in))))
+      for (const auto& entry : fs::directory_iterator(to_path(in)))
       {
         if (entry.path().extension() == ".parquet")
         {

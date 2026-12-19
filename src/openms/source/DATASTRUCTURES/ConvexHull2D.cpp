@@ -11,72 +11,19 @@
 namespace OpenMS
 {
 
-  ConvexHull2D::ConvexHull2D() :
-    map_points_(),
-    outer_points_()
-  {
-  }
+  ConvexHull2D::ConvexHull2D() = default;
 
-  /// assignment operator
-  ConvexHull2D& ConvexHull2D::operator=(const ConvexHull2D& rhs)
-  {
-    if (&rhs == this)
-    {
-      return *this;
-    }
-    map_points_ = rhs.map_points_;
-    outer_points_ = rhs.outer_points_;
-
-    return *this;
-  }
-
-  /// equality operator
   bool ConvexHull2D::operator==(const ConvexHull2D& rhs) const
   {
-    // different size => return false
-    if (map_points_.size() != rhs.map_points_.size())
-    {
-      return false;
-    }
-    if (outer_points_.size() != rhs.outer_points_.size())
-    {
-      return false;
-    }
-    //different points now => return false
-    for (const auto& point_pair : rhs.map_points_)
-    {
-      if (map_points_.contains(point_pair.first))
-      {
-        if (map_points_.at(point_pair.first) != point_pair.second)
-        {
-          return false;
-        }
-      }
-      else
-      {
-        return false;
-      }
-    }
-    //different points now => return false
-    for (Size i = 0; i < rhs.outer_points_.size(); ++i)
-    {
-      if (outer_points_[i] != rhs.outer_points_[i])
-      {
-        return false;
-      }
-    }
-
-    return true;
+    return map_points_ == rhs.map_points_ && outer_points_ == rhs.outer_points_;
   }
 
-  /// removes all points
   void ConvexHull2D::clear()
   {
     map_points_.clear();
     outer_points_.clear();
   }
 
-  /// accessor for the points
   const ConvexHull2D::PointArrayType& ConvexHull2D::getHullPoints() const
   {
     // construct outer hull if required
@@ -86,31 +33,20 @@ namespace OpenMS
       outer_points_.reserve(map_points_.size() * 2);
 
       // traverse lower m/z's of RT scans
-      for (const auto& point_pair : map_points_)
+      for (const auto& [rt, mz_range] : map_points_)
       {
-        PointType p;
-        p.setX(point_pair.first);
-        p.setY(point_pair.second.minPosition()[0]);
-        outer_points_.push_back(p);
+        outer_points_.emplace_back(rt, mz_range.minPosition()[0]);
       }
 
       // traverse higher m/z's of RT scans
-      for (HullPointType::const_reverse_iterator it = map_points_.rbegin(); it != map_points_.rend(); ++it)
+      for (auto it = map_points_.rbegin(); it != map_points_.rend(); ++it)
       {
-        PointType p;
-        p.setX(it->first);
-        p.setY(it->second.maxPosition()[0]);
-        // turning point (avoid listing it twice if last scan only has a single point)
-        if ((it == map_points_.rbegin()) && (it->second.width() == 0))
+        // do not list the last scan (turning point) or the first scan twice if it is only a single point
+        if (it->second.width() == 0 && (it == map_points_.rbegin() || std::next(it) == map_points_.rend()))
         {
           continue;
         }
-        // do not list first scan again if it's only a single point
-        else if (it == --map_points_.rend() && (it->second.width() == 0))
-        {
-          continue;
-        }
-        outer_points_.push_back(p);
+        outer_points_.emplace_back(it->first, it->second.maxPosition()[0]);
       }
     }
     return outer_points_;
@@ -124,16 +60,14 @@ namespace OpenMS
 
   void ConvexHull2D::expandToBoundingBox()
   {
-    DBoundingBox<2> bb(getBoundingBox());
-    typedef DBoundingBox<2>::PositionType Point;
+    const DBoundingBox<2> bb(getBoundingBox());
     clear();
-    addPoint(Point(bb.minPosition()[0], bb.minPosition()[1]));
-    addPoint(Point(bb.minPosition()[0], bb.maxPosition()[1]));
-    addPoint(Point(bb.maxPosition()[0], bb.minPosition()[1]));
-    addPoint(Point(bb.maxPosition()[0], bb.maxPosition()[1]));
+    addPoint(bb.minPosition());
+    addPoint(PointType(bb.minPosition()[0], bb.maxPosition()[1]));
+    addPoint(PointType(bb.maxPosition()[0], bb.minPosition()[1]));
+    addPoint(bb.maxPosition());
   }
 
-  /// returns the bounding box of the convex hull points
   DBoundingBox<2> ConvexHull2D::getBoundingBox() const
   {
     DBoundingBox<2> bb;
@@ -141,17 +75,17 @@ namespace OpenMS
     // the internal structure might not be defined, but we try it first
     if (!map_points_.empty())
     {
-      for (HullPointType::const_iterator it = map_points_.begin(); it != map_points_.end(); ++it)
+      for (const auto& [rt, mz_range] : map_points_)
       {
-        bb.enlarge(it->first, it->second.minPosition()[0]);
-        bb.enlarge(it->first, it->second.maxPosition()[0]);
+        bb.enlarge(rt, mz_range.minPosition()[0]);
+        bb.enlarge(rt, mz_range.maxPosition()[0]);
       }
     }
-    else if (!outer_points_.empty())
+    else
     {
       for (const auto& point : outer_points_)
       {
-        bb.enlarge(point[0], point[1]);
+        bb.enlarge(point);
       }
     }
 
@@ -162,27 +96,23 @@ namespace OpenMS
   {
     outer_points_.clear();
 
-    if (map_points_.contains(point[0]))
+    auto [it, inserted] = map_points_.try_emplace(point[0], DBoundingBox<1>(point[1], point[1]));
+    if (!inserted)
     {
-      if (map_points_.at(point[0]).encloses(point[1]))
+      if (it->second.encloses(point[1]))
       {
         return false;
       }
-      map_points_[point[0]].enlarge(point[1]);
+      it->second.enlarge(point[1]);
     }
-    else
-    {
-      map_points_[point[0]] = DBoundingBox<1>(point[1], point[1]);
-    }
-
     return true;
   }
 
   void ConvexHull2D::addPoints(const PointArrayType& points)
   {
-    for (PointArrayTypeConstIterator it = points.begin(); it != points.end(); ++it)
+    for (const auto& point : points)
     {
-      addPoint(*it);
+      addPoint(point);
     }
   }
 
@@ -196,36 +126,19 @@ namespace OpenMS
       return 0; // we need at least one "middle" scan
     }
     HullPointType compressed_map;
-
-    compressed_map[map_points_.begin()->first] = map_points_.begin()->second; // copy first scan
-    HullPointType::const_iterator pred_it = map_points_.begin();
-    HullPointType::const_iterator middle_it = pred_it; middle_it++;
-    HullPointType::const_iterator succ_it = pred_it; succ_it++; succ_it++;
-
-    for (Size p = 1; p < map_points_.size() - 1; ++p)
+    compressed_map.emplace_hint(compressed_map.end(), *map_points_.begin()); // keep the first scan
+    // keep a middle scan only if its m/z range differs from one of its neighbours
+    for (auto pred = map_points_.begin(), middle = std::next(pred), succ = std::next(middle); succ != map_points_.end(); ++pred, ++middle, ++succ)
     {
-      if (pred_it->second == middle_it->second && middle_it->second == succ_it->second)
+      if (!(pred->second == middle->second && middle->second == succ->second))
       {
-        // middle is identical in m/z range .. do not add to the compressed_map
+        compressed_map.emplace_hint(compressed_map.end(), *middle);
       }
-      else
-      {
-        compressed_map[middle_it->first] = middle_it->second;
-      }
-      ++succ_it;
-      ++middle_it;
-      ++pred_it;
     }
-    compressed_map[middle_it->first] = middle_it->second; // copy last scan
-    if (succ_it != map_points_.end())
-    {
-      throw Exception::BufferOverflow(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION);
-    }
-    //std::cout << "compressed CH from " << map_points_.size() << " to " << compressed_map.size() << "\n";
-    Size saved_points = map_points_.size() - compressed_map.size();
-    //copy
-    map_points_.clear();
-    map_points_.insert(compressed_map.begin(), compressed_map.end());
+    compressed_map.emplace_hint(compressed_map.end(), *map_points_.rbegin()); // keep the last scan
+
+    const Size saved_points = map_points_.size() - compressed_map.size();
+    map_points_ = std::move(compressed_map);
     return saved_points;
   }
 
@@ -236,45 +149,25 @@ namespace OpenMS
       throw Exception::NotImplemented(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION);
     }
 
-    if (map_points_.contains(point[0]))
+    if (auto it = map_points_.find(point[0]); it != map_points_.end() && it->second.encloses(point[1]))
     {
-      if (map_points_.at(point[0]).encloses(point[1]))
-      {
-        return true;
-      }
+      return true;
     }
 
-    // find the two RT scans surrounding the point:
-    HullPointType::const_iterator it_upper = map_points_.end(), it_lower = map_points_.end();
-    // iterate over keys (which are sorted by ascending RT)
-    for (HullPointType::const_iterator it = map_points_.begin(); it != map_points_.end(); ++it)
-    {
-      // lower bound
-      if (((it->first) < (point[0])))
-      {
-        it_lower = it;
-      }
-      // upper bound
-      if ((it_upper == map_points_.end()) && ((it->first) > (point[0])))
-        {
-          it_upper = it;
-        }
-    }
-
+    // find the two RT scans surrounding the point (keys are sorted by ascending RT)
+    const auto it_upper = map_points_.upper_bound(point[0]); // first scan with RT > point
+    const auto it_not_below = map_points_.lower_bound(point[0]); // first scan with RT >= point
     // point is not between two scans
-    if ((it_lower == map_points_.end()) || (it_upper == map_points_.end()))
+    if (it_not_below == map_points_.begin() || it_upper == map_points_.end())
     {
       return false;
     }
-    // check if point is within bounds
-    double mz_low = it_lower->second.minPosition()[0] // m/z offset
-                    + ((point[0] - (it_lower->first)) / ((it_upper->first) - (it_lower->first)))      // factor (0-1)
-                    * (it_upper->second.minPosition()[0] - it_lower->second.minPosition()[0]);                           // m/z range
+    const auto it_lower = std::prev(it_not_below); // last scan with RT < point
 
-    double mz_high = it_lower->second.maxPosition()[0] // m/z offset
-                     + ((point[0] - (it_lower->first)) / ((it_upper->first) - (it_lower->first)))     // factor (0-1)
-                     * (it_upper->second.maxPosition()[0] - it_lower->second.maxPosition()[0]);                          // m/z range
-
+    // check if point is within bounds, interpolating the m/z ranges linearly in RT
+    const double factor = (point[0] - it_lower->first) / (it_upper->first - it_lower->first); // (0-1)
+    const double mz_low = it_lower->second.minPosition()[0] + factor * (it_upper->second.minPosition()[0] - it_lower->second.minPosition()[0]);
+    const double mz_high = it_lower->second.maxPosition()[0] + factor * (it_upper->second.maxPosition()[0] - it_lower->second.maxPosition()[0]);
 
     DBoundingBox<1> range(mz_low, mz_high);
     return range.encloses(point[1]);

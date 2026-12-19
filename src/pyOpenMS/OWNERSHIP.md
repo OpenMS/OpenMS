@@ -66,9 +66,10 @@ So the full picture is two lines, and they match ordinary Python intuition:
 > **A method hands you a copy — write it back with the matching setter.**
 > **An attribute is the object itself — edit or assign it directly.**
 
-This affects 31 members on structs such as `SiriusTargetDecoySpectra`,
-`RangeSet`, `PreprocessedPairSpectra` and `AQS_featureConcentration`. The main
-container classes have no such attributes.
+This affects 32 members on structs such as `SiriusTargetDecoySpectra`,
+`RangeSet`, `PreprocessedPairSpectra`, `AQS_featureConcentration` and
+`BrukerTimsImagingFile.Config` (`cfg.inner_config.calibrate = True` edits the
+config in place). The main container classes have no such attributes.
 
 ## Three exceptions, all visible at the call site
 
@@ -153,7 +154,11 @@ for spec in exp.iter_spectrum_views():
 The same convention already marks the zero-copy numpy views (`data_view()`,
 `matrix_view()`, `peaks_struct()`); this extends it to object element access.
 The family is
-available on `MSExperiment` (spectra, chromatograms), `FeatureMap` (features),
+available on `MSExperiment` (spectra, chromatograms), `MSImagingExperiment`
+(its spectra by spectrum index, as `exp[i]`; `spectrum_view(x=..., y=...)` for
+the spectrum of a pixel, `None` where nothing was acquired; plus
+`experiment_view()` for its owned `MSExperiment`),
+`FeatureMap` (features),
 `ConsensusMap` (consensus features), `PeptideIdentificationList`
 (identifications), `MRMTransitionGroup` (features, chromatograms), and
 `MSSpectrum`/`MSChromatogram` (float/integer/string data arrays) — where
@@ -164,6 +169,27 @@ documented exceptions).
 
 pyOpenMS's own DataFrame exports (`to_df`, `get_ion_df`, ...) iterate views
 internally, so the copy rule costs nothing on those paths.
+
+## Imaging: shared geometry, read-only image arrays
+
+`MSImagingExperiment` is a container of spectra by spectrum index, as
+`MSExperiment` is: `len(exp)`, `exp[i]`, `exp[i] = s`, iteration and
+`spectrum_view(i)` count spectra, also those that own no pixel. A pixel is
+`exp[y, x]` in square brackets and `x=..., y=...` in calls.
+
+A geometry cannot be changed, so it is shared rather than copied:
+`exp.getGeometry()` returns an object that holds a share of the experiment's
+geometry, and `pixels_struct()` is a read-only array without a copy that holds
+the same share. After `exp.setGeometry(other)` both still refer to the geometry
+they came from. There is no `geometry_view()`.
+
+The arrays of ion images are read-only. `IonImage.data_view()` and
+`IonImageStack.data_view()` alias the image memory without a copy, and an image
+taken from a stack shares that memory with the stack and every other image of
+it, so a write through one would change what every other holder sees.
+`mask_view()` is the read-only `bool` mask, so `image.data_view()[image.mask_view()]` selects the
+acquired cells; `get_data()` and `get_mask()` return writable copies (the mask
+as `bool`, also on `MSImagingRegion.get_mask()`).
 
 ## Why it works this way
 
@@ -179,7 +205,13 @@ process.
 
 Returning owned values removes all of them, and restores what 3.5 did.
 Aliasing was introduced and removed inside the same unreleased development
-cycle, so no released version ever behaved differently and existing code
-needs no changes.
+cycle, so existing code needs no changes — with one exception:
+`IonImage.get_data()`, new in 3.6.0, shipped there as a writable zero-copy
+view. Since 3.7 it returns an owned copy like every other `get_*`, and the
+view is `IonImage.data_view()`, which is read-only. Code that normalised in
+place (`img.get_data()[:] /= norm`) works on the copy instead,
+`img.get_data() / norm`, and builds an image from it with
+`IonImage.fromData(width, height, values, mask, window)` where an `IonImage`
+is needed.
 
 See issue #9792 for the full analysis.

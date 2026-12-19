@@ -17,8 +17,10 @@
 #include <OpenMS/FORMAT/HANDLERS/ImzMLHandlerHelper.h>
 #include <OpenMS/FORMAT/HANDLERS/XMLHandler.h>
 #include <OpenMS/FORMAT/OPTIONS/PeakFileOptions.h>
+#include <OpenMS/IMAGING/MSImagingKeys.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/METADATA/Instrument.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <algorithm>
 #include <cmath>
@@ -43,7 +45,34 @@ namespace
   /// imzML reserves the first 16 bytes of the .ibd for the dataset UUID.
   constexpr uint64_t IBD_UUID_HEADER_BYTES = 16;
 
-  struct PixelCoord
+  /// Escape a string for an XML attribute without losing whitespace on parsing.
+  std::string writeXMLAttributeEscape_(const std::string& value)
+  {
+    const std::string escaped = XMLHandler::writeXMLEscape(value);
+    std::string result;
+    result.reserve(escaped.size());
+    for (const char c : escaped)
+    {
+      switch (c)
+      {
+        case '\t':
+          result += "&#x9;";
+          break;
+        case '\r':
+          result += "&#xD;";
+          break;
+        case '\n':
+          result += "&#xA;";
+          break;
+        default:
+          result += c;
+          break;
+      }
+    }
+    return result;
+  }
+
+  struct ImzMLCoord
   {
     uint32_t x {1};
     uint32_t y {1};
@@ -64,7 +93,7 @@ namespace
 
   struct SpectrumWritePlan
   {
-    PixelCoord pixel;
+    ImzMLCoord pixel;
     uint64_t mz_offset {0};
     uint64_t mz_count {0};
     uint64_t mz_encoded {0};
@@ -154,14 +183,14 @@ namespace
     return imzml_path + ".ibd";
   }
 
-  PixelCoord readPixelCoord_(const MSSpectrum& spec)
+  ImzMLCoord readPixelCoord_(const MSSpectrum& spec)
   {
-    PixelCoord p;
-    p.x = static_cast<uint32_t>(static_cast<Int>(spec.getMetaValue("imzml:x")));
-    p.y = static_cast<uint32_t>(static_cast<Int>(spec.getMetaValue("imzml:y")));
-    if (spec.metaValueExists("imzml:z"))
+    ImzMLCoord p;
+    p.x = static_cast<uint32_t>(static_cast<Int>(spec.getMetaValue(MSImagingKeys::COORDINATE_X)));
+    p.y = static_cast<uint32_t>(static_cast<Int>(spec.getMetaValue(MSImagingKeys::COORDINATE_Y)));
+    if (spec.metaValueExists(MSImagingKeys::COORDINATE_Z))
     {
-      p.z = static_cast<uint32_t>(static_cast<Int>(spec.getMetaValue("imzml:z")));
+      p.z = static_cast<uint32_t>(static_cast<Int>(spec.getMetaValue(MSImagingKeys::COORDINATE_Z)));
     }
     return p;
   }
@@ -206,14 +235,14 @@ namespace
     for (Size i = 0; i < exp.size(); ++i)
     {
       const MSSpectrum& spec = exp[i];
-      if (!spec.metaValueExists("imzml:x") || !spec.metaValueExists("imzml:y"))
+      if (!spec.metaValueExists(MSImagingKeys::COORDINATE_X) || !spec.metaValueExists(MSImagingKeys::COORDINATE_Y))
       {
         throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                            "spectrum " + OpenMS::StringConversions::toString(i) + " missing imzml:x/y MetaValues required for imzML export");
+                                            "spectrum " + OpenMS::StringConversions::toString(i) + " missing coordinate_x/y MetaValues required for imzML export");
       }
 
-      const Int x_imz = spec.getMetaValue("imzml:x");
-      const Int y_imz = spec.getMetaValue("imzml:y");
+      const Int x_imz = spec.getMetaValue(MSImagingKeys::COORDINATE_X);
+      const Int y_imz = spec.getMetaValue(MSImagingKeys::COORDINATE_Y);
       if (x_imz < 1 || y_imz < 1)
       {
         throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
@@ -222,9 +251,9 @@ namespace
       }
 
       Int z_imz = 1;
-      if (spec.metaValueExists("imzml:z"))
+      if (spec.metaValueExists(MSImagingKeys::COORDINATE_Z))
       {
-        z_imz = spec.getMetaValue("imzml:z");
+        z_imz = spec.getMetaValue(MSImagingKeys::COORDINATE_Z);
       }
       if (z_imz < 1)
       {
@@ -258,8 +287,8 @@ namespace
         }
         const MSSpectrum& spec = exp[duplicate_spectra[k]];
         indices += OpenMS::StringConversions::toString(duplicate_spectra[k])
-                   + " (x=" + spec.getMetaValue("imzml:x").toString()
-                   + ",y=" + spec.getMetaValue("imzml:y").toString() + ")";
+                   + " (x=" + spec.getMetaValue(MSImagingKeys::COORDINATE_X).toString()
+                   + ",y=" + spec.getMetaValue(MSImagingKeys::COORDINATE_Y).toString() + ")";
       }
       if (listed < duplicate_count)
       {
@@ -439,6 +468,12 @@ namespace
 
   void applyStoreOptions_(MSExperiment& exp, const PeakFileOptions& options)
   {
+    // a spectrum that a load option emptied is not written (it has no peaks; a continuous file could not hold it)
+    exp.getSpectra().erase(
+      std::remove_if(exp.getSpectra().begin(), exp.getSpectra().end(),
+                     [](const MSSpectrum& s) { return s.metaValueExists(MSImagingKeys::FILTERED_BY_LOAD_OPTION); }),
+      exp.getSpectra().end());
+
     if (options.hasMSLevels())
     {
       exp.getSpectra().erase(
@@ -912,7 +947,7 @@ namespace
   // RFC 1321 MD5 (hex digest), streaming over file contents.
   std::string md5Hex_(const std::string& file_path)
   {
-    std::ifstream in(file_path.c_str(), std::ios::binary);
+    std::ifstream in(to_path(file_path), std::ios::binary);
     if (!in)
     {
       return "";
@@ -988,6 +1023,24 @@ namespace
       os << " " << unit_attrs;
     }
     os << "/>";
+  }
+
+  /// The meta values of the experiment as userParams of <run> (e.g. the calibration record bruker_mz_calibration of a
+  /// Bruker run), which the reader reads back. Leaves out the imzml:* values, which the writer gives as cvParams. Simpler
+  /// than the mzML writer: no units, no CV terms (every value is a userParam), and lists are written as strings.
+  void writeRunUserParams_(std::ostream& os, const MSExperiment& exp)
+  {
+    std::vector<std::string> keys;
+    exp.getKeys(keys);
+    for (const std::string& key : keys)
+    {
+      if (key.rfind("imzml:", 0) == 0) continue;
+      const DataValue& value = exp.getMetaValue(key);
+      const char* type = value.valueType() == DataValue::INT_VALUE ? "xsd:integer"
+                         : value.valueType() == DataValue::DOUBLE_VALUE ? "xsd:double" : "xsd:string";
+      os << "\t\t<userParam name=\"" << writeXMLAttributeEscape_(key) << "\" type=\"" << type << "\" value=\""
+         << writeXMLAttributeEscape_(value.toString()) << "\"/>\n";
+    }
   }
 
   void writeImsGeometryCvParams_(std::ostream& os, const ImzMLMeta& meta)
@@ -1110,7 +1163,7 @@ namespace
                       const bool mz_32_bit,
                       const bool int_32_bit)
   {
-    std::ofstream os(imzml_path.c_str(), std::ios::binary);
+    std::ofstream os(to_path(imzml_path), std::ios::binary);
     if (!os)
     {
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, imzml_path);
@@ -1269,6 +1322,7 @@ namespace
     os << "\t\t</dataProcessing>\n";
     os << "\t</dataProcessingList>\n";
     os << "\t<run id=\"ru_0\" defaultInstrumentConfigurationRef=\"IC1\">\n";
+    writeRunUserParams_(os, exp);
     os << "\t\t<spectrumList count=\"" << exp.size() << "\" defaultDataProcessingRef=\"dp1\">\n";
 
     for (Size i = 0; i < exp.size(); ++i)
@@ -1282,7 +1336,13 @@ namespace
       }
 
       os << "\t\t\t<spectrum index=\"" << i << "\" id=\"" << XMLHandler::writeXMLEscape(native_id)
-         << "\" defaultArrayLength=\"" << spec.size() << "\">\n";
+         << "\" defaultArrayLength=\"" << spec.size() << "\"";
+      // the MALDI spot, which the reader (MzMLHandler) stores as the MetaValue maldi_spot_id
+      if (spec.metaValueExists("maldi_spot_id"))
+      {
+        os << " spotID=\"" << writeXMLAttributeEscape_(spec.getMetaValue("maldi_spot_id").toString()) << "\"";
+      }
+      os << ">\n";
       if (continuous)
       {
         os << "\t\t\t\t<referenceableParamGroupRef ref=\"mzArray\"/>\n";
@@ -1329,9 +1389,19 @@ namespace
     os << "\t\t</spectrumList>\n";
     os << "\t</run>\n";
     os << "</mzML>\n";
+    os.close(); // a failed write or flush (e.g. a full disc) leaves the stream failed
+    if (!os)
+    {
+      throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, imzml_path);
+    }
   }
 
 } // namespace
+
+void ImzMLWriter::applyStoreOptions(MSExperiment& exp, const PeakFileOptions& options)
+{
+  applyStoreOptions_(exp, options);
+}
 
 void ImzMLWriter::store(const std::string& imzml_path,
                           const MSExperiment& exp,
@@ -1377,7 +1447,7 @@ void ImzMLWriter::store(const std::string& imzml_path,
   logger.startProgress(0, work.size() + 2, "storing imzML file");
 
   {
-    UniqueFile_ ibd(fopen(ibd_path.c_str(), "wb"));
+    UniqueFile_ ibd(PathUtils::fopen(ibd_path, "wb"));
     if (!ibd.get())
     {
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, ibd_path);

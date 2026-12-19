@@ -9,6 +9,7 @@
 #include <OpenMS/FORMAT/HANDLERS/AcqusHandler.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <fstream>
 #include <cmath>
@@ -22,7 +23,7 @@ namespace OpenMS::Internal
   {
     params_.clear();
 
-    std::ifstream is(filename.c_str());
+    std::ifstream is(to_path(filename));
     if (!is)
     {
       if (!File::exists(filename))

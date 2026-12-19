@@ -15,6 +15,7 @@
 #include <string>
 
 #include <OpenMS/CONCEPT/Exception.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 namespace OpenMS
 {
@@ -72,7 +73,7 @@ public:
     template <typename AlphabetElementType, typename Container, typename InputSource>
     void IMSAlphabetParser<AlphabetElementType, Container, InputSource>::load(const std::string & fname)
     {
-      std::ifstream ifs(fname.c_str());
+      std::ifstream ifs(to_path(fname));
       if (!ifs)
       {
         throw Exception::IOException(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, fname);

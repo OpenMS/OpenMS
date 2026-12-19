@@ -14,12 +14,11 @@
 # tool's test/ folder has one documented entry point instead of depending on the internals
 # of the project that happens to add it.
 #
-# In-tree only, and not installed. OpenMS deliberately does not export its test framework
-# (see src/testframework/CMakeLists.txt), so a tool's test/ folder cannot be configured
-# outside this build; those folders therefore assert on this command rather than offer a
-# fallback that could not succeed. Making them buildable out of tree needs the framework
-# exported as a package component -- a decision in its own right, which this file does not
-# anticipate.
+# In-tree only, and not installed: a tool's test/ folder is configured by this build, and
+# those folders assert on this command rather than offer a fallback. The test framework
+# itself is exported (package component TestFramework, src/testframework/CMakeLists.txt),
+# so a project built against an installed OpenMS writes its class tests with it and links
+# OpenMS::OpenMSTestSupport where this function links the in-tree OpenMSTestSupport.
 #
 # The OpenMSTestSupport target registers libOpenMS behavior (unique-ID seeding, exception
 # naming) with the standard-library-only test framework. Every class test links it, and

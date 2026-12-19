@@ -48,10 +48,23 @@ run(configure "${CMAKE_COMMAND}" -S "${_source}" -B "${_build}" ${_configure}
 run(build "${CMAKE_COMMAND}" --build "${_build}" --config Release --parallel 2)
 run(install "${CMAKE_COMMAND}" --install "${_build}" --config Release --prefix "${_prefix}")
 
-file(GLOB_RECURSE _excluded "${_prefix}/*private.h" "${_prefix}/*OpenMSTestFramework*"
-  "${_prefix}/include/OpenMS/CONCEPT/*")
+file(GLOB_RECURSE _excluded "${_prefix}/*private.h")
 if(_excluded)
-  message(FATAL_ERROR "A default install leaked private or test-framework files")
+  message(FATAL_ERROR "A default install leaked private files: ${_excluded}")
+endif()
+# The class-test framework is part of a default install of a build without a PACKAGE_TYPE
+# (openms_testframework_install_args()): its headers, its archive and its target file. The
+# test setup (OpenMSTestSupport) needs libOpenMS, which this project does not have.
+file(GLOB _framework_archive "${_prefix}/lib/*OpenMSTestFramework*")
+file(GLOB_RECURSE _framework_headers RELATIVE "${_prefix}" "${_prefix}/include/OpenMS/CONCEPT/*")
+list(SORT _framework_headers)
+set(_expected_framework_headers
+  include/OpenMS/CONCEPT/ClassTest.h include/OpenMS/CONCEPT/ClassTestUtils.h
+  include/OpenMS/CONCEPT/FuzzyStringComparator.h include/OpenMS/CONCEPT/MacrosTest.h)
+if(NOT _framework_archive OR NOT _framework_headers STREQUAL _expected_framework_headers
+   OR NOT EXISTS "${_prefix}/lib/cmake/OpenMS/OpenMSTestFrameworkTargets.cmake")
+  message(FATAL_ERROR "A default install lacks the class-test framework (archive '${_framework_archive}', "
+                      "headers '${_framework_headers}', target file OpenMSTestFrameworkTargets.cmake)")
 endif()
 
 # Including API.h also checks all three generated headers through the installed export.

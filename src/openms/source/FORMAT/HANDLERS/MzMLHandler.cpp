@@ -24,6 +24,7 @@
 #include <OpenMS/FORMAT/HANDLERS/ImzMLHandlerHelper.h>
 #include <OpenMS/FORMAT/MSNumpressCoder.h>
 #include <OpenMS/FORMAT/VALIDATORS/MzMLValidator.h>
+#include <OpenMS/IMAGING/MSImagingKeys.h>
 #include <OpenMS/INTERFACES/IMSDataConsumer.h>
 #include <OpenMS/SYSTEM/File.h>
 
@@ -62,63 +63,7 @@ namespace OpenMS::Internal
       */
       std::string writeXMLAttribute_(const std::string& value)
       {
-        std::string result;
-        if (std::all_of(value.begin(), value.end(), [](unsigned char c) { return c < 128; }))
-        {
-          result = XMLHandler::writeXMLEscape(value);
-        }
-        else
-        {
-          result.reserve(value.size() + 16);
-          std::string ascii_run;
-          const auto flush_ascii = [&]() {
-            if (ascii_run.empty()) return;
-            result += XMLHandler::writeXMLEscape(ascii_run);
-            ascii_run.clear();
-          };
-          const Size n = value.size();
-          for (Size i = 0; i < n;)
-          {
-            const unsigned char c = value[i];
-            if (c < 0x80)
-            {
-              ascii_run += static_cast<char>(c);
-              ++i;
-              continue;
-            }
-            // decode one UTF-8 sequence (2-4 bytes); anything malformed is copied verbatim
-            Size length = 0;
-            unsigned int code = 0;
-            if ((c & 0xE0) == 0xC0) { length = 2; code = c & 0x1F; }
-            else if ((c & 0xF0) == 0xE0) { length = 3; code = c & 0x0F; }
-            else if ((c & 0xF8) == 0xF0) { length = 4; code = c & 0x07; }
-            bool valid = length != 0 && i + length <= n;
-            for (Size k = 1; valid && k < length; ++k)
-            {
-              const unsigned char cc = value[i + k];
-              if ((cc & 0xC0) != 0x80) { valid = false; break; }
-              code = (code << 6) | (cc & 0x3F);
-            }
-            if (valid)
-            {
-              // reject overlong encodings, surrogates and out-of-range values
-              valid = !(length == 2 && code < 0x80) && !(length == 3 && code < 0x800) && !(length == 4 && code < 0x10000)
-                      && code <= 0x10FFFF && !(code >= 0xD800 && code <= 0xDFFF);
-            }
-            flush_ascii();
-            if (valid)
-            {
-              result += "&#" + std::to_string(code) + ";";
-              i += length;
-            }
-            else
-            {
-              result += static_cast<char>(c);
-              ++i;
-            }
-          }
-          flush_ascii();
-        }
+        std::string result = XMLHandler::writeXMLEscapeASCII(value);
         StringUtils::substitute(result, "\r", "&#13;");
         StringUtils::substitute(result, "\n", "&#10;");
         StringUtils::substitute(result, "\t", "&#9;");
@@ -235,6 +180,14 @@ namespace OpenMS::Internal
       consumer_ = consumer;
     }
 
+    bool MzMLHandler::skipSpectrumPeaks_() const
+    {
+      // (the MS level and spectrum type precede the binary data arrays in mzML; SRM spectra keep their peaks, as they
+      // become chromatograms)
+      return in_spectrum_list_ && options_.hasSkipPeaksMSLevels() && options_.containsSkipPeaksMSLevel(spec_.getMSLevel())
+             && spec_.getInstrumentSettings().getScanMode() != InstrumentSettings::ScanMode::SRM;
+    }
+
     void MzMLHandler::populateSpectraWithData_()
     {
 
@@ -246,6 +199,10 @@ namespace OpenMS::Internal
         #pragma omp parallel for
         for (SignedSize i = 0; i < (SignedSize)spectrum_data_.size(); i++)
         {
+          // a spectrum of an MS level read without peaks has no data to decode (as in skipSpectrumPeaks_())
+          const MSSpectrum& spectrum = spectrum_data_[i].spectrum;
+          if (options_.hasSkipPeaksMSLevels() && options_.containsSkipPeaksMSLevel(spectrum.getMSLevel())
+              && spectrum.getInstrumentSettings().getScanMode() != InstrumentSettings::ScanMode::SRM) { continue; }
           // parallel exception catching and re-throwing business
           if (!errCount) // no need to parse further if already an error was encountered
           {
@@ -848,7 +805,7 @@ namespace OpenMS::Internal
       if (typeid(*this) != typeid(MzMLHandler)) { return false; }
       // onCharacters only keeps <binary> content of spectra and chromatograms
       // that are loaded. Drop everything else without inspecting it.
-      if (skip_spectrum_ || skip_chromatogram_ || !options_.getFillData() || open_tags_.empty() || open_tags_.back() != "binary"sv)
+      if (skip_spectrum_ || skip_chromatogram_ || !options_.getFillData() || skipSpectrumPeaks_() || open_tags_.empty() || open_tags_.back() != "binary"sv)
       {
         return true;
       }
@@ -866,7 +823,7 @@ namespace OpenMS::Internal
     {
       // Metadata reads discard binary arrays on closing the spectrum. Avoid
       // constructing their encoded payloads in the first place.
-      if (skip_spectrum_ || skip_chromatogram_ || !options_.getFillData())
+      if (skip_spectrum_ || skip_chromatogram_ || !options_.getFillData() || skipSpectrumPeaks_())
       {
         return;
       }
@@ -1516,10 +1473,11 @@ namespace OpenMS::Internal
           */
 
           // Move current data to (temporary) spectral data object
+          const bool fill = options_.getFillData() && !skipSpectrumPeaks_(); // (before spec_ is moved)
           SpectrumData tmp;
           tmp.spectrum = std::move(spec_);
           tmp.default_array_length = default_array_length_;
-          if (options_.getFillData())
+          if (fill)
           {
             tmp.data = std::move(bin_data_);
           }
@@ -3880,7 +3838,7 @@ namespace OpenMS::Internal
 
     void MzMLHandler::writeSoftware_(std::ostream& os, const std::string& id, const Software& software, const Internal::MzMLValidator& validator)
     {
-      os << "\t\t<software id=\"" << id << "\" version=\"" << software.getVersion() << "\" >\n";
+      os << "\t\t<software id=\"" << id << "\" version=\"" << writeXMLAttribute_(software.getVersion()) << "\" >\n";
       ControlledVocabulary::CVTerm so_term = getChildWithName_("MS:1000531", software.getName());
       if (so_term.id.empty())
       {
@@ -3912,11 +3870,11 @@ namespace OpenMS::Internal
       //checksum
       if (source_file.getChecksumType() == SourceFile::ChecksumType::SHA1)
       {
-        os << "\t\t\t\t<cvParam cvRef=\"MS\" accession=\"MS:1000569\" name=\"SHA-1\" value=\"" << source_file.getChecksum() << "\" />\n";
+        os << "\t\t\t\t<cvParam cvRef=\"MS\" accession=\"MS:1000569\" name=\"SHA-1\" value=\"" << writeXMLAttribute_(source_file.getChecksum()) << "\" />\n";
       }
       else if (source_file.getChecksumType() == SourceFile::ChecksumType::MD5)
       {
-        os << "\t\t\t\t<cvParam cvRef=\"MS\" accession=\"MS:1000568\" name=\"MD5\" value=\"" << source_file.getChecksum() << "\" />\n";
+        os << "\t\t\t\t<cvParam cvRef=\"MS\" accession=\"MS:1000568\" name=\"MD5\" value=\"" << writeXMLAttribute_(source_file.getChecksum()) << "\" />\n";
       }
       else //FORCED
       {
@@ -5465,6 +5423,11 @@ namespace OpenMS::Internal
         }
         os << " dataProcessingRef=\"dp_sp_" << dp_ref_num << "\"";
       }
+      // the MALDI spot, which the reader stores as the MetaValue maldi_spot_id (left out of the userParams below)
+      if (spec.metaValueExists("maldi_spot_id"))
+      {
+        os << " spotID=\"" << writeXMLAttribute_(spec.getMetaValue("maldi_spot_id").toString()) << "\"";
+      }
       os << ">\n";
 
       //spectrum representation
@@ -5578,20 +5541,31 @@ namespace OpenMS::Internal
         {"mass resolving power", "MS:1000800"}, {"interchannel delay", "MS:1000880"}};
       static const std::set<std::string> spectrum_exclude = []
       {
-        // imzml:scan_start_time (imaging spectra) is written as the scan start time MS:1000016 below
+        // maldi_spot_id is written as the spotID attribute above
         std::set<std::string> keys = {"mzml coordinate array", "mzml intensity array", "sampled noise m/z array",
-                                      "sampled noise intensity array", "sampled noise baseline array",
-                                      "imzml:scan_start_time"};
+                                      "sampled noise intensity array", "sampled noise baseline array", "maldi_spot_id"};
         for (const auto& attribute : scan_attributes) keys.insert(attribute.first);
         return keys;
       }();
+      // Imaging spectra (imzML, Bruker imaging) keep RT at -1 and their acquisition time in the MetaValue
+      // scan_start_time; that time is written as the scan start time MS:1000016 below instead of -1, and then not
+      // again as a userParam. A spectrum with an RT keeps a userParam of that name.
+      const double scan_start_time = ImzMLSpectrumRules::scanStartTime(spec);
+      static const std::set<std::string> spectrum_exclude_with_time = []
+      {
+        std::set<std::string> keys = spectrum_exclude;
+        keys.insert(MSImagingKeys::SCAN_START_TIME);
+        return keys;
+      }();
+      const bool time_from_meta_value = !(spec.getRT() >= 0.0) && scan_start_time >= 0.0;
       static const std::set<std::string> scan_exclude = []
       {
         std::set<std::string> keys = {"instrument_configuration_ref"};
         for (const auto& attribute : scan_attributes) keys.insert(attribute.first);
         return keys;
       }();
-      writeUserParam_(os, spec, 4, "/mzML/run/spectrumList/spectrum/cvParam/@accession", validator, spectrum_exclude);
+      writeUserParam_(os, spec, 4, "/mzML/run/spectrumList/spectrum/cvParam/@accession", validator,
+                      time_from_meta_value ? spectrum_exclude_with_time : spectrum_exclude);
       auto writeScanAttributes = [&](const MetaInfoInterface& scan_meta, bool first_scan)
       {
         for (const auto& [key, accession] : scan_attributes)
@@ -5660,16 +5634,13 @@ namespace OpenMS::Internal
       //--------------------------------------------------------------------------------------------
       //scan
       //--------------------------------------------------------------------------------------------
-      // Imaging spectra (imzML, Bruker imaging) keep RT at -1 and their acquisition time in
-      // the MetaValue imzml:scan_start_time; write that time instead of -1.
-      const double scan_start_time = ImzMLSpectrumRules::scanStartTime(spec);
       for (Size j = 0; j < spec.getAcquisitionInfo().size(); ++j)
       {
         const Acquisition& ac = spec.getAcquisitionInfo()[j];
         os << "\t\t\t\t\t<scan "; // TODO
         if (!ac.getIdentifier().empty())
         {
-          os << "externalSpectrumID=\"" << ac.getIdentifier() << "\"";
+          os << "externalSpectrumID=\"" << writeXMLAttribute_(ac.getIdentifier()) << "\"";
         }
         if (ac.metaValueExists("instrument_configuration_ref"))
         {

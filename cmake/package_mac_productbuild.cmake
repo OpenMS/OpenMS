@@ -164,10 +164,14 @@ set(CPACK_POSTFLIGHT_APPLICATIONS_SCRIPT ${OPENMS_HOST_BINARY_DIRECTORY}/cmake/M
 ## processed, so it picks up every real component.
 get_cmake_property(CPACK_COMPONENTS_ALL COMPONENTS)
 list(REMOVE_ITEM CPACK_COMPONENTS_ALL python_modules)
-## Drop the class-test framework archive and its headers (dev tool, not product
-## payload). Both install rules are EXCLUDE_FROM_ALL, but productbuild enumerates
-## components explicitly and installs each one by name, which ignores that flag.
-list(REMOVE_ITEM CPACK_COMPONENTS_ALL OpenMSTestFramework OpenMSTestFramework_headers)
+## Drop the class-test framework: its archive, headers and CMake target file (for
+## the class tests of add-on projects, shipped with the SDK, not product payload).
+## Its install rules are EXCLUDE_FROM_ALL in a packaging build
+## (openms_testframework_install_args() in cmake/install_macros.cmake), but
+## productbuild enumerates components explicitly and installs each one by name,
+## which ignores that flag.
+list(REMOVE_ITEM CPACK_COMPONENTS_ALL
+     OpenMSTestFramework OpenMSTestFramework_headers cmake_testframework)
 
 ## Create own target because you cannot "depend" on the internal target 'package'
 add_custom_target(dist

@@ -9,12 +9,18 @@
 #include <OpenMS/FORMAT/AbsoluteQuantitationStandardsFile.h>
 #include <OpenMS/FORMAT/Base64.h>
 #include <OpenMS/FORMAT/BrukerTimsFile.h>
+#include <OpenMS/FORMAT/BrukerTimsImagingFile.h>
+#include <OpenMS/FORMAT/BrukerTimsImagingReader.h>
 #ifdef WITH_THERMO_RAW
 #include <OpenMS/FORMAT/OnDiscThermoRawExperiment.h>
 #include <OpenMS/FORMAT/ThermoRawFile.h>
 #include "index_value_iterator.h"
 #endif
+#ifdef WITH_SCIEX_WIFF
+#include <OpenMS/FORMAT/SciexWiffFile.h>
+#endif
 #include <OpenMS/FORMAT/CVMappingFile.h>
+#include <OpenMS/FORMAT/DATAACCESS/S3InputSource.h>
 #include <OpenMS/FORMAT/ControlledVocabulary.h>
 #include <OpenMS/FORMAT/CachedMzML.h>
 #include <OpenMS/FORMAT/ChromeleonFile.h>
@@ -38,11 +44,12 @@
 #include <OpenMS/FORMAT/HANDLERS/MzMLSpectrumDecoder.h>
 #include <OpenMS/FORMAT/IBSpectraFile.h>
 #include <OpenMS/FORMAT/ImzMLFile.h>
+#include <OpenMS/FORMAT/ImzMLImagingReader.h>
 #include <OpenMS/FORMAT/HANDLERS/ImzMLHandlerHelper.h>
 #include <OpenMS/IMAGING/MSImagingExperiment.h>
 #include <OpenMS/IMAGING/MSImagingGeometry.h>
+#include <OpenMS/IMAGING/OnDiscMSImagingExperiment.h>
 #include <OpenMS/FORMAT/IndexedMzMLFileLoader.h>
-#include <OpenMS/KERNEL/OnDiscImzMLExperiment.h>
 #include "type_casters/nanobind_ms_data_consumer.h"
 #include <OpenMS/FORMAT/InspectInfile.h>
 #include <OpenMS/FORMAT/InspectOutfile.h>
@@ -51,6 +58,7 @@
 #include <OpenMS/FORMAT/MSNumpressCoder.h>
 #include <OpenMS/FORMAT/MSstatsFile.h>
 #include <OpenMS/FORMAT/MsInspectFile.h>
+#include <OpenMS/FORMAT/MzQC.h>
 #include <OpenMS/FORMAT/MzQCFile.h>
 #include <OpenMS/FORMAT/MzTab.h>
 #include <OpenMS/FORMAT/MzTabFile.h>
@@ -248,6 +256,74 @@ Example::
 #endif
 
     // -----------------------------------------------------------------------
+    // S3InputSource (only its static functions: S3 URIs are read by the file classes, e.g. MzMLFile().load("s3://..."))
+    // -----------------------------------------------------------------------
+    nb::class_<OpenMS::S3InputSource>(m, "S3InputSource",
+        "Reading of Amazon S3 objects (s3://bucket/key) with Arrow's S3 filesystem; the file classes, e.g. "
+        "MzMLFile().load(), accept S3 URIs")
+        .def_static("isS3URI", &OpenMS::S3InputSource::isS3URI, "uri"_a, "Whether uri is an S3 URI (starts with 's3://')")
+        .def_static("isAvailable", &OpenMS::S3InputSource::isAvailable,
+             "Whether OpenMS can read S3 URIs: it was built with an Arrow library that has S3 support")
+        .def_static("finalize", &OpenMS::S3InputSource::finalize, nb::call_guard<nb::gil_scoped_release>(),
+             "Shuts down Arrow's S3 APIs if OpenMS initialized them. "
+             "If Arrow is shared, this also ends S3 access for other users of that runtime. "
+             "pyOpenMS calls this at Python exit; callers normally do not need to call it");
+
+#ifdef WITH_SCIEX_WIFF
+    // -----------------------------------------------------------------------
+    // SciexWiffFile (only when OpenMS was built with WITH_SCIEX_WIFF=ON, the default;
+    // use ``hasattr(pyopenms, "SciexWiffFile")`` to feature-detect)
+    // -----------------------------------------------------------------------
+    // ProgressLogger lives in another extension module, so its methods are added
+    // explicitly instead of declaring it as a nanobind base class.
+    auto sciexwifffile_class = nb::class_<OpenMS::SciexWiffFile>(m, "SciexWiffFile",
+        R"doc(
+Native reader for SCIEX TripleTOF SWATH (DIA) .wiff files.
+
+The spectra are read from the companion ``.wiff.scan`` file, which must lie next
+to the ``.wiff`` file (``run.wiff`` + ``run.wiff.scan``). MS1 and SWATH MS2 spectra
+are returned in acquisition order, always centroided by OpenMS; the intensity of a
+centroid is the area of its profile peak, not the value SCIEX software reports.
+The "total ion current" meta value of a spectrum is the TIC recorded by the
+acquisition software, on a different intensity scale than the centroids (not their
+sum). MS2 precursors carry the activation method HCD, which OpenMS writes as
+MS:1000422 (beam-type CID, the fragmentation of these QqTOF instruments).
+DDA (IDA) runs, QTRAP data and ZenoTOF ``.wiff2`` files are not supported.
+
+Ported from the andes project (Apache-2.0), which builds on OpenSXRaw (Apache-2.0).
+)doc");
+    sciexwifffile_class
+        .def(nb::init<>())
+        .def("load", &OpenMS::SciexWiffFile::load, "wiff_path"_a, "experiment"_a, nb::call_guard<nb::gil_scoped_release>(),
+             "Loads all spectra (MS1 and SWATH MS2, in acquisition order) of a .wiff file into an MSExperiment")
+        .def("transform", [](OpenMS::SciexWiffFile& self, const std::string& wiff_path, nb::object consumer) {
+            // each spectrum is a local that is dropped after the callback, so it is not read back
+            NanobindMSDataConsumer wrapper(consumer, /*caller_reads_back=*/false);
+            nb::gil_scoped_release release; // the wrapper takes the GIL for each callback
+            self.transform(wiff_path, &wrapper);
+        }, "wiff_path"_a, "consumer"_a,
+        R"doc(Streams the spectra of a .wiff file into a consumer, one spectrum at a time.
+
+The consumer is a Python object with the methods ``setExpectedSize(nr_spectra, nr_chromatograms)``,
+``setExperimentalSettings(settings)``, ``consumeSpectrum(spectrum)`` and ``consumeChromatogram(chromatogram)``
+(as for ``MzMLFile.transform``). The spectra are the ones load() returns, in the same order.
+)doc")
+        .def_static("isWiff", [](const std::string& path) { return OpenMS::SciexWiffFile::isWiff(path); }, "path"_a,
+             "Cheap check: True if the path has the extension .wiff and is a Compound File Binary (OLE2) file (only the first bytes "
+             "are read; never raises). True does not mean that load() succeeds: it still fails e.g. for a data-dependent run, a "
+             "missing .wiff.scan file or a truncated container")
+        .def_static("scanFilePath", [](const std::string& wiff_path) { return OpenMS::SciexWiffFile::scanFilePath(wiff_path); }, "wiff_path"_a,
+             "The path of the companion .wiff.scan file of a .wiff file (wiff_path + '.scan')")
+        .def("setMetadataOnly", &OpenMS::SciexWiffFile::setMetadataOnly, "metadata_only"_a,
+             "If True, load() and transform() return every spectrum with all metadata (RT, MS level, native ID, precursor and "
+             "isolation window, collision energy, total ion current) but without peaks: the .wiff.scan blocks are not decoded "
+             "(the .wiff.scan file must still exist). Default False")
+        .def("getMetadataOnly", &OpenMS::SciexWiffFile::getMetadataOnly,
+             "True if only metadata (no peaks) is read (see setMetadataOnly)");
+    def_ProgressLogger<OpenMS::SciexWiffFile>(sciexwifffile_class);
+#endif
+
+    // -----------------------------------------------------------------------
     // AbsoluteQuantitationStandardsFile
     // -----------------------------------------------------------------------
     nb::class_<OpenMS::AbsoluteQuantitationStandardsFile>(m, "AbsoluteQuantitationStandardsFile", "Load files containing runConcentration data")
@@ -409,6 +485,8 @@ runtime.
         .def_rw("expose_hill_bounds", &OpenMS::BrukerTimsFile::Config::expose_hill_bounds, "HILL_BASED (MS1 and DIA MS2): attach four float data arrays with the IM and m/z bounds of each centroid's hill (default False)")
         .def_rw("isotopic_prefilter", &OpenMS::BrukerTimsFile::Config::isotopic_prefilter, "MS1 and DIA MS2: before centroiding, drop peaks without an isotopic partner (charge 1-5) in the same or an adjacent IM scan (default False)")
         .def_rw("isotopic_prefilter_tol_ppm", &OpenMS::BrukerTimsFile::Config::isotopic_prefilter_tol_ppm, "m/z tolerance in ppm for the isotopic partner match of isotopic_prefilter (default 50.0)")
+        .def_rw("dia_ms2_decode_threads", &OpenMS::BrukerTimsFile::Config::dia_ms2_decode_threads, "Threads that decode the DIA-PASEF MS2 frames of loadDIAStreaming() in parallel (0 = up to 4; 1 = serial). Spectra and their order do not depend on it; with more than one thread the spectra of up to 256 frames are held at a time")
+        .def_rw("ms1_decode_threads", &OpenMS::BrukerTimsFile::Config::ms1_decode_threads, "Threads that decode the MS1 frames that become spectra as they are (not aggregated, not centroided) in parallel, in the spectrum export modes and loadDIAStreaming() (0 = up to 4; 1 = serial)")
         .def_rw("dia_ms2_n_neighbors", &OpenMS::BrukerTimsFile::Config::dia_ms2_n_neighbors, "DIA MS2 frame aggregation: number of adjacent frames on each side (0 = disabled)")
         .def_rw("dia_ms2_min_support", &OpenMS::BrukerTimsFile::Config::dia_ms2_min_support, "DIA MS2 denoising: minimum occupied neighbors in 3x3 (m/z x IM) grid")
         .def_rw("dia_ms2_centroid", &OpenMS::BrukerTimsFile::Config::dia_ms2_centroid, "DIA MS2 2D peak picking: Gaussian smoothing + local maxima detection")
@@ -419,6 +497,8 @@ runtime.
         .def_rw("tims_calibration_strategy", &OpenMS::BrukerTimsFile::Config::tims_calibration_strategy, "Strategy for converting TIMS scan indices to 1/K0 values; every strategy except LINEAR also takes m/z from the MzCalibration table")
         .def_rw("pressure_compensation", &OpenMS::BrukerTimsFile::Config::pressure_compensation, "Pressure compensation strategy (only effective with BRUKER_SDK calibration)")
         .def_rw("bruker_sdk_path", &OpenMS::BrukerTimsFile::Config::bruker_sdk_path, "Path to Bruker SDK library (empty = discover from OPENMS_BRUKER_SDK_PATH env var)")
+        .def_rw("calibration_state", &OpenMS::BrukerTimsFile::Config::calibration_state, "Calibration state of calibration.sqlite applied instead of the acquisition calibration: -1 = the latest (default), 0 = the acquisition calibration, N > 0 = the state with CalibrationState Id N")
+        .def_rw("calibration_state_precursors", &OpenMS::BrukerTimsFile::Config::calibration_state_precursors, "Move the m/z of DDA-PASEF precursors into the calibration state applied to m/z (default True); False keeps the values the acquisition software stored")
         ;
 
     nb::enum_<OpenMS::BrukerTimsFile::Config::CentroidAlgo>(brukertimsfile_config, "CentroidAlgo")
@@ -454,6 +534,154 @@ runtime.
         .def_rw("nr_ms1_spectra", &OpenMS::BrukerTimsFile::DIAStreamingMetadata::nr_ms1_spectra, "Number of MS1 frames")
         .def_rw("nr_ms2_spectra", &OpenMS::BrukerTimsFile::DIAStreamingMetadata::nr_ms2_spectra, "Per-window spectrum counts (parallel to boundaries)")
         ;
+
+    // -----------------------------------------------------------------------
+    // BrukerTimsImagingFile
+    // -----------------------------------------------------------------------
+    auto brukertimsimagingfile_class = nb::class_<OpenMS::BrukerTimsImagingFile>(m, "BrukerTimsImagingFile",
+        R"doc(
+Reader for Bruker timsTOF MALDI imaging .d directories (or '.d.zip' archives) via opentims.
+
+Loads the frames into an MSImagingExperiment and builds its 2D pixel geometry
+from the MaldiFrameInfo table. Of a dataset with more than one z section, the
+lowest is mapped, with a warning. The experiment holds one spectrum per frame,
+in frame-id order. A frame that Config.inner_config excludes (e.g. by a frame id
+or retention time range) is not decoded: it is kept as an empty spectrum with
+the MetaValue filtered_by_load_option and owns no pixel; the raster is the same
+as without the range.
+
+This class is only available when OpenMS is built with ``WITH_OPENTIMS=ON``
+(the default). Use ``hasattr(pyopenms, "BrukerTimsImagingFile")`` to
+feature-detect at runtime.
+)doc");
+    brukertimsimagingfile_class
+        .def(nb::init<>())
+        .def("load", [](OpenMS::BrukerTimsImagingFile& self, const std::string& path) -> OpenMS::MSImagingExperiment {
+            OpenMS::MSImagingExperiment exp;
+            {
+              nb::gil_scoped_release release;
+              self.load(path, exp);
+            }
+            return exp;
+        }, "path"_a, "Load a MALDI imaging .d directory into a new MSImagingExperiment using default configuration")
+        .def("load", [](OpenMS::BrukerTimsImagingFile& self, const std::string& path, const OpenMS::BrukerTimsImagingFile::Config& config) -> OpenMS::MSImagingExperiment {
+            OpenMS::MSImagingExperiment exp;
+            {
+              nb::gil_scoped_release release;
+              self.load(path, exp, config);
+            }
+            return exp;
+        }, "path"_a, "config"_a, "Load a MALDI imaging .d directory into a new MSImagingExperiment with explicit configuration. "
+        "A frame that config.inner_config excludes is kept as an empty spectrum (filtered_by_load_option) that owns no pixel")
+        .def("load", [](OpenMS::BrukerTimsImagingFile& self, const std::string& path, OpenMS::MSImagingExperiment& exp) -> void {
+            nb::gil_scoped_release release;
+            self.load(path, exp);
+        }, "path"_a, "exp"_a, "Load a MALDI imaging .d directory into exp (replaced, not appended) using default configuration")
+        .def("load", [](OpenMS::BrukerTimsImagingFile& self, const std::string& path, OpenMS::MSImagingExperiment& exp,
+                        const OpenMS::BrukerTimsImagingFile::Config& config) -> void {
+            nb::gil_scoped_release release;
+            self.load(path, exp, config);
+        }, "path"_a, "exp"_a, "config"_a, "Load a MALDI imaging .d directory into exp (replaced, not appended) with explicit configuration. "
+        "A frame that config.inner_config excludes is kept as an empty spectrum (filtered_by_load_option) that owns no pixel")
+        .def_static("isImagingDataset", &OpenMS::BrukerTimsImagingFile::isImagingDataset, "path"_a,
+        "True iff GlobalMetadata.MaldiApplicationType is 'Imaging'. Never raises: an unreadable path gives False")
+        .def_static("readMaldiFrameInfo", &OpenMS::BrukerTimsImagingFile::readMaldiFrameInfo, "d_folder"_a,
+        "Reads the MaldiFrameInfo table; returns a list of MaldiPixel sorted by frame id")
+        .def_static("readGlobalMetadataValue", &OpenMS::BrukerTimsImagingFile::readGlobalMetadataValue, "d_folder"_a, "key"_a,
+        "Reads a single GlobalMetadata value; an empty string if the key or the table is absent")
+        ;
+    def_ProgressLogger<OpenMS::BrukerTimsImagingFile>(brukertimsimagingfile_class);
+
+    // Nested MaldiPixel struct
+    nb::class_<OpenMS::BrukerTimsImagingFile::MaldiPixel>(brukertimsimagingfile_class, "MaldiPixel",
+        "One row of the MaldiFrameInfo table")
+        .def(nb::init<>())
+        .def_rw("frame_id", &OpenMS::BrukerTimsImagingFile::MaldiPixel::frame_id, "Bruker frame ID (1-based)")
+        .def_rw("x", &OpenMS::BrukerTimsImagingFile::MaldiPixel::x, "Raw XIndexPos")
+        .def_rw("y", &OpenMS::BrukerTimsImagingFile::MaldiPixel::y, "Raw YIndexPos")
+        .def_rw("z", &OpenMS::BrukerTimsImagingFile::MaldiPixel::z, "Raw ZIndexPos; 0 if the table has no such column")
+        .def("__repr__", [](const OpenMS::BrukerTimsImagingFile::MaldiPixel& self) -> std::string {
+            std::ostringstream oss;
+            oss << "MaldiPixel(frame_id=" << self.frame_id << ", x=" << self.x << ", y=" << self.y << ", z=" << self.z << ")";
+            return oss.str();
+        })
+        ;
+
+    // Nested Config struct
+    nb::class_<OpenMS::BrukerTimsImagingFile::Config>(brukertimsimagingfile_class, "Config",
+        "Configuration for BrukerTimsImagingFile.load()")
+        .def(nb::init<>())
+        .def_rw("inner_config", &OpenMS::BrukerTimsImagingFile::Config::inner_config,
+        "BrukerTimsFile.Config for the frame reader (calibration, centroiding, ...). load() forces export_mode to FRAME and load_ms1/load_ms2 to True")
+        .def_rw("strict_imaging_only", &OpenMS::BrukerTimsImagingFile::Config::strict_imaging_only,
+        "Reject datasets whose MaldiApplicationType is not 'Imaging' (default True)")
+        ;
+
+    // -----------------------------------------------------------------------
+    // BrukerTimsImagingReader (after BrukerTimsImagingFile.Config, the type of its default argument)
+    // -----------------------------------------------------------------------
+    nb::class_<OpenMS::BrukerTimsImagingReader, OpenMS::IMSImagingReader>(m, "BrukerTimsImagingReader",
+        R"doc(
+The reader of a Bruker timsTOF MALDI imaging .d directory or .d.zip archive (TDF
+data with ion mobility, or TSF data without) for OnDiscMSImagingExperiment.
+
+Construct it with a BrukerTimsImagingFile.Config to open the data on disc with
+options other than the defaults, and pass it to OnDiscMSImagingExperiment:
+
+    config = BrukerTimsImagingFile.Config()
+    config.inner_config.frame_id_max = 1000
+    exp = OnDiscMSImagingExperiment(BrukerTimsImagingReader("tissue.d", config))
+
+Spectrum k is the frame at position k of the Frames table in frame-id order. A
+frame outside the frame or retention-time range is kept without peaks and with
+the meta value filtered_by_load_option, so the spectrum index does not depend on
+the options. A .d.zip archive is unpacked at construction into the temporary
+directory of OpenMS (OPENMS_TMPDIR if it is set). The unpacked copy takes disc
+space until the reader is destroyed; an OnDiscMSImagingExperiment and its
+iterators keep the reader alive. With strict_imaging_only, the analysis database
+is extracted alone first, and the archive of a run that is not MALDI imaging is
+rejected before the archive is unpacked; for an accepted archive the database is
+extracted twice, alone and with the archive.
+
+Each field of BrukerTimsImagingFile.Config and of its inner_config
+(BrukerTimsFile.Config) is in one of three lists:
+
+- Applied: strict_imaging_only, tims_calibration_strategy, bruker_sdk_path,
+  calibration_state, the frame range (frame_id_min, frame_id_max) and the
+  retention-time range (rt_min_sec, rt_max_sec). For TDF data also
+  pressure_compensation and the ion-mobility range (im_min, im_max), which
+  removes the peaks outside it; for TSF data these raise RuntimeError at
+  construction, as does tims_calibration_strategy RATIONAL.
+- Accepted without effect: export_mode (FRAME is used), load_ms1 and load_ms2
+  (True is used), the decode thread counts (ms1_decode_threads,
+  dia_ms2_decode_threads) and calibration_state_precursors.
+- Rejected when not at their default, with RuntimeError at construction:
+  calibrate, calibration_tolerance, rt_selects_spectra, the centroiding options
+  (ms1_centroid_algo, ms2_centroid_algo, ms1_centroid_mz_ppm,
+  ms1_centroid_im_pct, ms1_centroid_max_peaks, ms2_centroid_mz_ppm,
+  centroid_valley_factor, ms1_centroid_min_hill_length,
+  ms2_centroid_min_hill_length, centroid_max_scan_gap, dia_ms2_centroid),
+  expose_hill_bounds, the isotopic prefilter (isotopic_prefilter,
+  isotopic_prefilter_tol_ppm), the neighbour aggregation (ms1_n_neighbors,
+  dia_ms2_n_neighbors, ms1_max_rt_distance_sec) and the denoising
+  (ms1_min_support, dia_ms2_min_support).
+
+The reader cannot be changed after construction and has no other methods. This
+class is only available when OpenMS is built with WITH_OPENTIMS=ON.
+)doc")
+        .def("__init__", [](OpenMS::BrukerTimsImagingReader* self, const std::string& path,
+                            const OpenMS::BrukerTimsImagingFile::Config& config) {
+            const OpenMS::BrukerTimsImagingFile::Config cfg = config; // a copy: no other thread can change it while the lock is released
+            nb::gil_scoped_release release;
+            new (self) OpenMS::BrukerTimsImagingReader(path, cfg);
+        }, "path"_a, "config"_a = OpenMS::BrukerTimsImagingFile::Config(),
+           nb::sig("def __init__(self, path: str, config: pyopenms._pyopenms_format.BrukerTimsImagingFile.Config = "
+                   "pyopenms._pyopenms_format.BrukerTimsImagingFile.Config()) -> None"),
+           "Opens the .d directory or .d.zip archive at path: reads the frame table, MaldiFrameInfo, the pixel size and the "
+           "experimental settings; no peaks are held. The config is copied. Releases the interpreter lock. Raises RuntimeError "
+           "if path does not exist or its status cannot be read, for an option that is rejected (see the class description), "
+           "if strict_imaging_only is set and the data is not MALDI imaging, and if the data cannot be read (for example a .d without frame data, or a "
+           "missing or empty MaldiFrameInfo table or one with two rows for one frame).");
 #endif // WITH_OPENTIMS
 
     // -----------------------------------------------------------------------
@@ -721,12 +949,47 @@ Computes a SHA-1 hash of the file content
             nb::gil_scoped_release release;
             self.loadImagingExperiment(filename, exp);
         }, "filename"_a, "exp"_a,
-           "Load an imaging file (imzML, Bruker MALDI imaging .d) into an MSImagingExperiment; loadExperiment rejects these formats")
+           "Load an imaging file (imzML, Bruker MALDI imaging .d) into an MSImagingExperiment; loadExperiment rejects these formats. "
+           "Raises RuntimeError for an imzML file in which an m/z or intensity array of a spectrum is not marked as external data "
+           "(IMS:1000101), which includes arrays stored inline in the XML.")
         .def("loadImagingExperiment", [](OpenMS::FileHandler& self, const std::string& filename, OpenMS::MSImagingExperiment& exp,
              const std::vector<OpenMS::FileTypes::Type>& allowed_types, OpenMS::ProgressLogger::LogType log) {
             nb::gil_scoped_release release;
             self.loadImagingExperiment(filename, exp, allowed_types, log);
-        }, "filename"_a, "exp"_a, "allowed_types"_a, "log"_a, "Load imaging experiment with options")
+        }, "filename"_a, "exp"_a, "allowed_types"_a, "log"_a,
+           "Load imaging experiment with options. Raises RuntimeError for an imzML file in which an m/z or intensity array of a spectrum "
+           "is not marked as external data (IMS:1000101), which includes arrays stored inline in the XML.")
+        .def("openImagingExperiment", [](const OpenMS::FileHandler& self, const std::string& filename, bool in_memory) -> nb::object {
+            OpenMS::FileHandler handler = self; // a copy: no other thread can change the options while the lock is released
+            if (in_memory)
+            {
+              OpenMS::MSImagingExperiment exp;
+              {
+                nb::gil_scoped_release release;
+                handler.loadImagingExperiment(filename, exp);
+              }
+              return nb::cast(std::move(exp));
+            }
+            std::optional<OpenMS::OnDiscMSImagingExperiment> exp;
+            {
+              nb::gil_scoped_release release;
+              exp.emplace(handler.openImagingExperiment(filename));
+            }
+            return nb::cast(std::move(*exp));
+        }, "filename"_a, "in_memory"_a = false,
+           nb::sig("def openImagingExperiment(self, filename: str, in_memory: bool = False) -> "
+                   "pyopenms._pyopenms_experiment.OnDiscMSImagingExperiment | pyopenms._pyopenms_experiment.MSImagingExperiment"),
+           "Opens an imaging file. By default the spectra stay on disc: the result is an OnDiscMSImagingExperiment, which reads "
+           "each spectrum from the file when it is needed. imzML is read with this handler's PeakFileOptions; a Bruker timsTOF "
+           "imaging .d directory or .d.zip archive (in a build with opentims) is read with the default BrukerTimsImagingFile.Config, "
+           "without the handler's PeakFileOptions, as loadImagingExperiment() reads it; on disc, a .d.zip archive is unpacked "
+           "completely; that of a run that is not MALDI imaging is rejected before that. With in_memory=True the result is a new "
+           "MSImagingExperiment filled by loadImagingExperiment(). For imzML, with setSortSpectraByMZ(False) in the "
+           "options the spectra keep the peak order of the file, and ion images of an unsorted spectrum give wrong sums without an error. "
+           "Releases the interpreter lock. Raises RuntimeError for a file "
+           "that is not imzML or Bruker timsTOF imaging data, a missing file or .ibd, and a parse error. "
+           "An imzML file in which an m/z or intensity array of a spectrum is not marked as external data (IMS:1000101) raises "
+           "RuntimeError in this call, also on disc.")
 
         .def("storeExperiment", [](OpenMS::FileHandler& self, const std::string& filename, const OpenMS::MSExperiment& exp) {
             nb::gil_scoped_release release;
@@ -958,6 +1221,7 @@ Converts a file type name into a Type
         .value("PEFF", OpenMS::FileTypes::Type::PEFF)
         .value("YAML", OpenMS::FileTypes::Type::YAML)
         .value("MZPEAK", OpenMS::FileTypes::Type::MZPEAK)
+        .value("WIFF", OpenMS::FileTypes::Type::WIFF)
         .value("SIZE_OF_TYPE", OpenMS::FileTypes::Type::SIZE_OF_TYPE)
 
         .export_values();
@@ -1106,28 +1370,44 @@ Use store() to export imzML + UUID-linked companion .ibd (binary precision via P
         .def("store", [](OpenMS::ImzMLFile& self, const std::string& filename, const OpenMS::MSExperiment& exp) {
             nb::gil_scoped_release release;
             self.store(filename, exp);
-        }, "filename"_a, "exp"_a, "Store an MSExperiment as imzML (.imzML + .ibd); spectra must carry imzml:x/y MetaValues")
+        }, "filename"_a, "exp"_a, "Store an MSExperiment as imzML (.imzML + .ibd); spectra must carry coordinate_x/y MetaValues. "
+           "A spectrum that carries filtered_by_load_option (one that a load option emptied) is not written, so a reload has fewer "
+           "spectra, with lower indices for the spectra after the first one left out, and its raster can be smaller and start at "
+           "another file coordinate, which changes the pixel coordinates (the file coordinates stay the same). "
+           "Raises if every spectrum is filtered.")
         .def("store", [](OpenMS::ImzMLFile& self, const std::string& filename, const OpenMS::MSImagingExperiment& exp) {
             nb::gil_scoped_release release;
             self.store(filename, exp);
-        }, "filename"_a, "exp"_a, "Store an MSImagingExperiment as imzML (.imzML + .ibd); coordinates come from its MSImagingGeometry")
+        }, "filename"_a, "exp"_a, "Store an MSImagingExperiment as imzML (.imzML + .ibd); coordinates come from its MSImagingGeometry. "
+           "A spectrum that carries filtered_by_load_option (one that a load option emptied) is not written, so a reload has fewer "
+           "spectra, with lower indices for the spectra after the first one left out, and its raster can be smaller and start at "
+           "another file coordinate, which changes the pixel coordinates (the file coordinates stay the same on an axis whose "
+           "smallest coordinate over the written spectra is 1 or more; any other axis is shifted so that it starts at 1). Raises if every "
+           "spectrum is filtered. exp[i] = s and "
+           "exp[y, x] = s with a spectrum s that has peaks remove the meta value; peaks added in place keep it.")
         .def("getOptions", [](OpenMS::ImzMLFile& self) -> OpenMS::PeakFileOptions { return self.getOptions(); },
              "Returns the options for loading")
         .def("setOptions", [](OpenMS::ImzMLFile& self, const OpenMS::PeakFileOptions& opts) { self.setOptions(opts); }, "options"_a,
-             "Set PeakFileOptions for filtering during load")
+             "Set PeakFileOptions for filtering during load. When loading into an MSImagingExperiment, a spectrum "
+             "that an MS-level, retention-time or precursor filter rejects is kept without peaks, carries the meta "
+             "value filtered_by_load_option and owns no pixel, so spectrum indices equal the positions in the file.")
         .def("load", [](OpenMS::ImzMLFile& self, const std::string& filename, OpenMS::MSImagingExperiment& exp) {
             nb::gil_scoped_release release;
             self.load(filename, exp);
-        }, "filename"_a, "exp"_a, "Load an imzML file into an MSImagingExperiment with pixel lookup")
-        .def_static("buildImagingGeometry", [](const OpenMS::MSExperiment& exp, OpenMS::MSImagingGeometry& geom) {
-            OpenMS::ImzMLFile::buildImagingGeometry(exp, geom);
-        }, "exp"_a, "geom"_a,
-           "Build MSImagingGeometry from a loaded imzML MSExperiment (reads imzml:x/y MetaValues). Duplicate pixel coordinates are warned about: only the first spectrum per pixel is mapped into the geometry, while the later duplicates stay in the MSExperiment and remain reachable by index")
+        }, "filename"_a, "exp"_a,
+           "Load an imzML file into an MSImagingExperiment with pixel lookup. A spectrum that a load option filters "
+           "out is kept without peaks, carries the meta value filtered_by_load_option and owns no pixel, so spectrum "
+           "indices equal the positions in the file. The raster is the bounding box of the file coordinates of all "
+           "spectra on the lowest z plane, including spectra that a load option emptied, so the raster does not "
+           "change with the options; the minimum coordinate is pixel (0, 0). The .ibd file is required also for a metadata-only load. "
+           "Raises RuntimeError if an m/z or intensity array of a spectrum is not marked as external data (IMS:1000101), "
+           "which includes arrays stored inline in the XML.")
         .def("load", [](OpenMS::ImzMLFile& self, const std::string& filename, nb::object consumer) {
             NanobindMSDataConsumer wrapper(consumer);
             nb::gil_scoped_release release;
             self.load(filename, wrapper);
-        }, "filename"_a, "consumer"_a, "Stream-load imzML; spectra are delivered after spectrumList parsing")
+        }, "filename"_a, "consumer"_a, "Stream-load imzML; spectra are delivered after spectrumList parsing. Raises RuntimeError if an m/z or "
+           "intensity array of a spectrum is not marked as external data (IMS:1000101), which includes arrays stored inline in the XML.")
         .def("loadSpectraIndex", [](OpenMS::ImzMLFile& self, const std::string& filename) {
             OpenMS::ImzMLMeta meta;
             std::vector<OpenMS::ImzMLSpectrumIndex> index;
@@ -1596,6 +1876,129 @@ result as Chromatogram
         ;
 
     // -----------------------------------------------------------------------
+    // MzQC
+    // -----------------------------------------------------------------------
+    auto mzqc_class = nb::class_<OpenMS::MzQC>(m, "MzQC",
+        R"doc(
+Data model of an mzQC file (HUPO-PSI mzQC 1.0.0), read by MzQCFile.load() and written by MzQCFile.store()
+
+The attributes mirror the JSON members (in snake_case). Attributes holding objects or lists of objects (metadata,
+run_qualities, quality_metrics, ...) return copies: to change one, modify the copy and assign it back. A metric's value is in ``value`` (single value or n-tuple),
+``table`` (list of (column key, values) pairs), ``matrix`` (list of rows) or ``json`` (any other value, as JSON
+text), depending on ``value_type``.
+)doc");
+
+    nb::enum_<OpenMS::MzQC::ValueType>(mzqc_class, "ValueType")
+        .value("NONE", OpenMS::MzQC::ValueType::NONE)
+        .value("SINGLE_VALUE", OpenMS::MzQC::ValueType::SINGLE_VALUE)
+        .value("N_TUPLE", OpenMS::MzQC::ValueType::N_TUPLE)
+        .value("TABLE", OpenMS::MzQC::ValueType::TABLE)
+        .value("MATRIX", OpenMS::MzQC::ValueType::MATRIX)
+        .value("OTHER", OpenMS::MzQC::ValueType::OTHER)
+        ;
+
+    nb::class_<OpenMS::MzQC::CVParameter>(mzqc_class, "CVParameter", "A controlled vocabulary term with an optional value (mzQC cvParameter)")
+        .def(nb::init<>())
+        .def(nb::init<const OpenMS::MzQC::CVParameter&>())
+        .def_rw("accession", &OpenMS::MzQC::CVParameter::accession)
+        .def_rw("name", &OpenMS::MzQC::CVParameter::name)
+        .def_rw("description", &OpenMS::MzQC::CVParameter::description)
+        .def_rw("value_type", &OpenMS::MzQC::CVParameter::value_type)
+        .def_rw("value", &OpenMS::MzQC::CVParameter::value)
+        .def_rw("table", &OpenMS::MzQC::CVParameter::table)
+        .def_rw("matrix", &OpenMS::MzQC::CVParameter::matrix)
+        .def_rw("json", &OpenMS::MzQC::CVParameter::json)
+        .def("setValue", [](OpenMS::MzQC::CVParameter& self, const OpenMS::DataValue& v) { self.setValue(v); }, "v"_a,
+            "Sets a single value or an n-tuple (None: no value) and clears table, matrix and json")
+        .def("getColumn", [](const OpenMS::MzQC::CVParameter& self, const std::string& key) { return self.getColumn(key); }, "key"_a,
+            "Returns the column of a table value (raises if there is no such column)")
+        .def(nb::self == nb::self)
+        ;
+
+    nb::class_<OpenMS::MzQC::QualityMetric, OpenMS::MzQC::CVParameter>(mzqc_class, "QualityMetric", "A quality metric: a CV parameter with optional units")
+        .def(nb::init<>())
+        .def(nb::init<const OpenMS::MzQC::QualityMetric&>())
+        .def_prop_rw("units", [](const OpenMS::MzQC::QualityMetric& self) { return self.units; },
+            [](OpenMS::MzQC::QualityMetric& self, const decltype(OpenMS::MzQC::QualityMetric::units)& v) { self.units = v; })
+        .def(nb::self == nb::self)
+        ;
+
+    nb::class_<OpenMS::MzQC::AnalysisSoftware, OpenMS::MzQC::CVParameter>(mzqc_class, "AnalysisSoftware", "Software that generated the metrics")
+        .def(nb::init<>())
+        .def(nb::init<const OpenMS::MzQC::AnalysisSoftware&>())
+        .def_rw("version", &OpenMS::MzQC::AnalysisSoftware::version)
+        .def_rw("uri", &OpenMS::MzQC::AnalysisSoftware::uri)
+        .def(nb::self == nb::self)
+        ;
+
+    nb::class_<OpenMS::MzQC::InputFile>(mzqc_class, "InputFile", "A file the metrics were computed from")
+        .def(nb::init<>())
+        .def(nb::init<const OpenMS::MzQC::InputFile&>())
+        .def_rw("name", &OpenMS::MzQC::InputFile::name)
+        .def_rw("location", &OpenMS::MzQC::InputFile::location)
+        .def_prop_rw("file_format", [](const OpenMS::MzQC::InputFile& self) { return self.file_format; },
+            [](OpenMS::MzQC::InputFile& self, const decltype(OpenMS::MzQC::InputFile::file_format)& v) { self.file_format = v; })
+        .def_prop_rw("file_properties", [](const OpenMS::MzQC::InputFile& self) { return self.file_properties; },
+            [](OpenMS::MzQC::InputFile& self, const decltype(OpenMS::MzQC::InputFile::file_properties)& v) { self.file_properties = v; })
+        .def(nb::self == nb::self)
+        ;
+
+    nb::class_<OpenMS::MzQC::Metadata>(mzqc_class, "Metadata", "Metadata of a run or set quality")
+        .def(nb::init<>())
+        .def(nb::init<const OpenMS::MzQC::Metadata&>())
+        .def_rw("label", &OpenMS::MzQC::Metadata::label)
+        .def_prop_rw("input_files", [](const OpenMS::MzQC::Metadata& self) { return self.input_files; },
+            [](OpenMS::MzQC::Metadata& self, const decltype(OpenMS::MzQC::Metadata::input_files)& v) { self.input_files = v; })
+        .def_prop_rw("analysis_software", [](const OpenMS::MzQC::Metadata& self) { return self.analysis_software; },
+            [](OpenMS::MzQC::Metadata& self, const decltype(OpenMS::MzQC::Metadata::analysis_software)& v) { self.analysis_software = v; })
+        .def_prop_rw("cv_parameters", [](const OpenMS::MzQC::Metadata& self) { return self.cv_parameters; },
+            [](OpenMS::MzQC::Metadata& self, const decltype(OpenMS::MzQC::Metadata::cv_parameters)& v) { self.cv_parameters = v; })
+        .def(nb::self == nb::self)
+        ;
+
+    nb::class_<OpenMS::MzQC::Quality>(mzqc_class, "Quality", "The metrics of one run (runQuality) or of a set of runs (setQuality)")
+        .def(nb::init<>())
+        .def(nb::init<const OpenMS::MzQC::Quality&>())
+        .def_prop_rw("metadata", [](const OpenMS::MzQC::Quality& self) { return self.metadata; },
+            [](OpenMS::MzQC::Quality& self, const decltype(OpenMS::MzQC::Quality::metadata)& v) { self.metadata = v; })
+        .def_prop_rw("quality_metrics", [](const OpenMS::MzQC::Quality& self) { return self.quality_metrics; },
+            [](OpenMS::MzQC::Quality& self, const decltype(OpenMS::MzQC::Quality::quality_metrics)& v) { self.quality_metrics = v; })
+        .def("hasMetric", [](const OpenMS::MzQC::Quality& self, const std::string& accession) { return self.hasMetric(accession); }, "accession"_a,
+            "Is there a metric with this accession?")
+        .def("getMetric", [](const OpenMS::MzQC::Quality& self, const std::string& accession) { return OpenMS::MzQC::QualityMetric(self.getMetric(accession)); },
+            "accession"_a, "Returns (a copy of) the first metric with this accession (raises if there is none)")
+        .def(nb::self == nb::self)
+        ;
+
+    nb::class_<OpenMS::MzQC::ControlledVocabulary>(mzqc_class, "ControlledVocabulary", "A controlled vocabulary the terms of the file come from")
+        .def(nb::init<>())
+        .def(nb::init<const OpenMS::MzQC::ControlledVocabulary&>())
+        .def_rw("name", &OpenMS::MzQC::ControlledVocabulary::name)
+        .def_rw("uri", &OpenMS::MzQC::ControlledVocabulary::uri)
+        .def_rw("version", &OpenMS::MzQC::ControlledVocabulary::version)
+        .def(nb::self == nb::self)
+        ;
+
+    mzqc_class
+        .def(nb::init<>())
+        .def(nb::init<const OpenMS::MzQC&>())
+        .def("__copy__", [](const OpenMS::MzQC& self) { return OpenMS::MzQC(self); })
+        .def("__deepcopy__", [](const OpenMS::MzQC& self, nb::dict) { return OpenMS::MzQC(self); }, "memo"_a)
+        .def_rw("version", &OpenMS::MzQC::version)
+        .def_rw("creation_date", &OpenMS::MzQC::creation_date)
+        .def_rw("contact_name", &OpenMS::MzQC::contact_name)
+        .def_rw("contact_address", &OpenMS::MzQC::contact_address)
+        .def_rw("description", &OpenMS::MzQC::description)
+        .def_prop_rw("run_qualities", [](const OpenMS::MzQC& self) { return self.run_qualities; },
+            [](OpenMS::MzQC& self, const decltype(OpenMS::MzQC::run_qualities)& v) { self.run_qualities = v; })
+        .def_prop_rw("set_qualities", [](const OpenMS::MzQC& self) { return self.set_qualities; },
+            [](OpenMS::MzQC& self, const decltype(OpenMS::MzQC::set_qualities)& v) { self.set_qualities = v; })
+        .def_prop_rw("controlled_vocabularies", [](const OpenMS::MzQC& self) { return self.controlled_vocabularies; },
+            [](OpenMS::MzQC& self, const decltype(OpenMS::MzQC::controlled_vocabularies)& v) { self.controlled_vocabularies = v; })
+        .def(nb::self == nb::self)
+        ;
+
+    // -----------------------------------------------------------------------
     // MzQCFile
     // -----------------------------------------------------------------------
     nb::class_<OpenMS::MzQCFile>(m, "MzQCFile", 
@@ -1605,6 +2008,21 @@ File adapter for mzQC files used to load and store mzQC files
 This class collects the data for the mzQC File
 )doc")
         .def(nb::init<>())
+        .def("load", [](const OpenMS::MzQCFile& self, const std::string& filename, OpenMS::MzQC& mzqc) { self.load(filename, mzqc); }, "filename"_a, "mzqc"_a,
+            R"doc(
+Loads an mzQC 1.0 file, checked against the mzQC 1.0.0 schema
+
+:param filename: The mzQC file
+:param mzqc: The content of the file (replaced)
+:raises: RuntimeError (Exception::ParseError) if the file is not valid mzQC; the message gives the location as a JSON pointer
+)doc")
+        .def("store", [](const OpenMS::MzQCFile& self, const std::string& filename, const OpenMS::MzQC& mzqc) { self.store(filename, mzqc); }, "filename"_a, "mzqc"_a,
+            R"doc(
+Stores an MzQC object as mzQC file (checked by the same rules as load(); nothing is written if it is invalid)
+
+:param filename: The mzQC file to write
+:param mzqc: The data to write
+)doc")
         .def("store", [](const OpenMS::MzQCFile& self, const std::string& input_file, const std::string& output_file, const OpenMS::MSExperiment& exp, const std::string& contact_name, const std::string& contact_address, const std::string& description, const std::string& label, const OpenMS::FeatureMap& feature_map, std::vector<OpenMS::ProteinIdentification>& prot_ids, OpenMS::PeptideIdentificationList& pep_ids) { self.store(input_file, output_file, exp, contact_name, contact_address, description, label, feature_map, prot_ids, pep_ids); }, "input_file"_a, "output_file"_a, "exp"_a, "contact_name"_a, "contact_address"_a, "description"_a, "label"_a, "feature_map"_a, "prot_ids"_a, "pep_ids"_a, 
             R"doc(
 Stores QC data in mzQC file with JSON format
@@ -2078,9 +2496,14 @@ Attributes:
         .def("setMSLevels", [](OpenMS::PeakFileOptions& self, const std::vector<int>& levels) { return self.setMSLevels(levels); }, "levels"_a, "Sets the desired MS levels for peaks to load")
         .def("addMSLevel", [](OpenMS::PeakFileOptions& self, int level) { return self.addMSLevel(level); }, "level"_a, "Adds a desired MS level for peaks to load")
         .def("clearMSLevels", [](OpenMS::PeakFileOptions& self) { return self.clearMSLevels(); }, "Clears the MS levels")
+        .def("clearPrecursorMZRange", [](OpenMS::PeakFileOptions& self) { return self.clearPrecursorMZRange(); }, "Clears the precursor m/z range")
         .def("hasMSLevels", [](const OpenMS::PeakFileOptions& self) { return self.hasMSLevels(); }, "Returns true, if MS levels have been set")
         .def("containsMSLevel", [](const OpenMS::PeakFileOptions& self, int level) { return self.containsMSLevel(level); }, "level"_a, "Returns true, if MS level `level` has been set")
         .def("getMSLevels", [](const OpenMS::PeakFileOptions& self) -> const std::vector<int> & { return self.getMSLevels(); }, "Returns the set MS levels")
+        .def("setSkipPeaksMSLevels", [](OpenMS::PeakFileOptions& self, const std::vector<int>& levels) { return self.setSkipPeaksMSLevels(levels); }, "levels"_a, "Sets the MS levels whose spectra are read with their metadata but without peaks (SRM spectra keep theirs)")
+        .def("hasSkipPeaksMSLevels", [](const OpenMS::PeakFileOptions& self) { return self.hasSkipPeaksMSLevels(); }, "Returns true, if the peaks of at least one MS level are skipped")
+        .def("containsSkipPeaksMSLevel", [](const OpenMS::PeakFileOptions& self, int level) { return self.containsSkipPeaksMSLevel(level); }, "level"_a, "Returns true, if the spectra of MS level `level` are read without peaks")
+        .def("getSkipPeaksMSLevels", [](const OpenMS::PeakFileOptions& self) -> const std::vector<int> & { return self.getSkipPeaksMSLevels(); }, "Returns the MS levels whose spectra are read without peaks")
         .def("setCompression", [](OpenMS::PeakFileOptions& self, bool compress) { return self.setCompression(compress); }, "compress"_a, "Sets if data should be compressed when writing")
         .def("getCompression", [](const OpenMS::PeakFileOptions& self) { return self.getCompression(); }, "Returns true, if data should be compressed when writing")
         .def("setZstdCompression", [](OpenMS::PeakFileOptions& self, bool zstd) { self.setZstdCompression(zstd); }, "zstd"_a, "[mzML only] Sets if binary data should be compressed with Zstandard (zstd) instead of zlib when writing")
@@ -2109,6 +2532,41 @@ Attributes:
         .def("setMaxDataPoolSize", [](OpenMS::PeakFileOptions& self, size_t size) { return self.setMaxDataPoolSize(size); }, "size"_a, "Sets maximal size of the data pool")
         .def("hasFilters", [](const OpenMS::PeakFileOptions& self) { return self.hasFilters(); })
         ;
+
+    // -----------------------------------------------------------------------
+    // ImzMLImagingReader (after PeakFileOptions, the type of its default argument)
+    // -----------------------------------------------------------------------
+    nb::class_<OpenMS::ImzMLImagingReader, OpenMS::IMSImagingReader>(m, "ImzMLImagingReader",
+        R"doc(
+The reader of an imzML file (.imzML + .ibd) for OnDiscMSImagingExperiment.
+
+Construct it with PeakFileOptions to open a file on disc with options other than
+the defaults, and pass it to OnDiscMSImagingExperiment:
+
+    opts = PeakFileOptions()
+    opts.setMSLevels([1])
+    exp = OnDiscMSImagingExperiment(ImzMLImagingReader("tissue.imzML", opts))
+
+A spectrum that an MS-level, retention-time or precursor filter rejects is kept
+without peaks, so spectrum indices equal the positions in the file. An m/z,
+intensity or ion mobility range in the options is not applied, as in the
+in-memory imaging load. The peaks of each spectrum are sorted by m/z unless the
+options switch this off (setSortSpectraByMZ(False)); ion images of an unsorted
+spectrum give wrong sums without an error. The reader cannot be changed after
+construction and has no other methods.
+)doc")
+        .def("__init__", [](OpenMS::ImzMLImagingReader* self, const std::string& path, const OpenMS::PeakFileOptions& options,
+                            const std::string& ibd_path) {
+            const OpenMS::PeakFileOptions opts = options; // a copy: no other thread can change it while the lock is released
+            nb::gil_scoped_release release;
+            new (self) OpenMS::ImzMLImagingReader(path, opts, ibd_path);
+        }, "path"_a, "options"_a = OpenMS::PeakFileOptions(), "ibd_path"_a = "",
+           nb::sig("def __init__(self, path: str, options: pyopenms._pyopenms_format.PeakFileOptions = "
+                   "pyopenms._pyopenms_format.PeakFileOptions(), ibd_path: str = '') -> None"),
+           "Opens the imzML file at path: parses the XML and checks the .ibd file, which is ibd_path if given and otherwise the "
+           ".ibd next to path. The options are copied. Releases the interpreter lock. Raises RuntimeError if the .imzML or the .ibd "
+           "cannot be opened or the file cannot be parsed, which includes an m/z or intensity array of a spectrum that is not marked as "
+           "external data (IMS:1000101).");
 
 
     // -----------------------------------------------------------------------

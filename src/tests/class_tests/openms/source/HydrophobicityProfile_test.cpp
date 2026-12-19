@@ -79,6 +79,7 @@ START_SECTION(std::vector<double> computeWindowedProfile(const AASequence& seq, 
   TEST_REAL_SIMILAR(vec[0], 0.266666666666667);
   TEST_REAL_SIMILAR(vec[1], -1.5);
   TEST_REAL_SIMILAR(vec[2], -1.4);
+  TEST_EQUAL(vec.size(), 3)
   TEST_REAL_SIMILAR(profile.computeWindowedProfile(seq, 6)[0], 0.02);
   TEST_EXCEPTION(Exception::InvalidSize, profile.computeWindowedProfile(seq, 0));
   TEST_EXCEPTION(Exception::InvalidValue, profile.computeWindowedProfile(seq_2, 3));
@@ -94,6 +95,11 @@ START_SECTION(std::vector<double> computeHydrophobicMoment(const AASequence& seq
   TEST_REAL_SIMILAR(vec[0], 0.511576803);
   TEST_REAL_SIMILAR(vec[1], 0.435170599);
   TEST_REAL_SIMILAR(vec[2], 0.734926405);
+  TEST_EQUAL(vec.size(), 3)
+  // window larger than the sequence is clamped to the sequence length
+  std::vector<double> clamped = profile.computeHydrophobicMoment(seq_1, 10, 100);
+  TEST_EQUAL(clamped.size(), 1)
+  TEST_REAL_SIMILAR(clamped[0], profile.computeHydrophobicMoment(seq_1, 5, 100)[0]);
   TEST_EXCEPTION(Exception::InvalidSize, profile.computeHydrophobicMoment(seq_1, 0));
   TEST_EXCEPTION(Exception::InvalidValue, profile.computeHydrophobicMoment(seq_2, 3));
 }

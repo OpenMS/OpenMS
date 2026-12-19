@@ -18,6 +18,7 @@
 #include <OpenMS/QC/DBSuitability.h>
 #include <OpenMS/QC/Ms2IdentificationRate.h>
 #include <OpenMS/QC/PSMExplainedIonCurrent.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -221,7 +222,7 @@ protected:
       OPENMS_LOG_INFO << "Writing output to: " << out << endl
                       << endl;
 
-      std::ofstream os(out);
+      std::ofstream os(to_path(out));
       if (!os.is_open())
       {
         OPENMS_LOG_ERROR << "Output file given in 'out' isn't writable." << endl;

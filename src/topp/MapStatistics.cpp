@@ -18,6 +18,7 @@
 #include <OpenMS/KERNEL/FeatureMap.h>
 
 #include <OpenMS/MATH/StatisticFunctions.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <iomanip>     // setw
 
@@ -490,7 +491,7 @@ protected:
     //output to file
     else
     {
-      ofstream os(out.c_str());
+      ofstream os(to_path(out));
       return outputTo(os);
     }
   }

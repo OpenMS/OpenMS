@@ -14,6 +14,7 @@
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 namespace OpenMS
 {
@@ -126,7 +127,7 @@ namespace OpenMS
     std::ofstream os;
 
     // create temporary input file (.ms)
-    os.open(out_ms);
+    os.open(to_path(out_ms));
     if (!os)
     {
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, out_ms);

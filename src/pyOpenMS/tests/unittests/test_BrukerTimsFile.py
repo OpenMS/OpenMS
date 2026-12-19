@@ -43,6 +43,8 @@ def test_config_defaults():
     assert cfg.tims_calibration_strategy == pyopenms.BrukerTimsFile.Config.TimsCalibrationStrategy.AUTO
     assert cfg.pressure_compensation == pyopenms.BrukerTimsFile.Config.PressureCompensation.NONE
     assert cfg.bruker_sdk_path == ""
+    assert cfg.calibration_state == -1
+    assert cfg.calibration_state_precursors is True
 
 
 def test_config_field_assignment():
@@ -51,10 +53,14 @@ def test_config_field_assignment():
     cfg.ms1_centroid_mz_ppm = 5.0
     cfg.export_mode = pyopenms.BrukerTimsFile.Config.ExportMode.FRAME
     cfg.bruker_sdk_path = "/opt/bruker/libtimsdata.so"
+    cfg.calibration_state = 0
+    cfg.calibration_state_precursors = False
     assert cfg.load_ms1 is False
     assert cfg.ms1_centroid_mz_ppm == pytest.approx(5.0)
     assert cfg.export_mode == pyopenms.BrukerTimsFile.Config.ExportMode.FRAME
     assert cfg.bruker_sdk_path == "/opt/bruker/libtimsdata.so"
+    assert cfg.calibration_state == 0
+    assert cfg.calibration_state_precursors is False
 
 
 def test_hillbased_dia_no_rt_aggregation_config():
@@ -112,13 +118,18 @@ def test_centroid_algo_enum_values():
 
 
 def _header_defaults():
-    """Every field of BrukerTimsFile::Config with its default, in the order of BrukerTimsFile.h."""
+    """Every field of BrukerTimsFile::Config with its default, in the order of BrukerTimsFile.h.
+
+    Not dia_ms2_parallel_for and dia_ms2_parallel_for_slots: the caller's loop is C++ only (it would call into
+    Python from the decoding threads)."""
     Config = pyopenms.BrukerTimsFile.Config
     return {
         "calibration_tolerance": 0.0,
         "calibrate": False,
         "load_ms1": True,
         "load_ms2": True,
+        "dia_ms2_decode_threads": 0,
+        "ms1_decode_threads": 0,
         "frame_id_min": 0,
         "frame_id_max": 2**32 - 1,  # std::numeric_limits<uint32_t>::max()
         "rt_min_sec": 0.0,
@@ -149,6 +160,8 @@ def _header_defaults():
         "tims_calibration_strategy": Config.TimsCalibrationStrategy.AUTO,
         "pressure_compensation": Config.PressureCompensation.NONE,
         "bruker_sdk_path": "",
+        "calibration_state": -1,
+        "calibration_state_precursors": True,
     }
 
 

@@ -8,6 +8,7 @@
 
 #include <OpenMS/CONCEPT/ClassTest.h>
 #include <OpenMS/TestFileValidation.h>
+#include <OpenMS/CompoundFileTestWriter.h>
 #include <OpenMS/test_config.h>
 
 ///////////////////////////
@@ -22,6 +23,7 @@
 #include <OpenMS/FORMAT/SqliteConnector.h>
 #include <OpenMS/FORMAT/ZipArchiveFile.h>
 #include <OpenMS/IMAGING/MSImagingExperiment.h>
+#include <OpenMS/IMAGING/OnDiscMSImagingExperiment.h>
 ///////////////////////////
 
 #include <OpenMS/KERNEL/FeatureMap.h>
@@ -37,6 +39,12 @@
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CONCEPT/Constants.h>
+#ifdef WITH_SCIEX_WIFF
+#include <OpenMS/SciexWiffTestFixture.h>
+#endif
+#ifdef WITH_OPENTIMS
+#include "BrukerTimsTestData.h"
+#endif
 
 #include <filesystem>
 #include <fstream>
@@ -102,6 +110,10 @@ TEST_EQUAL(tmp.getTypeByFileName("sample.d"), FileTypes::BRUKER_TDF)
 TEST_EQUAL(tmp.getTypeByFileName("sample.d.zip"), FileTypes::BRUKER_TDF)
 TEST_EQUAL(tmp.getTypeByFileName("/data/run 1.d.zip"), FileTypes::BRUKER_TDF)
 TEST_EQUAL(tmp.getTypeByFileName("plain_archive.zip"), FileTypes::UNKNOWN) // a plain .zip is not a Bruker .d
+// SCIEX .wiff: by name only; its .wiff.scan companion is no type of its own
+TEST_EQUAL(tmp.getTypeByFileName("run.wiff"), FileTypes::WIFF)
+TEST_EQUAL(tmp.getTypeByFileName("/data/RUN 1.WIFF"), FileTypes::WIFF)
+TEST_EQUAL(tmp.getTypeByFileName("run.wiff.scan"), FileTypes::UNKNOWN)
 END_SECTION
 
 START_SECTION((static bool hasValidExtension(const std::string& filename, const FileTypes::Type type)))
@@ -174,6 +186,31 @@ START_SECTION((static FileTypes::Type getType(const std::string &filename)))
     { std::ofstream os(dzip.c_str(), std::ios::binary); os << std::string("PK\005\006", 4) << std::string(18, '\0'); }
     TEST_EQUAL(tmp.getType(dzip), FileTypes::UNKNOWN)
     File::remove(dzip);
+  }
+
+  // .wiff: a SCIEX WIFF file is a Compound File Binary (OLE2) container, which getType() checks for (WITH_SCIEX_WIFF)
+  {
+    std::string wiff_base;
+    NEW_TMP_FILE(wiff_base)
+    const std::string wiff = wiff_base + ".wiff";
+    { std::ofstream os(wiff.c_str(), std::ios::binary); os << "not a compound file"; }
+    TEST_EQUAL(tmp.getType(wiff), FileTypes::UNKNOWN)
+    File::remove(wiff);
+
+    Test::CompoundFileTestWriter writer;
+    writer.addStream("/SampleSubtree/Sample1/Idx", std::vector<std::uint8_t>(16, 0));
+    writer.write(wiff);
+#ifdef WITH_SCIEX_WIFF
+    TEST_EQUAL(tmp.getType(wiff), FileTypes::WIFF)
+#else
+    TEST_EQUAL(tmp.getType(wiff), FileTypes::UNKNOWN) // .wiff requires WITH_SCIEX_WIFF
+#endif
+    // a .wiff is no allowed type for a reader of mzML only
+    PeakMap wiff_exp;
+    TEST_EXCEPTION(Exception::ParseError, FileHandler().loadExperiment(wiff, wiff_exp, {FileTypes::MZML}))
+    File::remove(wiff);
+    // a .wiff that is not there is reported as missing, not as of unknown type
+    TEST_EXCEPTION(Exception::FileNotFound, tmp.getType(wiff))
   }
 
   TEST_EXCEPTION(Exception::FileNotFound, tmp.getType("/bli/bla/bluff"))
@@ -425,13 +462,55 @@ START_SECTION((void loadImagingExperiment(const std::string& filename, MSImaging
   MSImagingExperiment img, ref;
   FileHandler().loadImagingExperiment(imzml_path, img);
   ImzMLFile().load(imzml_path, ref);
-  TEST_EQUAL(img.getNumberOfPixels() > 0, true)
-  TEST_EQUAL(img.getNumberOfPixels(), ref.getNumberOfPixels())
+  TEST_EQUAL(img.getGeometry().getNumberOfPixels() > 0, true)
+  TEST_EQUAL(img.getGeometry().getNumberOfPixels(), ref.getGeometry().getNumberOfPixels())
   TEST_EQUAL(img.getMSExperiment().size(), ref.getMSExperiment().size())
 
   // Non-imaging formats are rejected; allowed_types is honored.
   TEST_EXCEPTION(Exception::InvalidFileType, FileHandler().loadImagingExperiment(OPENMS_GET_TEST_DATA_PATH("MzMLFile_1.mzML"), img))
   TEST_EXCEPTION(Exception::ParseError, FileHandler().loadImagingExperiment(imzml_path, img, {FileTypes::BRUKER_TDF}))
+  // a path that does not exist
+  TEST_EXCEPTION(Exception::FileNotFound, FileHandler().loadImagingExperiment(OPENMS_GET_TEST_DATA_PATH("FileHandler_missing.d"), img))
+}
+END_SECTION
+
+START_SECTION((OnDiscMSImagingExperiment openImagingExperiment(const std::string& filename) const))
+{
+  // the same number of spectra and the same geometry as loadImagingExperiment
+  const std::string imzml_path = OPENMS_GET_TEST_DATA_PATH("ImzMLFile_1_Example_Continuous.imzML");
+  MSImagingExperiment mem;
+  FileHandler().loadImagingExperiment(imzml_path, mem);
+  const OnDiscMSImagingExperiment disc = FileHandler().openImagingExperiment(imzml_path);
+  TEST_EQUAL(disc.getNrSpectra(), mem.getNrSpectra())
+  const MSImagingGeometry& dg = disc.getGeometry();
+  const MSImagingGeometry& mg = mem.getGeometry();
+  TEST_TRUE(dg.getRasterStamp() == mg.getRasterStamp())
+  TEST_REAL_SIMILAR(dg.getPixelSizeX(), mg.getPixelSizeX())
+  TEST_REAL_SIMILAR(dg.getPixelSizeY(), mg.getPixelSizeY())
+  TEST_EQUAL(dg.getPixelSizeUnit(), mg.getPixelSizeUnit())
+  TEST_EQUAL(dg.getNumberOfPixels(), mg.getNumberOfPixels())
+  for (Size i = 0; i < std::min(dg.getPixels().size(), mg.getPixels().size()); ++i)
+  {
+    TEST_EQUAL(dg.getPixels()[i].x, mg.getPixels()[i].x)
+    TEST_EQUAL(dg.getPixels()[i].y, mg.getPixels()[i].y)
+    TEST_EQUAL(dg.getPixels()[i].spectrum_index.value(), mg.getPixels()[i].spectrum_index.value())
+  }
+
+  // the handler's options are applied: the file names no MS level, so its spectra count as level 1
+  FileHandler ms2;
+  ms2.getOptions().setMSLevels({2});
+  const OnDiscMSImagingExperiment filtered = ms2.openImagingExperiment(imzml_path);
+  TEST_EQUAL(filtered.getNrSpectra(), mem.getNrSpectra())
+  TEST_EQUAL(filtered.getSpectrum(SpectrumIndex(0)).empty(), true)
+  TEST_EQUAL(filtered.getSpectrum(SpectrumIndex(0)).metaValueExists("filtered_by_load_option"), true)
+  TEST_EQUAL(disc.getSpectrum(SpectrumIndex(0)).empty(), false)
+  TEST_EQUAL(filtered.getGeometry().getNumberOfPixels(), 0)
+  TEST_TRUE(filtered.getGeometry().getRasterStamp() == dg.getRasterStamp())
+
+  // a file that is not imaging data
+  TEST_EXCEPTION(Exception::InvalidFileType, FileHandler().openImagingExperiment(OPENMS_GET_TEST_DATA_PATH("MzMLFile_1.mzML")))
+  // a path that does not exist
+  TEST_EXCEPTION(Exception::FileNotFound, FileHandler().openImagingExperiment(OPENMS_GET_TEST_DATA_PATH("FileHandler_missing.d")))
 }
 END_SECTION
 
@@ -458,6 +537,8 @@ START_SECTION(([Bruker .d] MALDI imaging is rejected by loadExperiment and trans
   MSDataStoringConsumer streamed;
   TEST_EXCEPTION(Exception::InvalidFileType, FileHandler().transformExperiment(imaging, &streamed))
   TEST_EQUAL(streamed.getData().size(), 0)
+  // Bruker imaging data is opened on disc by BrukerTimsImagingReader: this folder has no Frames table
+  TEST_EXCEPTION(Exception::ParseError, FileHandler().openImagingExperiment(imaging))
 
   // A non-imaging .d reaches BrukerTimsImagingFile, whose strict imaging check rejects it.
   MSImagingExperiment img;
@@ -480,6 +561,33 @@ START_SECTION(([Bruker .d] MALDI imaging is rejected by loadExperiment and trans
   TEST_EXCEPTION(Exception::InvalidFileType, FileHandler().transformExperiment(imaging_zip, &streamed))
   TEST_EQUAL(streamed.getData().size(), 0)
   TEST_EXCEPTION(Exception::InvalidValue, FileHandler().loadImagingExperiment(zip_d(tmp_dir.getPath() + "/SingleSpectra.d"), img))
+}
+END_SECTION
+
+START_SECTION(([Bruker .d] openImagingExperiment gives the number of spectra and the geometry of loadImagingExperiment))
+{
+  TempDir tmp_dir;
+  for (const std::string& d : {BrukerTimsTestData::makeTdfImagingRun(tmp_dir.getPath() + "/tdf.d"),
+                               BrukerTimsTestData::makeTsfImagingRun(tmp_dir.getPath() + "/tsf.d")})
+  {
+    MSImagingExperiment mem;
+    FileHandler().loadImagingExperiment(d, mem);
+    const OnDiscMSImagingExperiment disc = FileHandler().openImagingExperiment(d);
+    TEST_EQUAL(disc.getNrSpectra(), mem.getNrSpectra())
+    const MSImagingGeometry& dg = disc.getGeometry();
+    const MSImagingGeometry& mg = mem.getGeometry();
+    TEST_TRUE(dg.getRasterStamp() == mg.getRasterStamp())
+    TEST_REAL_SIMILAR(dg.getPixelSizeX(), mg.getPixelSizeX())
+    TEST_REAL_SIMILAR(dg.getPixelSizeY(), mg.getPixelSizeY())
+    TEST_EQUAL(dg.getPixelSizeUnit(), mg.getPixelSizeUnit())
+    TEST_EQUAL(dg.getNumberOfPixels(), mg.getNumberOfPixels())
+    for (Size i = 0; i < std::min(dg.getPixels().size(), mg.getPixels().size()); ++i)
+    {
+      TEST_EQUAL(dg.getPixels()[i].x, mg.getPixels()[i].x)
+      TEST_EQUAL(dg.getPixels()[i].y, mg.getPixels()[i].y)
+      TEST_EQUAL(dg.getPixels()[i].spectrum_index.value(), mg.getPixels()[i].spectrum_index.value())
+    }
+  }
 }
 END_SECTION
 
@@ -516,6 +624,82 @@ START_SECTION(([Bruker .d] getType() looks at the files of a .d directory))
   TEST_EXCEPTION(Exception::ParseError, FileHandler().loadExperiment(make_d("tsf", "analysis.tsf"), exp))
   TEST_EXCEPTION(Exception::ParseError, FileHandler().transformExperiment(make_d("tsf", "analysis.tsf"), &streamed))
   TEST_EXCEPTION(Exception::InvalidValue, FileHandler().loadImagingExperiment(make_d("tsf", "analysis.tsf"), img))
+}
+END_SECTION
+#endif
+
+#ifdef WITH_SCIEX_WIFF
+START_SECTION(([SCIEX .wiff] metadata-only and fill-data off load and stream the spectra without peaks))
+{
+  // The synthetic one-cycle SWATH run (an MS1 and an MS2 spectrum with one peak each, see SciexWiffTestFixture.h)
+  TempDir dir;
+  const std::string wiff = Test::SciexWiffFixture::writeSyntheticWiffPair(dir.getPath());
+  PeakMap ref;
+  FileHandler().loadExperiment(wiff, ref, {FileTypes::WIFF});
+  TEST_EQUAL(ref.size(), 2)
+  ABORT_IF(ref.size() != 2)
+  TEST_EQUAL(ref[0].size(), 1)
+  TEST_EQUAL(ref[1].size(), 1)
+
+  for (const bool metadata_only : {true, false})
+  {
+    FileHandler fh;
+    if (metadata_only) { fh.getOptions().setMetadataOnly(true); }
+    else { fh.getOptions().setFillData(false); }
+    PeakMap loaded;
+    fh.loadExperiment(wiff, loaded, {FileTypes::WIFF});
+    MSDataStoringConsumer store;
+    fh.transformExperiment(wiff, &store, {FileTypes::WIFF});
+    const PeakMap streamed = store.getData();
+    for (const PeakMap* e : {static_cast<const PeakMap*>(&loaded), &streamed})
+    {
+      TEST_EQUAL(e->size(), ref.size())
+      if (e->size() != ref.size()) { continue; }
+      for (Size i = 0; i < ref.size(); ++i)
+      {
+        const MSSpectrum& s = (*e)[i];
+        TEST_EQUAL(s.size(), 0)
+        TEST_EQUAL(s.getRT(), ref[i].getRT())
+        TEST_EQUAL(s.getMSLevel(), ref[i].getMSLevel())
+        TEST_EQUAL(s.getNativeID(), ref[i].getNativeID())
+        TEST_TRUE(s.getPrecursors() == ref[i].getPrecursors())
+      }
+    }
+  }
+
+  // The options must reach SciexWiffFile so that it does not even read the peak blocks (the peaks would be dropped
+  // afterwards anyway, so the output alone cannot show this). This consumer removes all blocks from the .wiff.scan
+  // file once the run is open (after the layout check, before the first block is read): a reader that decodes
+  // peaks then fails, a metadata-only one does not.
+  struct TruncatingConsumer : MSDataStoringConsumer
+  {
+    std::string wiff_path;
+    bool truncated = false;
+    void setExperimentalSettings(const ExperimentalSettings& settings) override
+    {
+      truncated = Test::SciexWiffFixture::truncateScanBlocks(wiff_path);
+      MSDataStoringConsumer::setExperimentalSettings(settings);
+    }
+  };
+  {
+    TempDir dir2;
+    TruncatingConsumer consumer;
+    consumer.wiff_path = Test::SciexWiffFixture::writeSyntheticWiffPair(dir2.getPath());
+    TEST_EXCEPTION(Exception::ParseError, FileHandler().transformExperiment(consumer.wiff_path, &consumer, {FileTypes::WIFF}))
+    TEST_TRUE(consumer.truncated)
+  }
+  for (const bool metadata_only : {true, false})
+  {
+    TempDir dir2;
+    TruncatingConsumer consumer;
+    consumer.wiff_path = Test::SciexWiffFixture::writeSyntheticWiffPair(dir2.getPath());
+    FileHandler fh;
+    if (metadata_only) { fh.getOptions().setMetadataOnly(true); }
+    else { fh.getOptions().setFillData(false); }
+    fh.transformExperiment(consumer.wiff_path, &consumer, {FileTypes::WIFF}); // does not throw: no block is read
+    TEST_TRUE(consumer.truncated)
+    TEST_EQUAL(consumer.getData().size(), 2)
+  }
 }
 END_SECTION
 #endif
@@ -990,13 +1174,16 @@ START_SECTION(([EXTRA] transformExperiment applies PeakFileOptions to mzML and m
     PeakMap all;
     FileHandler().loadExperiment(file, all);
     TEST_EQUAL(all.size() > 2, true)
-    std::vector<PeakFileOptions> option_sets(5);
+    std::vector<PeakFileOptions> option_sets(7);
     option_sets[0].setMSLevels({1});
     option_sets[1].setRTRange(DRange<1>(DPosition<1>(all[1].getRT() - 0.01), DPosition<1>(all[2].getRT() + 0.01)));
     option_sets[2].setMZRange(DRange<1>(DPosition<1>(0.0), DPosition<1>(all[0].empty() ? 1.0 : all[0][all[0].size() / 2].getMZ())));
     option_sets[3].setMetadataOnly(true);
     option_sets[4].setSkipChromatograms(true);
     option_sets[4].setFillData(false);
+    option_sets[5].setSkipPeaksMSLevels({1});
+    option_sets[6].setSkipPeaksMSLevels({2});
+    option_sets[6].setMSLevels({1, 2});
     for (const PeakFileOptions& options : option_sets)
     {
       FileHandler loader;
@@ -1017,6 +1204,39 @@ START_SECTION(([EXTRA] transformExperiment applies PeakFileOptions to mzML and m
         TEST_EQUAL(data[i] == loaded[i], true)
       }
       TEST_EQUAL(data.getNrChromatograms(), loaded.getNrChromatograms())
+    }
+  }
+}
+END_SECTION
+
+START_SECTION(([EXTRA] the peaks of chosen MS levels are skipped for any format))
+{
+  // MzMLFile skips them while reading, MzXMLFile does not know the option (FileHandler removes them)
+  for (const std::string& file : {std::string(OPENMS_GET_TEST_DATA_PATH("MzMLFile_1.mzML")), std::string(OPENMS_GET_TEST_DATA_PATH("MzXMLFile_1.mzXML"))})
+  {
+    PeakMap full;
+    FileHandler().loadExperiment(file, full);
+    Size ms1_with_peaks = 0;
+    for (const MSSpectrum& s : full) { ms1_with_peaks += s.getMSLevel() == 1 && !s.empty(); }
+    TEST_EQUAL(ms1_with_peaks > 0, true)
+    FileHandler fh;
+    fh.getOptions().setSkipPeaksMSLevels({1});
+    PeakMap exp;
+    fh.loadExperiment(file, exp);
+    TEST_EQUAL(exp.size(), full.size())
+    ABORT_IF(exp.size() != full.size())
+    for (Size i = 0; i < full.size(); ++i)
+    {
+      if (full[i].getMSLevel() == 1)
+      {
+        TEST_EQUAL(exp[i].size(), 0)
+        TEST_EQUAL(exp[i].getFloatDataArrays().empty(), true)
+        TEST_EQUAL(exp[i].getNativeID(), full[i].getNativeID())
+      }
+      else
+      {
+        TEST_EQUAL(exp[i] == full[i], true)
+      }
     }
   }
 }
@@ -1091,6 +1311,27 @@ START_SECTION(([EXTRA] the ion mobility range of the PeakFileOptions, for any fo
     TEST_EQUAL(streamed.getData()[i] == loaded[i], true)
   }
 
+  // with the peaks of MS1 skipped: the range still sees the per-peak mobilities, so the same spectra stay, the MS1
+  // spectrum without peaks
+  FileHandler skipping;
+  skipping.getOptions().setIMRange(DRange<1>(0.9, 1.1));
+  skipping.getOptions().setSkipPeaksMSLevels({1});
+  for (const bool stream : {false, true})
+  {
+    PeakMap skipped;
+    MSDataStoringConsumer skipped_streamed;
+    if (stream) { skipping.transformExperiment(file, &skipped_streamed); }
+    else { skipping.loadExperiment(file, skipped); }
+    const PeakMap& got = stream ? skipped_streamed.getData() : skipped;
+    TEST_EQUAL(got.size(), loaded.size())
+    ABORT_IF(got.size() != loaded.size())
+    TEST_EQUAL(got[0].getMSLevel(), 1)
+    TEST_EQUAL(got[0].size(), 0)
+    TEST_EQUAL(got[0].getFloatDataArrays().empty(), true)
+    TEST_EQUAL(got[0].getRT(), loaded[0].getRT())
+    TEST_EQUAL(got[1] == loaded[1], true)
+  }
+
   // SRM spectra: loadExperiment() turns them into chromatograms, after the ion mobility range has left out the spectra
   // outside it. Two scans of one transition, at RT 1 (ion mobility 1.0, kept) and RT 2 (1.5, left out).
   PeakMap srm;
@@ -1137,6 +1378,165 @@ START_SECTION(([EXTRA] the ion mobility range of the PeakFileOptions, for any fo
   TEST_EQUAL(srm_streamed.getData().size(), 1)
   ABORT_IF(srm_streamed.getData().size() != 1)
   TEST_REAL_SIMILAR(srm_streamed.getData()[0].getRT(), 1.0)
+
+  // with the peaks of MS1 skipped: an MS1 spectrum whose per-peak ion mobilities (1.0) are inside the range and whose
+  // scalar drift time (1.5) is outside it stays, as without skipping (the range is applied to the decoded peaks first)
+  PeakMap both;
+  MSSpectrum ms1;
+  ms1.setRT(1.0);
+  ms1.setNativeID("spectrum=1");
+  ms1.setDriftTime(1.5);
+  ms1.setDriftTimeUnit(DriftTimeUnit::VSSC);
+  ms1.push_back(Peak1D(100.0, 10.0f));
+  ms1.push_back(Peak1D(200.0, 10.0f));
+  ms1.getFloatDataArrays().resize(1);
+  ms1.getFloatDataArrays()[0].assign({1.0f, 1.0f});
+  IMDataConverter::setIMUnit(ms1.getFloatDataArrays()[0], DriftTimeUnit::VSSC);
+  both.addSpectrum(ms1);
+  std::string both_file;
+  NEW_TMP_FILE(both_file);
+  both_file += ".mzML";
+  MzMLFile().store(both_file, both);
+  PeakMap both_all;
+  FileHandler().loadExperiment(both_file, both_all);
+  TEST_EQUAL(both_all.size(), 1)
+  ABORT_IF(both_all.size() != 1)
+  TEST_EQUAL(both_all[0].containsIMData(), true) // (the precondition: both kinds of ion mobility are read)
+  TEST_REAL_SIMILAR(both_all[0].getDriftTime(), 1.5)
+  for (const bool skip : {false, true})
+  {
+    FileHandler ranged;
+    ranged.getOptions().setIMRange(DRange<1>(0.9, 1.1));
+    if (skip) { ranged.getOptions().setSkipPeaksMSLevels({1}); }
+    PeakMap got;
+    ranged.loadExperiment(both_file, got);
+    TEST_EQUAL(got.size(), 1)
+    ABORT_IF(got.size() != 1)
+    TEST_EQUAL(got[0].size(), skip ? 0 : 2)
+  }
+}
+END_SECTION
+
+START_SECTION(([EXTRA] skipping the peaks of an MS level keeps the chromatograms of its SRM spectra))
+{
+  // SRM spectra (MS2) become chromatograms; skipping the peaks of MS2 must not empty them. One MS1 spectrum besides.
+  // (mzML only: the mzPeak writer does not store the spectrum type, so an mzPeak file of SRM spectra cannot be written)
+  PeakMap srm;
+  MSSpectrum survey;
+  survey.setRT(0.5);
+  survey.setMSLevel(1);
+  survey.setNativeID("scan=0");
+  survey.push_back(Peak1D(500.0, 50.0f));
+  srm.addSpectrum(survey);
+  for (const double rt : {1.0, 2.0})
+  {
+    MSSpectrum scan;
+    scan.setRT(rt);
+    scan.setMSLevel(2);
+    scan.setNativeID("scan=" + std::to_string(static_cast<int>(rt)));
+    scan.getInstrumentSettings().setScanMode(InstrumentSettings::ScanMode::SRM);
+    Precursor precursor;
+    precursor.setMZ(500.0);
+    scan.setPrecursors({precursor});
+    scan.push_back(Peak1D(400.0, 100.0f * static_cast<float>(rt)));
+    srm.addSpectrum(scan);
+  }
+  std::string file;
+  NEW_TMP_FILE(file);
+  file += ".mzML";
+  MzMLFile().store(file, srm);
+  {
+    PeakMap full;
+    FileHandler().loadExperiment(file, full);
+    TEST_EQUAL(full.getChromatograms().size(), 1)
+    ABORT_IF(full.getChromatograms().size() != 1)
+    TEST_EQUAL(full.getChromatograms()[0].size(), 2)
+    for (const std::vector<Int>& levels : std::vector<std::vector<Int>>{{2}, {1, 2}})
+    {
+      FileHandler fh;
+      fh.getOptions().setSkipPeaksMSLevels(levels);
+      PeakMap exp;
+      fh.loadExperiment(file, exp);
+      TEST_EQUAL(exp.getChromatograms().size(), 1)
+      ABORT_IF(exp.getChromatograms().size() != 1)
+      TEST_EQUAL(exp.getChromatograms()[0] == full.getChromatograms()[0], true)
+      TEST_EQUAL(exp.size(), 1) // the MS1 spectrum
+      ABORT_IF(exp.size() != 1)
+      TEST_EQUAL(exp[0].size(), levels.size() == 2 ? 0 : 1)
+      // streamed, the SRM spectra stay spectra, with their peaks
+      MSDataStoringConsumer streamed;
+      fh.transformExperiment(file, &streamed);
+      TEST_EQUAL(streamed.getData().size(), 3)
+      ABORT_IF(streamed.getData().size() != 3)
+      TEST_EQUAL(streamed.getData()[1].size(), 1)
+      TEST_EQUAL(streamed.getData()[2].size(), 1)
+    }
+  }
+}
+END_SECTION
+
+START_SECTION([EXTRA] loadExperiment() refreshes the spectrum ranges after turning SRM scans of an mzML file into chromatograms)
+{
+  // Regression: MzMLFile caches the ranges before the SRM scans are removed, so their peaks used to stay in the
+  // spectrum ranges (e.g. Resampler -align_sampling then built its m/z grid from them).
+  PeakMap mixed;
+  MSSpectrum survey;
+  survey.setRT(1.0);
+  survey.setMSLevel(1);
+  survey.setNativeID("scan=1");
+  survey.push_back(Peak1D(500.0, 10.0f));
+  survey.push_back(Peak1D(501.0, 20.0f));
+  mixed.addSpectrum(survey);
+  for (const double rt : {2.0, 3.0})
+  {
+    MSSpectrum scan;
+    scan.setRT(rt);
+    scan.setMSLevel(2);
+    scan.setNativeID("scan=" + std::to_string(static_cast<int>(rt)));
+    scan.getInstrumentSettings().setScanMode(InstrumentSettings::ScanMode::SRM);
+    Precursor precursor;
+    precursor.setMZ(300.0);
+    scan.setPrecursors({precursor});
+    scan.push_back(Peak1D(100.0, 5.0f));
+    mixed.addSpectrum(scan);
+  }
+  std::string mixed_file;
+  NEW_TMP_FILE(mixed_file);
+  mixed_file += ".mzML";
+  MzMLFile().store(mixed_file, mixed);
+
+  PeakMap loaded;
+  FileHandler().loadExperiment(mixed_file, loaded);
+  TEST_EQUAL(loaded.size(), 1) // only the survey scan is left as a spectrum
+  TEST_EQUAL(loaded.getChromatograms().size(), 1) // the SRM transition became a chromatogram
+  ABORT_IF(loaded.getChromatograms().size() != 1)
+  TEST_EQUAL(loaded.getChromatograms()[0].size(), 2)
+  TEST_REAL_SIMILAR(loaded.spectrumRanges().getMinMZ(), 500.0)
+  TEST_REAL_SIMILAR(loaded.spectrumRanges().getMaxMZ(), 501.0)
+  TEST_REAL_SIMILAR(loaded.spectrumRanges().getMinRT(), 1.0)
+  TEST_REAL_SIMILAR(loaded.spectrumRanges().getMaxRT(), 1.0)
+
+  // SRM scans without a precursor are removed without becoming chromatograms; the ranges must still be refreshed
+  PeakMap no_precursor;
+  no_precursor.addSpectrum(survey);
+  MSSpectrum orphan;
+  orphan.setRT(4.0);
+  orphan.setMSLevel(2);
+  orphan.setNativeID("scan=4");
+  orphan.getInstrumentSettings().setScanMode(InstrumentSettings::ScanMode::SRM);
+  orphan.push_back(Peak1D(50.0, 5.0f));
+  no_precursor.addSpectrum(orphan);
+  std::string no_precursor_file;
+  NEW_TMP_FILE(no_precursor_file);
+  no_precursor_file += ".mzML";
+  MzMLFile().store(no_precursor_file, no_precursor);
+
+  PeakMap loaded_no_precursor;
+  FileHandler().loadExperiment(no_precursor_file, loaded_no_precursor);
+  TEST_EQUAL(loaded_no_precursor.size(), 1)
+  TEST_EQUAL(loaded_no_precursor.getChromatograms().size(), 0)
+  TEST_REAL_SIMILAR(loaded_no_precursor.spectrumRanges().getMinMZ(), 500.0)
+  TEST_REAL_SIMILAR(loaded_no_precursor.spectrumRanges().getMaxRT(), 1.0)
 }
 END_SECTION
 

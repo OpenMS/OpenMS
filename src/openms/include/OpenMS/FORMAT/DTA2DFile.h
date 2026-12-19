@@ -13,6 +13,7 @@
 #include <OpenMS/CONCEPT/ProgressLogger.h>
 #include <OpenMS/CONCEPT/PrecisionWrapper.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <fstream>
 #include <iostream>
@@ -74,7 +75,7 @@ public:
       startProgress(0, 0, "loading DTA2D file");
 
       //try to open file
-      std::ifstream is(filename.c_str());
+      std::ifstream is(to_path(filename));
       if (!is)
       {
         if (!File::exists(filename))
@@ -260,7 +261,7 @@ public:
     {
       startProgress(0, map.size(), "storing DTA2D file");
 
-      std::ofstream os(filename.c_str());
+      std::ofstream os(to_path(filename));
       if (!os)
       {
         throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
@@ -299,7 +300,7 @@ public:
     {
       startProgress(0, map.size(), "storing DTA2D file");
 
-      std::ofstream os(filename.c_str());
+      std::ofstream os(to_path(filename));
       if (!os)
       {
         throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);

@@ -19,6 +19,7 @@
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CHEMISTRY/ProteaseDigestion.h>
 #include <OpenMS/PROCESSING/ID/IDFilter.h>
+#include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/METADATA/PeptideEvidence.h>
@@ -889,6 +890,25 @@ START_SECTION((static void removePeptidesWithMatchingModifications(PeptideIdenti
 }
 END_SECTION
 
+START_SECTION((static bool hasMatchingModification(const AASequence& seq, const std::set<std::string>& modifications)))
+{
+  const AASequence unmodified = AASequence::fromString("PEPTIDEMK");
+  const AASequence oxidized = AASequence::fromString("PEPTIDEM(Oxidation)K");
+  const AASequence acetylated = AASequence::fromString(".(Acetyl)PEPTIDEMK");
+
+  TEST_FALSE(IDFilter::hasMatchingModification(unmodified, {"Oxidation (M)"}))
+  TEST_TRUE(IDFilter::hasMatchingModification(oxidized, {"Oxidation (M)"}))
+  TEST_TRUE(IDFilter::hasMatchingModification(oxidized, {"Acetyl (N-term)", "Oxidation (M)"}))
+  // the same modification with another specificity is a different modification
+  TEST_FALSE(IDFilter::hasMatchingModification(oxidized, {"Oxidation (W)"}))
+  // terminal modifications
+  TEST_TRUE(IDFilter::hasMatchingModification(acetylated, {"Acetyl (N-term)"}))
+  TEST_FALSE(IDFilter::hasMatchingModification(acetylated, {"Acetyl (K)"}))
+  // an empty set matches nothing, also for a modified sequence
+  TEST_FALSE(IDFilter::hasMatchingModification(oxidized, {}))
+}
+END_SECTION
+
 START_SECTION((static void removePeptidesWithMatchingRegEx(PeptideIdentificationList& peptides, const std::string& regex)))
 {
   PeptideIdentificationList peptides = global_peptides;
@@ -1111,6 +1131,29 @@ START_SECTION((static void keepNBestSpectra(PeptideIdentificationList& peptides,
   cout << peptides[1].getHits()[0].getSequence().toString() << endl;
   TEST_REAL_SIMILAR(peptides[0].getHits()[0].getScore(), 1000);
   TEST_REAL_SIMILAR(peptides[1].getHits()[0].getScore(), 40);
+
+  // spectra without hits (e.g. left over by keepBestPerPeptide) rank last, also among each other
+  IdXMLFile().load(OPENMS_GET_TEST_DATA_PATH("IDFilter_test5.idXML"),
+                   proteins, peptides);
+  const Size n_with_hits = peptides.size();
+  PeptideIdentificationList with_empty;
+  for (const PeptideIdentification& pep : peptides)
+  {
+    for (Size i = 0; i < 3; ++i)
+    {
+      PeptideIdentification empty = pep;
+      empty.setHits({});
+      with_empty.push_back(empty);
+    }
+    with_empty.push_back(pep);
+  }
+  IDFilter::keepNBestSpectra(with_empty, n_with_hits);
+  TEST_EQUAL(with_empty.size(), n_with_hits);
+  for (const PeptideIdentification& pep : with_empty)
+  {
+    TEST_EQUAL(pep.getHits().empty(), false);
+  }
+  TEST_REAL_SIMILAR(with_empty[0].getHits()[0].getScore(), 1000);
 }
 END_SECTION
 
@@ -1242,6 +1285,117 @@ END_SECTION
 
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
+
+START_SECTION((static void recordGroupScoreThreshold(ProteinIdentification& protein_id, double threshold_score)))
+{
+  ProteinIdentification run;
+  run.setScoreType("q-value");
+  run.setHigherScoreBetter(false);
+  IDFilter::recordGroupScoreThreshold(run, 0.05);
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.05)
+  TEST_EQUAL(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD_TYPE).toString(), "q-value")
+  // of repeated cutoffs on the same score type (also under another name), the stricter one is kept
+  IDFilter::recordGroupScoreThreshold(run, 0.1);
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.05)
+  run.setScoreType("qvalue");
+  IDFilter::recordGroupScoreThreshold(run, 0.1); // the same score type under another name: the stricter 0.05 stays
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.05)
+  IDFilter::recordGroupScoreThreshold(run, 0.01);
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.01)
+  TEST_EQUAL(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD_TYPE).toString(), "qvalue")
+  // higher-is-better scores
+  run.setScoreType("Posterior Probability");
+  run.setHigherScoreBetter(true);
+  IDFilter::recordGroupScoreThreshold(run, 0.9); // another score type: replaces the cutoff
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.9)
+  IDFilter::recordGroupScoreThreshold(run, 0.8);
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.9)
+  // a previous cutoff stored as string is compared by its value; a non-numeric one is replaced
+  run.setMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD, "0.95");
+  IDFilter::recordGroupScoreThreshold(run, 0.8);
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.95)
+  run.setMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD, "unknown");
+  IDFilter::recordGroupScoreThreshold(run, 0.8);
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.8)
+  // after recalculated group scores (keep_stricter = false), an earlier cutoff no longer applies
+  IDFilter::recordGroupScoreThreshold(run, 0.7, false);
+  TEST_REAL_SIMILAR(double(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD)), 0.7)
+}
+END_SECTION
+
+START_SECTION((static void removeGroupScoreThreshold(ProteinIdentification& protein_id)))
+{
+  ProteinIdentification run;
+  run.setScoreType("q-value");
+  run.setHigherScoreBetter(false);
+  IDFilter::recordGroupScoreThreshold(run, 0.05);
+  run.setMetaValue("other", 1);
+  IDFilter::removeGroupScoreThreshold(run);
+  TEST_EQUAL(run.metaValueExists(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD), false)
+  TEST_EQUAL(run.metaValueExists(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD_TYPE), false)
+  TEST_EQUAL(run.getMetaValue("other"), 1)
+  IDFilter::removeGroupScoreThreshold(run); // nothing to remove
+  TEST_EQUAL(run.metaValueExists(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD), false)
+}
+END_SECTION
+
+START_SECTION((static void keepNBestHits(AnnotatedMSRun& annotated_data, Size n)))
+{
+  ProteinIdentification prot;
+  prot.setIdentifier("run");
+  for (const char* acc : {"P1", "P2", "P3"})
+  {
+    ProteinHit prot_hit;
+    prot_hit.setAccession(acc);
+    prot.insertHit(prot_hit);
+  }
+
+  auto make_hit = [](double score, const vector<std::string>& accs) {
+    vector<PeptideEvidence> evs;
+    for (const std::string& acc : accs)
+    {
+      PeptideEvidence ev;
+      ev.setProteinAccession(acc);
+      evs.push_back(ev);
+    }
+    PeptideHit hit;
+    hit.setScore(score);
+    hit.setPeptideEvidences(evs);
+    return hit;
+  };
+  PeptideIdentification pep1, pep2, pep3;
+  for (PeptideIdentification* pep : {&pep1, &pep2, &pep3})
+  {
+    pep->setIdentifier("run");
+    pep->setHigherScoreBetter(true);
+  }
+  pep1.setHits({make_hit(1.0, {"P3"}), make_hit(5.0, {"P1", "DANGLING"}), make_hit(3.0, {"P2"})});
+  pep2.setHits({make_hit(2.0, {"DANGLING"})});
+  // pep3 has no hits: stays (IDs belong to spectra)
+
+  AnnotatedMSRun run;
+  run.setProteinIdentifications({prot});
+  run.setPeptideIdentifications(PeptideIdentificationList{pep1, pep2, pep3});
+  IDFilter::keepNBestHits(run, 1);
+
+  const PeptideIdentificationList& peps = run.getPeptideIdentifications();
+  TEST_EQUAL(peps.size(), 3)
+  // N best hits per spectrum:
+  TEST_EQUAL(peps[0].getHits().size(), 1)
+  TEST_REAL_SIMILAR(peps[0].getHits()[0].getScore(), 5.0)
+  // reference to a kept protein stays, dangling reference is removed:
+  TEST_EQUAL(peps[0].getHits()[0].getPeptideEvidences().size(), 1)
+  TEST_EQUAL(peps[0].getHits()[0].getPeptideEvidences()[0].getProteinAccession(), "P1")
+  // hit with only dangling references loses them, but the hit itself is kept:
+  TEST_EQUAL(peps[1].getHits().size(), 1)
+  TEST_EQUAL(peps[1].getHits()[0].getPeptideEvidences().empty(), true)
+  TEST_EQUAL(peps[2].getHits().empty(), true)
+  // protein hits that are no longer referenced are removed:
+  const vector<ProteinHit>& prot_hits = run.getProteinIdentifications()[0].getHits();
+  TEST_EQUAL(prot_hits.size(), 1)
+  TEST_EQUAL(prot_hits[0].getAccession(), "P1")
+}
+END_SECTION
 
 END_TEST
 

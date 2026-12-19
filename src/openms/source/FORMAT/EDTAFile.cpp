@@ -247,7 +247,14 @@ namespace OpenMS
                                         + std::string("Offending header line: '") + header_trimmed + "'  (line 1)");
           }
           //add meta value
-          cf.setMetaValue(headers[j], part_trimmed);
+          try
+          {
+            cf.setMetaValue(headers[j], part_trimmed);
+          }
+          catch (const Exception::InvalidMetaValueName& e) // the header of the column: name the file
+          {
+            throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, e.what());
+          }
         }
       }
 

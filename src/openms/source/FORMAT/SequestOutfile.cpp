@@ -11,6 +11,7 @@
 #include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/DATASTRUCTURES/DateTime.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <fstream>
 #include <sstream>
@@ -145,7 +146,7 @@ namespace OpenMS
 //      protein_identification.setScoreType("SEQUEST");
 
     // open the result
-    ifstream result_file(result_filename.c_str());
+    ifstream result_file(to_path(result_filename));
     if (!result_file)
     {
       if (!File::exists(result_filename))
@@ -490,7 +491,7 @@ namespace OpenMS
     vector<pair<std::string, Size> >& found,
     map<std::string, Size>& not_found)
   {
-    ifstream database_file(database_filename.c_str());
+    ifstream database_file(to_path(database_filename));
     if (!database_file)
     {
       if (!File::exists(database_filename))
@@ -591,7 +592,7 @@ namespace OpenMS
     precursor_mass_type = ion_mass_type = 0;
 
     // open the result
-    ifstream result_file(result_filename.c_str());
+    ifstream result_file(to_path(result_filename));
     if (!result_file)
     {
       if (!File::exists(result_filename))

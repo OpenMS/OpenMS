@@ -5,16 +5,27 @@
 // $Maintainer: Kyowon Jeong, Jihyung Kim $
 // $Authors: Kyowon Jeong, Jihyung Kim $
 // --------------------------------------------------------------------------
+//#define TRAIN_OUT  //
 #include <OpenMS/ANALYSIS/TOPDOWN/DeconvolvedSpectrum.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <fstream>
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHDeconvAlgorithm.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/FLASHHugePages.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/FLASHQuantAlgorithm.h>
 #include <OpenMS/APPLICATIONS/TOPPBase.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/FORMAT/FLASHDeconvFeatureFile.h>
 #include <OpenMS/FORMAT/FLASHDeconvSpectrumFile.h>
 #include <OpenMS/FORMAT/FileTypes.h>
 #include <OpenMS/FORMAT/FileHandler.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
+#include <limits>
+#if defined(__GLIBC__)
+  #include <malloc.h>
+#endif
+#ifdef TRAIN_OUT
+  #include <OpenMS/ANALYSIS/TOPDOWN/PeakGroupScoring.h>
+#endif
 
 using namespace OpenMS;
 using namespace std;
@@ -33,6 +44,10 @@ using namespace std;
   For MSn spectra, the precursor masses (not peak m/zs) are determined by tracking MSn-1 spectra deconvolution information.
 
   See https://openms.de/FLASHDeconv for more information.
+
+On Linux with glibc, FLASHDeconv (like FLASHTnT) re-executes itself once at start-up to put its heap on transparent huge pages
+(GLIBC_TUNABLES=glibc.malloc.hugetlb=1; ~20 % faster at high thread counts, identical output). Set FLASH_NO_HUGETLB to prevent this. With
+OpenMP thread binding (OMP_PROC_BIND, OMP_PLACES, GOMP_CPU_AFFINITY, KMP_AFFINITY) it is skipped; set GLIBC_TUNABLES yourself there.
 
 
 <B>The command line parameters of this tool are:</B>
@@ -56,12 +71,27 @@ protected:
   // it gets automatically called on tool execution
   void registerOptionsAndFlags_() override
   {
-    registerInputFile_("in", "<file>", "", "Input file in mzML format. ");
+    registerInputFile_("in", "<file>", "",
+                       "Input file: mzML (profile or centroid), or a Thermo .raw file (recognised by its extension; read with Thermo's peak "
+                       "picking, so centroided, as ThermoRawFileParser converts it by default; needs OpenMS built with WITH_THERMO_RAW and the "
+                       ".NET 8 runtime). "
+                       "A Bruker timsTOF .d directory, or a zipped one (.d.zip), is recognised by its name and read with OpenMS's timsTOF reader (DDA-PASEF or DIA-PASEF): the spectra are summed over the ion mobility scans and centroided, the spectra are numbered by retention time (scan=1, 2, ...), and the ion mobility values are not kept (needs OpenMS built with WITH_OPENTIMS, the default).");
     setValidFormats_("in", {"mzML",
 #ifdef WITH_THERMO_RAW
       "raw",
 #endif
+#ifdef WITH_OPENTIMS
+      "d",
+#endif
     });
+
+    registerStringOption_("raw_spectra", "<choice>", "centroid",
+                          "Spectra taken from a Thermo .raw input (-in):\n"
+                          "- centroid: every scan with Thermo's peak picking, as ThermoRawFileParser and FileConverter convert a .raw file by default.\n"
+                          "- profile: every scan as acquired, i.e. profile where the instrument recorded profile and centroided where it centroided; "
+                          "profile spectra are deconvolved as profile mzML spectra are.\n"
+                          "Recognised by the .raw extension; mzML and Bruker .d inputs ignore the option. The default gives the same results as before.", false);
+    setValidStrings_("raw_spectra", {"centroid", "profile"});
 
     registerOutputFile_("out", "<file>", "", "Default output tsv file containing deconvolved features");
     setValidFormats_("out", ListUtils::create<std::string>("tsv"));
@@ -87,7 +117,8 @@ protected:
     setValidFormats_("out_quant", ListUtils::create<std::string>("tsv"));
 
     registerOutputFile_("out_annotated_mzml", "<file>", "",
-                        "Output annotated mzML file with monoisotopic mass, charge, and isotope index metadata for peaks. Unannotated peaks are also retained without metadata.",
+                        "Output annotated mzML file: the input spectra that have deconvolved masses (all their peaks), each with the meta value "
+                        "DeconvMassPeakIndices listing its masses as monoisotopic mass:indices of its peaks (in the m/z-sorted spectrum), separated by ';'.",
                         false);
     setValidFormats_("out_annotated_mzml", ListUtils::create<std::string>("mzML"));
 
@@ -98,7 +129,9 @@ protected:
     setValidFormats_("out_msalign1", ListUtils::create<std::string>("msalign"), false);
 
     registerOutputFile_("out_msalign2", "<file>", "",
-                        "Output msalign (TopFD and ProMex compatible) file for MS2 deconvolved spectra. Ensure filename ends with ms2.msalign for TopPIC GUI compatibility (e.g., result_ms2.msalign; refer to TopPIC input formats).",
+                        "Output msalign (TopFD and ProMex compatible) file for MS2 deconvolved spectra. Ensure filename ends with ms2.msalign for TopPIC GUI compatibility (e.g., result_ms2.msalign; refer to TopPIC input formats). "
+                        "TopPIC (1.8 to 2.1) reads it as TopFD's: run TopPIC with -D (--disable-post-match), since FLASHDeconv writes no TopFD SQLite database, "
+                        "and give -out_feature2 as <name>_ms2.feature next to <name>_ms2.msalign (or run TopPIC with -x).",
                         false, true);
     setValidFormats_("out_msalign2", ListUtils::create<std::string>("msalign"), false);
 
@@ -120,6 +153,21 @@ protected:
                        "Charge state of deconvolved masses in mzML output specified by -out_mzml.", false, true);
     setMinInt_("mzml_mass_charge", -1);
     setMaxInt_("mzml_mass_charge", 1);
+
+    registerFlag_("quant",
+                  "Quantify every MS1 mass from its raw signal (FLASHQuant). Input: the MS1 spectra of -in as loaded, centroided (as for "
+                  "FLASHDeconv itself). The deconvolved masses are the starting point: the masses of one feature, or a mass without a feature, "
+                  "take the raw mass traces their peaks lie on (FLASHQuant's mass trace and elution peak detection), and the traces no other mass "
+                  "claims at their other charges and isotopes at their apex; traces that several masses share are resolved as in FLASHQuant (elution model and isotope pattern of each mass, non-negative least squares). Output: the "
+                  "columns Abundance and AbundanceTraceCount at the end of the -out feature tsv and of the -out_spec1 tsv (one value per feature, "
+                  "and each MS1 mass the value of its feature): FLASHQuant's quantity (area of each trace down to 10% of its apex, summed; "
+                  "intensity x seconds; AbundanceTraceCount: the traces summed). A feature without a raw trace of at least 3 peaks, or whose traces "
+                  "the resolution gave to other masses, gets its FeatureQuantity on the scale of the run's abundances (trace count 0; NaN when "
+                  "no feature of the run has a raw abundance to set the scale); a mass "
+                  "without a feature and without a raw trace (a peak seen in one scan) gets NaN. Either ion mode (that of the masses). With "
+                  "fewer than 3 MS1 spectra with peaks there are no raw traces: every Abundance is NaN (with a warning); MS1 spectra without peaks "
+                  "(e.g. every other scan) are left out of the mass traces. Without the flag, nothing changes: "
+                  "the same masses, features and output files as before.");
 
     registerFlag_("write_detail",
                   "Include detailed peak information (m/z, intensity, charge, isotope index) for each deconvolved mass in the output spectrum tsv files specified by out_spec* options.",
@@ -194,6 +242,7 @@ protected:
     std::string out_quant_file = getStringOption_("out_quant");
 
     bool write_detail = getFlag_("write_detail");
+    const bool quant = getFlag_("quant");
     // The charge state CV param (MS:1000041) for mzML expects a positive number 
     int mzml_charge = abs(getIntOption_("mzml_mass_charge"));
     double min_mz = getDoubleOption_("min_mz");
@@ -214,7 +263,8 @@ protected:
     Param fd_param;
     Param tmp_fd_param = getParam_().copy("FD:", true);  // copy FD:* params, strip "FD:" prefix
     fd_param.insert("", tmp_fd_param);
-    bool report_decoy = tmp_fd_param.getValue("report_FDR") != "false";
+    // precursor_FDR makes the decoy masses (its decoy precursors) and turns report_FDR on
+    bool report_decoy = tmp_fd_param.getValue("report_FDR") != "false" || tmp_fd_param.getValue("precursor_FDR") == "true";
 
     tmp_fd_param = getParam_().copy("SD:", false);  // copy SD:* params, keep "SD:" prefix
     fd_param.insert("", tmp_fd_param);
@@ -256,18 +306,39 @@ protected:
       opt.setMSLevels(ms_levels);
     }
 
-    fh.setOptions(opt);
-    fh.loadExperiment(in_file, map, {FileTypes::MZML, FileTypes::RAW}, log_type_);
+    FLASHHelperClasses::loadExperiment(in_file, map, opt, log_type_, getStringOption_("raw_spectra") == "profile");
 
     std::vector<DeconvolvedSpectrum> deconvolved_spectra;
     std::vector<FLASHHelperClasses::MassFeature> deconvolved_features;
     std::map<int, double> scan_rt_map;
+
+    // -quant: the MS1 spectra as loaded (FLASHDeconv removes low peaks from map in place)
+    PeakMap ms1_raw;
+    if (quant)
+    {
+      for (const auto& spec : map)
+      {
+        if (spec.getMSLevel() == 1) ms1_raw.addSpectrum(spec);
+      }
+      ms1_raw.sortSpectra(true);
+    }
 
     // Run FLASHDeconvAlgorithm here!
     OPENMS_LOG_INFO << "Processing : " << in_file << endl;
 
     fd.run(map, deconvolved_spectra, deconvolved_features);
     tols = fd.getTolerances();
+
+    std::vector<std::vector<FLASHQuantAlgorithm::MassAbundance>> mass_abundances;
+    std::map<uint, FLASHQuantAlgorithm::MassAbundance> feature_abundances;
+    if (quant)
+    {
+      OPENMS_LOG_INFO << "Quantifying the MS1 masses from their raw signal (FLASHQuant) ..." << endl;
+      FLASHQuantAlgorithm fq;
+      fq.setLogType(log_type_);
+      fq.runFromDeconvolvedMasses(ms1_raw, deconvolved_spectra, fd.getAveragine(), mass_abundances, feature_abundances, &deconvolved_features);
+      ms1_raw.clear(true);
+    }
     // collect statistics for information
     for (const auto& it : map)
     {
@@ -303,15 +374,15 @@ protected:
     {
       OPENMS_LOG_INFO << "writing feature tsv ..." << endl;
       ofstream out_stream;
-      out_stream.open(out_file);
+      out_stream.open(to_path(out_file));
       if (!out_stream)
       {
         OPENMS_LOG_FATAL_ERROR << "Error: Could not open output file '" << out_file << "'" << endl;
         return CANNOT_WRITE_OUTPUT_FILE;
       }
 
-      FLASHDeconvFeatureFile::writeHeader(out_stream, report_decoy);
-      FLASHDeconvFeatureFile::writeFeatures(deconvolved_features, in_file, out_stream, report_decoy);
+      FLASHDeconvFeatureFile::writeHeader(out_stream, report_decoy, quant);
+      FLASHDeconvFeatureFile::writeFeatures(deconvolved_features, in_file, out_stream, report_decoy, quant ? &feature_abundances : nullptr);
       out_stream.close();
     }
     // Per ms level spectrum deconvolution tsv output
@@ -324,35 +395,54 @@ protected:
     if (has_any_output(out_spec_file))
     {
       std::vector<ofstream> out_spec_streams = std::vector<ofstream>(out_spec_file.size());
+#ifdef TRAIN_OUT
+      std::vector<fstream> out_train_streams = std::vector<fstream>(out_spec_file.size());
+#endif
+
       for (Size i = 0; i < out_spec_file.size(); i++)
       {
         if (out_spec_file[i].empty() || (! keep_empty_out && !per_ms_level_deconv_spec_count.contains(i + 1)))
           continue;
         OPENMS_LOG_INFO << "writing spectrum tsv for MS level " << (i + 1) << " ..." << endl;
 
-        out_spec_streams[i].open(out_spec_file[i]);
+        out_spec_streams[i].open(to_path(out_spec_file[i]));
         if (!out_spec_streams[i])
         {
           OPENMS_LOG_FATAL_ERROR << "Error: Could not open output file '" << out_spec_file[i] << "'" << endl;
           return CANNOT_WRITE_OUTPUT_FILE;
         }
 
-        FLASHDeconvSpectrumFile::writeDeconvolvedMassesHeader(out_spec_streams[i], i + 1, write_detail, report_decoy);
+        FLASHDeconvSpectrumFile::writeDeconvolvedMassesHeader(out_spec_streams[i], i + 1, write_detail, report_decoy, quant && i == 0);
+#ifdef TRAIN_OUT
+        out_train_streams[i].open(to_path(out_spec_file[i] + "_train.csv"), fstream::out);
+        PeakGroupScoring::writeAttCsvForQscoreTrainingHeader(out_train_streams[i]);
+#endif
       }
 
-      for (const auto& deconvolved_spectrum : deconvolved_spectra)
+
+#ifdef TRAIN_OUT
+      for (auto& deconvolved_spectrum : deconvolved_spectra)
       {
         uint ms_level = deconvolved_spectrum.getOriginalSpectrum().getMSLevel();
         if (ms_level > out_spec_file.size() || out_spec_file[ms_level - 1].empty()) continue;
         FLASHDeconvSpectrumFile::writeDeconvolvedMasses(deconvolved_spectrum, out_spec_streams[ms_level - 1], in_file, fd.getAveragine(), fd.getDecoyAveragine(),
-                                                        tols[ms_level - 1], write_detail, report_decoy, fd.getNoiseDecoyWeight());
+                                                        tols[ms_level - 1], write_detail, report_decoy, fd.getNoiseDecoyWeight(ms_level));
+        PeakGroupScoring::writeAttCsvForQscoreTraining(deconvolved_spectrum, out_train_streams[ms_level - 1]);
       }
+#else
+      // the same rows in the same order, formatted in parallel (with report_FDR, the noise-decoy carries are replayed serially up front)
+      FLASHDeconvSpectrumFile::writeDeconvolvedMasses(deconvolved_spectra, out_spec_streams, out_spec_file, in_file, fd.getAveragine(), fd.getDecoyAveragine(), tols,
+                                                      write_detail, report_decoy, fd.getNoiseDecoyWeights((uint)tols.size()), quant ? &mass_abundances : nullptr);
+#endif
 
       for (Size i = 0; i < out_spec_file.size(); i++)
       {
         if (out_spec_file[i].empty() || (! keep_empty_out && !per_ms_level_deconv_spec_count.contains(i + 1)))
           continue;
         out_spec_streams[i].close();
+#ifdef TRAIN_OUT
+        out_train_streams[i].close();
+#endif
       }
     }
 
@@ -367,7 +457,7 @@ protected:
     {
       OPENMS_LOG_INFO << "writing quantification tsv ..." << endl;
       ofstream out_quant_stream;
-      out_quant_stream.open(out_quant_file);
+      out_quant_stream.open(to_path(out_quant_file));
       if (!out_quant_stream)
       {
         OPENMS_LOG_FATAL_ERROR << "Error: Could not open output file '" << out_quant_file << "'" << endl;
@@ -389,7 +479,7 @@ protected:
           continue;
         OPENMS_LOG_INFO << "writing topfd *.feature for MS level " << (i + 1) << " ..." << endl;
 
-        out_topfd_feature_streams[i].open(out_topfd_feature_file[i]);
+        out_topfd_feature_streams[i].open(to_path(out_topfd_feature_file[i]));
         if (!out_topfd_feature_streams[i])
         {
           OPENMS_LOG_FATAL_ERROR << "Error: Could not open output file '" << out_topfd_feature_file[i] << "'" << endl;
@@ -412,7 +502,7 @@ protected:
           continue;
         OPENMS_LOG_INFO << "writing topfd *.msalign for MS level " << (i + 1) << " ..." << endl;
 
-        out_topfd_streams[i].open(out_topfd_file[i]);
+        out_topfd_streams[i].open(to_path(out_topfd_file[i]));
         if (!out_topfd_streams[i])
         {
           OPENMS_LOG_FATAL_ERROR << "Error: Could not open output file '" << out_topfd_file[i] << "'" << endl;
@@ -427,7 +517,7 @@ protected:
         if (ms_level > out_topfd_file.size() || out_topfd_file[ms_level - 1].empty()) continue;
 
         FLASHDeconvSpectrumFile::writeTopFD(deconvolved_spectrum, out_topfd_streams[ms_level - 1], in_file, 1,
-                                            per_ms_level_deconv_spec_count.begin()->first, false, false);
+                                            per_ms_level_deconv_spec_count.begin()->first);
       }
 
       for (Size i = 0; i < out_topfd_file.size(); i++)
@@ -438,6 +528,19 @@ protected:
       }
     }
 
+    // All outputs are written: the deconvolved spectra (their peak groups) and the input spectra are released in parallel instead of one
+    // after the other by the destructors at the end of this function (each element is moved into a local that is destroyed).
+#pragma omp parallel for schedule(dynamic, 64)
+    for (SignedSize i = 0; i < (SignedSize)deconvolved_spectra.size(); i++)
+    {
+      DeconvolvedSpectrum released(std::move(deconvolved_spectra[i]));
+    }
+#pragma omp parallel for schedule(dynamic, 64)
+    for (SignedSize i = 0; i < (SignedSize)map.size(); i++)
+    {
+      MSSpectrum released(std::move(map[i]));
+    }
+
     return EXECUTION_OK;
   }
 };
@@ -445,6 +548,13 @@ protected:
 // the actual main function needed to create an executable
 int main(int argc, const char** argv)
 {
+  useTransparentHugePages(argv);
+#if defined(__GLIBC__)
+  // Keep freed heap memory in the per-thread arenas instead of trimming it back to the kernel after every
+  // spectrum: trim, refault and heap regrowth serialise on the process-wide mmap lock at high thread counts.
+  mallopt(M_TRIM_THRESHOLD, std::numeric_limits<int>::max());
+  mallopt(M_TOP_PAD, 256 << 20);
+#endif
   TOPPFLASHDeconv tool;
   return tool.main(argc, argv);
 }

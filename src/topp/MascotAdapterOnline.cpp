@@ -19,6 +19,7 @@
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/FORMAT/FileTypes.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/SystemSettings.h>
 
 #include <OpenMS/APPLICATIONS/SearchEngineBase.h>
@@ -143,7 +144,7 @@ protected:
 
     {
       const std::string& data = decoy ? mascot_query->getMascotXMLDecoyResponse() : mascot_query->getMascotXMLResponse();
-      std::ofstream ofs(mascot_tmp_file_name, std::ios::binary);
+      std::ofstream ofs(to_path(mascot_tmp_file_name), std::ios::binary);
       if (!ofs)
       {
         throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, mascot_tmp_file_name);
@@ -174,7 +175,7 @@ protected:
     else
     {
       std::error_code ec;
-      std::filesystem::remove(std::filesystem::path(std::string(mascot_tmp_file_name)), ec);
+      std::filesystem::remove(to_path(mascot_tmp_file_name), ec);
       if (ec)
       {
         OPENMS_LOG_WARN << "Warning: Failed to remove temporary file '" << mascot_tmp_file_name << "': " << ec.message() << std::endl;

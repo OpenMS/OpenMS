@@ -19,6 +19,7 @@
 #include <OpenMS/KERNEL/ConsensusMap.h>
 #include <OpenMS/FORMAT/FileInfo.h>
 #include <OpenMS/FORMAT/FileTypes.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <fstream>
 
@@ -169,7 +170,7 @@ protected:
     }
     else
     {
-      os.open(out);
+      os.open(to_path(out));
       if (!os)
       {
         throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, out);
@@ -183,7 +184,7 @@ protected:
     }
     else
     {
-      os_tsv.open(out_tsv);
+      os_tsv.open(to_path(out_tsv));
       if (!os_tsv)
       {
         throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, out_tsv);

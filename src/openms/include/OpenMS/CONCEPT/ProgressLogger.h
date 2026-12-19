@@ -10,6 +10,7 @@
 
 #include <OpenMS/CONCEPT/Types.h>
 #include <atomic>
+#include <memory>
 #include <string>
 
 namespace OpenMS
@@ -61,10 +62,6 @@ public:
       virtual void endProgress(const int current_recursion_depth, UInt64 bytes_processed = 0) const = 0;
 
       virtual ~ProgressLoggerImpl() {}
-
-      /// Factory requirements
-  
-
     };
 
     /// Sets the progress log that should be used. The default type is NONE!
@@ -107,8 +104,40 @@ protected:
     /// (e.g. ProSE's background idXML writer during the next search) start and end displays at the same time
     static std::atomic<int> recursion_depth_;
 
-    mutable ProgressLoggerImpl* current_logger_;
+    mutable std::unique_ptr<ProgressLoggerImpl> current_logger_;
+  };
 
+  /**
+    @brief Starts a progress display of a ProgressLogger and ends it when the scope is left, also when an exception
+    is thrown.
+
+    @code
+    {
+      ProgressScope progress(*this, 0, n, "reading");
+      ... // may throw; endProgress() is called in any case
+    }
+    @endcode
+
+    The logger must outlive the scope.
+  */
+  class ProgressScope
+  {
+public:
+    /// Calls logger.startProgress(@p begin, @p end, @p label)
+    ProgressScope(const ProgressLogger& logger, SignedSize begin, SignedSize end, const std::string& label) :
+      logger_(logger)
+    {
+      logger_.startProgress(begin, end, label);
+    }
+
+    /// Calls endProgress() of the logger
+    ~ProgressScope() { logger_.endProgress(); }
+
+    ProgressScope(const ProgressScope&) = delete;
+    ProgressScope& operator=(const ProgressScope&) = delete;
+
+private:
+    const ProgressLogger& logger_;
   };
 
   // Function pointer for injecting the GUI progress logger implementation

@@ -90,6 +90,8 @@ public:
     //@{
     ///restricts the range of precursor m/z values for MS2+ spectra to load
     void setPrecursorMZRange(const DRange<1> & range);
+    ///clears the precursor m/z range: no range is set, and the stored range is reset to its default
+    void clearPrecursorMZRange();
     ///returns @c true if a precursor m/z range has been set
     bool hasPrecursorMZRange() const;
     ///returns the precursor m/z range
@@ -133,6 +135,34 @@ public:
     bool containsMSLevel(int level) const;
     ///returns the set MS levels
     const std::vector<Int> & getMSLevels() const;
+    //@}
+
+    /**
+        @name Skipping the peaks of MS levels
+
+        The spectra of these MS levels are read with their metadata but without their peaks and data arrays, much as
+        with setFillData(false) for these levels only (e.g. {1}: MS1 spectra without peaks, MS2 spectra with them). Unlike
+        setMSLevels(), which leaves the spectra of other levels out, the spectra stay in the experiment and in file
+        order. A spectrum without an MS level counts as MS1. SRM spectra keep their peaks, as they become
+        chromatograms. Empty (the default): no level.
+
+        MzMLFile does not decode the skipped peaks. MzPeakFile does not decode or copy them per spectrum, but still
+        reads the Parquet row groups that hold them together with peaks it reads (e.g. MS1 and MS2 centroids in one
+        table). FileHandler::loadExperiment() honours the option for all formats it loads,
+        FileHandler::transformExperiment() for all formats it streams; for the other formats it removes the peaks after
+        reading, so metadata derived from the peaks (e.g. the lowest and highest observed m/z) may remain. With an ion
+        mobility range, the skipped peaks are decoded for the range and removed after it (so a spectrum is kept or left
+        out by its per-peak mobilities, as in a full load). ImzMLFile ignores the option.
+    */
+    //@{
+    ///sets the MS levels whose spectra are read without peaks
+    void setSkipPeaksMSLevels(const std::vector<Int> & levels);
+    ///returns @c true, if the peaks of at least one MS level are skipped
+    bool hasSkipPeaksMSLevels() const;
+    ///returns @c true, if the spectra of MS level @p level are read without peaks
+    bool containsSkipPeaksMSLevel(int level) const;
+    ///returns the MS levels whose spectra are read without peaks
+    const std::vector<Int> & getSkipPeaksMSLevels() const;
     //@}
 
     /**
@@ -268,6 +298,7 @@ private:
     DRange<1> precursor_mz_range_{};
     DRange<1> im_range_{};
     std::vector<Int> ms_levels_{};
+    std::vector<Int> skip_peaks_ms_levels_{};  ///< MS levels whose spectra are read without peaks
     bool zlib_compression_ = false;
     bool zstd_compression_ = false;
     bool always_append_data_ = false;

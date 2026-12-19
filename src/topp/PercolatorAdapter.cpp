@@ -27,9 +27,11 @@
 #include <boost/regex.hpp>
 #include <OpenMS/FORMAT/OSWFile.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/TempFiles.h>
 
 
+#include <filesystem>
 #include <iostream>
 #include <cmath>
 #include <string>
@@ -927,11 +929,12 @@ protected:
     if (out_type == FileTypes::OSW && in_osw != out)
     {
       // Copy input OSW to output OSW, because we want to retain all information
-      remove(out.c_str());
+      std::error_code remove_error; // ignored, as before: the file may not exist yet
+      std::filesystem::remove(to_path(out), remove_error);
       if (!out.empty())
       {
-        std::ifstream  src(in_osw.c_str(), std::ios::binary);
-        std::ofstream  dst(out.c_str(), std::ios::binary);
+        std::ifstream  src(to_path(in_osw), std::ios::binary);
+        std::ofstream  dst(to_path(out), std::ios::binary);
 
         dst << src.rdbuf();
       }
@@ -1101,7 +1104,7 @@ protected:
     else
     {
       OPENMS_LOG_DEBUG << "Writing percolator input file." << endl;
-      std::ofstream pin_output(pin_file);
+      std::ofstream pin_output(to_path(pin_file));
       OSWFile::readToPIN(in_osw, osw_level, pin_output, ipf_max_peakgroup_pep, ipf_max_transition_isotope_overlap, ipf_min_transition_sn);
     }
 

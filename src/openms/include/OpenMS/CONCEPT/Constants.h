@@ -9,6 +9,7 @@
 #pragma once
 
 #include <OpenMS/config.h>
+#include <numbers>
 #include <string>
 
 /**
@@ -46,10 +47,10 @@ namespace OpenMS
     //@{
 
     /// PI
-    inline const double PI = 3.14159265358979323846;
+    inline constexpr double PI = std::numbers::pi;
 
     /// Euler's number - base of the natural logarithm
-    inline const double E = 2.718281828459045235;
+    inline constexpr double E = std::numbers::e;
 
     /**	Internal threshold for equality comparisons.
             Default value is 1e-6.
@@ -202,15 +203,11 @@ namespace OpenMS
     */
     //@{
 
-    /** Degree per rad.
-            57.2957795130823209
-    */
-    inline const double DEG_PER_RAD = 57.2957795130823209;
+    /// Degree per rad (180/PI).
+    inline constexpr double DEG_PER_RAD = 180.0 / PI;
 
-    /** Rad per degree.
-            0.0174532925199432957
-    */
-    inline const double RAD_PER_DEG = 0.0174532925199432957;
+    /// Rad per degree (PI/180).
+    inline constexpr double RAD_PER_DEG = PI / 180.0;
 
     /** mm per inch.
             25.4
@@ -225,12 +222,12 @@ namespace OpenMS
     /** Joules per calorie.
             4.184
     */
-    inline const double JOULE_PER_CAL = 4.184;
+    inline constexpr double JOULE_PER_CAL = 4.184;
 
     /** Calories per Joule.
             1/JOULE_PER_CAL
     */
-    inline const double CAL_PER_JOULE = (1 / 4.184);
+    inline constexpr double CAL_PER_JOULE = 1 / JOULE_PER_CAL;
 
     namespace UserParam
     {
@@ -382,6 +379,27 @@ namespace OpenMS
               String
       */
       inline const std::string   TARGET_DECOY = "target_decoy";
+
+      /** User parameter name for the score cutoff that protein groups of a ProteinIdentification had to reach (set by
+          IDFilter's 'score:proteingroup'). Exported as the protein detection threshold in mzIdentML.
+              double
+      */
+      inline const std::string   PROTEIN_GROUP_SCORE_THRESHOLD = "protein_group_score_threshold";
+
+      /** User parameter name for the score type of PROTEIN_GROUP_SCORE_THRESHOLD (the protein score type of the
+          ProteinIdentification when the cutoff was applied).
+              String
+      */
+      inline const std::string   PROTEIN_GROUP_SCORE_THRESHOLD_TYPE = "protein_group_score_threshold_type";
+
+      /** User parameter name for the score type of the indistinguishable protein group probabilities of a
+          ProteinIdentification, when they were calculated by FalseDiscoveryRate (e.g. "q-value"). The protein score
+          type alone does not tell: an FDR on the protein hits only sets it, but keeps the old group scores.
+          Removed by IDFilter::removeGroupScoreThreshold(), which is called whenever the groups are rebuilt or their
+          scores recalculated.
+              String
+      */
+      inline const std::string   PROTEIN_GROUP_SCORE_TYPE = "protein_group_score_type";
 
       /** User parameter name for a delta score: a score ratio between a rank x hit and the rank x+1 hit
               String

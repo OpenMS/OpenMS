@@ -110,15 +110,8 @@ namespace OpenMS
 
   Element & Element::operator=(const Element & element) = default;
 
-  bool Element::operator==(const Element & element) const
-  {
-    return name_ == element.name_ &&
-           symbol_ == element.symbol_ &&
-           atomic_number_ == element.atomic_number_ &&
-           average_weight_ == element.average_weight_ &&
-           mono_weight_ == element.mono_weight_ &&
-           isotopes_ == element.isotopes_;
-  }
+  // compares all members in declaration order
+  bool Element::operator==(const Element & element) const = default;
 
   bool Element::operator<(const Element & rhs) const
   {

@@ -11,6 +11,7 @@
 #include <OpenMS/CONCEPT/FuzzyStringComparator.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/SystemSettings.h>
 
 #include <algorithm>
@@ -143,7 +144,7 @@ protected:
     {
       auto sortFile = [](const std::string& input_file, std::string& output_file)
       {
-        std::ifstream infile(input_file);
+        std::ifstream infile(to_path(input_file));
         if (!infile)
         {
           throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, input_file);
@@ -169,7 +170,7 @@ protected:
 
         // Write to temp file
         output_file = SystemSettings::getTempDirectory() + "/" + File::basename(input_file) + ".sorted." + File::getUniqueName() + ".tmp";
-        std::ofstream outfile(output_file);
+        std::ofstream outfile(to_path(output_file));
         if (!outfile)
         {
           throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, output_file);

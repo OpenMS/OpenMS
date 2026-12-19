@@ -247,43 +247,38 @@ namespace OpenMS
     return swath_maps;
   }
 
-#ifdef WITH_THERMO_RAW
-  std::vector<OpenSwath::SwathMap> SwathFile::loadThermoRaw(const std::string& file,
+  // Two passes through FileHandler, for vendor formats read by streaming (Thermo .raw, SCIEX .wiff): the spectra
+  // without peaks for the SWATH windows and the run metadata, then the peaks, decoded once, into the SWATH consumer.
+  std::vector<OpenSwath::SwathMap> SwathFile::loadStreamed_(const std::string& file, FileTypes::Type type,
                                                             const std::string& tmp,
                                                             std::shared_ptr<ExperimentalSettings>& exp_meta,
                                                             const std::string& readoptions,
                                                             Interfaces::IMSDataConsumer* plugin_consumer)
   {
-    OPENMS_LOG_INFO << "Loading Thermo RAW file " << file << " using readoptions " << readoptions << '\n';
-    if (readoptions == "onDisc")
-    {
-      return loadOnDisc(file, exp_meta, plugin_consumer);
-    }
+    OPENMS_LOG_INFO << "Loading " << FileTypes::typeToName(type) << " file " << file << " using readoptions " << readoptions << '\n';
     std::string tmp_fname = StringUtils::hasSuffix(tmp, '/') ? File::getUniqueName() : "";
-
-    // Read through FileHandler like the other tools (centroided spectra, source file as for a load)
     FileHandler fh;
     fh.getOptions().setSkipChromatograms(true); // the SWATH consumers do not take chromatograms
 
-    // First pass: the spectra without peaks, for the SWATH windows and as run metadata
-    startProgress(0, 1, "Loading metadata of " + file);
+    // each progress display is ended also if reading throws (e.g. a .wiff without its .wiff.scan in the first pass)
     auto exp_stripped = std::make_shared<PeakMap>();
-    {
-      FileHandler meta_fh = fh;
-      meta_fh.getOptions().setMetadataOnly(true);
-      meta_fh.loadExperiment(file, *exp_stripped, {FileTypes::RAW});
-    }
-    exp_meta = exp_stripped;
-
     std::vector<int> swath_counter;
     int nr_ms1_spectra;
     std::vector<OpenSwath::SwathMap> known_window_boundaries;
-    countScansInSwath_(exp_stripped->getSpectra(), swath_counter, nr_ms1_spectra, known_window_boundaries);
-    OPENMS_LOG_INFO << "Determined there to be " << swath_counter.size()
-                    << " SWATH windows and in total " << nr_ms1_spectra << " MS1 spectra\n";
-    endProgress();
+    {
+      const ProgressScope progress(*this, 0, 1, "Loading metadata of " + file);
+      {
+        FileHandler meta_fh = fh;
+        meta_fh.getOptions().setMetadataOnly(true);
+        meta_fh.loadExperiment(file, *exp_stripped, {type});
+      }
+      exp_meta = exp_stripped;
+      countScansInSwath_(exp_stripped->getSpectra(), swath_counter, nr_ms1_spectra, known_window_boundaries);
+      OPENMS_LOG_INFO << "Determined there to be " << swath_counter.size()
+                      << " SWATH windows and in total " << nr_ms1_spectra << " MS1 spectra\n";
+    }
 
-    startProgress(0, 1, "Loading data file " + file);
+    const ProgressScope progress(*this, 0, 1, "Loading data file " + file);
     std::shared_ptr<FullSwathFileConsumer> dataConsumer =
       makeSwathConsumer_(readoptions, known_window_boundaries, tmp, tmp_fname, nr_ms1_spectra, swath_counter, *exp_meta);
 
@@ -298,14 +293,39 @@ namespace OpenMS
     consumer_list.push_back(dataConsumer.get());
     MSDataChainingConsumer chaining_consumer(consumer_list);
     DataOnlyConsumer data_only(chaining_consumer);
-    fh.transformExperiment(file, &data_only, {FileTypes::RAW});
+    fh.transformExperiment(file, &data_only, {type});
 
     std::vector<OpenSwath::SwathMap> swath_maps;
     dataConsumer->retrieveSwathMaps(swath_maps);
-    endProgress();
     return swath_maps;
   }
 
+#ifdef WITH_THERMO_RAW
+  std::vector<OpenSwath::SwathMap> SwathFile::loadThermoRaw(const std::string& file,
+                                                            const std::string& tmp,
+                                                            std::shared_ptr<ExperimentalSettings>& exp_meta,
+                                                            const std::string& readoptions,
+                                                            Interfaces::IMSDataConsumer* plugin_consumer)
+  {
+    if (readoptions == "onDisc") return loadOnDisc(file, exp_meta, plugin_consumer);
+    return loadStreamed_(file, FileTypes::RAW, tmp, exp_meta, readoptions, plugin_consumer);
+  }
+#endif
+
+#ifdef WITH_SCIEX_WIFF
+  std::vector<OpenSwath::SwathMap> SwathFile::loadSciexWiff(const std::string& file,
+                                                            const std::string& tmp,
+                                                            std::shared_ptr<ExperimentalSettings>& exp_meta,
+                                                            const std::string& readoptions,
+                                                            Interfaces::IMSDataConsumer* plugin_consumer)
+  {
+    if (readoptions == "onDisc")
+    {
+      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "readOptions 'onDisc' is not supported for SCIEX .wiff input; use 'normal' or 'cache'.");
+    }
+    return loadStreamed_(file, FileTypes::WIFF, tmp, exp_meta, readoptions, plugin_consumer);
+  }
 #endif
 
   namespace

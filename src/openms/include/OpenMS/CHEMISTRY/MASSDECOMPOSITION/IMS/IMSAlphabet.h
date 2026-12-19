@@ -41,7 +41,8 @@ namespace OpenMS
       call @c load(const std::string&). To support a different format, derive
       a parser from @c IMSAlphabetParser and pass it to the two-argument
       @c load() overload. Both overloads report a missing or unreadable file
-      by throwing @c Exception::IOException.
+      by throwing @c Exception::IOException; a malformed line in the default
+      text format raises @c Exception::ParseError.
 
       @ingroup Analysis_DeNovo
     */
@@ -248,6 +249,8 @@ public:
 
         @param[in] fname File to read.
         @throws Exception::IOException if @p fname cannot be opened.
+        @throws Exception::ParseError if a non-comment line does not contain
+                a name and a mass.
 
         @see load(const std::string&, IMSAlphabetParser<>&)
       */
@@ -261,6 +264,8 @@ public:
         @param[in]     fname  File to read.
         @param[in,out] parser Parser used to read the file.
         @throws Exception::IOException if @p fname cannot be opened by @p parser.
+        @throws Exception::ParseError if @p parser rejects the file content
+                (e.g. IMSAlphabetTextParser on a line without a name and a mass).
 
         @see load(const std::string&)
         @see IMSAlphabetParser
@@ -278,20 +283,6 @@ private:
         Elements of the alphabet.
       */
       container elements_;
-
-      /**
-        @brief Private class-functor to sort out elements in mass ascending order.
-      */
-      class OPENMS_DLLAPI MassSortingCriteria_
-      {
-public:
-        bool operator()(const element_type & el1,
-                        const element_type & el2) const
-        {
-          return el1.getMass() < el2.getMass();
-        }
-
-      };
 
     };
 

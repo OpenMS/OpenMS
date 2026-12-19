@@ -23,6 +23,7 @@ BedRModFile.h
 Bzip2Ifstream.h
 CachedMzML.h
 ChromeleonFile.h
+CompoundFileReader.h
 CVMappingFile.h
 ConsensusXMLFile.h
 ControlledVocabulary.h
@@ -37,6 +38,7 @@ FileHandler.h
 FileInfo.h
 FLASHDeconvFeatureFile.h
 FLASHDeconvSpectrumFile.h
+FLASHTnTFile.h
 GNPSMetaValueFile.h
 GNPSMGFFile.h
 GNPSQuantificationFile.h
@@ -45,6 +47,7 @@ ZipIfstream.h
 IBSpectraFile.h
 IdXMLFile.h
 ImzMLFile.h
+ImzMLImagingReader.h
 IndentedStream.h
 IndexedMzMLFileLoader.h
 InspectInfile.h
@@ -64,6 +67,7 @@ MsInspectFile.h
 MzDataFile.h
 MzMLFile.h
 MzPeakFile.h
+MzQC.h
 MzQCFile.h
 MzTab.h
 MzTabBase.h
@@ -121,6 +125,7 @@ list(APPEND sources_list_h MSExperimentArrowExport.h)
 list(APPEND sources_list_h ConsensusMapArrowExport.h)
 list(APPEND sources_list_h ArrowSchemaRegistry.h)
 list(APPEND sources_list_h ArrowIOHelpers.h)
+list(APPEND sources_list_h ArrowTableStream.h)
 list(APPEND sources_list_h ParquetFilter.h)
 list(APPEND sources_list_h XICParquetFile.h)
 list(APPEND sources_list_h XIMParquetFile.h)
@@ -140,10 +145,15 @@ list(APPEND sources_list_h ModificationDefinitionIO.h)
 if (WITH_OPENTIMS)
   list(APPEND sources_list_h BrukerTimsFile.h)
   list(APPEND sources_list_h BrukerTimsImagingFile.h)
+  list(APPEND sources_list_h BrukerTimsImagingReader.h)
 endif()
 
 if (WITH_THERMO_RAW)
   list(APPEND sources_list_h OnDiscThermoRawExperiment.h ThermoRawFile.h)
+endif()
+
+if (WITH_SCIEX_WIFF)
+  list(APPEND sources_list_h SciexWiffFile.h)
 endif()
 
 ### add path to the filenames
@@ -193,9 +203,12 @@ ZipRandomAccessFile.h
 ### Scan2InvIonMobilityConverter / Tof2MzConverter, so their headers include
 ### <opentims++/...> and need OpenTIMS' development files. Only BrukerTimsFile.cpp and the
 ### class test use them; BrukerTimsFile.h itself hands out OpenMS types, so OpenTIMS stays PRIVATE.
+### BrukerTimsFrameIO.h declares Internal::BrukerFrameSource, which BrukerTimsFile.cpp defines and
+### BrukerTimsImagingReader.cpp uses; it is internal and not installed.
 if (WITH_OPENTIMS)
   list(APPEND private_headers_list_h RationalScan2ImConverter.h)
   list(APPEND private_headers_list_h MzCalibrationTof2MzConverter.h)
+  list(APPEND private_headers_list_h BrukerTimsFrameIO.h)
 endif()
 
 set(private_sources_h)

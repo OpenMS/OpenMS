@@ -6,13 +6,14 @@
 // $Authors: Kyowon Jeong$
 // --------------------------------------------------------------------------
 
-#include <OpenMS/ANALYSIS/QUANTITATION/IsobaricChannelExtractor.h>
-#include <OpenMS/ANALYSIS/QUANTITATION/IsobaricQuantifier.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/IsobaricQuantitationMethod.h>
+#include <OpenMS/ANALYSIS/QUANTITATION/IsobaricSpectrumQuantifier.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/TopDownIsobaricQuantification.h>
-#include <OpenMS/KERNEL/ConsensusMap.h>
+#include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
+#include <OpenMS/KERNEL/RangeUtils.h>
 #include <OpenMS/METADATA/SpectrumLookup.h>
+#include <cmath>
 
 namespace OpenMS
 {
@@ -47,6 +48,14 @@ TopDownIsobaricQuantification::TopDownIsobaricQuantification() : DefaultParamHan
     defaults_.setValue("isotope_correction", "true",
                        "Enable isotope correction (highly recommended).");
     defaults_.setValidStrings("isotope_correction", {"true", "false"});
+    defaults_.setValue("correction_matrix", std::vector<std::string>(),
+                       "The reporter ion isotope impurities of the reagent lot, used by isotope_correction: one entry per channel, in the order of "
+                       "the channels, each entry <-2Da>/<-1Da>/<+1Da>/<+2Da> in percent as on the product sheet of the lot (e.g. 0.0/0.0/8.6/0.3). "
+                       "Empty (default): the matrix built into the method of 'type' is used (tmt6plex: TMTsixplex lot ZE386964). "
+                       "Given: it replaces the built-in matrix. It needs as many entries as the method has channels and the number of values per "
+                       "entry of the built-in matrix; otherwise the tool stops with an error before any quantification. "
+                       "A reagent that shares the reporter masses of a method but not its impurities (e.g. iodoTMTsixplex with tmt6plex) needs "
+                       "the values of its own lot here, or isotope_correction false.");
     defaults_.setValue("reporter_mz_tol", 2e-3, "Specifies the m/z tolerance (in Th) for reporter ion detection.");
     defaults_.setValue("only_fully_quantified", "false", "Restricts analysis to spectra that are fully quantified, meaning all channels have non-zero intensity reporter ions.");
     defaults_.setValidStrings("only_fully_quantified", {"true", "false"});
@@ -74,22 +83,58 @@ TopDownIsobaricQuantification::TopDownIsobaricQuantification() : DefaultParamHan
       return;
     }
 
-    IsobaricChannelExtractor channel_extractor(quant_method.get());
-    Param extract_param = channel_extractor.getDefaults();
-    extract_param.setValue("reporter_mass_shift", getParameters().getValue("reporter_mz_tol"));
-    channel_extractor.setParameters(extract_param);
+    // the impurities of the user's reagent lot instead of the built-in ones
+    const StringList correction_matrix = ListUtils::toStringList<std::string>(getParameters().getValue("correction_matrix"));
+    if (! correction_matrix.empty())
+    {
+      if (correction_matrix.size() != quant_method->getNumberOfChannels())
+      {
+        throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                          "correction_matrix has " + std::to_string(correction_matrix.size()) + " entries, but the method '" + type + "' has "
+                                            + std::to_string(quant_method->getNumberOfChannels()) + " channels (one entry per channel is needed).");
+      }
+      Param method_param = quant_method->getParameters();
+      method_param.setValue("correction_matrix", correction_matrix);
+      quant_method->setParameters(method_param);
+      quant_method->getIsotopeCorrectionMatrix(); // stops here on a malformed entry
+    }
 
-    IsobaricQuantifier quantifier(quant_method.get());
-    Param quant_param = quantifier.getDefaults();
+    IsobaricSpectrumQuantifier quantifier(*quant_method);
+    Param quant_param = quantifier.getParameters();
+    quant_param.setValue("reporter_mass_shift", getParameters().getValue("reporter_mz_tol"));
     quant_param.setValue("isotope_correction", getParameters().getValue("isotope_correction"));
-    quant_param.setValue("normalization", "false"); // here use its own normalization for the same precursor masses.
+    quant_param.setValue("calculate_ms3_purity", "false"); // only the reporter intensities are used here
     quantifier.setParameters(quant_param);
 
-    ConsensusMap consensus_map_raw, consensus_map_quant;
+    // the scan number of a spectrum: from its native ID, else its index + 1
+    const std::string native_id_type = exp.getSourceFiles().empty() ? "" : exp.getSourceFiles()[0].getNativeIDTypeAccession();
+    auto scanNumber = [&exp, &native_id_type](Size index)
+    {
+      int scan_number = native_id_type.empty() ? -1 : SpectrumLookup::extractScanNumber(exp[index].getNativeID(), native_id_type);
+      return scan_number < 0 ? static_cast<int>(index) + 1 : scan_number;
+    };
 
-    // extract channel information
-    channel_extractor.extractChannels(exp, consensus_map_raw);
-    quantifier.quantify(consensus_map_raw, consensus_map_quant);
+    // quantify the MS2 spectra from their non-empty HCD spectra with reporter ions: the MS2 spectrum itself, or in
+    // SPS-MS3 data each of its MS3 spectra (an MS3 spectrum of another activation method is skipped, not the MS2
+    // spectrum; of several, the last one with reporter ions counts)
+    const bool has_ms3 = IsobaricSpectrumQuantifier::hasMS3(exp);
+    HasActivationMethod<MSSpectrum> is_hcd({Precursor::NamesOfActivationMethod[static_cast<size_t>(Precursor::ActivationMethod::HCID)],
+                                            Precursor::NamesOfActivationMethod[static_cast<size_t>(Precursor::ActivationMethod::HCD)]});
+    std::vector<std::pair<Size, Size>> spectrum_pairs; // (MS2 spectrum, quantification spectrum)
+    for (Size i = 0; i < exp.size(); ++i)
+    {
+      if (exp[i].getMSLevel() != (has_ms3 ? 3u : 2u) || exp[i].empty() || !is_hcd(exp[i])) continue;
+      const int ms2_index = has_ms3 ? exp.getPrecursorSpectrum(static_cast<int>(i)) : static_cast<int>(i);
+      if (ms2_index < 0 || exp[ms2_index].getMSLevel() != 2) continue;
+      spectrum_pairs.emplace_back(static_cast<Size>(ms2_index), i);
+    }
+    std::map<int, std::vector<double>> ms2_ints; // from ms2 scan to intensities
+    for (const IsobaricSpectrumQuantifier::Result& result : quantifier.quantifyPairs(exp, spectrum_pairs))
+    {
+      if (result.status != IsobaricSpectrumQuantifier::Status::QUANTIFIED) continue;
+      if (*std::max_element(result.intensities.begin(), result.intensities.end()) <= 0) continue;
+      ms2_ints[scanNumber(result.id_index)] = result.intensities;
+    }
 
     std::map<double, int> rt_scan_map;
     std::map<int, std::set<PeakGroup>> scan_precursors_map; // MS1 scan to precursor peak groups
@@ -105,12 +150,7 @@ TopDownIsobaricQuantification::TopDownIsobaricQuantification() : DefaultParamHan
     int pre_scan = 0;
     for (auto it = exp.begin(); it != exp.end(); ++it)
     {
-      int scan_number = exp.getSourceFiles().empty() ? -1 : SpectrumLookup::extractScanNumber(it->getNativeID(), exp.getSourceFiles()[0].getNativeIDTypeAccession());
-
-      if (scan_number < 0)
-      {
-        scan_number = (int)std::distance(exp.begin(), it) + 1;
-      }
+      const int scan_number = scanNumber(std::distance(exp.begin(), it));
       rt_scan_map[it->getRT()] = scan_number;
 
       if (it->getMSLevel() == 1)
@@ -122,7 +162,7 @@ TopDownIsobaricQuantification::TopDownIsobaricQuantification() : DefaultParamHan
       {
         precursor_scan_ms2_scans[pre_scan].push_back(scan_number);
         ms2_scan_precursor_scan[scan_number] = pre_scan;
-        ms2_scan_precursor_mz[scan_number] = it->getPrecursors()[0].getMZ();
+        if (! it->getPrecursors().empty()) ms2_scan_precursor_mz[scan_number] = it->getPrecursors()[0].getMZ(); // an MSn without precursor: none
       }
     }
 
@@ -138,6 +178,15 @@ TopDownIsobaricQuantification::TopDownIsobaricQuantification() : DefaultParamHan
       scan_precursors_map[precursor.getScanNumber()].insert(precursor);
     }
 
+    // the spectrum of the retention time nearest to rt (end() if there is none): lower_bound alone was dereferenced past the last spectrum
+    const auto nearest_rt = [&rt_scan_map](double rt) {
+      auto it = rt_scan_map.lower_bound(rt);
+      if (it == rt_scan_map.begin()) return it;
+      auto prev = std::prev(it);
+      if (it == rt_scan_map.end() || std::abs(prev->first - rt) < std::abs(it->first - rt)) return prev;
+      return it;
+    };
+
     for (auto& mf : mass_features)
     {
       auto& mass_trace = mf.mt;
@@ -148,15 +197,15 @@ TopDownIsobaricQuantification::TopDownIsobaricQuantification() : DefaultParamHan
       // each peak = a precursor peak group
       for (auto& p : mass_trace)
       {
-        auto trt = *rt_scan_map.lower_bound(p.getRT());
-        if (abs(trt.first - p.getRT()) > .01)
+        const auto trt_it = nearest_rt(p.getRT());
+        if (trt_it == rt_scan_map.end() || std::abs(trt_it->first - p.getRT()) > .01)
           continue;
-        int scan = trt.second;
+        int scan = trt_it->second;
         if (!scan_precursors_map.contains(scan))
           continue;
         for (auto& pg : scan_precursors_map[scan])
         {
-          if (abs(pg.getMonoMass() - p.getMZ()) > .01)
+          if (std::abs(pg.getMonoMass() - p.getMZ()) > .01)
             continue;
           cluster.push_back(pg);
         }
@@ -186,28 +235,6 @@ TopDownIsobaricQuantification::TopDownIsobaricQuantification() : DefaultParamHan
       precursor_cluster_index[precursor] = (int)precursor_clusters.size() - 1;
     }
 
-    std::map<int, std::vector<double>> ms2_ints; // from ms2 scan to intensities
-
-    for (auto& feature : consensus_map_quant)
-    {
-      std::vector<double> intensities;
-      float max_int = 0;
-      for (auto& i : feature)
-      {
-        max_int = std::max(max_int, i.getIntensity());
-        intensities.push_back(i.getIntensity());
-      }
-
-      if (max_int <= 0)
-        continue;
-
-      auto trt = *rt_scan_map.lower_bound(feature.getRT());
-      if (abs(trt.first - feature.getRT()) > .01)
-        continue;
-      int scan = trt.second;
-      ms2_ints[scan] = intensities;
-    }
-
     intensity_clusters.resize(precursor_clusters.size());
     merged_intensity_clusters.resize(precursor_clusters.size());
 
@@ -225,7 +252,7 @@ TopDownIsobaricQuantification::TopDownIsobaricQuantification() : DefaultParamHan
       {
         if (!ms2_ints.contains(ms2_scan) || ms2_ints[ms2_scan].empty())
           continue;
-        if (!ms2_scan_precursor_mz.contains(ms2_scan) || abs(ms2_scan_precursor_mz[ms2_scan] - pre_mz) > .01)
+        if (!ms2_scan_precursor_mz.contains(ms2_scan) || std::abs(ms2_scan_precursor_mz[ms2_scan] - pre_mz) > .01)
           continue;
         if (intensities.empty())
         {

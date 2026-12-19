@@ -132,6 +132,9 @@ protected:
       /// Flag that indicates whether this spectrum should be skipped (due to options)
       bool skip_spectrum_;
 
+      /// Text of the current \<comment\> element (the parser may deliver it in several chunks, e.g. around character references)
+      std::string comment_buffer_;
+
       /// spectrum counter (spectra without peaks are not written)
       UInt spec_write_counter_;
 

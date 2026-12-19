@@ -25,6 +25,7 @@ namespace OpenMS
   class MSSpectrum;
   class MSExperiment;
   class MSImagingExperiment;
+  class OnDiscMSImagingExperiment;
   class FeatureMap;
   class ConsensusMap;
   class TargetedExperiment;
@@ -218,6 +219,9 @@ public:
       Bruker .d directories and .d.zip archives (OpenMS built with WITH_OPENTIMS): the MS levels and the RT and ion mobility ranges are passed to the reader,
       which selects the spectra by their RT (a DDA MS2 spectrum is built from all of its frames) and skips the DDA precursors isolated outside the ion
       mobility range, so the frames they exclude are not decoded; all options are then applied to the loaded spectra.
+      SCIEX .wiff files (TripleTOF SWATH; OpenMS built with WITH_SCIEX_WIFF; the .wiff.scan must lie next to the .wiff) are read
+      by SciexWiffFile, always centroided by OpenMS (see SciexWiffFile); metadata-only (or fill-data off) is passed to the
+      reader (SciexWiffFile::setMetadataOnly()), so no peaks are decoded, and all PeakFileOptions are applied to the loaded spectra.
       The ion mobility range (PeakFileOptions::setIMRange()) is applied to the data of every format here; the format readers themselves ignore it.
 
       @exception Exception::FileNotFound is thrown if the file could not be opened
@@ -233,7 +237,10 @@ public:
       The consumer receives IMSDataConsumer::setExpectedSize() and IMSDataConsumer::setExperimentalSettings()
       first, then the spectra and chromatograms. Supported are mzML (MzMLFile::transform), mzXML
       (MzXMLFile::transform), Thermo .raw (ThermoRawFile::transform, OpenMS built with WITH_THERMO_RAW) and
-      Bruker timsTOF .d directories and .d.zip archives (BrukerTimsFile::transform, OpenMS built with WITH_OPENTIMS).
+      Bruker timsTOF .d directories and .d.zip archives (BrukerTimsFile::transform, OpenMS built with WITH_OPENTIMS)
+      and SCIEX .wiff files (SciexWiffFile::transform, OpenMS built with WITH_SCIEX_WIFF; metadata-only or fill-data off
+      is passed to the reader, which then decodes no peaks, all options are applied to each spectrum on its way to the
+      consumer, and the number of spectra passed to IMSDataConsumer::setExpectedSize() ignores the selection).
       The PeakFileOptions are applied as by loadExperiment(); .raw files are read centroided and with the
       scan-level options passed to the reader, as by loadExperiment(). For .d data the reader skips the frames
       the options exclude, as for loadExperiment(), and every spectrum is then filtered on its way to the
@@ -268,12 +275,14 @@ public:
       Imaging data is always loaded into an MSImagingExperiment.
       Supported here are imzML (via ImzMLFile) and Bruker
       timsTOF MALDI imaging .d folders and .d.zip archives (via BrukerTimsImagingFile, OpenMS built with WITH_OPENTIMS).
+      For imzML, ImzMLFile::load() describes the sort option of the options of this handler.
 
       @param[in] filename The file name of the file to load.
       @param[out] exp The imaging experiment to load the data into; replaced (not appended).
       @param[in] allowed_types A vector of supported filetypes. If the vector is empty, load from any imaging type that we have a handler for.
       @param[in] log Progress logging mode
 
+      @exception Exception::FileNotFound is thrown if @p filename does not exist
       @exception Exception::InvalidFileType is thrown if the file is not an imaging format
       @exception Exception::ParseError is thrown if the type is not in @p allowed_types
       @exception Exception::InvalidValue is thrown for a .d folder that is not MALDI imaging
@@ -284,9 +293,43 @@ public:
                                ProgressLogger::LogType log = ProgressLogger::NONE);
 
     /**
+      @brief Opens a mass spectrometry imaging file on disc
+
+      Detects the type and builds the reader of the format: an ImzMLImagingReader with the handler's
+      PeakFileOptions for imzML; for a Bruker timsTOF imaging .d directory or '.d.zip' archive (in a build with
+      opentims) a BrukerTimsImagingReader with the default BrukerTimsImagingFile::Config, without the handler's
+      PeakFileOptions, as loadImagingExperiment() reads it. The spectra stay on disc and are read through cursors; see
+      OnDiscMSImagingExperiment. To load a file into memory, use loadImagingExperiment(). A '.d.zip' archive is unpacked
+      completely when it is opened; the archive of a run that is not MALDI imaging is rejected before that (see
+      BrukerTimsImagingReader).
+      For imzML, ImzMLImagingReader describes the sort option of the options of this handler.
+      This header only declares OnDiscMSImagingExperiment: a caller includes
+      @c OpenMS/IMAGING/OnDiscMSImagingExperiment.h to call this function.
+
+      @param[in] filename The file name of the file to open.
+      @return The on-disc imaging experiment.
+
+      @exception Exception::InvalidFileType is thrown if the type is not imzML or (in a build with opentims) Bruker .d
+      @exception Exception::FileNotFound is thrown if @p filename does not exist, or if the imzML file or its @c .ibd
+                 cannot be opened
+      @exception Exception::FileNotReadable is thrown if the Bruker data cannot be opened
+      @exception Exception::InvalidValue is thrown for a .d folder that is not MALDI imaging
+      @exception Exception::ParseError is thrown if an error occurs during parsing, or if an m/z or intensity array of an
+                 imzML file lacks @c IMS:1000101 "external data"
+    */
+    OnDiscMSImagingExperiment openImagingExperiment(const std::string& filename) const;
+
+    /**
       @brief Stores an MSExperiment to a file
 
       The file type to store the data in is determined by the file name. Supported formats for storing are mzML, mzXML, mzData and DTA2D. If the file format cannot be determined from the file name, the mzML format is used.
+
+      @note For mzPeak, each SRM chromatogram point is stored as an SRM spectrum with native ID
+      <tt>OpenMS_SRM_v1=trace:point:originalID</tt>. The first two fields are unsigned decimal
+      indices. The remainder is the original chromatogram ID, which may contain colons or be empty.
+      loadExperiment() uses these IDs to keep traces with equal precursor and product m/z separate.
+      Untagged SRM spectra retain the usual grouping by precursor and product m/z. Direct
+      MzPeakFile loading exposes the individual spectra.
 
       @param[in] filename The name of the file to store the data in.
       @param[out] exp The experiment to store.
@@ -519,7 +562,8 @@ private:
       MS levels, retention times and DDA precursors the options exclude, so that this data
       is not decoded; the filters here make the result exact (the reader's ranges are
       inclusive). Thermo .raw: the scan-level filters are passed to ThermoRawFile, only the
-      per-peak filters are applied here. Filters MS level, RT range, precursor m/z range,
+      per-peak filters are applied here. SCIEX .wiff: the reader only takes metadata-only (no
+      peaks decoded), all filters are applied here. Filters MS level, RT range, precursor m/z range,
       ion mobility range, per-peak m/z and intensity ranges, and strips peak data when
       metadata-only is requested or fill-data is off. transformExperiment() applies the same
       filters to each spectrum. Calls updateRanges() at the end.

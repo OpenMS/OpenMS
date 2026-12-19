@@ -449,7 +449,7 @@ endfunction()
 
 ## Installs the licenses of the libraries under src/openms/extern and src/openms/thirdparty,
 ## of the third-party code in other OpenMS source files (libkdtree++ in KDTree.h,
-## MSNumpress), and of HiGHS when the build fetches it and links it into libOpenMS
+## MSNumpress), and of HiGHS and opentims when the build fetches them and links them into libOpenMS
 ## (cmake_findExternalLibs.cmake), under share/OpenMS/LICENSES/vendored. A library of src/openms/extern that the
 ## build takes from vcpkg or the system instead (USE_EXTERNAL_<name>) is left out; for a vcpkg
 ## port, openms_install_vcpkg_licenses() installs its license.
@@ -479,8 +479,15 @@ function(openms_install_vendored_licenses)
                                    "${_texts}/libkdtree/README.txt"
                                    "${_texts}/libkdtree/Artistic-2.0.txt")
   _openms_install_vendored_license(MSNumpress "${_texts}/MSNumpress/LICENSE.txt")
+  ## xxHash, header-only in the OpenDIA tool (src/topp/OpenDIA/extern/xxhash, prediction store).
+  _openms_install_vendored_license(xxhash "${OPENMS_HOST_DIRECTORY}/src/topp/OpenDIA/extern/xxhash/LICENSE")
   if(OPENMS_ENABLE_MZPEAK)
     _openms_install_vendored_license(mzpeak "${_openms}/thirdparty/mzpeak/LICENSE")
+  endif()
+  ## The SCIEX .wiff reader is a port of the one of andes (Apache License 2.0), whose notice has to
+  ## accompany it; README.txt also acknowledges OpenSXRaw, on whose format documentation it builds.
+  if(WITH_SCIEX_WIFF)
+    _openms_install_vendored_license(andes "${_texts}/andes/README.txt" "${_texts}/andes/LICENSE.txt")
   endif()
   ## HiGHS fetched by FetchContent is linked statically, so no other step installs its
   ## license: openms_install_vcpkg_licenses() covers vcpkg ports, and the wheel's license
@@ -489,14 +496,27 @@ function(openms_install_vendored_licenses)
   if(DEFINED highs_SOURCE_DIR)
     _openms_install_vendored_license(HiGHS "${highs_SOURCE_DIR}/LICENSE.txt")
   endif()
+  ## The same for opentims (cmake_findExternalLibs.cmake). NOTICE holds the licenses of the
+  ## SQLite, Zstandard and mio code that opentims bundles. Unlike highs_SOURCE_DIR,
+  ## opentims_SOURCE_DIR is cached by opentims's own project() call, so it outlives a switch
+  ## to an installed opentims; the target opentims_cpp exists only when opentims is fetched
+  ## (an installed one is the imported opentims::opentims_cpp).
+  if(TARGET opentims_cpp)
+    _openms_install_vendored_license(opentims "${opentims_SOURCE_DIR}/LICENCE" "${opentims_SOURCE_DIR}/NOTICE")
+  endif()
   ## mimalloc fetched for WITH_MIMALLOC (cmake/mimalloc.cmake); its DLLs ship with the TOPP tools.
   get_property(_mimalloc_active GLOBAL PROPERTY OPENMS_MIMALLOC_ACTIVE)
   if(_mimalloc_active)
     _openms_install_vendored_license(mimalloc "${mimalloc_SOURCE_DIR}/LICENSE")
   endif()
+  ## ips4o, header-only in FragmentIndex.cpp where its atomics link (src/openms/CMakeLists.txt).
+  get_property(_ips4o_active GLOBAL PROPERTY OPENMS_IPS4O_ACTIVE)
+  if(_ips4o_active)
+    _openms_install_vendored_license(ips4o "${_openms}/thirdparty/ips4o/LICENSE")
+  endif()
 
   ## <directory in src/openms/extern>/<its license file>
-  set(_extern_licenses evergreen/LICENSE GTE/LICENSE Quadtree/LICENSE)
+  set(_extern_licenses CRoaring/LICENSE evergreen/LICENSE GTE/LICENSE Quadtree/LICENSE)
   if(NOT USE_EXTERNAL_JSON)
     list(APPEND _extern_licenses nlohmann_json/LICENSE.MIT)
   endif()

@@ -27,6 +27,7 @@
 #include <OpenMS/FORMAT/PercolatorInfile.h>
 #include <OpenMS/METADATA/SpectrumLookup.h>
 #include <OpenMS/SYSTEM/SysInfo.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 
 #include <algorithm>
@@ -61,6 +62,11 @@ namespace OpenMS
 namespace P = OpenMS::Internal::Percolator;
 
 static void rethrowFirstError(const std::vector<std::exception_ptr>& errors);
+
+/// The SVM score of a row missing from Percolator's output, e.g. one that lost the target-decoy competition of its
+/// spectrum (post_processing_tdc): as the executable path gives PSMs missing from Percolator's output (with q-value
+/// and PEP 1: confidently not identified). Not 0: after the normalization that is the score at the FDR threshold.
+static constexpr double NOT_SCORED_SVM = -100.0;
 
 namespace
 {
@@ -606,7 +612,7 @@ void Percolator::storeWeights(const std::string& filename) const
     throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
       "No Percolator model to write: rescore()/train() has not been called or failed, or the last rescorePSMs() used RESET.");
   }
-  std::ofstream os(filename.c_str());
+  std::ofstream os(to_path(filename));
   if (!os)
   {
     throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
@@ -653,6 +659,11 @@ double Percolator::getPi0() const
 bool Percolator::usedDefaultDirection() const
 {
   return impl_->last_used_default_direction;
+}
+
+bool Percolator::rejectedLearnedModel() const
+{
+  return impl_->last_rejected_learned_model;
 }
 
 struct RowKeys
@@ -1242,6 +1253,7 @@ PercolatorModel Percolator::train(const RescoreInput& input)
   // Also covers throws from validateRescoreInput_ below.
   impl_->last_pi0 = -1.0;
   impl_->last_used_default_direction = false;
+  impl_->last_rejected_learned_model = false;
   impl_->weights_text.clear(); // storeWeights() must not write a previous call's models if this one fails
   impl_->weights_error.clear();
 
@@ -1347,6 +1359,7 @@ PercolatorModel Percolator::train(const RescoreInput& input)
     cv.train(normalizer.get());
     cv.postIterationProcessing(train_scores, *sanity);
     impl_->last_used_default_direction = cv.directionOutcome() == P::SanityCheck::DirectionOutcome::FAILED;
+    impl_->last_rejected_learned_model = impl_->last_used_default_direction;
     // getAvgWeights returns un-normalized (raw feature space) averaged weights:
     // size = n_features + 1, bias last. This is what score() will use.
     cv.getAvgWeights(avg_weights, normalizer.get());
@@ -1557,7 +1570,7 @@ RescoreOutput Percolator::score_(const RescoreInput& input,
   }
 
   RescoreOutput out;
-  out.scores.assign(n_rows, 0.0);
+  out.scores.assign(n_rows, NOT_SCORED_SVM);
   out.q_values.assign(n_rows, 1.0);
   out.peps.assign(n_rows, 1.0);
 
@@ -1638,6 +1651,7 @@ RescoreOutput Percolator::rescore(const RescoreInput& input)
   // from a prior successful call.
   impl_->last_pi0 = -1.0;
   impl_->last_used_default_direction = false;
+  impl_->last_rejected_learned_model = false;
   impl_->weights_text.clear(); // storeWeights() must not write a previous call's models if this one fails
   impl_->weights_error.clear();
 
@@ -1904,6 +1918,9 @@ RescoreOutput Percolator::rescore(const RescoreInput& input)
     cv.postIterationProcessing(all_scores, *sanity);
     impl_->last_used_default_direction = cv.directionOutcome() == P::SanityCheck::DirectionOutcome::FAILED ||
       std::any_of(sanity->reset_folds.begin(), sanity->reset_folds.end(), [](char reset) { return reset != 0; });
+    impl_->last_rejected_learned_model = cv.directionOutcome() == P::SanityCheck::DirectionOutcome::FAILED ||
+      (!sanity->reset_folds.empty()
+       && std::all_of(sanity->reset_folds.begin(), sanity->reset_folds.end(), [](char reset) { return reset != 0; }));
     cv.getAvgWeights(avg_weights, normalizer.get());
     trained.weights_file = printWeights(cv, normalizer.get(), num_folds);
     if (record_test_folds)
@@ -2063,6 +2080,8 @@ RescoreOutput Percolator::rescore(const RescoreInput& input)
       // the default direction is reported if a kept fold model is one
       impl_->last_used_default_direction =
         std::any_of(trained.reset_folds.begin(), trained.reset_folds.end(), [](char x) { return x != 0; });
+      impl_->last_rejected_learned_model = !trained.reset_folds.empty()
+        && std::all_of(trained.reset_folds.begin(), trained.reset_folds.end(), [](char x) { return x != 0; });
     }
   }
   else
@@ -2250,7 +2269,7 @@ RescoreOutput Percolator::rescore(const RescoreInput& input)
   }
 
   RescoreOutput out;
-  out.scores.assign(n_rows, 0.0);
+  out.scores.assign(n_rows, NOT_SCORED_SVM);
   out.q_values.assign(n_rows, 1.0);
   out.peps.assign(n_rows, 1.0);
 
@@ -2462,7 +2481,7 @@ void Percolator::saveModel(const PercolatorModel& model, const std::string& file
       std::to_string(model.weights.size()) + " vs " +
       std::to_string(model.feature_names.size() + 1));
   }
-  std::ofstream os(filename.c_str());
+  std::ofstream os(to_path(filename));
   if (!os)
   {
     throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
@@ -2485,7 +2504,7 @@ void Percolator::saveModel(const PercolatorModel& model, const std::string& file
 
 PercolatorModel Percolator::loadModel(const std::string& filename)
 {
-  std::ifstream is(filename.c_str());
+  std::ifstream is(to_path(filename));
   if (!is)
   {
     throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
@@ -2999,6 +3018,12 @@ Size Percolator::rescorePSMsWithScorer(PeptideIdentificationList& peptide_ids,
     }
   }
 
+  // (UInt(-1) if never registered: then no hit has them, and removing them does nothing)
+  const UInt peptide_q_value_index = index_of("percolator_peptide_q_value"), peptide_pep_index = index_of("percolator_peptide_pep");
+  // RESET's outputs of an earlier rescoring: removed from every hit, then written for the rows of a RESET rescoring (an
+  // unscored hit, a target and any hit of a Percolator rescoring would keep them otherwise)
+  const UInt reset_q_value_index = index_of("RESET:peptide_q_value"), reset_role_index = index_of("RESET:decoy_role");
+
   // Canonical score fields and PSI-MS CV terms, as PercolatorAdapter writes them for the executable.
   // index: the name indices of the old score type, percolator_score, _q_value, _pep, MS:1001492, 91 and 93, or empty
   auto store_canonical = [&](size_t i, const std::vector<UInt>& index)
@@ -3031,7 +3056,7 @@ Size Percolator::rescorePSMsWithScorer(PeptideIdentificationList& peptide_ids,
                old_is_pep = old_score_type == "percolator_pep";
     auto scores_of = [&](size_t j, double& svm, double& qval, double& pep)
     {
-      svm = -100.0; qval = 1.0; pep = 1.0;
+      svm = NOT_SCORED_SVM; qval = 1.0; pep = 1.0;
       const size_t row = row_of[i][j];
       if (row != NO_ROW)
       {
@@ -3046,23 +3071,31 @@ Size Percolator::rescorePSMsWithScorer(PeptideIdentificationList& peptide_ids,
       if (score_type == "pep") return pep;
       return svm;
     };
-    // best_only: the hit that the stable sort by the new score puts first (the first of the lowest q-values or PEPs,
-    // highest SVM scores); with a NaN score that order is not defined: all hits are written
+    // best_only: the hit with the best new score (the lowest q-value or PEP, the highest SVM score), of tied ones a
+    // scored one before an unscored one (NOT_SCORED_SVM, q-value and PEP 1: e.g. the loser of target-decoy competition,
+    // which ties with its winner at q-value or PEP 1, and whose placeholder score need not be below the winner's), then
+    // the one with the highest SVM score, else the first (as the stable sort by the new score keeps it). With a NaN
+    // score that order is not defined: all hits are written.
     size_t best = NO_ROW;
     if (best_only && !index.empty() && !hits.empty())
     {
       bool nan = false;
-      double best_score = 0.0;
+      double best_score = 0.0, best_svm = 0.0;
+      bool best_scored = false;
       for (size_t j = 0; j < hits.size() && !nan; ++j)
       {
         double svm, qval, pep;
         scores_of(j, svm, qval, pep);
         const double score = new_score(svm, qval, pep);
         if (std::isnan(score)) { nan = true; break; }
-        if (j == 0 || (score_type == "svm" ? score > best_score : score < best_score))
+        const bool scored = !(svm == NOT_SCORED_SVM && qval == 1.0 && pep == 1.0);
+        if (j == 0 || (score_type == "svm" ? score > best_score : score < best_score)
+            || (score == best_score && (scored != best_scored ? scored : svm > best_svm)))
         {
           best = j;
           best_score = score;
+          best_svm = svm;
+          best_scored = scored;
         }
       }
       if (nan)
@@ -3079,6 +3112,24 @@ Size Percolator::rescorePSMsWithScorer(PeptideIdentificationList& peptide_ids,
       PeptideHit& hit = hits[j];
       double svm, qval, pep;
       scores_of(j, svm, qval, pep);
+      // (before the original score is kept, which may be under one of these names)
+      hit.removeMetaValue(reset_q_value_index);
+      hit.removeMetaValue(reset_role_index);
+      if (row_of[i][j] == NO_ROW)
+      {
+        // not scored now: percolator_score/_q_value/_pep and the peptide-level q-value and PEP of an earlier rescoring
+        // would pass for this one's (removed before the original score is kept, which may be under one of these names)
+        if (index.empty())
+        {
+          for (const char* name : {"percolator_score", "percolator_q_value", "percolator_pep"}) hit.removeMetaValue(name);
+        }
+        else
+        {
+          for (size_t k = 1; k <= 3; ++k) hit.removeMetaValue(index[k]);
+        }
+        hit.removeMetaValue(peptide_q_value_index);
+        hit.removeMetaValue(peptide_pep_index);
+      }
       if (index.empty())
       {
         hit.setMetaValue(old_score_type, hit.getScore());  // preserve original
@@ -3094,6 +3145,12 @@ Size Percolator::rescorePSMsWithScorer(PeptideIdentificationList& peptide_ids,
         hit.setMetaValue(index[4], svm);
         hit.setMetaValue(index[5], qval);
         hit.setMetaValue(index[6], pep);
+      }
+      else
+      {
+        // (Percolator values of an earlier rescoring would pass for this one's; callers find the best hit by them):
+        // percolator_score/_q_value/_pep and MS:1001492/1/3
+        for (size_t k = 1; k <= 6; ++k) { hit.removeMetaValue(index[k]); }
       }
       hit.setScore(new_score(svm, qval, pep));
     }
@@ -3212,7 +3269,7 @@ Size Percolator::rescorePSMsWithScorer(PeptideIdentificationList& peptide_ids,
     rethrowFirstError(errors);
     if (!impl_->reset_stem_table.empty())
     {
-      std::ofstream os(impl_->reset_stem_table);
+      std::ofstream os(to_path(impl_->reset_stem_table));
       if (!os)
       {
         throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, impl_->reset_stem_table);
@@ -3469,6 +3526,7 @@ RescoreOutput Percolator::rescoreReset_(const PeptideIdentificationList& peptide
   impl_->svm_weights.clear();
   if (!rr->weights.empty()) impl_->svm_weights.assign(1, rr->weights); // the linear learner only
   impl_->last_used_default_direction = false;
+  impl_->last_rejected_learned_model = false;
   impl_->last_reset = std::move(rr);
   return ro;
 }

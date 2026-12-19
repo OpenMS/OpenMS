@@ -300,6 +300,8 @@ RUN apt-get update \
     libbz2-1.0 \
     libcurl4 \
     libgomp1 \
+    # 16-byte atomics of ips4o (FragmentIndex.cpp) with GCC on x86-64
+    libatomic1 \
     # ICU is required by the .NET runtime that hosts the openms-thermo-bridge
     libicu74 \
   && wget https://packages.apache.org/artifactory/arrow/ubuntu/apache-arrow-apt-source-latest-noble.deb \

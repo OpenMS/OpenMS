@@ -14,6 +14,21 @@
 
 namespace OpenMS::Internal
 {
+    namespace
+    {
+      /// Escapes element text like XMLHandler::writeXMLEscapeASCII(), but keeps ' and " (allowed in element text) as they were always written
+      std::string writeXMLTextASCII_(const std::string & text)
+      {
+        std::string escaped = XMLHandler::writeXMLEscapeASCII(text);
+        // input quotes are the only source of these references (an input '&' becomes "&amp;")
+        if (StringUtils::has(escaped, '&'))
+        {
+          StringUtils::substitute(escaped, "&apos;", "'");
+          StringUtils::substitute(escaped, "&quot;", "\"");
+        }
+        return escaped;
+      }
+    }
 
 
     MzDataHandler::MzDataHandler(MapType & exp, const std::string & filename, const std::string & version, ProgressLogger & logger) :
@@ -90,7 +105,35 @@ namespace OpenMS::Internal
       {
         return;
       }
-      std::string transcoded_chars = sm_.convert(chars);
+      if (!open_tags_.empty() && open_tags_.back() == "data")
+      {
+        // A <data> element outside any array element (mzArrayBinary, intenArrayBinary,
+        // or a supDataArrayBinary's arrayName) never gets a data_to_decode_ slot
+        // resized for it; back() on the then-empty vector is undefined behaviour.
+        if (!data_to_decode_.empty())
+        {
+          //chars may be split to several chunks => concatenate them
+          data_to_decode_.back() += sm_.convert(chars);
+        }
+        return;
+      }
+      // The text of an element can arrive in several chunks (e.g. each character reference
+      // like '&#246;' is reported separately) => collect it and process it at the next tag
+      char_buffer_ += sm_.convert(chars);
+    }
+
+    void MzDataHandler::flushCharacters_()
+    {
+      if (char_buffer_.empty())
+      {
+        return;
+      }
+      std::string transcoded_chars;
+      transcoded_chars.swap(char_buffer_);
+      if (skip_spectrum_ || open_tags_.empty())
+      {
+        return;
+      }
 
       //current tag
       const std::string & current_tag = open_tags_.back();
@@ -103,50 +146,39 @@ namespace OpenMS::Internal
 
       if (current_tag == "sampleName")
       {
-        exp_->getSample().setName(sm_.convert(chars));
+        exp_->getSample().setName(transcoded_chars);
       }
       else if (current_tag == "instrumentName")
       {
-        exp_->getInstrument().setName(sm_.convert(chars));
+        exp_->getInstrument().setName(transcoded_chars);
       }
       else if (current_tag == "version")
       {
-        data_processing_->getSoftware().setVersion(sm_.convert(chars));
+        data_processing_->getSoftware().setVersion(transcoded_chars);
       }
       else if (current_tag == "institution")
       {
-        exp_->getContacts().back().setInstitution(sm_.convert(chars));
+        exp_->getContacts().back().setInstitution(transcoded_chars);
       }
       else if (current_tag == "contactInfo")
       {
-        exp_->getContacts().back().setContactInfo(sm_.convert(chars));
+        exp_->getContacts().back().setContactInfo(transcoded_chars);
       }
       else if (current_tag == "name" && parent_tag == "contact")
       {
-        exp_->getContacts().back().setName(sm_.convert(chars));
+        exp_->getContacts().back().setName(transcoded_chars);
       }
       else if (current_tag == "name" && parent_tag == "software")
       {
-        data_processing_->getSoftware().setName(sm_.convert(chars));
+        data_processing_->getSoftware().setName(transcoded_chars);
       }
       else if (current_tag == "comments" && parent_tag == "software")
       {
-        data_processing_->getSoftware().setMetaValue("comment",std::string(sm_.convert(chars)));
+        data_processing_->getSoftware().setMetaValue("comment",transcoded_chars);
       }
       else if (current_tag == "comments" && parent_tag == "spectrumDesc")
       {
         spec_.setComment(transcoded_chars);
-      }
-      else if (current_tag == "data")
-      {
-        // A <data> element outside any array element (mzArrayBinary, intenArrayBinary,
-        // or a supDataArrayBinary's arrayName) never gets a data_to_decode_ slot
-        // resized for it; back() on the then-empty vector is undefined behaviour.
-        if (!data_to_decode_.empty())
-        {
-          //chars may be split to several chunks => concatenate them
-          data_to_decode_.back() += transcoded_chars;
-        }
       }
       else if (current_tag == "arrayName" && parent_tag == "supDataArrayBinary")
       {
@@ -154,7 +186,7 @@ namespace OpenMS::Internal
       }
       else if (current_tag == "nameOfFile" && parent_tag == "sourceFile")
       {
-        exp_->getSourceFiles().back().setNameOfFile(sm_.convert(chars));
+        exp_->getSourceFiles().back().setNameOfFile(transcoded_chars);
       }
       else if (current_tag == "nameOfFile" && parent_tag == "supSourceFile")
       {
@@ -162,7 +194,7 @@ namespace OpenMS::Internal
       }
       else if (current_tag == "pathToFile" && parent_tag == "sourceFile")
       {
-        exp_->getSourceFiles().back().setPathToFile(sm_.convert(chars));
+        exp_->getSourceFiles().back().setPathToFile(transcoded_chars);
       }
       else if (current_tag == "pathToFile" && parent_tag == "supSourceFile")
       {
@@ -170,7 +202,7 @@ namespace OpenMS::Internal
       }
       else if (current_tag == "fileType" && parent_tag == "sourceFile")
       {
-        exp_->getSourceFiles().back().setFileType(sm_.convert(chars));
+        exp_->getSourceFiles().back().setFileType(transcoded_chars);
       }
       else if (current_tag == "fileType" && parent_tag == "supSourceFile")
       {
@@ -206,6 +238,9 @@ namespace OpenMS::Internal
       static const char16_t* s_length = u"length";
       static const char16_t* s_comment = u"comment";
       static const char16_t* s_accessionnumber = u"accessionNumber";
+
+      // the text of the enclosing element up to here
+      flushCharacters_();
 
       std::string tag = sm_.convert(qname);
       open_tags_.push_back(tag);
@@ -445,6 +480,7 @@ namespace OpenMS::Internal
       static const char16_t* s_spectrum = u"spectrum";
       static const char16_t* s_mzdata = u"mzData";
 
+      flushCharacters_();
       open_tags_.pop_back();
       //std::cout << "End: '" << sm_.convert(qname) << "'" << std::endl;
 
@@ -629,7 +665,7 @@ namespace OpenMS::Internal
       logger_.startProgress(0, cexp_->size(), "storing mzData file");
 
       os << "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n"
-         << R"(<mzData version="1.05" accessionNumber=")" << cexp_->getIdentifier() << "\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:noNamespaceSchemaLocation=\"http://psidev.sourceforge.net/ms/xml/mzdata/mzdata.xsd\">\n";
+         << R"(<mzData version="1.05" accessionNumber=")" << writeXMLEscapeASCII(cexp_->getIdentifier()) << "\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:noNamespaceSchemaLocation=\"http://psidev.sourceforge.net/ms/xml/mzdata/mzdata.xsd\">\n";
 
       //---------------------------------------------------------------------------------------------------
       //DESCRIPTION
@@ -637,7 +673,7 @@ namespace OpenMS::Internal
       os << "\t<description>\n"
          << "\t\t<admin>\n"
          << "\t\t\t<sampleName>"
-         << sm.getName()
+         << writeXMLTextASCII_(sm.getName())
          << "</sampleName>\n";
 
       if (! sm.getNumber().empty() || sm.getState() != Sample::SampleState::SAMPLENULL || sm.getMass() || sm.getVolume() || sm.getConcentration() || ! sm.isMetaEmpty())
@@ -655,10 +691,10 @@ namespace OpenMS::Internal
       if (!cexp_->getSourceFiles().empty())
       {
         os << "\t\t\t<sourceFile>\n"
-           << "\t\t\t\t<nameOfFile>" << cexp_->getSourceFiles()[0].getNameOfFile() << "</nameOfFile>\n"
-           << "\t\t\t\t<pathToFile>" << cexp_->getSourceFiles()[0].getPathToFile() << "</pathToFile>\n";
+           << "\t\t\t\t<nameOfFile>" << writeXMLTextASCII_(cexp_->getSourceFiles()[0].getNameOfFile()) << "</nameOfFile>\n"
+           << "\t\t\t\t<pathToFile>" << writeXMLTextASCII_(cexp_->getSourceFiles()[0].getPathToFile()) << "</pathToFile>\n";
         if (!cexp_->getSourceFiles()[0].getFileType().empty())
-          os << "\t\t\t\t<fileType>" << cexp_->getSourceFiles()[0].getFileType() << "</fileType>\n";
+          os << "\t\t\t\t<fileType>" << writeXMLTextASCII_(cexp_->getSourceFiles()[0].getFileType()) << "</fileType>\n";
         os << "\t\t\t</sourceFile>\n";
       }
       if (cexp_->getSourceFiles().size() > 1)
@@ -669,10 +705,10 @@ namespace OpenMS::Internal
       for (Size i = 0; i < cexp_->getContacts().size(); ++i)
       {
         os << "\t\t\t<contact>\n"
-           << "\t\t\t\t<name>" << cexp_->getContacts()[i].getFirstName() << " " << cexp_->getContacts()[i].getLastName() << "</name>\n"
-           << "\t\t\t\t<institution>" << cexp_->getContacts()[i].getInstitution() << "</institution>\n";
+           << "\t\t\t\t<name>" << writeXMLTextASCII_(cexp_->getContacts()[i].getFirstName()) << " " << writeXMLTextASCII_(cexp_->getContacts()[i].getLastName()) << "</name>\n"
+           << "\t\t\t\t<institution>" << writeXMLTextASCII_(cexp_->getContacts()[i].getInstitution()) << "</institution>\n";
         if (!cexp_->getContacts()[i].getContactInfo().empty())
-          os << "\t\t\t\t<contactInfo>" << cexp_->getContacts()[i].getContactInfo() << "</contactInfo>\n";
+          os << "\t\t\t\t<contactInfo>" << writeXMLTextASCII_(cexp_->getContacts()[i].getContactInfo()) << "</contactInfo>\n";
         os << "\t\t\t</contact>\n";
       }
       //no contacts given => add empty entry as there must be a contact entry
@@ -687,7 +723,7 @@ namespace OpenMS::Internal
       os << "\t\t</admin>\n";
       const Instrument & inst = cexp_->getInstrument();
       os << "\t\t<instrument>\n"
-         << "\t\t\t<instrumentName>" << inst.getName() << "</instrumentName>\n"
+         << "\t\t\t<instrumentName>" << writeXMLTextASCII_(inst.getName()) << "</instrumentName>\n"
          << "\t\t\t<source>\n";
       if (!inst.getIonSources().empty())
       {
@@ -781,8 +817,8 @@ namespace OpenMS::Internal
           { std::string ct = data_processing.getCompletionTime().get(); StringUtils::substitute(ct, ' ', 'T'); os << " completionTime=\"" << ct << "\""; }
         }
         os << ">\n"
-           << "\t\t\t\t<name>" << data_processing.getSoftware().getName() << "</name>\n"
-           << "\t\t\t\t<version>" << data_processing.getSoftware().getVersion() << "</version>\n";
+           << "\t\t\t\t<name>" << writeXMLTextASCII_(data_processing.getSoftware().getName()) << "</name>\n"
+           << "\t\t\t\t<version>" << writeXMLTextASCII_(data_processing.getSoftware().getVersion()) << "</version>\n";
         os << "\t\t\t</software>\n"
            << "\t\t\t<processingMethod>\n";
         if (data_processing.getProcessingActions().count(DataProcessing::DEISOTOPING) == 1)
@@ -881,7 +917,7 @@ namespace OpenMS::Internal
               os << "discrete";
             }
 
-            os << "\" methodOfCombination=\"" << spec.getAcquisitionInfo().getMethodOfCombination() << "\""
+            os << "\" methodOfCombination=\"" << writeXMLEscapeASCII(spec.getAcquisitionInfo().getMethodOfCombination()) << "\""
                << " count=\"" << spec.getAcquisitionInfo().size() << "\">\n";
             for (Size i = 0; i < spec.getAcquisitionInfo().size(); ++i)
             {
@@ -1517,7 +1553,7 @@ namespace OpenMS::Internal
     {
       if (!value.empty())
       {
-        os << std::string(indent, '\t') << R"(<cvParam cvLabel="psi" accession="PSI:)" << acc << "\" name=\"" << name << "\" value=\"" << value << "\"/>\n";
+        os << std::string(indent, '\t') << R"(<cvParam cvLabel="psi" accession="PSI:)" << acc << "\" name=\"" << name << "\" value=\"" << writeXMLEscapeASCII(value) << "\"/>\n";
       }
     }
 
@@ -1546,7 +1582,9 @@ namespace OpenMS::Internal
       {
         if ((*it)[0] != '#')             // internally used meta info start with '#'
         {
-          os << std::string(indent, '\t') << "<userParam name=\"" << *it << "\" value=\"" << meta.getMetaValue(*it) << "\"/>\n";
+          std::ostringstream value;
+          value << meta.getMetaValue(*it);
+          os << std::string(indent, '\t') << "<userParam name=\"" << *it << "\" value=\"" << writeXMLEscapeASCII(value.str()) << "\"/>\n";
         }
       }
     }
@@ -1561,7 +1599,7 @@ namespace OpenMS::Internal
       os << ">\n";
       if (tag == "supDataArrayBinary" || tag == "supDataArray")
       {
-        os << "\t\t\t\t<arrayName>" << name << "</arrayName>\n";
+        os << "\t\t\t\t<arrayName>" << writeXMLTextASCII_(name) << "</arrayName>\n";
       }
 
       std::string str;

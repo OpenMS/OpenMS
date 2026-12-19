@@ -15,6 +15,7 @@
 #include <OpenMS/MATH/StatisticFunctions.h>
 #include <OpenMS/APPLICATIONS/TOPPBase.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <map>
 
@@ -136,7 +137,7 @@ protected:
     FileHandler().loadFeatures(in, all_mrm_features, {FileTypes::FEATUREXML});
 
     // read pair file
-    ifstream is(pair_in.c_str());
+    ifstream is(to_path(pair_in));
     std::string line;
     std::map<double, std::map<double, vector<SILAC_pair> > > pairs;
     while (getline(is, line))

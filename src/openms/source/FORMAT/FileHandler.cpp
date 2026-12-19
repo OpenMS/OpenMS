@@ -9,6 +9,7 @@
 #include <OpenMS/FORMAT/FileHandler.h>
 #include "Sha1Helpers.h"
 #include <OpenMS/FORMAT/FileNameUtils.h>
+#include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/FORMAT/DATAACCESS/HTTPInputSource.h>
 #include <OpenMS/FORMAT/DATAACCESS/S3InputSource.h>
 #include <OpenMS/ANALYSIS/MAPMATCHING/TransformationDescription.h>
@@ -31,7 +32,9 @@
 #include <OpenMS/FORMAT/ConsensusXMLFile.h>
 #include <OpenMS/FORMAT/MzDataFile.h>
 #include <OpenMS/FORMAT/ImzMLFile.h>
+#include <OpenMS/FORMAT/ImzMLImagingReader.h>
 #include <OpenMS/IMAGING/MSImagingExperiment.h>
+#include <OpenMS/IMAGING/OnDiscMSImagingExperiment.h>
 #include <OpenMS/FORMAT/MascotGenericFile.h>
 #include <OpenMS/FORMAT/MS2File.h>
 #include <OpenMS/FORMAT/MSPFile.h>
@@ -65,16 +68,27 @@
 #include <OpenMS/FORMAT/GzipIfstream.h>
 #include <OpenMS/FORMAT/Bzip2Ifstream.h>
 #include <OpenMS/FORMAT/ZipIfstream.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #ifdef WITH_OPENTIMS
 #include <OpenMS/FORMAT/BrukerTimsFile.h>
 #include <OpenMS/FORMAT/BrukerTimsImagingFile.h>
+#include <OpenMS/FORMAT/BrukerTimsImagingReader.h>
 #endif
 
 #ifdef WITH_THERMO_RAW
 #include <OpenMS/FORMAT/ThermoRawFile.h>
 #endif
 
+#ifdef WITH_SCIEX_WIFF
+#include <OpenMS/FORMAT/SciexWiffFile.h>
+#endif
+
+#include <charconv>
+#include <map>
+#include <set>
+#include <string_view>
+#include <tuple>
 #include <cstdint>
 #include <functional>
 #include <cstring>
@@ -90,6 +104,58 @@ namespace OpenMS
 
   namespace
   {
+    // mzPeak has no writer for precursor/product chromatogram metadata yet. Keep the
+    // transition identity on the SRM scans we synthesize, even after sorting by RT.
+    // The final field is opaque and can itself contain colons or be empty.
+    constexpr std::string_view mzPeakSRMPrefix = "OpenMS_SRM_v1=";
+
+    bool parseMzPeakSRMId(std::string_view id, Size& trace, std::string_view& native_id)
+    {
+      if (!id.starts_with(mzPeakSRMPrefix)) return false;
+      id.remove_prefix(mzPeakSRMPrefix.size());
+      Size point{};
+      for (Size* number : {&trace, &point})
+      {
+        const auto end = id.data() + id.size();
+        const auto [ptr, error] = std::from_chars(id.data(), end, *number);
+        if (error != std::errc{} || ptr == end || *ptr != ':') return false;
+        id.remove_prefix(ptr - id.data() + 1);
+      }
+      native_id = id;
+      return true;
+    }
+
+    void restoreMzPeakSRMTraces(PeakMap& exp)
+    {
+      // Only decode our single-point scans. Ordinary SRM spectra still use
+      // ChromatogramTools, including multi-product and metadata-only spectra.
+      // Keep the mass pair in the key as well, in case files with overlapping trace numbers were combined.
+      std::map<std::tuple<Size, std::string, double, double>, MSChromatogram> traces;
+      std::erase_if(exp.getSpectra(), [&](const MSSpectrum& scan)
+      {
+        if (scan.getInstrumentSettings().getScanMode() != InstrumentSettings::ScanMode::SRM ||
+            scan.size() != 1 || scan.getPrecursors().size() != 1) return false;
+        Size number;
+        std::string_view id;
+        if (!parseMzPeakSRMId(scan.getNativeID(), number, id)) return false;
+
+        auto& trace = traces[{number, std::string(id), scan.getPrecursors().front().getMZ(), scan.front().getMZ()}];
+        if (trace.empty())
+        {
+          trace.setNativeID(std::string(id));
+          trace.setChromatogramType(ChromatogramSettings::ChromatogramType::SELECTED_REACTION_MONITORING_CHROMATOGRAM);
+          trace.setPrecursor(scan.getPrecursors().front());
+          trace.getProduct().setMZ(scan.front().getMZ());
+          trace.setInstrumentSettings(scan.getInstrumentSettings());
+          trace.setAcquisitionInfo(scan.getAcquisitionInfo());
+          trace.setSourceFile(scan.getSourceFile());
+        }
+        trace.emplace_back(scan.getRT(), scan.front().getIntensity());
+        return true;
+      });
+      for (auto& entry : traces) exp.addChromatogram(std::move(entry.second));
+    }
+
     /// Keep only the peaks inside the m/z and intensity ranges of @p options.
     void filterPeaks(const PeakFileOptions& options, MSSpectrum& spectrum)
     {
@@ -124,14 +190,30 @@ namespace OpenMS
       return true;
     }
 
+    /// Whether @p options read the spectra of the MS level of @p spectrum without peaks (SRM spectra keep theirs: they
+    /// become chromatograms)
+    bool skipsPeaks(const PeakFileOptions& options, const MSSpectrum& spectrum)
+    {
+      return options.hasSkipPeaksMSLevels() && options.containsSkipPeaksMSLevel(spectrum.getMSLevel())
+             && spectrum.getInstrumentSettings().getScanMode() != InstrumentSettings::ScanMode::SRM;
+    }
+
+    /// Remove the peaks and data arrays of @p spectrum, keep its metadata, and give the peaks' memory back
+    /// (clear(false) keeps the capacity, so a loaded experiment would still hold every skipped spectrum's peaks)
+    void dropPeaks(MSSpectrum& spectrum)
+    {
+      spectrum.clear(false);
+      spectrum.shrink_to_fit();
+    }
+
     /// Apply the peak-level filters of @p options to @p spectrum: the m/z and intensity ranges, and
-    /// metadata-only or fill-data off, which leave the spectrum without peaks.
+    /// metadata-only, fill-data off or a skipped MS level, which leave the spectrum without peaks.
     void applyPeakOptions(const PeakFileOptions& options, MSSpectrum& spectrum)
     {
       filterPeaks(options, spectrum);
-      if (options.getMetadataOnly() || ! options.getFillData())
+      if (options.getMetadataOnly() || ! options.getFillData() || skipsPeaks(options, spectrum))
       {
-        spectrum.clear(false); // clear the peaks and data arrays, keep the metadata
+        dropPeaks(spectrum);
       }
     }
 
@@ -305,10 +387,11 @@ namespace OpenMS
     {
     public:
       /// @p filter: applied to each spectrum (may change it); a spectrum for which it returns false is not forwarded.
-      /// Empty: none.
+      /// Empty: none. After it, the spectra of the MS levels @p options reads without peaks lose their peaks (a no-op
+      /// for a reader that skipped them).
       ForwardingConsumer(Interfaces::IMSDataConsumer* next, std::function<void(ExperimentalSettings&)> settings,
-                         std::function<bool(MSSpectrum&)> filter) :
-        next_(next), settings_(std::move(settings)), filter_(std::move(filter))
+                         std::function<bool(MSSpectrum&)> filter, const PeakFileOptions& options) :
+        next_(next), settings_(std::move(settings)), filter_(std::move(filter)), options_(options)
       {
       }
       void setExperimentalSettings(const ExperimentalSettings& settings) override
@@ -322,6 +405,7 @@ namespace OpenMS
       void consumeSpectrum(SpectrumType& spectrum) override
       {
         if (filter_ && ! filter_(spectrum)) { return; }
+        if (skipsPeaks(options_, spectrum)) { dropPeaks(spectrum); }
         next_->consumeSpectrum(spectrum);
       }
       void consumeChromatogram(ChromatogramType& chromatogram) override { next_->consumeChromatogram(chromatogram); }
@@ -330,6 +414,7 @@ namespace OpenMS
       Interfaces::IMSDataConsumer* next_;
       std::function<void(ExperimentalSettings&)> settings_;
       std::function<bool(MSSpectrum&)> filter_;
+      const PeakFileOptions& options_;
     };
   } // namespace
 
@@ -398,6 +483,23 @@ namespace OpenMS
       return FileTypes::UNKNOWN; // .d format requires WITH_OPENTIMS
     }
 #endif
+
+    if (type == FileTypes::WIFF)
+    {
+      // The content of a .wiff is looked into below, so a missing file is reported as such (as getTypeByContent()
+      // does for other files), not taken for an unknown type
+      if (!File::exists(normalized))
+      {
+        throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, normalized);
+      }
+#ifdef WITH_SCIEX_WIFF
+      // A SCIEX .wiff is a Compound File Binary (OLE2) container: anything else named .wiff is unknown. The companion
+      // .wiff.scan is looked for by the reader, which reports it if it is missing.
+      return SciexWiffFile::isWiff(normalized) ? FileTypes::WIFF : FileTypes::UNKNOWN;
+#else
+      return FileTypes::UNKNOWN; // .wiff requires WITH_SCIEX_WIFF
+#endif
+    }
 
     if (type == FileTypes::MZPEAK)
     {
@@ -491,7 +593,7 @@ namespace OpenMS
     std::string decompressed_preview;
 
     // test whether the file is compressed (bzip2, gzip, or zip)
-    ifstream compressed_file(filename.c_str());
+    ifstream compressed_file(to_path(filename));
     char bz[4] = {};
     compressed_file.read(bz, 4);
     char g1 = 0x1f;
@@ -1068,11 +1170,20 @@ namespace OpenMS
       {
         MzMLFile f;
         f.getOptions() = options_;
+        // With an ion mobility range, the peaks of the skipped MS levels are removed after it (it needs their per-peak
+        // mobilities), not skipped by the reader
+        if (options_.hasIMRange()) { f.getOptions().setSkipPeaksMSLevels({}); }
         f.setLogType(log);
         f.load(filename, exp);
         // The ion mobility range applies to the spectra, so also to the SRM spectra before they become chromatograms
-        if (options_.hasIMRange()) { filterSpectra(exp, [this](MSSpectrum& s) { return applyIMRange(options_, s); }); }
+        if (options_.hasIMRange())
+        {
+          filterSpectra(exp, [this](MSSpectrum& s) { if (! applyIMRange(options_, s)) { return false; } if (skipsPeaks(options_, s)) { dropPeaks(s); } return true; });
+        }
+        // SRM scans become chromatograms; the ranges MzMLFile cached still include the removed scans, so refresh them
+        const Size spectra = exp.size();
         ChromatogramTools().convertSpectraToChromatograms<PeakMap>(exp, true);
+        if (exp.size() != spectra) { exp.updateRanges(); } // (SRM scans without a precursor are removed without a chromatogram)
       }
       break;
 
@@ -1113,7 +1224,11 @@ namespace OpenMS
         f.getOptions() = options_;
         f.setLogType(log);
         f.load(filename, exp);
-        ChromatogramTools().convertSpectraToChromatograms<PeakMap>(exp, true); // as for mzML
+        // as for mzML: SRM scans become chromatograms, and the ranges the reader computed are refreshed
+        const Size spectra = exp.size();
+        restoreMzPeakSRMTraces(exp);
+        ChromatogramTools().convertSpectraToChromatograms<PeakMap>(exp, true);
+        if (exp.size() != spectra) { exp.updateRanges(); } // (SRM scans without a precursor are removed without a chromatogram)
       }
       break;
 
@@ -1157,12 +1272,27 @@ namespace OpenMS
         f.setOptions(thermoRawOptions(options_, f.getOptions()));
         f.load(filename, exp);
 
-        // Only the peak-level filters (m/z, intensity, ion mobility) are left to apply post-load.
-        if (options_.hasMZRange() || options_.hasIntensityRange() || options_.hasIMRange()) { applyPostLoadOptions_(exp); }
+        // Only the peak-level filters (m/z, intensity, ion mobility, skipped MS levels) are left to apply post-load.
+        if (options_.hasMZRange() || options_.hasIntensityRange() || options_.hasIMRange() || options_.hasSkipPeaksMSLevels()) { applyPostLoadOptions_(exp); }
         // SRM scans (triple quadrupoles) become chromatograms, as for mzML
-        const Size chromatograms = exp.getNrChromatograms();
+        const Size spectra = exp.size();
         ChromatogramTools().convertSpectraToChromatograms<PeakMap>(exp, true);
-        if (exp.getNrChromatograms() != chromatograms) { exp.updateRanges(); }
+        if (exp.size() != spectra) { exp.updateRanges(); } // (SRM scans without a precursor are removed without a chromatogram)
+      }
+      break;
+#endif
+
+#ifdef WITH_SCIEX_WIFF
+      case FileTypes::WIFF:
+      {
+        // SciexWiffFile reads the .wiff and its .wiff.scan companion (always centroided). Metadata-only (or fill-data
+        // off) is passed to the reader, which then decodes no peaks; all other PeakFileOptions (MS levels, RT,
+        // precursor m/z, m/z, intensity) are applied after loading.
+        SciexWiffFile f;
+        f.setLogType(log);
+        f.setMetadataOnly(options_.getMetadataOnly() || !options_.getFillData());
+        f.load(filename, exp);
+        applyPostLoadOptions_(exp);
       }
       break;
 #endif
@@ -1174,9 +1304,19 @@ namespace OpenMS
     }
     // The ion mobility range, which the readers of the other formats ignore (applyPostLoadOptions_() applies it with the rest;
     // for mzML it is applied above, before the SRM spectra are converted to chromatograms)
-    if (options_.hasIMRange() && type != FileTypes::BRUKER_TDF && type != FileTypes::RAW && type != FileTypes::MZPEAK)
+    if (options_.hasIMRange() && type != FileTypes::BRUKER_TDF && type != FileTypes::RAW && type != FileTypes::MZPEAK
+        && type != FileTypes::WIFF)
     {
       if (type != FileTypes::MZML) { filterSpectra(exp, [this](MSSpectrum& s) { return applyIMRange(options_, s); }); }
+      exp.updateRanges();
+    }
+    // The MS levels read without peaks, which the readers of most formats ignore (a no-op where the reader skipped them)
+    if (options_.hasSkipPeaksMSLevels())
+    {
+      for (MSSpectrum& s : exp.getSpectra())
+      {
+        if (skipsPeaks(options_, s)) { dropPeaks(s); }
+      }
       exp.updateRanges();
     }
     if (rewrite_source_file) { rewriteSourceFile(exp, filename, type, compute_hash); }
@@ -1206,9 +1346,11 @@ namespace OpenMS
     {
       case FileTypes::MZML:
       {
-        ForwardingConsumer forward(consumer, settings, im_filter);
+        ForwardingConsumer forward(consumer, settings, im_filter, options_);
         MzMLFile f;
         f.getOptions() = options_;
+        // (with an ion mobility range, the forwarding consumer removes the peaks of the skipped MS levels after it)
+        if (options_.hasIMRange()) { f.getOptions().setSkipPeaksMSLevels({}); }
         f.setLogType(log);
         f.transform(filename, &forward);
       }
@@ -1216,7 +1358,7 @@ namespace OpenMS
 
       case FileTypes::MZXML:
       {
-        ForwardingConsumer forward(consumer, settings, im_filter);
+        ForwardingConsumer forward(consumer, settings, im_filter, options_);
         MzXMLFile f;
         f.getOptions() = options_;
         f.setLogType(log);
@@ -1229,11 +1371,11 @@ namespace OpenMS
       {
         // The reader applies the scan-level options; the peak-level ones are applied per spectrum.
         std::function<bool(MSSpectrum&)> peak_filter;
-        if (options_.hasMZRange() || options_.hasIntensityRange() || options_.hasIMRange())
+        if (options_.hasMZRange() || options_.hasIntensityRange() || options_.hasIMRange() || options_.hasSkipPeaksMSLevels())
         {
           peak_filter = [this](MSSpectrum& s) { if (! applyIMRange(options_, s)) { return false; } applyPeakOptions(options_, s); return true; };
         }
-        ForwardingConsumer forward(consumer, settings, peak_filter);
+        ForwardingConsumer forward(consumer, settings, peak_filter, options_);
         ThermoRawFile f;
         f.setLogType(log);
         f.setOptions(thermoRawOptions(options_, f.getOptions()));
@@ -1249,7 +1391,7 @@ namespace OpenMS
 
         // The reader skips the frames the options exclude; all options are then applied to each spectrum, as
         // loadExperiment() applies them to the loaded experiment.
-        ForwardingConsumer forward(consumer, settings, [this](MSSpectrum& s) { return applyOptions(options_, s); });
+        ForwardingConsumer forward(consumer, settings, [this](MSSpectrum& s) { return applyOptions(options_, s); }, options_);
         BrukerTimsFile f;
         f.setLogType(log);
         f.transform(filename, &forward, brukerConfig(options_, filename));
@@ -1257,10 +1399,24 @@ namespace OpenMS
       break;
 #endif
 
+#ifdef WITH_SCIEX_WIFF
+      case FileTypes::WIFF:
+      {
+        // Metadata-only (or fill-data off) is passed to the reader, which then decodes no peaks; all options are
+        // applied to each spectrum, as loadExperiment() applies them to the loaded experiment.
+        ForwardingConsumer forward(consumer, settings, [this](MSSpectrum& s) { return applyOptions(options_, s); }, options_);
+        SciexWiffFile f;
+        f.setLogType(log);
+        f.setMetadataOnly(options_.getMetadataOnly() || !options_.getFillData());
+        f.transform(filename, &forward);
+      }
+      break;
+#endif
+
       case FileTypes::MZPEAK:
       {
         // The reader applies all options itself (the scan-level ones before the peaks are decoded)
-        ForwardingConsumer forward(consumer, settings, {});
+        ForwardingConsumer forward(consumer, settings, {}, options_);
         MzPeakFile f;
         f.getOptions() = options_;
         f.setLogType(log);
@@ -1281,6 +1437,12 @@ namespace OpenMS
                                           const std::vector<FileTypes::Type> allowed_types,
                                           ProgressLogger::LogType log)
   {
+    // a missing path would otherwise be reported as a file of unknown type; a path that cannot be looked at goes on
+    std::error_code ec;
+    if (!std::filesystem::exists(to_path(filename), ec) && !ec)
+    {
+      throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
+    }
     FileTypes::Type type = getType(filename);
     if (!allowed_types.empty() && !FileTypeList(allowed_types).contains(type))
     {
@@ -1318,6 +1480,34 @@ namespace OpenMS
                                          "type " + FileTypes::typeToName(type) + " is not a mass spectrometry imaging format; use loadExperiment");
       }
     }
+  }
+
+  OnDiscMSImagingExperiment FileHandler::openImagingExperiment(const std::string& filename) const
+  {
+    // a missing path would otherwise be reported as a file of unknown type; a path that cannot be looked at goes on
+    std::error_code ec;
+    if (!std::filesystem::exists(to_path(filename), ec) && !ec)
+    {
+      throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename);
+    }
+    const FileTypes::Type type = getType(filename);
+    if (type == FileTypes::IMZML)
+    {
+      return OnDiscMSImagingExperiment(std::make_shared<const ImzMLImagingReader>(filename, options_));
+    }
+#ifdef WITH_OPENTIMS
+    if (type == FileTypes::BRUKER_TDF)
+    {
+      // the default Config; the handler's PeakFileOptions are not applied, as in loadImagingExperiment()
+      return OnDiscMSImagingExperiment(std::make_shared<const BrukerTimsImagingReader>(filename));
+    }
+    throw Exception::InvalidFileType(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename,
+                                     "type " + FileTypes::typeToName(type) + " cannot be opened on disc; only imzML and Bruker timsTOF imaging data can");
+#else
+    throw Exception::InvalidFileType(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename,
+                                     "type " + FileTypes::typeToName(type) + " cannot be opened on disc; only imzML can "
+                                     "(Bruker timsTOF data needs an OpenMS built with opentims, WITH_OPENTIMS)");
+#endif
   }
 
   void FileHandler::applyPostLoadOptions_(MSExperiment& exp) const
@@ -1401,7 +1591,55 @@ namespace OpenMS
         MzPeakFile f;
         f.getOptions() = options_;
         f.setLogType(log);
-        f.store(filename, exp);
+        // The mzPeak writer has no chromatograms yet. SRM chromatograms (e.g. the SRM spectra that loadExperiment()
+        // turned into chromatograms) are written as SRM spectra again, as for mzXML and mzData, so that loading
+        // rebuilds them; other chromatograms (TIC, ...) stay chromatograms, which the writer reports as not written.
+        const auto is_srm = [](const MSChromatogram& c)
+        { return c.getChromatogramType() == ChromatogramSettings::ChromatogramType::SELECTED_REACTION_MONITORING_CHROMATOGRAM; };
+        if (std::any_of(exp.getChromatograms().begin(), exp.getChromatograms().end(), is_srm))
+        {
+          PeakMap exp2 = exp;
+          // Reserve trace numbers already present in native IDs (e.g. spectra
+          // loaded directly with MzPeakFile), without renaming existing scans.
+          std::set<Size> reserved;
+          for (const auto& scan : exp)
+          {
+            Size number;
+            std::string_view id;
+            if (parseMzPeakSRMId(scan.getNativeID(), number, id)) reserved.insert(number);
+          }
+
+          Size number = 0;
+          std::vector<MSChromatogram> other;
+          for (MSChromatogram& c : exp2.getChromatograms())
+          {
+            if (!is_srm(c))
+            {
+              other.push_back(std::move(c));
+              continue;
+            }
+
+            while (reserved.contains(number)) ++number;
+            const auto prefix = std::string(mzPeakSRMPrefix) + std::to_string(number++) + ":";
+            const auto id = c.getNativeID();
+            PeakMap srm;
+            srm.addChromatogram(std::move(c));
+            ChromatogramTools().convertChromatogramsToSpectra<PeakMap>(srm);
+            Size point = 0;
+            for (auto& scan : srm)
+            {
+              scan.setNativeID(prefix + std::to_string(point++) + ":" + id);
+              exp2.addSpectrum(std::move(scan));
+            }
+          }
+          exp2.setChromatograms(std::move(other));
+          exp2.sortSpectra(false); // by RT (stable: the order of spectra with equal RT is kept)
+          f.store(filename, exp2);
+        }
+        else
+        {
+          f.store(filename, exp);
+        }
       }
       break;
 
@@ -1444,7 +1682,7 @@ namespace OpenMS
       {
         // imzML is a mass spectrometry imaging format; FileHandler does not store it from a
         // flat MSExperiment. Use ImzMLFile::store with an MSImagingExperiment (geometry-driven),
-        // or ImzMLFile::store(MSExperiment) directly if the spectra already carry imzml:x/y.
+        // or ImzMLFile::store(MSExperiment) directly if the spectra already carry coordinate_x/y.
         throw Exception::InvalidFileType(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename,
           "imzML is a mass spectrometry imaging format; store it via ImzMLFile from an MSImagingExperiment");
       }

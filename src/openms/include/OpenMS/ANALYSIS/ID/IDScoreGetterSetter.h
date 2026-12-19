@@ -160,7 +160,7 @@ namespace OpenMS
           getScores_(scores_labels, hit, std::forward<Args>(args)...);
         }
       }
-      else
+      else if (!id.getHits().empty()) // e.g. a PSM whose hits were removed with their proteins by inference
       {
         //TODO for speed and constness I assume that they are sorted and first = best.
         //id.sort();
@@ -187,7 +187,7 @@ namespace OpenMS
             getScores_(scores_labels, hit, std::forward<Args>(args)...);
           }
         }
-        else
+        else if (!id.getHits().empty())
         {
           //TODO for speed I assume that they are sorted and first = best.
           //id.sort();
@@ -361,11 +361,21 @@ namespace OpenMS
       hits.swap(new_hits);
     }
 
+    /// The FDR for @p score if higher scores are better: that of the closest calibrated score that is equal or better
+    /// (higher); for a score better than every calibrated one, that of the best calibrated score.
+    /// @p scores_to_FDR must not be empty.
+    static double higherBetterFDR_(const std::map<double, double> &scores_to_FDR, double score)
+    {
+      auto it = scores_to_FDR.lower_bound(score);
+      if (it == scores_to_FDR.end()) --it;
+      return it->second;
+    }
+
     template<typename HitType>
     static void setScore_(const std::map<double, double> &scores_to_FDR, HitType &hit, const std::string &old_score_type)
     {
       hit.setMetaValue(old_score_type, hit.getScore());
-      hit.setScore(scores_to_FDR.lower_bound(hit.getScore())->second);
+      hit.setScore(higherBetterFDR_(scores_to_FDR, hit.getScore()));
     }
 
     template<typename HitType>
@@ -502,7 +512,7 @@ namespace OpenMS
       if (target_decoy[0] == 't')
       {
         hit.setMetaValue(old_score_type, hit.getScore());
-        hit.setScore(scores_to_FDR.lower_bound(hit.getScore())->second);
+        hit.setScore(higherBetterFDR_(scores_to_FDR, hit.getScore()));
         new_hits.push_back(std::move(hit));
       } // else do not move over
     }
@@ -545,7 +555,7 @@ namespace OpenMS
         if (target_decoy[0] == 't')
         {
           hit.setMetaValue(old_score_type, hit.getScore());
-          hit.setScore(scores_to_FDR.lower_bound(hit.getScore())->second);
+          hit.setScore(higherBetterFDR_(scores_to_FDR, hit.getScore()));
           new_hits.push_back(std::move(hit));
         } // else do not move over
       }
@@ -595,7 +605,7 @@ namespace OpenMS
         throw Exception::MissingInformation(__FILE__,
                                             __LINE__,
                                             OPENMS_PRETTY_FUNCTION,
-                                            "Meta value 'target_decoy' does not exist in all ProteinHits! Reindex the idXML file with 'PeptideIndexer'");
+                                            "Meta value 'target_decoy' does not exist in all protein or peptide hits! Reindex the idXML file with 'PeptideIndexer'");
       }
     }
 
