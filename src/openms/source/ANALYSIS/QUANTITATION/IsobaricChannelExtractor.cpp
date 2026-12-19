@@ -154,7 +154,6 @@ namespace OpenMS
     min_precursor_purity_ = getParameters().getValue("min_precursor_purity");
     max_precursor_isotope_deviation_ = getParameters().getValue("precursor_isotope_deviation");
     interpolate_precursor_purity_ = getParameters().getValue("purity_interpolation") == "true";
-    Size number_of_channels = quant_method_->getNumberOfChannels();
 
     // the ranges depend on the channel centers only: computed once here, not for each spectrum in extractSingleSpec()
     range_centers_.clear();
