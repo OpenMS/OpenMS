@@ -377,25 +377,32 @@ START_SECTION([EXTRA] concurrent registration and lookup)
   {
     pool.emplace_back([&r, &seen, &bad, t]
     {
-      for (int round = 0; round < rounds; ++round)
+      try
       {
-        for (int k = 0; k < names; ++k)
+        for (int round = 0; round < rounds; ++round)
         {
-          const std::string shared = "shared " + std::to_string((k * 7 + t) % names);
-          const std::string own = "own " + std::to_string(t) + " " + std::to_string(k);
-          const UInt i = r.registerName(shared);
-          if (r.getIndex(shared) != i || r.getName(i) != shared) { ++bad; }
-          const int slot = (k * 7 + t) % names;
-          if (seen[t][slot] != UInt(-1) && seen[t][slot] != i) { ++bad; }
-          seen[t][slot] = i;
-          if (round == 0)
+          for (int k = 0; k < names; ++k)
           {
-            if (r.getIndex(own) != UInt(-1)) { ++bad; }
-            const UInt j = r.registerName(own);
-            if (r.getIndex(own) != j || r.getName(j) != own) { ++bad; }
+            const std::string shared = "shared " + std::to_string((k * 7 + t) % names);
+            const std::string own = "own " + std::to_string(t) + " " + std::to_string(k);
+            const UInt i = r.registerName(shared);
+            if (r.getIndex(shared) != i || r.getName(i) != shared) { ++bad; }
+            const int slot = (k * 7 + t) % names;
+            if (seen[t][slot] != UInt(-1) && seen[t][slot] != i) { ++bad; }
+            seen[t][slot] = i;
+            if (round == 0)
+            {
+              if (r.getIndex(own) != UInt(-1)) { ++bad; }
+              const UInt j = r.registerName(own);
+              if (r.getIndex(own) != j || r.getName(j) != own) { ++bad; }
+            }
+            else if (r.getName(r.getIndex(own)) != own) { ++bad; }
           }
-          else if (r.getName(r.getIndex(own)) != own) { ++bad; }
         }
+      }
+      catch (...) // (e.g. getName() of an index not registered; an exception would end the test program)
+      {
+        ++bad;
       }
     });
   }

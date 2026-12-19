@@ -198,12 +198,18 @@ namespace OpenMS
              && spectrum.getInstrumentSettings().getScanMode() != InstrumentSettings::ScanMode::SRM;
     }
 
-    /// Remove the peaks and data arrays of @p spectrum, keep its metadata, and give the peaks' memory back
-    /// (clear(false) keeps the capacity, so a loaded experiment would still hold every skipped spectrum's peaks)
+    /// Remove the peaks and data arrays of @p spectrum, keep its other metadata, and give the peaks' memory back
+    /// (clear(false) keeps the capacity, so a loaded experiment would still hold every skipped spectrum's peaks). The
+    /// sampled noise arrays, which MzMLHandler and ThermoRawScanReader store as meta values, are data arrays too: they
+    /// are removed as well, as a reader that skips the peaks does not read them either.
     void dropPeaks(MSSpectrum& spectrum)
     {
       spectrum.clear(false);
       spectrum.shrink_to_fit();
+      for (const char* noise : {"sampled noise m/z array", "sampled noise intensity array", "sampled noise baseline array"})
+      {
+        spectrum.removeMetaValue(noise);
+      }
     }
 
     /// Apply the peak-level filters of @p options to @p spectrum: the m/z and intensity ranges, and

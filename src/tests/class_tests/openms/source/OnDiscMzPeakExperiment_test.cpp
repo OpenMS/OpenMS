@@ -21,6 +21,7 @@
 #include <OpenMS/METADATA/ExperimentalSettings.h>
 #include <OpenMS/SYSTEM/TempFiles.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <filesystem>
@@ -74,7 +75,8 @@ namespace
   }
 
   /// Number of spectra of @p ra (read through @p threads clones, each taking chunks of @p chunk indices in turn, the
-  /// last thread from the end) that differ from @p expected; @p read reads one
+  /// last thread reads each of its chunks backwards) that differ from @p expected or were not read exactly once; @p read
+  /// reads one. An exception in a thread counts as a mismatch.
   Size mismatches(const OnDiscMzPeakExperiment& ra, const vector<MSSpectrum>& expected, int threads, Size chunk,
                   const function<MSSpectrum(IMSExperimentRandomAccess&, Size)>& read)
   {
@@ -82,24 +84,45 @@ namespace
     std::atomic<Size> wrong{0};
     std::atomic<Size> next{0};
     const Size n = expected.size();
+    vector<std::atomic<unsigned>> reads(n);
     vector<thread> team;
     for (int t = 0; t < threads; ++t)
     {
       team.emplace_back([&, t]
       {
-        unique_ptr<IMSExperimentRandomAccess> reader = ra.clone();
-        for (Size first = next.fetch_add(chunk); first < n; first = next.fetch_add(chunk))
+        try
         {
-          for (Size k = 0; k < min(chunk, n - first); ++k)
+          unique_ptr<IMSExperimentRandomAccess> reader = ra.clone();
+          for (Size first = next.fetch_add(chunk); first < n; first = next.fetch_add(chunk))
           {
-            const Size i = (t == threads - 1 && threads > 1) ? n - 1 - (first + k) : first + k; // (one thread backwards)
-            if (!(read(*reader, i) == expected[i])) { ++wrong; }
+            const Size len = min(chunk, n - first);
+            for (Size k = 0; k < len; ++k)
+            {
+              const Size i = (t == threads - 1 && threads > 1) ? first + len - 1 - k : first + k; // (one thread backwards)
+              ++reads[i];
+              if (!(read(*reader, i) == expected[i])) { ++wrong; }
+            }
           }
+        }
+        catch (...) // (an exception would end the test program)
+        {
+          ++wrong;
         }
       });
     }
     for (thread& t : team) { t.join(); }
+    for (const std::atomic<unsigned>& r : reads)
+    {
+      if (r.load() != 1) { ++wrong; }
+    }
     return wrong.load();
+  }
+
+  /// Whether @p name is registered as a temporary file, which END_TEST removes (NEW_TMP_FILE registers the name it makes,
+  /// not one with a suffix appended to it later)
+  bool registeredTmpFile(const string& name)
+  {
+    return std::find(TEST::tmp_file_list.begin(), TEST::tmp_file_list.end(), name) != TEST::tmp_file_list.end();
   }
 
   /// A run of @p n spectra (of every 4th MS1, with their own peaks, precursors and meta values) stored at @p path
@@ -325,6 +348,60 @@ START_SECTION([EXTRA] getSpectrumPeaks(): the unit of an ion mobility array name
 }
 END_SECTION
 
+START_SECTION([EXTRA] SRM spectra keep their peaks when the peaks of their MS level are skipped)
+{
+  // An MS1 spectrum, two SRM spectra (MS2, they become chromatograms) and an ordinary MS2 spectrum, read with the peaks
+  // of MS2 skipped: only the ordinary MS2 spectrum is without peaks, in load(), transform(), getSpectrum() and
+  // getSpectrumPeaks() alike.
+  PeakMap run;
+  for (Size i = 0; i < 4; ++i)
+  {
+    MSSpectrum s;
+    s.setRT(1.0 + static_cast<double>(i));
+    s.setNativeID("scan=" + to_string(i));
+    s.setMSLevel(i == 0 ? 1 : 2);
+    if (i == 1 || i == 2) { s.getInstrumentSettings().setScanMode(InstrumentSettings::ScanMode::SRM); }
+    if (i != 0)
+    {
+      Precursor prec;
+      prec.setMZ(500.0);
+      s.setPrecursors({prec});
+    }
+    s.emplace_back(400.0 + static_cast<double>(i), 10.0f);
+    run.addSpectrum(s);
+  }
+  string tmp;
+  NEW_TMP_FILE_EXT(tmp, ".mzpeak");
+  TEST_EQUAL(registeredTmpFile(tmp), true)
+  MzPeakFile().store(tmp, run);
+  PeakFileOptions skip;
+  skip.setSkipPeaksMSLevels({2});
+  const vector<Size> peaks{1, 1, 1, 0};
+  MzPeakFile f;
+  f.setOptions(skip);
+  PeakMap loaded;
+  f.load(tmp, loaded);
+  const vector<MSSpectrum> streamed = transformed(tmp, skip);
+  OnDiscMzPeakExperiment exp;
+  exp.openFile(tmp, skip);
+  TEST_EQUAL(loaded.size(), peaks.size())
+  TEST_EQUAL(streamed.size(), peaks.size())
+  TEST_EQUAL(exp.getNrSpectra(), peaks.size())
+  ABORT_IF(loaded.size() != peaks.size() || streamed.size() != peaks.size() || exp.getNrSpectra() != peaks.size())
+  TEST_EQUAL(loaded[1].getInstrumentSettings().getScanMode() == InstrumentSettings::ScanMode::SRM, true) // (stored)
+  for (Size i = 0; i < peaks.size(); ++i)
+  {
+    TEST_EQUAL(exp.getSpectrumPeaks(i).size(), peaks[i]) // (first: before any getSpectrum() took the rest of the metadata)
+  }
+  for (Size i = 0; i < peaks.size(); ++i)
+  {
+    TEST_EQUAL(loaded[i].size(), peaks[i])
+    TEST_EQUAL(streamed[i].size(), peaks[i])
+    TEST_EQUAL(exp.getSpectrum(i).size(), peaks[i])
+  }
+}
+END_SECTION
+
 START_SECTION((double getSpectrumRT(Size index) const))
 {
   for (const string& file : files)
@@ -414,8 +491,8 @@ START_SECTION((Size findFirstRT(double rt) const))
     run.addSpectrum(s);
   }
   string tmp;
-  NEW_TMP_FILE(tmp);
-  tmp += ".mzpeak";
+  NEW_TMP_FILE_EXT(tmp, ".mzpeak");
+  TEST_EQUAL(registeredTmpFile(tmp), true)
   MzPeakFile().store(tmp, run);
   OnDiscMzPeakExperiment with_nan;
   with_nan.openFile(tmp);
@@ -525,8 +602,8 @@ END_SECTION
 START_SECTION([EXTRA] a run of several thousand spectra read by 8 threads in chunks forwards and backwards)
 {
   string tmp;
-  NEW_TMP_FILE(tmp);
-  tmp += ".mzpeak";
+  NEW_TMP_FILE_EXT(tmp, ".mzpeak");
+  TEST_EQUAL(registeredTmpFile(tmp), true)
   storeRun(tmp, 5000);
   for (const auto& [name, options] : optionModes())
   {
@@ -542,7 +619,11 @@ START_SECTION([EXTRA] a run of several thousand spectra read by 8 threads in chu
   exp.openFile(tmp);
   const vector<MSSpectrum> expected = transformed(tmp, PeakFileOptions());
   Size wrong = 0;
-  thread other([&] { wrong += transformed(tmp, PeakFileOptions()) != expected; });
+  thread other([&]
+  {
+    try { wrong += transformed(tmp, PeakFileOptions()) != expected; }
+    catch (...) { ++wrong; } // (an exception would end the test program)
+  });
   TEST_EQUAL(mismatches(exp, expected, 4, 64, [](IMSExperimentRandomAccess& r, Size i) { return r.getSpectrum(i); }), 0)
   other.join();
   TEST_EQUAL(wrong, 0)
@@ -552,8 +633,8 @@ END_SECTION
 START_SECTION([EXTRA] an archive replaced after openFile(): the read fails instead of mixing two files (Windows: the replacement is refused))
 {
   string tmp;
-  NEW_TMP_FILE(tmp);
-  tmp += ".mzpeak";
+  NEW_TMP_FILE_EXT(tmp, ".mzpeak");
+  TEST_EQUAL(registeredTmpFile(tmp), true)
   storeRun(tmp, 300);
   {
     OnDiscMzPeakExperiment exp;
@@ -591,12 +672,11 @@ START_SECTION([EXTRA] a directory archive opened through a symbolic link that is
   // The peak members are opened when the first spectrum is decoded, long after openFile(), by the path the archive was
   // opened with; a directory archive has no stamp that would tell a change. Two runs alike but for the intensities.
   string zip_a, zip_b, link;
-  NEW_TMP_FILE(zip_a);
-  zip_a += ".mzpeak";
-  NEW_TMP_FILE(zip_b);
-  zip_b += ".mzpeak";
-  NEW_TMP_FILE(link);
+  NEW_TMP_FILE_EXT(zip_a, ".mzpeak");
+  NEW_TMP_FILE_EXT(zip_b, ".mzpeak");
+  NEW_TMP_FILE(link); // (removed below)
   link += ".mzpeak";
+  TEST_EQUAL(registeredTmpFile(zip_a) && registeredTmpFile(zip_b), true)
   storeRun(zip_a, 10);
   PeakMap doubled;
   MzPeakFile().load(zip_a, doubled);

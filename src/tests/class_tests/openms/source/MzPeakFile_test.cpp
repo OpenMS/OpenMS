@@ -79,6 +79,13 @@ void compareSpectra(const PeakMap& expected, const PeakMap& got)
   }
 }
 
+/// Whether @p name is registered as a temporary file, which END_TEST removes (NEW_TMP_FILE registers the name it makes,
+/// not one with a suffix appended to it later)
+bool registeredTmpFile(const std::string& name)
+{
+  return std::find(TEST::tmp_file_list.begin(), TEST::tmp_file_list.end(), name) != TEST::tmp_file_list.end();
+}
+
 /// The bytes of the mzPeak archive @p path as text (its members are stored uncompressed, so the index JSON is in it as written)
 std::string archiveText(const std::string& path)
 {
@@ -537,8 +544,8 @@ START_SECTION([EXTRA] a run of more than 1024 spectra: scans and precursors read
   // their own (mzPeak's kParallelAttachMinSpectra): every spectrum still gets its own filter string, scan ion mobility
   // and precursor, the spectra at the range boundaries included.
   std::string tmp;
-  NEW_TMP_FILE(tmp);
-  tmp += ".mzpeak";
+  NEW_TMP_FILE_EXT(tmp, ".mzpeak");
+  TEST_EQUAL(registeredTmpFile(tmp), true)
   const Size n = 1501;
   PeakMap many;
   for (Size i = 0; i < n; ++i)
@@ -590,8 +597,8 @@ START_SECTION([EXTRA] transform() over several batches: the readers kept from on
   // ones; a metadata-only pass makes none. Each spectrum has its own peaks, so a reader that read the wrong spectrum
   // would show.
   std::string tmp;
-  NEW_TMP_FILE(tmp);
-  tmp += ".mzpeak";
+  NEW_TMP_FILE_EXT(tmp, ".mzpeak");
+  TEST_EQUAL(registeredTmpFile(tmp), true)
   const Size n = 5000;
   PeakMap many;
   for (Size i = 0; i < n; ++i)
@@ -674,8 +681,8 @@ START_SECTION((void setSpectrumIndices(const std::vector<Size>& indices)))
   // A run of more than one batch of transform(), with MS1 and MS2 spectra that differ in peaks and metadata: a read of
   // some positions gives the spectra a read of the whole run gives there, in file order, and only those.
   std::string tmp;
-  NEW_TMP_FILE(tmp);
-  tmp += ".mzpeak";
+  NEW_TMP_FILE_EXT(tmp, ".mzpeak");
+  TEST_EQUAL(registeredTmpFile(tmp), true)
   const Size n = 3000;
   PeakMap run;
   for (Size i = 0; i < n; ++i)
@@ -799,8 +806,8 @@ START_SECTION([EXTRA] a read of few spectra makes readers only for the threads t
   // spectrum: a read of one spectrum holds as many with 8 threads as with 1, and a read of a spectrum whose peaks are
   // skipped as many as a read without peaks (none of them makes a reader).
   std::string tmp;
-  NEW_TMP_FILE(tmp);
-  tmp += ".mzpeak";
+  NEW_TMP_FILE_EXT(tmp, ".mzpeak");
+  TEST_EQUAL(registeredTmpFile(tmp), true)
   PeakMap run;
   for (Size i = 0; i < 100; ++i)
   {
