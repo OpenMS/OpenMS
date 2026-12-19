@@ -439,7 +439,8 @@ namespace OpenMS
             continue;
           }
 
-          std::string score_type = it->getScoreType() + "_score";
+          // registered before the loop: an invalid name throws here, not after hits were moved out of the identification
+          const UInt score_index = MetaInfoInterface::metaRegistry().registerName(it->getScoreType() + "_score");
           vector<PeptideHit> hits;
           for (PeptideHit& hit : it->getHits()) // moved to 'hits', which replaces them below
           {
@@ -479,7 +480,7 @@ namespace OpenMS
                 }
               }              
             }
-            hit.setMetaValue(score_type, hit.getScore());
+            hit.setMetaValue(score_index, hit.getScore());
             hit.setScore(score_to_fdr[hit.getScore()]);
             hits.push_back(std::move(hit));
           }
