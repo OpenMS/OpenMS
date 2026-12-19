@@ -17,10 +17,12 @@ namespace OpenMS
   /**
     @brief TMT 6plex quantitation to be used with the IsobaricQuantitation.
 
-    The channels are 126, 127N, 128C, 129N, 130C and 131. With 'reporter_resolution' "nominal" (the default) the
-    -1/+1 impurities of the correction matrix fall on the neighbouring 6-plex channels, as when the 6 mDa N/C pairs
-    are not resolved; with "resolved" they fall on the unmeasured C/N partners and only reduce the channel's own
-    intensity (see getIsotopeCorrectionMatrix()).
+    The channels are 126, 127N, 128C, 129N, 130C and 131. 'reporter_resolution' says where the -1/+1 impurities of
+    the correction matrix land. "nominal" (the default): on the neighbouring 6-plex channels, as when the 6 mDa N/C
+    pairs merge into one centroid (ion trap, reporter scans at 7.5k or less at m/z 200, or centroiding that sums the
+    merged area). "resolved": on the unmeasured C/N partners, so they only reduce the channel's own intensity; for
+    Orbitrap reporter scans at 15k or more (also SPS-MS3, TurboTMT) with centroids of the peak height, and with a
+    reporter_mass_shift of at most 0.003 Th (IsobaricChannelExtractor checks it). See getIsotopeCorrectionMatrix().
 
     @htmlinclude OpenMS_TMTSixPlexQuantitationMethod.parameters
   */

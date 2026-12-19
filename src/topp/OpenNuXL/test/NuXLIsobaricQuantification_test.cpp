@@ -109,18 +109,6 @@ START_SECTION((static std::vector<std::string> channelNames(const std::string& t
 }
 END_SECTION
 
-START_SECTION((static StringList defaultCorrectionMatrix(const std::string& type)))
-{
-  TEST_EQUAL(NuXLIsobaricQuantification::defaultCorrectionMatrix("none").size(), 0)
-  const StringList tmt6 = NuXLIsobaricQuantification::defaultCorrectionMatrix("tmt6plex");
-  TEST_EQUAL(tmt6.size(), 6)
-  TEST_EQUAL(tmt6.front(), "0.0/0.0/8.6/0.3")
-  TEST_EQUAL(NuXLIsobaricQuantification::defaultCorrectionMatrix("tmt10plex").size(), 10)
-  TEST_EQUAL(NuXLIsobaricQuantification::defaultCorrectionMatrix("tmt32plex").size(), 16) // the non-deuterated channels
-  TEST_EXCEPTION(Exception::InvalidParameter, NuXLIsobaricQuantification::defaultCorrectionMatrix("tmt7plex"))
-}
-END_SECTION
-
 START_SECTION((static void checkSettings(const Settings& settings)))
 {
   NuXLIsobaricQuantification::Settings s;
@@ -145,12 +133,26 @@ START_SECTION((static void checkSettings(const Settings& settings)))
   }
   s.type = "tmt7plex";
   TEST_EXCEPTION(Exception::InvalidParameter, NuXLIsobaricQuantification::checkSettings(s))
-  // resolved reporter ions: TMT 6-plex only
+  // resolved reporter ions: TMT 6-plex only, with a reporter mass shift of at most 0.003 Th
   NuXLIsobaricQuantification::Settings resolved;
   resolved.type = "tmt6plex";
-  resolved.resolved_reporters = true;
+  resolved.reporter_resolution = "resolved";
   NuXLIsobaricQuantification::checkSettings(resolved);
+  resolved.reporter_mass_shift = 0.003;
+  NuXLIsobaricQuantification::checkSettings(resolved);
+  resolved.reporter_mass_shift = 0.01; // takes the C/N partner (6.3 mTh) for an empty channel
+  TEST_EXCEPTION(Exception::InvalidParameter, NuXLIsobaricQuantification::checkSettings(resolved))
+  resolved.reporter_resolution = "nominal";
+  NuXLIsobaricQuantification::checkSettings(resolved);
+  resolved.reporter_resolution = "high";
+  TEST_EXCEPTION(Exception::InvalidParameter, NuXLIsobaricQuantification::checkSettings(resolved))
+  resolved.reporter_resolution = "resolved";
+  resolved.reporter_mass_shift = 0.002;
   resolved.type = "tmt10plex";
+  TEST_EXCEPTION(Exception::InvalidParameter, NuXLIsobaricQuantification::checkSettings(resolved))
+  // TMT 10-plex: the same limit, now checked before the search too
+  resolved.reporter_resolution = "nominal";
+  resolved.reporter_mass_shift = 0.01;
   TEST_EXCEPTION(Exception::InvalidParameter, NuXLIsobaricQuantification::checkSettings(resolved))
 }
 END_SECTION
@@ -284,7 +286,7 @@ START_SECTION((static Quantifications quantify(const MSExperiment& exp, const Se
   resolved_exp.addSpectrum(resolved_ms2);
   NuXLIsobaricQuantification::Settings resolved = correction;
   resolved.correction_matrix = lot;
-  resolved.resolved_reporters = true;
+  resolved.reporter_resolution = "resolved";
   const auto recovered = NuXLIsobaricQuantification::quantify(resolved_exp, resolved).at("scan=2").intensities;
   for (Size c = 0; c < 6; ++c) { TEST_REAL_SIMILAR(recovered[c], labels[c]) }
   // the -1/+1 impurities set to zero instead: they no longer reduce the label's own channel either (126: 182.8 is
@@ -292,12 +294,12 @@ START_SECTION((static Quantifications quantify(const MSExperiment& exp, const Se
   NuXLIsobaricQuantification::Settings zeroed = correction;
   zeroed.correction_matrix = {"0.0/0.0/0.0/0.3", "0.0/0.0/0.0/0.1", "0.0/0.0/0.0/0.1", "0.0/0.0/0.0/0.1", "0.0/0.0/0.0/0.0", "0.1/0.0/0.0/0.0"};
   const auto low = NuXLIsobaricQuantification::quantify(resolved_exp, zeroed).at("scan=2").intensities;
-  for (Size c = 0; c < 6; ++c) { TEST_EQUAL(low[c] < 0.94 * labels[c], true) }
+  for (Size c = 0; c < 6; ++c) { TEST_TRUE(low[c] < 0.94 * labels[c]) }
   // the lot's matrix without resolved reporter ions takes the -1/+1 impurities from the next channels, which never
   // got them: 126 (whose +1 impurity is 8.3 %) comes out higher than the labels' 2:1 against 127
-  resolved.resolved_reporters = false;
+  resolved.reporter_resolution = "nominal";
   const auto nominal = NuXLIsobaricQuantification::quantify(resolved_exp, resolved).at("scan=2").intensities;
-  TEST_EQUAL(nominal[0] / nominal[1] > 2.2, true)
+  TEST_TRUE(nominal[0] / nominal[1] > 2.2)
 
   // SPS-MS3: MS1, MS2, MS3 (reporters), MS2 without MS3
   MSExperiment sps;

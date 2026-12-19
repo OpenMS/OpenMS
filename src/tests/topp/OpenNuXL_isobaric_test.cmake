@@ -1,7 +1,8 @@
 # Checks the isobaric quantification of TOPP_OpenNuXL_isobaric: OpenNuXL_isobaric_input.mzML is OpenNuXL_1_input.mzML
 # with the six TMT 6-plex reporter ions added to each spectrum at the intensities 1000 (126) to 6000 (131).
 # With SN_VALUES (for OpenNuXL_isobaric_noise_input.mzML, whose spectra carry sampled noise arrays), every PSM carries
-# these S/N of the six channels; without SN_VALUES, none (the input has no noise arrays).
+# these S/N of the six channels; without SN_VALUES, none (the input has no noise arrays). With INTENSITIES, every PSM
+# carries these intensities of the six channels (after isotope correction), instead of 1000 to 6000.
 if (NOT DEFINED IDXML_FILE OR NOT DEFINED TSV_FILE)
   message(FATAL_ERROR "IDXML_FILE and TSV_FILE are required")
 endif()
@@ -13,16 +14,18 @@ if (hit_count EQUAL 0)
   message(FATAL_ERROR "No PSMs in ${IDXML_FILE}")
 endif()
 
-# every hit carries the reporter intensities of its spectrum (without isotope correction)
+# every hit carries the reporter intensities of its spectrum (without isotope correction), or INTENSITIES
 set(channels 126 127 128 129 130 131)
-set(intensity 1000)
-foreach(channel IN LISTS channels)
-  string(REGEX MATCHALL "name=\"isobaric_intensity_${channel}\" value=\"${intensity}.0\"" values "${contents}")
+if (NOT DEFINED INTENSITIES)
+  set(INTENSITIES 1000 2000 3000 4000 5000 6000)
+endif()
+foreach(channel intensity IN ZIP_LISTS channels INTENSITIES)
+  string(REGEX MATCHALL "name=\"isobaric_intensity_${channel}\" value=\"${intensity}(\\.0*)?\"" values "${contents}")
   list(LENGTH values value_count)
   if (NOT value_count EQUAL hit_count)
-    message(FATAL_ERROR "${value_count} of ${hit_count} PSMs carry isobaric_intensity_${channel} = ${intensity}")
+    string(REGEX MATCH "name=\"isobaric_intensity_${channel}\" value=\"[^\"]*\"" example "${contents}")
+    message(FATAL_ERROR "${value_count} of ${hit_count} PSMs carry isobaric_intensity_${channel} = ${intensity} (e.g. ${example})")
   endif()
-  math(EXPR intensity "${intensity} + 1000")
 endforeach()
 
 # the reporter ion S/N

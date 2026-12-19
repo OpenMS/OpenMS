@@ -167,6 +167,15 @@ namespace OpenMS
     {
       throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Error: Both TMT-10plex and TMT-11plex require reporter mass shifts <= 0.003 to avoid channel ambiguity!");
     }
+    // resolved TMT 6-plex: a wider window takes the unmeasured C/N partner (6.3 mTh away) for an empty channel, and the
+    // matrix of 'reporter_resolution' "resolved" no longer subtracts it
+    if (quant_method_->getMethodType() == IsobaricQuantitationMethod::MethodType::TMT_6PLEX
+        && quant_method_->getParameters().exists("reporter_resolution")
+        && quant_method_->getParameters().getValue("reporter_resolution").toString() == "resolved"
+        && reporter_mass_shift_ > TMT_10AND11PLEX_CHANNEL_TOLERANCE)
+    {
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Error: TMT-6plex with 'reporter_resolution' resolved requires reporter mass shifts <= 0.003 to keep the C/N partners (e.g. 127C) out of the channels!");
+    }
   }
 
   bool IsobaricChannelExtractor::isValidPrecursor_(const Precursor& precursor) const

@@ -696,6 +696,27 @@ START_SECTION(([EXTRA] FAIMS: precursor purity from the MS1 spectra of the same 
 END_SECTION
 
 // extra test for tmt10plex to ensure high-res extraction works
+START_SECTION(([EXTRA] TMT 6plex with resolved reporter ions: reporter_mass_shift <= 0.003))
+{
+  // a wider window takes the unmeasured C/N partner (127C is 6.3 mTh from 127N) for an empty channel
+  TMTSixPlexQuantitationMethod nominal;
+  IsobaricChannelExtractor nominal_ice(&nominal);
+  Param p = nominal_ice.getParameters();
+  p.setValue("reporter_mass_shift", 0.01);
+  nominal_ice.setParameters(p); // nominal reporter ions: no limit
+
+  TMTSixPlexQuantitationMethod resolved;
+  Param mp = resolved.getParameters();
+  mp.setValue("reporter_resolution", "resolved");
+  resolved.setParameters(mp);
+  IsobaricChannelExtractor resolved_ice(&resolved);
+  p.setValue("reporter_mass_shift", 0.003);
+  resolved_ice.setParameters(p);
+  p.setValue("reporter_mass_shift", 0.01);
+  TEST_EXCEPTION(Exception::InvalidParameter, resolved_ice.setParameters(p))
+}
+END_SECTION
+
 START_SECTION(([EXTRA] TMT 10plex support))
 {
   PeakMap tmt10plex_exp;

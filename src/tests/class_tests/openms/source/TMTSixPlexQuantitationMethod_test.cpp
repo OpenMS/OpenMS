@@ -161,10 +161,10 @@ START_SECTION([EXTRA] getIsotopeCorrectionMatrix() with reporter_resolution)
   // resolved: the +1 is on the unmeasured 127C, the +2 still on 128C
   TEST_REAL_SIMILAR(r(1, 0), 0.0)
   TEST_REAL_SIMILAR(r(2, 0), 0.003)
-  // 128C: -1 (1.3 %) and +1 (5.7 %) gone, the -2 on 126 and the +2 on 130C kept
+  // 128C: -1 (1.3 %) and +1 (5.7 %) gone, the +2 on 130C kept
+  TEST_REAL_SIMILAR(n(1, 2), 0.013)
   TEST_REAL_SIMILAR(r(1, 2), 0.0)
   TEST_REAL_SIMILAR(r(3, 2), 0.0)
-  TEST_REAL_SIMILAR(r(0, 2), 0.0)
   TEST_REAL_SIMILAR(r(4, 2), 0.001)
   // the diagonal is the same: every impurity leaves the channel in both modes
   for (Size c = 0; c < 6; ++c)
