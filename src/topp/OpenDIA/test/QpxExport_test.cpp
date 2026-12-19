@@ -337,7 +337,33 @@ int main(int argc, char** argv)
               "masked sentinel is not a canonical margin or q-value");
     require(intensities(excluded_features)->null_count() == 3, "unscored candidates have no canonical intensity");
 
-    // Batches continue one row group: batch boundaries must not change values or drop rows.
+    // Cross the configured Parquet row-group boundary, not merely a conversion batch boundary.
+    auto row_group_boundary = sample;
+    row_group_boundary.windows.clear();
+    row_group_boundary.features.clear();
+    constexpr std::uint32_t row_group_rows = 256 * 4096 + 1;
+    row_group_boundary.windows.reserve(row_group_rows);
+    row_group_boundary.features.reserve(static_cast<std::size_t>(row_group_rows) * 2);
+    for (std::uint32_t i = 0; i < row_group_rows; ++i)
+    {
+      auto w = sample.windows[0];
+      w.candidate = i;
+      row_group_boundary.windows.push_back(w);
+      row_group_boundary.features.insert(row_group_boundary.features.end(), {0.25f, -0.5f});
+    }
+    writeCandidateEvidence((output / "row_group_boundary").string(), lib, row_group_boundary);
+    {
+      auto parquet_reader = parquet::ParquetFileReader::OpenFile(
+        (output / "row_group_boundary/opendia/acquisition.candidates.parquet").string());
+      require(parquet_reader->metadata()->num_rows() == row_group_rows && parquet_reader->metadata()->num_row_groups() == 2,
+              "rows crossing row-group boundary retained");
+      auto boundary_table = read(output / "row_group_boundary/opendia/acquisition.candidates.parquet");
+      require(column<arrow::Int64Array>(boundary_table, "opendia_candidate_row")->Value(0) == 0
+                && column<arrow::Int64Array>(boundary_table, "opendia_candidate_row")->Value(row_group_rows - 1) == row_group_rows - 1,
+              "row-group boundary preserves first and last candidate identities");
+    }
+
+
     auto large = sample;
     large.windows.clear();
     large.features.clear();
