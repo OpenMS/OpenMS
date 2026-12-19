@@ -123,9 +123,10 @@ namespace
   table. The long `precursors` report has one row per run winner of a precursor. Each run has a `<run>.calibration.parquet` sidecar.
   With @p -ipf:enable, the `peptidoforms` and `peptidoform_matrix` reports are written as well. `failed_runs.tsv` has one
   line per run that was skipped (only the header when every run was analysed).
-  The QPX Parquet views preserve candidate-level features, scores,
-  q-values, quantities and provenance. The high-level reports apply @p -report:q, @p -report:peptide_q and
-  @p -report:protein_q, while the underlying candidate evidence remains available for downstream inspection. Optional
+  The QPX Parquet views preserve final-scored candidate features, scores, q-values, quantities and provenance. Windows
+  that the final scorer did not keep are omitted from the canonical feature view but remain in the linked diagnostic
+  candidate views. The high-level reports apply @p -report:q, @p -report:peptide_q and @p -report:protein_q, while the
+  underlying candidate evidence remains available for downstream inspection. Optional
   @p -report:peakmaps_out writes measured peak maps to `<run>.xipm`, and @p -report:features_out writes
   `<run>.features.tsv` with every scored window and its scorer features.
 
