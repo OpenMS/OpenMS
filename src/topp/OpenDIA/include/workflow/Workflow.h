@@ -199,7 +199,9 @@ namespace OpenMS::OpenDIA
     /// group replays only the cached spectra that can isolate its precursors. Per-window results are unchanged, and
     /// extraction memory follows the groups in flight. 0 = auto (16). Without a cache extraction is one group.
     std::size_t extraction_groups = 0;
-    /// Groups extracted concurrently, each with threads / this many threads. 0 = auto (threads / 4, at least 1).
+    /// Groups extracted concurrently, each with threads / this many threads. 0 = auto (threads / 2, at least 1). With
+    /// 16 threads on Astral runs, two threads per group extract about 20 % faster than four. One thread per group is not
+    /// faster (extraction is then memory bound) and holds more memory.
     std::size_t extraction_parallel = 0;
     /// Optional native .xipm visualization export, after the final scoring pass. Empty disables all export work.
     std::string peakmaps_path;

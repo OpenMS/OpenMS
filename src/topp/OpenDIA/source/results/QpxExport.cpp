@@ -43,8 +43,12 @@ namespace
   using ArrowIOHelpers::ParquetColumn;
   using Type = ParquetColumn::Type;
 
-  /// Rows of a row group of the QPX files.
+  /// Rows of a batch that one thread fills and converts (Writer::appendColumns()).
   constexpr std::size_t BATCH_SIZE = 4096;
+  /// Rows of a row group of the QPX files (the default maximum of Parquet). The footer has about 10 kB per row group
+  /// (74 feature columns with statistics), and Parquet cannot write a footer of 4 GiB or more: row groups of
+  /// BATCH_SIZE rows reached it at about 1.8 billion windows (84 Orbitrap Astral runs).
+  constexpr std::size_t ROW_GROUP_SIZE = 256 * BATCH_SIZE;
   constexpr const char* IDENTITY = "run_file_name,opendia_precursor_id,opendia_candidate_row";
 
   /// The thread share of this run (RunPool sets it per worker; without a share: the OpenMP maximum).
@@ -234,7 +238,7 @@ namespace
       if (! footer) throw std::runtime_error("OpenDIA QPX: cannot create metadata");
       ParquetWriteConfig config;
       config.compression = ParquetWriteConfig::Compression::ZSTD;
-      config.row_group_size = static_cast<int64_t>(BATCH_SIZE);
+      config.row_group_size = static_cast<int64_t>(ROW_GROUP_SIZE);
       config.threads = threads();
       config.validated = true; // (see the class documentation)
       stream_.emplace(from_path(temporary_), config, footer);

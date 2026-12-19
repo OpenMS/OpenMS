@@ -18,7 +18,7 @@ do not depend on the number of runs at the same time: each run has its own data 
 get the runs in input order.
 
 - `-parallel_runs 0` (default): automatic. The cores of the job (its CPU affinity and cgroup quota, at most `-threads`)
-  give one run for each 16 threads. One run scales to about 16 threads (measured on 16 timsTOF Ultra runs: 74 % of 16
+  give one run for each 8 threads. The automatic default uses 8 threads per run. One run scales to about 16 threads (measured on 16 timsTOF Ultra runs: 74 % of 16
   threads busy, 53 % of 48 and of 96 threads). The largest run (by input size) then runs first and alone. OpenDIA
   measures its peak memory and the memory that it keeps, and starts only as many runs as the available memory holds.
   Before each run starts, the available memory must hold one more peak, else the run waits.

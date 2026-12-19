@@ -182,7 +182,7 @@ namespace OpenMS::OpenDIA
       std::pair<double, double> window;
       double im_lower = -std::numeric_limits<double>::infinity(), im_upper = std::numeric_limits<double>::infinity();
     };
-    /// A spectrum waiting in the batch: its windows and usable peaks (1/K0 per peak, empty without mobility).
+    /// A spectrum waiting in the batch: its windows and usable peaks (1/K0 per peak or a scalar value).
     struct Raw
     {
       double rt = 0.0;
@@ -191,6 +191,7 @@ namespace OpenMS::OpenDIA
       std::vector<float> intensity;
       std::vector<float> im;
       bool profile = false;
+      bool per_peak_im = false;
     };
     std::vector<Raw> raw_;
     /// The pseudo-spectra of @p raw (per window and mobility slice) into @p out.
