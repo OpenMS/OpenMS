@@ -1013,6 +1013,10 @@ set_tests_properties("TOPP_FileFilter_24_out1" PROPERTIES DEPENDS "TOPP_FileFilt
 add_test("TOPP_FileFilter_25" ${TOPP_BIN_PATH}/FileFilter -test -in ${DATA_DIR_TOPP}/FileFilter_25_input.mzML.gz -id:blacklist ${DATA_DIR_TOPP}/FileFilter_25_input.idXML -out ${TESTS_TEMP_DIR}/FileFilter_25.tmp.mzML -id:mz 0.05 -id:rt 1 -id:blacklist_imperfect)
 add_test("TOPP_FileFilter_25_out1" ${DIFF} -whitelist "id=" "href=" -in1 ${TESTS_TEMP_DIR}/FileFilter_25.tmp.mzML -in2 ${DATA_DIR_TOPP}/FileFilter_25_output.mzML )
 set_tests_properties("TOPP_FileFilter_25_out1" PROPERTIES DEPENDS "TOPP_FileFilter_25")
+# the same with 4 threads: the 2590 spectra are written in parallel chunks, and the file must not change
+add_test("TOPP_FileFilter_25_threads" ${TOPP_BIN_PATH}/FileFilter -test -threads 4 -in ${DATA_DIR_TOPP}/FileFilter_25_input.mzML.gz -id:blacklist ${DATA_DIR_TOPP}/FileFilter_25_input.idXML -out ${TESTS_TEMP_DIR}/FileFilter_25_threads.tmp.mzML -id:mz 0.05 -id:rt 1 -id:blacklist_imperfect)
+add_test("TOPP_FileFilter_25_threads_out1" ${DIFF} -whitelist "id=" "href=" -in1 ${TESTS_TEMP_DIR}/FileFilter_25_threads.tmp.mzML -in2 ${DATA_DIR_TOPP}/FileFilter_25_output.mzML )
+set_tests_properties("TOPP_FileFilter_25_threads_out1" PROPERTIES DEPENDS "TOPP_FileFilter_25_threads")
 
 add_test("TOPP_FileFilter_26" ${TOPP_BIN_PATH}/FileFilter -test -in ${DATA_DIR_TOPP}/FileFilter_25_input.mzML.gz -id:blacklist ${DATA_DIR_TOPP}/FileFilter_25_input.idXML -out ${TESTS_TEMP_DIR}/FileFilter_26.tmp.mzML -id:blacklist_imperfect)
 add_test("TOPP_FileFilter_26_out1" ${DIFF} -whitelist "id=" "href=" -in1 ${TESTS_TEMP_DIR}/FileFilter_26.tmp.mzML -in2 ${DATA_DIR_TOPP}/FileFilter_25_output.mzML ) ## with missing id:mz and id:rt -- to test the default values

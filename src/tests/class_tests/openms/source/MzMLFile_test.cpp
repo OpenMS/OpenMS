@@ -18,6 +18,7 @@
 #include <OpenMS/FORMAT/DATAACCESS/MSDataTransformingConsumer.h>
 #include <OpenMS/FORMAT/DATAACCESS/MSDataWritingConsumer.h>
 #include <OpenMS/FORMAT/FileTypes.h>
+#include <OpenMS/FORMAT/GzipIfstream.h>
 #include <OpenMS/FORMAT/HANDLERS/IndexedMzMLDecoder.h>
 #include <OpenMS/FORMAT/HANDLERS/MzMLHandler.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
@@ -29,8 +30,11 @@
 #endif
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <fstream>
+#include <locale>
+#include <stdexcept>
 
 using namespace OpenMS;
 using namespace std;
@@ -44,6 +48,140 @@ DRange<1> makeRange(double a, double b)
 }
 
 ///////////////////////////
+
+// store() encodes chunks of spectra in parallel; the file must be the one a single thread writes
+namespace
+{
+  MSExperiment manySpectra(bool renew_native_ids)
+  {
+    MSExperiment exp;
+    for (int s = 0; s < 700; ++s)
+    {
+      MSSpectrum spectrum;
+      spectrum.setNativeID((renew_native_ids && s == 400) ? std::string("no_equals_sign") : "scan=" + std::to_string(s + 1));
+      spectrum.setRT(1.0 + 0.37 * s);
+      spectrum.setMSLevel(s % 3 == 0 ? 1 : 2);
+      if (spectrum.getMSLevel() == 2)
+      {
+        Precursor precursor;
+        precursor.setMZ(400.0 + (s * 37) % 600 + 0.123456789);
+        precursor.setCharge(2 + s % 3);
+        spectrum.getPrecursors().push_back(precursor);
+      }
+      // two spectra of 150,000 peaks (one with ion mobility): estimated 6.6 and 3.3 MB of text, so chunks are cut by size
+      const int n_peaks = (s == 100 || s == 101) ? 150000 : (s == 5 ? 0 : 1 + (s * 7) % 50);
+      MSSpectrum::FloatDataArray im;
+      im.setName("Ion Mobility");
+      for (int k = 0; k < n_peaks; ++k)
+      {
+        spectrum.push_back(Peak1D(100.0 + 0.0137 * k + 1e-7 * s, 1.0 + (k * 31 + s) % 9973));
+        im.push_back(0.6f + 0.00001f * (float)k);
+      }
+      if (s % 2 == 0) { spectrum.getFloatDataArrays().push_back(im); }
+      if (s % 5 == 0)
+      {
+        MSSpectrum::IntegerDataArray charges;
+        charges.setName("charge");
+        charges.assign((Size)n_peaks, s % 4);
+        spectrum.getIntegerDataArrays().push_back(charges);
+      }
+      if (s % 11 == 0)
+      {
+        MSSpectrum::StringDataArray labels;
+        labels.setName("label");
+        labels.assign((Size)n_peaks, "p" + std::to_string(s));
+        spectrum.getStringDataArrays().push_back(labels);
+      }
+      if (s % 13 == 0) { spectrum.setMetaValue("filter string", "FTMS + p NSI Full ms [" + std::to_string(s) + "]"); }
+      exp.addSpectrum(spectrum);
+    }
+    MSChromatogram chromatogram;
+    chromatogram.setNativeID("TIC");
+    for (int k = 0; k < 20; ++k) { chromatogram.push_back(ChromatogramPeak(1.0 + k, 1e5 + k)); }
+    exp.addChromatogram(chromatogram);
+    return exp;
+  }
+
+  std::string fileText(const std::string& filename)
+  {
+    std::ifstream is(filename, std::ios::binary);
+    std::stringstream buffer;
+    buffer << is.rdbuf();
+    return buffer.str();
+  }
+
+  std::string gunzip(const std::string& filename)
+  {
+    GzipIfstream gz(filename.c_str());
+    std::string text;
+    char b[65536];
+    while (gz.isOpen()) { text.append(b, gz.read(b, sizeof(b))); }
+    return text;
+  }
+
+  // sets the OpenMP thread count for its lifetime
+  struct Threads
+  {
+    [[maybe_unused]] int previous = 1;
+    explicit Threads([[maybe_unused]] int n)
+    {
+#ifdef _OPENMP
+      previous = omp_get_max_threads();
+      omp_set_num_threads(n);
+#endif
+    }
+    ~Threads()
+    {
+#ifdef _OPENMP
+      omp_set_num_threads(previous);
+#endif
+    }
+  };
+
+  void storeWithThreads(const std::string& filename, const MSExperiment& exp, const PeakFileOptions& options, int threads)
+  {
+    Threads t(threads);
+    MzMLFile f;
+    f.setOptions(options);
+    f.store(filename, exp);
+  }
+
+  // the number of index entries that do not point at the element they name, plus the entries missing of n_expected
+  Size wrongOffsets(const std::string& doc, Size n_expected)
+  {
+    Size wrong = 0, n = 0;
+    for (Size at = doc.find("<offset idRef=\""); at != std::string::npos; at = doc.find("<offset idRef=\"", at + 1), ++n)
+    {
+      const Size id_end = doc.find('"', at + 15);
+      const std::string id = doc.substr(at + 15, id_end - at - 15);
+      const Size offset = std::stoull(doc.substr(doc.find('>', id_end) + 1));
+      const std::string spectrum = "<spectrum id=\"" + id + "\"", chromatogram = "<chromatogram id=\"" + id + "\"";
+      if (doc.compare(offset, spectrum.size(), spectrum) != 0 && doc.compare(offset, chromatogram.size(), chromatogram) != 0) { ++wrong; }
+    }
+    if (n != n_expected) { wrong += n > n_expected ? n - n_expected : n_expected - n; }
+    const Size list_at = doc.find("<indexListOffset>");
+    if (list_at == std::string::npos) { return wrong + 1; }
+    Size list = std::stoull(doc.substr(list_at + 17));
+    while (list < doc.size() && std::isspace((unsigned char)doc[list])) { ++list; }   // the writer points at the newline before it
+    if (doc.compare(list, 10, "<indexList") != 0) { ++wrong; }
+    return wrong;
+  }
+
+  // a number format that fails for one value, as an allocation failure in the middle of a chunk would
+  struct FailingNumPut : std::num_put<char>
+  {
+    iter_type do_put(iter_type out, std::ios_base& str, char_type fill, unsigned long v) const override
+    {
+      if (v == 523) { throw std::runtime_error("injected write failure"); }
+      return std::num_put<char>::do_put(out, str, fill, v);
+    }
+    iter_type do_put(iter_type out, std::ios_base& str, char_type fill, unsigned long long v) const override
+    {
+      if (v == 523) { throw std::runtime_error("injected write failure"); }
+      return std::num_put<char>::do_put(out, str, fill, v);
+    }
+  };
+}
 
 START_TEST(MzMLFile, "$Id$")
 
@@ -2562,5 +2700,122 @@ START_SECTION(([EXTRA] load: a userParam name with non-ASCII characters is repor
                               "the value 'Intensit\xC3\xA4t' was used but is not valid; Meta value names must not contain non-ASCII characters! in: " + filename)
 }
 END_SECTION
+
+START_SECTION(([EXTRA] store() in parallel writes the bytes of the serial store, with a correct index, also compressed))
+{
+  for (const bool renew_native_ids : {false, true})
+  {
+    const MSExperiment exp = manySpectra(renew_native_ids);
+    std::vector<PeakFileOptions> cases(6);
+    cases[1].setCompression(true);
+    MSNumpressCoder::NumpressConfig np_mz, np_int;
+    np_mz.np_compression = MSNumpressCoder::LINEAR;
+    np_mz.estimate_fixed_point = true;
+    np_int.np_compression = MSNumpressCoder::SLOF;
+    np_int.estimate_fixed_point = true;
+    cases[2].setNumpressConfigurationMassTime(np_mz);
+    cases[2].setNumpressConfigurationIntensity(np_int);
+    cases[3].setZstdCompression(true);
+    cases[4].setMz32Bit(true);
+    cases[4].setIntensity32Bit(false);
+    cases[5].setWriteIndex(false);
+    for (Size i = 0; i < cases.size(); ++i)
+    {
+      const PeakFileOptions& options = cases[i];
+      std::string serial_file;
+      NEW_TMP_FILE(serial_file)
+      storeWithThreads(serial_file, exp, options, 1);
+      const std::string serial = fileText(serial_file);
+      if (options.getWriteIndex()) { TEST_EQUAL(wrongOffsets(serial, exp.size() + 1), 0) }
+      for (const int threads : {3, 8})
+      {
+        std::string parallel_file;
+        NEW_TMP_FILE(parallel_file)
+        storeWithThreads(parallel_file, exp, options, threads);
+        const std::string parallel = fileText(parallel_file);
+        TEST_EQUAL(parallel.size(), serial.size())
+        TEST_EQUAL(parallel == serial, true)
+        if (options.getWriteIndex()) { TEST_EQUAL(wrongOffsets(parallel, exp.size() + 1), 0) }
+      }
+    }
+  }
+  const MSExperiment exp = manySpectra(false);
+  {
+    // gzip output has no file position (tellp() is -1): the index of the parallel store must still be the one of the
+    // serial loop, which records -1 + 3 for every spectrum
+    std::string serial_gz, parallel_gz;
+    NEW_TMP_FILE_EXT(serial_gz, ".mzML.gz")
+    NEW_TMP_FILE_EXT(parallel_gz, ".mzML.gz")
+    storeWithThreads(serial_gz, exp, PeakFileOptions(), 1);
+    storeWithThreads(parallel_gz, exp, PeakFileOptions(), 4);
+    const std::string serial = gunzip(serial_gz), parallel = gunzip(parallel_gz);
+    TEST_EQUAL(serial.find("</indexedmzML>") != std::string::npos, true)
+    TEST_EQUAL(parallel.size(), serial.size())
+    TEST_EQUAL(parallel == serial, true)
+    Size serial_offsets = 0;
+    for (Size at = parallel.find("\">2</offset>"); at != std::string::npos; at = parallel.find("\">2</offset>", at + 1)) { ++serial_offsets; }
+    TEST_EQUAL(serial_offsets, exp.size() + 1)   // and the chromatogram
+  }
+  {
+    // the same for bzip2 (its output bytes depend only on the text)
+    std::string serial_bz2, parallel_bz2;
+    NEW_TMP_FILE_EXT(serial_bz2, ".mzML.bz2")
+    NEW_TMP_FILE_EXT(parallel_bz2, ".mzML.bz2")
+    storeWithThreads(serial_bz2, exp, PeakFileOptions(), 1);
+    storeWithThreads(parallel_bz2, exp, PeakFileOptions(), 4);
+    TEST_EQUAL(fileText(parallel_bz2) == fileText(serial_bz2), true)
+  }
+#ifdef _OPENMP
+  {
+    // called from inside a parallel region: the serial loop
+    std::string serial_file, nested_file;
+    NEW_TMP_FILE(serial_file)
+    NEW_TMP_FILE(nested_file)
+    storeWithThreads(serial_file, exp, PeakFileOptions(), 1);
+    Threads t(4);
+#pragma omp parallel num_threads(2)
+    {
+#pragma omp single
+      MzMLFile().store(nested_file, exp);
+    }
+    TEST_EQUAL(fileText(nested_file) == fileText(serial_file), true)
+  }
+#endif
+}
+END_SECTION
+
+#ifdef _OPENMP
+START_SECTION(([EXTRA] store() in parallel throws when a chunk cannot be written, instead of writing a truncated file))
+{
+  // the serial loop (one thread) writes to the file stream directly and keeps its behaviour; this is about the chunk
+  // buffers of the parallel path
+  const MSExperiment exp = manySpectra(false);   // spectrum 523 is in a later chunk
+  std::string filename;
+  NEW_TMP_FILE(filename)
+  struct GlobalLocale
+  {
+    std::locale previous;
+    explicit GlobalLocale(const std::locale& l) : previous(std::locale::global(l)) {}
+    ~GlobalLocale() { std::locale::global(previous); }
+  };
+  bool threw = false;
+  std::string what;
+  {
+    GlobalLocale failing(std::locale(std::locale::classic(), new FailingNumPut));
+    try
+    {
+      storeWithThreads(filename, exp, PeakFileOptions(), 4);
+    }
+    catch (const std::runtime_error& e)
+    {
+      threw = true;
+      what = e.what();
+    }
+  }
+  TEST_EQUAL(threw, true)
+  TEST_STRING_EQUAL(what, "injected write failure")
+}
+END_SECTION
+#endif
 
 END_TEST
