@@ -39,7 +39,8 @@ the OpenMS interface.
 - Scan filter string: `include/mzpeak/writer.h`, `include/mzpeak/util/parquet_writer.h`,
   `src/writer.cpp` and `src/util/parquet_writer.cpp` carry `filter_string` into the
   scans table. `include/mzpeak/spectrum_metadata.h` and `src/util/metadata_model.cpp`
-  retain it at `MetadataDetail::Full`.
+  retain it at `MetadataDetail::Full` (and at `MetadataDetail::Deferred`, through
+  `SpectrumExtras::fill()`).
 - `src/util/manager.cpp`: use `major_version` to avoid the glibc `major()` macro.
 - `src/util/numpress.cpp`: includes `OpenMS/FORMAT/MSNUMPRESS/MSNumpress.h` (the copy that
   libOpenMS compiles) instead of the meson subproject's `MSNumpress.hpp`.
@@ -98,7 +99,14 @@ the OpenMS interface.
   `CvParamItems`, `TermMarkers`, `ActivationColumns`), not per row or per item, and so are the scan windows' columns;
   `format_double_canonical` formats finite values with `std::to_chars(general, 17)` (the characters of the former
   `std::ostringstream` at precision 17 in the classic locale); the scan pass runs in the four index ranges of the
-  precursor pass, on four threads of its own.
+  precursor pass, on four threads of its own. PASS 1 (the spectrum rows) runs in row ranges as well, four from
+  `kParallelAttachMinSpectra` rows of a facet on (as the precursor pass), each on a thread of its own:
+  `IndexMap::grow()` adds a facet's rows as entries that the ranges fill in place, and `IndexMap::erase_flagged()`
+  drops the entries of the rows they skip, so that the map keeps the order of a row-by-row append
+  (`include/mzpeak/util/index_map.h`, both new). These threads, those of the facet reads, the scan pass and the
+  precursor pass, and those of `read_spectrum_extras()` are started by `async_or_deferred()`, which runs a part on the
+  calling thread (deferred to its `get()`) when no thread can be started: `std::launch::async` alone threw
+  `std::system_error` under a process or cgroup thread limit, and the open failed.
 - CV parameter values as text (`src/util/metadata_model.cpp`, `src/run_metadata.cpp`): `format_double_canonical` no
   longer trims trailing zeros after `to_chars(general, 17)`, which (as `%.17g`) drops them itself; the trim cut
   exponents that end in 0 (1.25e+20 became "1.25e+2", 1.5e-10 "1.5e-1"). The JSON numbers of the run metadata's CV
@@ -109,10 +117,12 @@ the OpenMS interface.
   chunk with `raw_step()` (`Decoders::RawStep`: as is, start value prepended, or delta decoded as
   `Algorithm::null_delta_decode` does), instead of a `value_slice()`, a builder on the default pool and a new array
   per chunk; `Decoders::visit_rows()` visits the list without slicing it, and `guess_array_length()`
-  (`src/util/decoders.cpp`) takes `value_length()`. `Transformer::Primary::Decoder` (no compression, delta) and
-  `Transformer::Secondary::Decoder` (no transform, zero-intensity transforms) offer `raw_step()`; Numpress, grid rows,
-  and chunks with nulls under null marking (whose decoder maps the decoded chunk) keep the Arrow path. Same values,
-  in the same order, with the same null decoder calls.
+  (`src/util/decoders.cpp`) takes `value_length()`. `Transformer::Primary::Decoder` (no compression, delta;
+  `include/mzpeak/data/transformer/primary.h`) and `Transformer::Secondary::Decoder` (no transform, zero-intensity
+  transforms; `include/mzpeak/data/transformer/secondary.h`, which now includes `mzpeak/util/decoders.h`) offer
+  `raw_step()`, and `include/mzpeak/data/encoding.h` checks with a `static_assert` that both do for arithmetic value
+  types; Numpress, grid rows, and chunks with nulls under null marking (whose decoder maps the decoded chunk) keep the
+  Arrow path. Same values, in the same order, with the same null decoder calls.
 - `Spectra::metadata_map()` (`include/mzpeak/spectra.h`): the shared metadata map, so that a caller reads a
   spectrum's metadata without making a `Spectrum` (and without a reader per thread for a metadata-only pass).
 - `MetadataDetail::Deferred` and `SpectrumExtras` (`include/mzpeak/spectrum_metadata.h`, `include/mzpeak/index.h`,

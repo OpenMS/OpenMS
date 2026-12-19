@@ -84,9 +84,11 @@ public:
   void append(uint64_t key, T value) { data_.emplace_back(key, std::move(value)); }
 
   /// (OpenMS change) @p n entries more, value-initialised as append(key) makes
-  /// them (key 0 until set), for threads that fill different ones at once;
-  /// erase_flagged() then drops those left unfilled.  Like append(), before
-  /// sort() only.
+  /// them (key 0 until set), for threads that fill different ones at once.
+  /// The caller flags every entry it leaves unfilled and passes the flags to
+  /// erase_flagged(), which drops them; an unfilled entry left unflagged
+  /// stays, with key 0 and a default value.  Like append(), before sort()
+  /// only.
   void grow(std::size_t n) { data_.resize(data_.size() + n); }
 
   /// (OpenMS change) Drops every entry @c i with @p flags[i] set (a missing

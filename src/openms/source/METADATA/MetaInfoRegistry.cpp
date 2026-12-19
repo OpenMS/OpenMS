@@ -224,12 +224,14 @@ namespace OpenMS
       return *this;
     }
     std::unique_lock<std::shared_mutex> lock(registryMutex()); // guards rhs as well
+    // (the names are numbered anew; first, so that a copy that fails half-way leaves no cached index: no lookup fills
+    // a cache while the lock is held)
+    layout_version.value.fetch_add(1, std::memory_order_acq_rel);
     next_index_ = rhs.next_index_;
     name_to_index_ = rhs.name_to_index_;
     index_to_name_ = rhs.index_to_name_;
     index_to_description_ = rhs.index_to_description_;
     index_to_unit_ = rhs.index_to_unit_;
-    layout_version.value.fetch_add(1, std::memory_order_acq_rel); // (the names are numbered anew)
     return *this;
   }
 
@@ -265,9 +267,22 @@ namespace OpenMS
     {
       return it->second;
     }
-    index_to_name_[next_index_] = name;
-    index_to_description_[next_index_] = description;
-    index_to_unit_[next_index_] = unit;
+    try
+    {
+      index_to_name_[next_index_] = name;
+      index_to_description_[next_index_] = description;
+      index_to_unit_[next_index_] = unit;
+    }
+    catch (...)
+    {
+      // (a name half registered would keep next_index_, which the next new name would get as well, and other threads'
+      // cached misses would stay valid)
+      name_to_index_.erase(it);
+      index_to_name_.erase(next_index_);
+      index_to_description_.erase(next_index_);
+      index_to_unit_.erase(next_index_);
+      throw;
+    }
     names_version.value.fetch_add(1, std::memory_order_acq_rel); // (the caches' unregistered names are void)
     remember(this, name, next_index_);
     return next_index_++;
