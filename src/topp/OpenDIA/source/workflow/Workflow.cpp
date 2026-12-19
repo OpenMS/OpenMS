@@ -50,6 +50,10 @@
 #include <thread>
 #include <unordered_set>
 
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
 namespace OpenMS::OpenDIA
 {
   namespace
@@ -411,13 +415,17 @@ namespace OpenMS::OpenDIA
       void run()
       {
         if (threads > 0) SysInfo::setOmpThreadsOfThisThread(threads);
+#ifdef _OPENMP
+        const int previous_omp_threads = threads > 0 && !SysInfo::ompThreadCountIsGlobal() ? omp_get_max_threads() : 0;
+        if (previous_omp_threads > 0) omp_set_num_threads(threads);
+#endif
         for (;;)
         {
           MSSpectrum s;
           {
             std::unique_lock<std::mutex> lock(mutex);
             ready.wait(lock, [this] { return !queue.empty() || done; });
-            if (queue.empty() || error) return;
+            if (queue.empty() || error) break;
             s = std::move(queue.front());
             queue.pop_front();
             busy = true;
@@ -438,6 +446,10 @@ namespace OpenMS::OpenDIA
           }
           space.notify_all();
         }
+#ifdef _OPENMP
+        if (previous_omp_threads > 0) omp_set_num_threads(previous_omp_threads);
+#endif
+        if (threads > 0) SysInfo::setOmpThreadsOfThisThread(0);
       }
       Interfaces::IMSDataConsumer& inner;
       std::size_t capacity;
@@ -1012,6 +1024,14 @@ namespace OpenMS::OpenDIA
         searched = panelSearch_(path, copt, say, true).panel(copt.panel_targets);
         say("Calibration: spectrum search panel=" + std::to_string(searched.size()) + " pairs");
         if (searched.size() >= CalibrationCollector::MIN_PAIRS) panel = &searched;
+        else if (sampled)
+        {
+          say("Calibration: spectrum search sample has too few pairs; searching the whole pool");
+          sampled = false;
+          searched = panelSearch_(path, copt, say, false).panel(copt.panel_targets);
+          say("Calibration: spectrum search panel=" + std::to_string(searched.size()) + " pairs");
+          if (searched.size() >= CalibrationCollector::MIN_PAIRS) panel = &searched;
+        }
       }
       while (!calibrated)
       {

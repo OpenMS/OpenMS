@@ -63,6 +63,7 @@ namespace
     MSSpectrum s;
     s.setMSLevel(2);
     s.setType(SpectrumSettings::SpectrumType::PROFILE);
+    s.setIMPeakType(IMPeakType::IM_PROFILE);
     s.setRT(100.0);
     Precursor p;
     p.setMZ(527.5);
@@ -218,6 +219,7 @@ int main()
       return single_scan;
     }());
     centroid_spectrum.setType(SpectrumSettings::SpectrumType::CENTROID);
+    centroid_spectrum.setIMPeakType(IMPeakType::IM_CENTROIDED);
     centroid.consumeSpectrum(centroid_spectrum);
     centroid.finish();
     require(std::isfinite(centroid.score(5, 0)), "centroided singleton mobility clusters retained");

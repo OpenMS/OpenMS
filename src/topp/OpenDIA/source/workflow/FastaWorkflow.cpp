@@ -350,6 +350,8 @@ namespace OpenMS::OpenDIA
                    number(run_options.search_valley_fraction) + "\nim_tolerance_scale=" + number(run_options.im_tolerance_scale) +
                    "\nsearch_peaks=" + std::to_string(run_options.calibration.search_peaks) + "\nsearch_im_slice=" + number(run_options.calibration.search_im_slice) +
                    "\nsearch_ppm=" + number(run_options.calibration.search_ppm) + "\nsearch_im=" + number(run_options.calibration.search_im) +
+                   "\nsearch_pool=" + std::to_string(run_options.calibration.search_pool) + "\nsurvey_stage2_window_s=" +
+                   number(run_options.survey_stage2_window_s) +
                    "\nmin_transitions=" + std::to_string(run_options.min_transitions) + "\nim_array_as_vssc=" +
                    (run_options.im_array_as_vssc ? "1" : "0") + "\npanel_targets=" + std::to_string(run_options.calibration.panel_targets) +
                    "\nwindow_panel_targets=" + std::to_string(run_options.window_panel_targets) +

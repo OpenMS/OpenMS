@@ -954,9 +954,9 @@ namespace OpenMS::OpenDIA
           for (const auto& s : in.seeds)
             if (s.positive && in.fold[s.row] != k && have.insert(s.row).second) { rows.push_back(s.row); ++positives; }
         }
-        last_positives = positives;
         for (std::uint32_t w : comp.winners)
           if (in.decoy[w]) rows.push_back(w);
+        last_positives = positives;
         label.assign(rows.size(), 0);
         std::fill(label.begin(), label.begin() + positives, 1);
         for (std::uint32_t row : rows) valid.push_back(in.pair_hash[row] % 100 < o.validation_percent);

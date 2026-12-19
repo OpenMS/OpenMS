@@ -107,7 +107,9 @@ namespace
 
   void same(const MSSpectrum& a, const MSSpectrum& b, const std::string& what)
   {
-    require(a.getRT() == b.getRT() && a.getMSLevel() == b.getMSLevel() && a.getType() == b.getType(), what + ": RT/level/type");
+    require(a.getRT() == b.getRT() && a.getMSLevel() == b.getMSLevel() && a.getType() == b.getType() &&
+                a.getIMPeakType() == b.getIMPeakType(),
+            what + ": RT/level/type");
     require(a.size() == b.size(), what + ": size");
     for (std::size_t i = 0; i < a.size(); ++i)
       require(a[i].getMZ() == b[i].getMZ() && a[i].getIntensity() == b[i].getIntensity(), what + ": peak " + std::to_string(i));
@@ -152,6 +154,8 @@ int main()
   input.push_back(make(1, 12.0, 20, true, false, true));
   input[1].setType(SpectrumSettings::SpectrumType::CENTROID);
   input[4].setType(SpectrumSettings::SpectrumType::PROFILE);
+  input[1].setIMPeakType(IMPeakType::IM_PROFILE);
+  input[4].setIMPeakType(IMPeakType::IM_CENTROIDED);
   {
     OpenDIA::SpectrumCache cache((base / "c1").string());
     require(std::filesystem::exists(base / "c1" / "spectra.bin"), "cache file created");

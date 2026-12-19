@@ -216,7 +216,7 @@ namespace OpenMS::OpenDIA
     // Only the windows and the usable peaks are kept here: slices and clusters are made in parallel in finish().
     Raw raw;
     raw.rt = spectrum.getRT();
-    raw.profile = spectrum.getType() == SpectrumSettings::SpectrumType::PROFILE;
+    raw.profile = spectrum.getIMPeakType() == IMPeakType::IM_PROFILE;
     for (const auto& precursor : spectrum.getPrecursors())
     {
       Region region;
