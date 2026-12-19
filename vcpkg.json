@@ -134,6 +134,14 @@
         }
       ]
     },
+    "tdl": {
+      "description": "Take yaml-cpp, needed by TDL (-DENABLE_TDL=ON, CWL support), from vcpkg instead of fetching it.",
+      "dependencies": [
+        {
+          "name": "yaml-cpp"
+        }
+      ]
+    },
     "lp-highs": {
       "description": "Deprecated no-op: HiGHS is the only linear programming solver backend and a regular dependency."
     }
