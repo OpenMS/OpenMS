@@ -422,6 +422,7 @@ namespace OpenMS::OpenDIA
   void CalibrationCollector::validate_() const
   {
     if (options_.panel_targets < 50 || !(options_.search_ppm > 0.0) || !(options_.search_im > 0.0) ||
+        !(std::isfinite(options_.search_im_slice) && options_.search_im_slice >= 0.0) ||
         options_.candidates == 0 || options_.seed_half_window == 0 || options_.em_knots < 3 || options_.map_library_bins < 2 ||
         options_.map_run_bins < 10 ||
         !(options_.anchor_fdr > 0.0 && options_.anchor_fdr < 1.0))

@@ -94,7 +94,7 @@ namespace OpenMS::OpenDIA
     threads_(threads < 1 ? 1 : threads), max_clusters_(max_clusters), im_array_as_vssc_(im_array_as_vssc)
   {
     if (!(search_ppm > 0.0)) throw std::invalid_argument("PanelSearch: search_ppm must be positive");
-    if (!(im_slice >= 0.0)) throw std::invalid_argument("PanelSearch: im_slice must not be negative");
+    if (!(std::isfinite(im_slice) && im_slice >= 0.0)) throw std::invalid_argument("PanelSearch: im_slice must be finite and not negative");
     if (!(im_tolerance >= 0.0)) throw std::invalid_argument("PanelSearch: im_tolerance must not be negative");
     const std::size_t members = 2 * pairs_.size();
     if (members >= (std::size_t{1} << (32 - SLOT_BITS))) throw std::invalid_argument("PanelSearch: too many pairs");
@@ -201,7 +201,7 @@ namespace OpenMS::OpenDIA
 
   void PanelSearch::consumeSpectrum(MSSpectrum& spectrum)
   {
-    if (spectrum.getMSLevel() != 2 || spectrum.empty()) return;
+    if (spectrum.getMSLevel() != 2 || spectrum.empty() || !std::isfinite(spectrum.getRT())) return;
     const DataArrays::FloatDataArray* mobility = nullptr;
     if (spectrum.containsIMData())
     {
@@ -213,6 +213,9 @@ namespace OpenMS::OpenDIA
         mobility = &spectrum.getFloatDataArrays()[index];
       }
     }
+    const double scalar_im = spectrum.getDriftTime();
+    const bool scalar_valid = mobility == nullptr && spectrum.getDriftTimeUnit() == DriftTimeUnit::VSSC &&
+                              std::isfinite(scalar_im) && scalar_im > 0.0;
     // Only the windows and the usable peaks are kept here: slices and clusters are made in parallel in finish().
     Raw raw;
     raw.rt = spectrum.getRT();
@@ -230,12 +233,18 @@ namespace OpenMS::OpenDIA
         region.im_lower = precursor.getDriftTime() - precursor.getDriftTimeWindowLowerOffset();
         region.im_upper = precursor.getDriftTime() + precursor.getDriftTimeWindowUpperOffset();
       }
+      else if (scalar_valid)
+      {
+        region.im_lower = scalar_im;
+        region.im_upper = scalar_im;
+      }
       raw.regions.push_back(region);
     }
     if (raw.regions.empty()) return;
     raw.mz.reserve(spectrum.size());
     raw.intensity.reserve(spectrum.size());
-    if (mobility != nullptr) raw.im.reserve(spectrum.size());
+    if (mobility != nullptr || scalar_valid) raw.im.reserve(spectrum.size());
+    raw.per_peak_im = mobility != nullptr;
     for (std::size_t i = 0; i < spectrum.size(); ++i)
     {
       const double intensity = spectrum[i].getIntensity();
@@ -244,6 +253,10 @@ namespace OpenMS::OpenDIA
       {
         if (!std::isfinite((*mobility)[i])) continue;
         raw.im.push_back((*mobility)[i]);
+      }
+      else if (scalar_valid)
+      {
+        raw.im.push_back(static_cast<float>(scalar_im));
       }
       raw.mz.push_back(spectrum[i].getMZ() / mz_factor_);
       raw.intensity.push_back(static_cast<float>(intensity));
@@ -278,7 +291,7 @@ namespace OpenMS::OpenDIA
         const double half = m * search_ppm_ * 1e-6;
         if (count == 0 || m - half > reach)
         {
-          if (mobility && raw.profile && count == 1) clusters.pop_back();
+          if (mobility && raw.per_peak_im && raw.profile && count == 1) clusters.pop_back();
           clusters.push_back({m - half, m + half, intensity});
           reach = m + half;
           count = 1;
@@ -290,7 +303,7 @@ namespace OpenMS::OpenDIA
           ++count;
         }
       }
-      if (mobility && raw.profile && count == 1) clusters.pop_back();
+      if (mobility && raw.per_peak_im && raw.profile && count == 1) clusters.pop_back();
       // The most intense clusters only (they are the likely fragment ions; the others add matches by chance).
       if (max_clusters_ > 0 && clusters.size() > max_clusters_)
       {
@@ -329,12 +342,14 @@ namespace OpenMS::OpenDIA
     for (const auto& region : raw.regions)
     {
       const auto inside = [&](std::size_t i) { return !mobility || !(raw.im[i] < region.im_lower || raw.im[i] > region.im_upper); };
-      if (!mobility || im_slice_ <= 0.0)
+      if (!mobility || !raw.per_peak_im || im_slice_ <= 0.0)
       {
         mz.clear();
         for (std::size_t i = 0; i < raw.mz.size(); ++i)
           if (inside(i)) mz.emplace_back(raw.mz[i], raw.intensity[i]);
-        add(region.window, mz, -std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity());
+        const double lower = raw.per_peak_im ? -std::numeric_limits<double>::infinity() : region.im_lower;
+        const double upper = raw.per_peak_im ? std::numeric_limits<double>::infinity() : region.im_upper;
+        add(region.window, mz, lower, upper);
         continue;
       }
       // Mobility slices [j x im_slice, (j + 2) x im_slice): a peak is in slices j and j - 1, j = floor(im / im_slice).
