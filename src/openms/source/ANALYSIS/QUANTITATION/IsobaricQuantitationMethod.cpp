@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <iterator> // std::size
 
 namespace OpenMS
@@ -194,7 +195,7 @@ namespace OpenMS
             throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,std::string("Correction entry #") + affected_channel_idx + " in channel ID " + contributing_channel + " must be one of na/NA/-1 or a floating point number representation!", c);
           }
 
-          if (correction < 0.0 || correction > 100.0)
+          if (!std::isfinite(correction) || correction < 0.0 || correction > 100.0) // also NaN ("nan" parses)
           {
             throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,std::string("Correction entry #") + affected_channel_idx + " in channel ID " + contributing_channel + " must be a percentage between 0 and 100!", c);
           }
@@ -207,8 +208,14 @@ namespace OpenMS
         }
         affected_channel_idx++;
       }
+      // the impurities leave no share for the channel itself (a negative diagonal); 1e-9: a sum of exactly 100 % that is
+      // not exact in floating point
+      if (self_contribution < -1e-9)
+      {
+        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, std::string("The corrections for channel ") + getChannelInformation()[contributing_channel].name + " (ID #" + contributing_channel + ") sum to more than 100%!", l);
+      }
       // set reduced self contribution
-      channel_frequency(contributing_channel, contributing_channel) = self_contribution / 100.0;
+      channel_frequency(contributing_channel, contributing_channel) = std::max(0.0, self_contribution) / 100.0;
       // increment channel index
       ++contributing_channel;
     }

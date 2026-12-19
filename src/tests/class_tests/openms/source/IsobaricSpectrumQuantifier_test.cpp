@@ -671,6 +671,17 @@ START_SECTION(std::vector<Result> quantifyAll(const MSExperiment& exp, Summary* 
     TEST_REAL_SIMILAR(no_precursor_results[0].quant_purity, -1.0)
     TEST_REAL_SIMILAR(no_precursor_results[0].id_purity, -1.0)
   }
+
+  // a method set to resolved TMT 6-plex after the parameters: the reporter mass shift is checked again before quantifying
+  TMTSixPlexQuantitationMethod later;
+  IsobaricSpectrumQuantifier q3(later);
+  Param p3 = q3.getParameters();
+  p3.setValue("reporter_mass_shift", 0.01); // accepted for nominal reporter ions
+  q3.setParameters(p3);
+  Param mp = later.getParameters();
+  mp.setValue("reporter_resolution", "resolved");
+  later.setParameters(mp);
+  TEST_EXCEPTION(Exception::InvalidParameter, q3.quantifyAll(exp))
 }
 END_SECTION
 

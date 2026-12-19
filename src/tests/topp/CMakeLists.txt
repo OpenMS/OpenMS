@@ -3765,6 +3765,47 @@ if (NOT MSVC) # currently some minor numeric differences on windows. needs fixin
     -DTSV_FILE=${TESTS_TEMP_DIR}/OpenNuXL_isobaric_output.tmp.tsv
     -P ${DATA_DIR_TOPP}/OpenNuXL_isobaric_test.cmake)
   set_tests_properties("TOPP_OpenNuXL_isobaric_quantification" PROPERTIES DEPENDS "TOPP_OpenNuXL_isobaric")
+  # isobaric:correction_matrix: a matrix without impurities, with isotope correction, leaves the intensities as they are
+  # (the checks above); a matrix with a row missing fails before the search
+  add_test("TOPP_OpenNuXL_isobaric_matrix" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
+  ${DATA_DIR_TOPP}/OpenNuXL_isobaric_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_matrix_output.tmp.idXML -out_tsv ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_matrix_output.tmp.tsv -NuXL:decoys "false" -isobaric:type tmt6plex -isobaric:isotope_correction true
+  -isobaric:correction_matrix 0/0/0/0 0/0/0/0 0/0/0/0 0/0/0/0 0/0/0/0 0/0/0/0)
+  add_test("TOPP_OpenNuXL_isobaric_matrix_quantification" ${CMAKE_COMMAND}
+    -DIDXML_FILE=${TESTS_TEMP_DIR}/OpenNuXL_isobaric_matrix_output.tmp.idXML
+    -DTSV_FILE=${TESTS_TEMP_DIR}/OpenNuXL_isobaric_matrix_output.tmp.tsv
+    -P ${DATA_DIR_TOPP}/OpenNuXL_isobaric_test.cmake)
+  set_tests_properties("TOPP_OpenNuXL_isobaric_matrix_quantification" PROPERTIES DEPENDS "TOPP_OpenNuXL_isobaric_matrix")
+  add_test("TOPP_OpenNuXL_isobaric_matrix_invalid" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
+  ${DATA_DIR_TOPP}/OpenNuXL_isobaric_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_matrix_invalid_output.tmp.idXML -NuXL:decoys "false" -isobaric:type tmt6plex
+  -isobaric:correction_matrix 0.0/0.0/8.3/0.3 0.0/0.1/7.8/0.1 0.0/1.3/5.7/0.1 0.0/1.5/5.7/0.1 0.0/3.1/3.6/0.0)
+  set_tests_properties("TOPP_OpenNuXL_isobaric_matrix_invalid" PROPERTIES PASS_REGULAR_EXPRESSION "Invalid isobaric settings for tmt6plex: .*Expected 6 entries")
+  # isobaric:reporter_resolution (TMT 6-plex): 20 % of 126 at +1 (126 + 13C). Of the 1250 of 126, 1000 are measured at
+  # 126; 'nominal' takes the other 250 from 127 (2000 measured: 1750), 'resolved' leaves them at the unmeasured 127C
+  foreach(resolution nominal resolved)
+    if (resolution STREQUAL "nominal")
+      set(expected_intensities 1250 1750 3000 4000 5000 6000)
+    else()
+      set(expected_intensities 1250 2000 3000 4000 5000 6000)
+    endif()
+    add_test("TOPP_OpenNuXL_isobaric_${resolution}" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
+    ${DATA_DIR_TOPP}/OpenNuXL_isobaric_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_${resolution}_output.tmp.idXML -out_tsv ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_${resolution}_output.tmp.tsv -NuXL:decoys "false" -isobaric:type tmt6plex -isobaric:isotope_correction true
+    -isobaric:reporter_resolution ${resolution} -isobaric:correction_matrix 0/0/20/0 0/0/0/0 0/0/0/0 0/0/0/0 0/0/0/0 0/0/0/0)
+    add_test("TOPP_OpenNuXL_isobaric_${resolution}_quantification" ${CMAKE_COMMAND}
+      -DIDXML_FILE=${TESTS_TEMP_DIR}/OpenNuXL_isobaric_${resolution}_output.tmp.idXML
+      -DTSV_FILE=${TESTS_TEMP_DIR}/OpenNuXL_isobaric_${resolution}_output.tmp.tsv
+      "-DINTENSITIES=${expected_intensities}"
+      -P ${DATA_DIR_TOPP}/OpenNuXL_isobaric_test.cmake)
+    set_tests_properties("TOPP_OpenNuXL_isobaric_${resolution}_quantification" PROPERTIES DEPENDS "TOPP_OpenNuXL_isobaric_${resolution}")
+  endforeach()
+  add_test("TOPP_OpenNuXL_isobaric_resolved_invalid" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
+  ${DATA_DIR_TOPP}/OpenNuXL_isobaric_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_resolved_invalid_output.tmp.idXML -NuXL:decoys "false" -isobaric:type tmt10plex
+  -isobaric:reporter_resolution resolved)
+  set_tests_properties("TOPP_OpenNuXL_isobaric_resolved_invalid" PROPERTIES PASS_REGULAR_EXPRESSION "'isobaric:reporter_resolution' applies to TMT 6-plex only")
+  # resolved TMT 6-plex with a reporter mass shift that reaches the C/N partners fails before the search
+  add_test("TOPP_OpenNuXL_isobaric_resolved_mass_shift" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
+  ${DATA_DIR_TOPP}/OpenNuXL_isobaric_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_resolved_mass_shift_output.tmp.idXML -NuXL:decoys "false" -isobaric:type tmt6plex
+  -isobaric:reporter_resolution resolved -isobaric:reporter_mass_shift 0.01)
+  set_tests_properties("TOPP_OpenNuXL_isobaric_resolved_mass_shift" PROPERTIES PASS_REGULAR_EXPRESSION "Invalid isobaric settings for tmt6plex: .*reporter mass shifts <= 0.003")
   # the reporter ion S/N: OpenNuXL_isobaric_noise_input.mzML is OpenNuXL_isobaric_input.mzML (not indexed) with the noise
   # sampled by the instrument (MS:1002743-MS:1002745) in every spectrum: noise 100 and baseline 50 from 100 to 200 Th, so
   # S/N = (I - 50) / 100, i.e. 9.5 (126) to 59.5 (131), and I / 100 without baseline subtraction

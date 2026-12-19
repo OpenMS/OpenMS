@@ -154,18 +154,30 @@ namespace OpenMS
     min_precursor_purity_ = getParameters().getValue("min_precursor_purity");
     max_precursor_isotope_deviation_ = getParameters().getValue("precursor_isotope_deviation");
     interpolate_precursor_purity_ = getParameters().getValue("purity_interpolation") == "true";
-    Size number_of_channels = quant_method_->getNumberOfChannels();
 
     // the ranges depend on the channel centers only: computed once here, not for each spectrum in extractSingleSpec()
     range_centers_.clear();
     for (const auto& channel : quant_method_->getChannelInformation()) { range_centers_.push_back(channel.center); }
     closest_ranges_ = closestRanges(quant_method_->getChannelInformation());
 
-    /* check for sensible parameters */
-    if ((( number_of_channels == 10) || (number_of_channels == 11))
-        && reporter_mass_shift_ > TMT_10AND11PLEX_CHANNEL_TOLERANCE)
+    checkReporterMassShift(*quant_method_, reporter_mass_shift_);
+  }
+
+  void IsobaricChannelExtractor::checkReporterMassShift(const IsobaricQuantitationMethod& method, double reporter_mass_shift)
+  {
+    if (reporter_mass_shift <= TMT_10AND11PLEX_CHANNEL_TOLERANCE) return;
+    const Size number_of_channels = method.getNumberOfChannels();
+    if (number_of_channels == 10 || number_of_channels == 11)
     {
       throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Error: Both TMT-10plex and TMT-11plex require reporter mass shifts <= 0.003 to avoid channel ambiguity!");
+    }
+    // resolved TMT 6-plex: a wider window takes the unmeasured C/N partner (6.3 mTh away) for an empty channel, and the
+    // matrix of 'reporter_resolution' "resolved" no longer subtracts it
+    if (method.getMethodType() == IsobaricQuantitationMethod::MethodType::TMT_6PLEX
+        && method.getParameters().exists("reporter_resolution")
+        && method.getParameters().getValue("reporter_resolution").toString() == "resolved")
+    {
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Error: TMT-6plex with 'reporter_resolution' resolved requires reporter mass shifts <= 0.003 to keep the C/N partners (e.g. 127C) out of the channels!");
     }
   }
 

@@ -87,6 +87,10 @@ public:
      * @param[in] exp reference to the MSExperiment for finding precursors etc.
      * @param[out] channel_qc vector of pairs of m/z and channel index for storing channel QC information
      * @return std::vector<double> extracted intensities for each channel (0 if no peak was found)
+     *
+     * @note Does not check 'reporter_mass_shift' against the method (it may run in parallel): setting the parameters
+     *       does, with the method's parameters at that time. A caller that changes the method's parameters afterwards
+     *       (e.g. 'reporter_resolution' of TMT 6-plex) calls checkReporterMassShift() itself.
      */
     std::vector<double> extractSingleSpec(Size spec_idx, const MSExperiment& exp, std::vector<std::pair<double, unsigned>>& channel_qc);
 
@@ -133,6 +137,18 @@ public:
       Spectra without scan window annotation are assumed to cover them.
     */
     static bool scanWindowCoversChannels(const MSSpectrum& spec, const IsobaricQuantitationMethod& method, double tolerance = 0.0);
+
+    /**
+      @brief Checks that @p reporter_mass_shift keeps the reporter ions of @p method apart: at most 0.003 Th for TMT
+      10/11-plex, whose channels are 6.3 mTh apart, and for TMT 6-plex with 'reporter_resolution' "resolved", whose
+      unmeasured C/N partners are as close.
+
+      Called when the parameters are set and by IsobaricSpectrumQuantifier before quantifying (extractChannels()
+      quantifies with one), so that a method changed after the parameters were set is checked too.
+
+      @throws Exception::InvalidParameter if the mass shift is wider
+    */
+    static void checkReporterMassShift(const IsobaricQuantitationMethod& method, double reporter_mass_shift);
 
 private:
     /// The used quantitation method (itraq4plex, tmt6plex,..).
