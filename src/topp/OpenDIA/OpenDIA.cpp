@@ -809,6 +809,11 @@ protected:
     pool.threads = options.threads;
     pool.parallel_runs = getIntOption_("parallel_runs");
     pool.memory_limit_gb = getDoubleOption_("memory_limit");
+    // The memory of one run, measured in the first passes: the cross-run pass sizes its pool from it when its peak lets
+    // several runs share the memory, so none of its runs is measured alone (on the benchmark sets its peak is below that
+    // of the first passes).
+    OpenDIA::RunPool::Options::Measurement run_memory;
+    pool.measurement = &run_memory;
     using Say = std::function<void(const std::string&)>;
     // Per-run outputs of a final result: optional features and the candidate evidence.
     const auto writeRun = [&](const std::string& name, OpenDIA::RunResult& result, double seconds, int threads, const Say& say)
@@ -979,6 +984,8 @@ protected:
                std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - align_start).count()));
       std::vector<std::uint64_t> cross_sizes;
       for (const std::size_t r : analyzed_index) cross_sizes.push_back(sizes[r]);
+      // A cross-run result replaces the earlier result of its run: it keeps no memory beyond what is already held.
+      run_memory.kept_kb = 0.0;
       const auto cross_failures = OpenDIA::RunPool::run(cross_sizes, pool, pooled(
         [&](std::size_t k)
         { return "Cross-run RT pass " + std::to_string(k + 1) + "/" + std::to_string(results.size()) + ": " +

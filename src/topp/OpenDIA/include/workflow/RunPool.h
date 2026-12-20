@@ -37,7 +37,8 @@ namespace OpenMS::OpenDIA
       above the memory before that run (its transient peak) and the memory that the run keeps after it ends (its
       result for the cross-run reports). The other runs then share the memory that is still available
       (SysInfo::getAvailableMemory(), or memory_limit_gb): the kept memory of every remaining run is set aside first,
-      and each run at the same time needs one transient peak.
+      and each run at the same time needs one transient peak. A measurement of an earlier call (Options::measurement)
+      replaces the run alone: all runs share the memory from the start.
     - Before a run starts, the available memory must hold one transient peak. If it does not, the run waits for a
       running run to end (a run starts anyway when no other run is running).
 
@@ -65,6 +66,16 @@ namespace OpenMS::OpenDIA
       std::function<bool(std::size_t&, std::string&)> available_memory_kb;
       /// Cores that the process may use. Default: SysInfo::getAvailablePhysicalCores(). Tests can replace it.
       std::function<int()> cores;
+      /// Memory of one run measured by an earlier call (for example the first passes, for the cross-run pass), and the
+      /// memory measured by this call. If it holds a transient peak on entry, the automatic number of runs uses it and no
+      /// run is measured alone. A call that measures a run writes its measurement here. Null: measure in this call only.
+      struct Measurement
+      {
+        double transient_kb = 0.0; ///< Peak of one run above the process memory before it (0: not measured).
+        double kept_kb = 0.0;      ///< Memory one run keeps after it ends.
+        int threads = 0;           ///< The threads of the measured run.
+      };
+      Measurement* measurement = nullptr;
       /// Full OpenMP synchronization is available. Tests can replace this decision.
 #ifdef _OPENMP
       bool openmp_synchronization = true;
