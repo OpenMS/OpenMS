@@ -78,9 +78,11 @@ namespace
       {
         std::ofstream out(to_path(path_), std::ios::binary | std::ios::trunc);
         out.write(reinterpret_cast<const char*>(features.data()), static_cast<std::streamsize>(bytes));
+        // Buffered writes can succeed while the final flush/close fails (for example when the disk fills).
+        // Do not release the only in-memory copy until the stream has closed successfully.
+        out.close();
         if (!out)
         {
-          out.close();
           remove_();
           return false;
         }
