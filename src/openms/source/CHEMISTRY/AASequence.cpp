@@ -9,6 +9,7 @@
 #include <OpenMS/CHEMISTRY/ResidueModification.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
+#include "SatelliteIonHelpers.h"
 
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/CHEMISTRY/ResidueDB.h>
@@ -377,10 +378,10 @@ namespace
 
   void AASequence::validateSatelliteIon_(Residue::ResidueType type) const
   {
-    if (peptide_.empty()) return;
-    if ((type == Residue::DIon && !peptide_.back()->hasSatelliteLoss()) ||
-        (type == Residue::WIon && !peptide_.front()->hasSatelliteLoss()) ||
-        (type == Residue::VIon && !peptide_.front()->hasVLoss()))
+    if (peptide_.empty() || (type != Residue::DIon && type != Residue::WIon && type != Residue::VIon)) return;
+    const Residue& residue = type == Residue::DIon ? *peptide_.back() : *peptide_.front();
+    const bool has_loss = type == Residue::VIon ? residue.hasVLoss() : residue.hasSatelliteLoss();
+    if (!has_loss || !Internal::supportsSatelliteTerminus(*this, type, size()))
     {
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
           "Cannot calculate " + Residue::getResidueTypeName(type) + " for unsupported or modified cleavage residue.", toString());

@@ -113,6 +113,20 @@ def test_reject_malformed_satellite_annotations(text):
         p.MzPAF.parse(text)
 
 
+@pytest.mark.parametrize("text", ["d3", "w4", "d4", "w3", "w4^2"])
+def test_unspecified_satellite_subtype(text):
+    seq = p.AASequence.fromString("GLITAK")
+    ann = p.MzPAF.parse(text)
+    assert p.MzPAF.toString(ann) == text
+    assert p.MzPAF.calculateTheoreticalMZ(ann, seq) is None
+
+
+def test_thr_satellite_subtypes():
+    seq = p.AASequence.fromString("GLITAK")
+    assert p.MzPAF.calculateTheoreticalMZ(p.MzPAF.parse("wa3"), seq) == pytest.approx(288.155397, abs=1e-5)
+    assert p.MzPAF.calculateTheoreticalMZ(p.MzPAF.parse("wb3"), seq) == pytest.approx(286.176133, abs=1e-5)
+
+
 def test_satellite_ions_theoretical_mz():
     """Test theoretical m/z calculations for d, v, and w satellite ions."""
     seq = p.AASequence.fromString("PEPTIDER")
