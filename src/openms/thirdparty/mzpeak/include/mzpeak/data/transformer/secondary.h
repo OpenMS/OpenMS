@@ -11,6 +11,7 @@ directory of this repository.
 #include <cstdint>
 
 #include "mzpeak/data/array_index.h"
+#include "mzpeak/util/decoders.h"
 #include "mzpeak/util/types.h"
 
 namespace MzPeak::Data::Transformer::Secondary {
@@ -34,6 +35,14 @@ public:
    * `chunk_transform` column.
    */
   result_type operator()(int64_t, const std::shared_ptr<arrow::Array>&) const;
+
+  /**
+   * What operator() does to a chunk, for the decoder to do on the raw
+   * values (OpenMS local change): the chunks it returns unchanged.
+   * `std::nullopt` for Numpress, which needs the chunk as an Arrow
+   * array, and for an unknown transform, which operator() rejects.
+   */
+  std::optional<Util::Decoders::RawStep<T>> raw_step(int64_t) const;
 
 private:
   std::string dim_name_;
@@ -77,6 +86,23 @@ Decoder<T>::operator()(int64_t, const std::shared_ptr<arrow::Array>& src) const
   }
 
   std::unreachable();
+}
+
+/******************************************************************************/
+template <Util::supported_type T>
+std::optional<Util::Decoders::RawStep<T>> Decoder<T>::raw_step(int64_t) const
+{
+  using Step = Util::Decoders::RawStep<T>;
+
+  if (!transform_.has_value()) return Step{};
+
+  const std::optional<Schema::PSI::Transform::Type> type = transform_.value().type();
+  if (type == Schema::PSI::Transform::ZeroIntensityTrim ||
+      type == Schema::PSI::Transform::ZeroIntensityInterpolation) {
+    return Step{}; // handled by the null decoder, as in operator()
+  } else {
+    return std::nullopt;
+  }
 }
 
 } // namespace MzPeak::Data::Transformer::Secondary

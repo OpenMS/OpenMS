@@ -259,8 +259,9 @@ namespace OpenMS::OpenDIA
       return nullptr;
     }
 
-    double selectedQ(const EntityRun& run, const ReportingOptions& options)
+    double selectedQ(const QuantifiedEntity& entity, const EntityRun& run, const ReportingOptions& options)
     {
+      if (options.inference_context == "global") return entity.global_q_value;
       return options.inference_context == "experiment-wide" ? run.experiment_q_value : run.q_value;
     }
 
@@ -320,7 +321,7 @@ namespace OpenMS::OpenDIA
 
   bool entityRunPasses(const QuantifiedEntity& entity, const EntityRun& run, double threshold, const ReportingOptions& options)
   {
-    return !entity.decoy && passes(selectedQ(run, options), entity.global_q_value, threshold);
+    return !entity.decoy && passes(selectedQ(entity, run, options), entity.global_q_value, threshold);
   }
 
   void validateReportRunNames(const std::vector<std::string>& runs)
@@ -352,8 +353,8 @@ namespace OpenMS::OpenDIA
     if (format != "tsv" && format != "parquet" && format != "both") throw std::invalid_argument("Report format must be tsv, parquet, or both");
     for (const double threshold : {options.peakgroup_fdr, options.peptide_fdr, options.protein_fdr})
       if (!std::isfinite(threshold) || threshold < 0 || threshold > 1) throw std::invalid_argument("Report FDR thresholds must be in [0,1]");
-    if (options.inference_context != "run-specific" && options.inference_context != "experiment-wide")
-      throw std::invalid_argument("Report inference context must be run-specific or experiment-wide");
+    if (options.inference_context != "run-specific" && options.inference_context != "experiment-wide" && options.inference_context != "global")
+      throw std::invalid_argument("Report inference context must be run-specific, experiment-wide or global");
     validateReportRunNames([&] {
       std::vector<std::string> names;
       for (const auto& run : runs) names.push_back(run.run);
@@ -407,11 +408,12 @@ namespace OpenMS::OpenDIA
       {
         const auto* pe = evidence(peptide, r);
         const auto* pg = evidence(group, r);
-        const bool pass_peak = !precursor.decoy && passes(window->q_value, global, options.peakgroup_fdr);
+        const double run_q = quantification.runQ(r, p, window->q_value);
+        const bool pass_peak = !precursor.decoy && passes(run_q, global, options.peakgroup_fdr);
         const bool pass_peptide = pass_peak && peptide && !peptide->decoy && pe
-                               && passes(selectedQ(*pe, options), peptide->global_q_value, options.peptide_fdr);
+                               && passes(selectedQ(*peptide, *pe, options), peptide->global_q_value, options.peptide_fdr);
         const bool pass_group = pass_peak && group && !group->decoy && pg
-                             && passes(selectedQ(*pg, options), group->global_q_value, options.protein_fdr);
+                             && passes(selectedQ(*group, *pg, options), group->global_q_value, options.protein_fdr);
         const auto feature_id = outputFeatureId(runs[r].run, std::string(precursor.id), window->candidate);
         if (!feature_ids.insert(feature_id).second)
         {
@@ -420,7 +422,7 @@ namespace OpenMS::OpenDIA
         Row row{feature_id, run_names[r]};
         row.insert(row.end(), values.begin(), values.end());
         const Row rest{number(window->peak.rt_apex), number(window->peak.rt_start), number(window->peak.rt_end),
-                       number(window->peak.area), std::string("raw_ms2_area"), number(window->score), number(window->q_value),
+                       number(window->peak.area), std::string("raw_ms2_area"), number(window->score), number(run_q),
                        number(global), precursor.decoy, options.inference_context};
         row.insert(row.end(), rest.begin(), rest.end());
         // Preserve every context's statistics even when another context supplies the gate.

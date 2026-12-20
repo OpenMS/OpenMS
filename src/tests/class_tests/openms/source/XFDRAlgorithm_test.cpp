@@ -89,4 +89,47 @@ TEST_EQUAL(peptide_ids[276].getHits()[0].getMetaValue("XFDR:FDR"), -0.025)
 
 END_SECTION
 
+START_SECTION([EXTRA] a hit in the last bin of the score histograms gets the FDR of that bin)
+{
+  // The scores range from 0 to 589. With binsize 7, the histograms have 85 bins, and the best hit (588.42) is in the
+  // last one, [588, 589]. The FDRs had one value less (bin centres up to 589 - 7/2), and this hit read past their end.
+  PeptideIdentificationList peptide_ids;
+  std::vector<ProteinIdentification> protein_ids;
+  XQuestResultXMLFile().load(OPENMS_GET_TEST_DATA_PATH("XFDRAlgorithm_input.xquest.xml"), peptide_ids, protein_ids);
+  XFDRAlgorithm fdr_algorithm;
+  Param algo_param = fdr_algorithm.getParameters();
+  algo_param.setValue("binsize", 7.0);
+  fdr_algorithm.setParameters(algo_param);
+  TEST_EQUAL(fdr_algorithm.run(peptide_ids, protein_ids[0]), XFDRAlgorithm::ExitCodes::EXECUTION_OK)
+  const PeptideHit* best = nullptr;
+  for (const PeptideIdentification& pep_id : peptide_ids)
+  {
+    for (const PeptideHit& ph : pep_id.getHits())
+    {
+      if (best == nullptr || ph.getScore() > best->getScore()) { best = &ph; }
+    }
+  }
+  TEST_REAL_SIMILAR(best->getScore(), 588.42140391132)
+  // the q-value of the last bin: the lowest FDR of all bins (negative here: XFDR estimates (D - 2 FD) / T)
+  TEST_REAL_SIMILAR(double(best->getMetaValue("XFDR:FDR")), -1.0 / 43.0)
+}
+END_SECTION
+
+START_SECTION([EXTRA] a score range wider than Int counts its bins without overflow)
+{
+  // the score bounds are Int: max - min = 3e9 overflowed in Int arithmetic
+  PeptideIdentificationList peptide_ids;
+  std::vector<ProteinIdentification> protein_ids;
+  XQuestResultXMLFile().load(OPENMS_GET_TEST_DATA_PATH("XFDRAlgorithm_input.xquest.xml"), peptide_ids, protein_ids);
+  peptide_ids[0].getHits()[0].setScore(-1.5e9);
+  peptide_ids[1].getHits()[0].setScore(1.5e9);
+  XFDRAlgorithm fdr_algorithm;
+  Param algo_param = fdr_algorithm.getParameters();
+  algo_param.setValue("binsize", 1e8);
+  fdr_algorithm.setParameters(algo_param);
+  TEST_EQUAL(fdr_algorithm.run(peptide_ids, protein_ids[0]), XFDRAlgorithm::ExitCodes::EXECUTION_OK)
+  TEST_EQUAL(peptide_ids[1].getHits()[0].metaValueExists("XFDR:FDR"), true)
+}
+END_SECTION
+
 END_TEST

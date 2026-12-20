@@ -56,6 +56,18 @@ namespace OpenMS
       },
       "Correction matrix for isotope distributions (see documentation); use the following format: <-2Da>/<-1Da>/<+1Da>/<+2Da>; e.g. '0/0.3/4/0', '0.1/0.3/3/0.2'");
 
+    defaults_.setValue("reporter_resolution", "nominal", "How the -1/+1 impurities of 'correction_matrix' (mostly one 13C) are "
+      "treated. 'resolved': they fall on the unused C/N partner (126 + 13C is 127C, 6.3 mTh from the measured 127N), so they are "
+      "only taken from the channel's own intensity; the -2/+2 impurities still fall on the measured channels. The same as "
+      "'tmt10plex' with the rows of the matrix on 126, 127N, 128C, 129N, 130C and 131 (like it, it ignores the 15N part of "
+      "the -1 impurity of 127N, 129N and 131, which lands on the channel below). For Orbitrap reporter scans from about 10k "
+      "at m/z 200 (7,500 at m/z 400 is 10.6k at m/z 200; nearly exact from about 20k; also SPS-MS3, TurboTMT) with centroids "
+      "of the peak height (PeakPickerHiRes, the instrument's), where a partner adds at most its tail to a centroid; needs a "
+      "reporter_mass_shift of at most 0.003 Th. 'nominal' (the default, as in earlier versions): they fall on the "
+      "neighbouring 6-plex channels. For ion trap reporter scans, below about 8k at m/z 200, or centroiding that sums the "
+      "merged area.");
+    defaults_.setValidStrings("reporter_resolution", {"nominal", "resolved"});
+
     defaultsToParam_();
   }
 
@@ -96,7 +108,20 @@ namespace OpenMS
   Matrix<double> TMTSixPlexQuantitationMethod::getIsotopeCorrectionMatrix() const
   {
     StringList iso_correction = ListUtils::toStringList<std::string>(getParameters().getValue("correction_matrix"));
-    return stringListToIsotopeCorrectionMatrix_(iso_correction);
+    Matrix<double> m = stringListToIsotopeCorrectionMatrix_(iso_correction);
+    if (getParameters().getValue("reporter_resolution").toString() == "resolved")
+    {
+      // the -1/+1 impurities land on the unmeasured C/N partners: off the neighbouring channels, kept off the diagonal
+      for (const IsobaricChannelInformation& channel : channels_)
+      {
+        for (const Size column : {Size(1), Size(2)}) // -1 and +1
+        {
+          const Int target = channel.affected_channels[column];
+          if (target >= 0) m(target, channel.id) = 0.0;
+        }
+      }
+    }
+    return m;
   }
 
   Size TMTSixPlexQuantitationMethod::getReferenceChannel() const

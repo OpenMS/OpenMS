@@ -372,7 +372,8 @@ namespace OpenMS::OpenDIA
     // different folds are not on one scale. The rounds form one chain: round k trains on the competition of round k - 1.
     // The number of rounds is fixed in advance. No round is chosen by its target count: a choice on the targets at
     // q <= positive_q would select on the statistic that gives the reported q-values. Only a degenerate round (no
-    // positives or negatives, or a fold whose held-out scores are all equal) stops the chain at the round before.
+    // positives or negatives, or a fold whose held-out scores are all equal) stops the chain at the round before. A
+    // fold that loses all its targets at q <= positive_q in a round keeps its scores of the round before.
     const auto compete = [&](const std::vector<float>& sc) { return CrossFitScorer::perFoldCompetition(in, sc); };
     const auto foldTargets = [&](const CrossFitScorer::Competition& c)
     {
@@ -465,8 +466,28 @@ namespace OpenMS::OpenDIA
         if (log) log(line + ", constant model in" + constant + ": discarded, stop");
         break;
       }
+      CrossFitScorer::Competition next_comp = compete(next);
+      // A fold that had targets at q <= positive_q before the round and has none after it lost its order (a held-out
+      // failure of its model): that fold keeps its scores of the round before, the other folds go on. The competition
+      // is inside each fold, so the kept fold's competition is the one of the round before.
+      std::vector<std::uint8_t> lost(n_folds, 0);
+      std::string lost_text;
+      const auto before = foldsWithoutPassingTargets(in, comp, positive_q);
+      for (const auto& f : foldsWithoutPassingTargets(in, next_comp, positive_q))
+        if (f.competed && std::none_of(before.begin(), before.end(), [&](const auto& b) { return b.fold == f.fold; }))
+        {
+          lost[f.fold] = 1;
+          lost_text += " " + std::to_string(f.fold);
+        }
+      if (!lost_text.empty())
+      {
+        for (std::size_t r = 0; r < n; ++r)
+          if (lost[in.fold[r]]) next[r] = s[r];
+        next_comp = compete(next);
+        line += ", no targets at q <= " + std::to_string(positive_q) + " in fold" + lost_text + " (scores of the round before kept)";
+      }
       s.swap(next);
-      comp = compete(s);
+      comp = std::move(next_comp);
       done = round;
       if (log) log(line + ", targets per fold " + joined(foldTargets(comp)));
     }

@@ -214,6 +214,16 @@ Manager::minimal_spectrum_metadata(
 }
 
 /******************************************************************************/
+std::shared_ptr<const SpectrumExtras> Manager::spectrum_extras(
+    const std::function<std::shared_ptr<const SpectrumExtras>()>& build) const
+{
+  // Locked across the build for the reason spectrum_metadata() gives.
+  std::lock_guard<std::mutex> guard(spectrum_extras_mutex_);
+  if (!spectrum_extras_) spectrum_extras_ = build();
+  return spectrum_extras_;
+}
+
+/******************************************************************************/
 std::unique_ptr<Util::Parquet> Manager::parquet(const Schema::File& file) const
 {
   // Every Parquet opens its OWN handle -- the file position is per reader and

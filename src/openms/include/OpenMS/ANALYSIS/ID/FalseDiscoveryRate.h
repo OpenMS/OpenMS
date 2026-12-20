@@ -90,10 +90,27 @@ public:
     void apply(std::vector<ProteinIdentification>& ids) const;
 
     /**
-    @brief Calculate the FDR based on PEPs or PPs (if present) and modifies the IDs inplace
+    @brief Calculate protein q-values from the posterior probabilities of a protein inference, without decoys
 
-    @param[in,out] ids protein identifications, containing PEP scores (not necessarily) annotated with target decoy.
+    The estimated FDR of accepting all targets with a score at least as good as s is the mean posterior error
+    probability (PEP) of these targets; it is a q-value already, as it never decreases with s. Equal scores are accepted
+    together; scores within 1e-9 of each other count as equal (posteriors that differ only by rounding). Proteins and
+    groups whose target/decoy annotation says decoy are left out of the mean; they get the q-value at their score (and
+    are removed unless @em add_decoy_proteins is set). Proteins without annotation count as targets. Proteins and groups
+    without a valid score (NaN or infinite) take no part in the estimate and get the q-value 1, also when no score is
+    valid at all. A run without proteins is left unchanged.
+    Unlike the target-decoy FDR, this needs no decoys, and is only as good as the calibration of the posteriors.
+
+    Writes the score type "q-value"; the old score is kept as meta value (old score type + "_score").
+
+    @param[in,out] id Protein identification run with posterior probabilities or posterior error probabilities
+    @param[in] groups_too Also calculate q-values for the indistinguishable protein groups (from their posteriors) and
+               record their score type (Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE)
+    @throws Exception::InvalidValue if the score type is neither a posterior probability nor a PEP
     */
+    void applyEstimated(ProteinIdentification& id, bool groups_too = true) const;
+
+    /// Same as applyEstimated(ProteinIdentification&, bool) on the first run of @p ids (with groups)
     void applyEstimated(std::vector<ProteinIdentification>& ids) const;
 
     /**
@@ -235,8 +252,9 @@ private:
     /// calculates the FDR, given two vectors of scores
     void calculateFDRs_(std::map<double, double>& score_to_fdr, std::vector<double>& target_scores, std::vector<double>& decoy_scores, bool q_value, bool higher_score_better) const;
 
-    /// calculates an estimated FDR (based on P(E)Ps) given a vector of score value pairs and fills a map for lookup
-    /// in scores_to_FDR
+    /// calculates estimated q-values (mean PEP of the targets at least as good) for posterior probabilities
+    /// (@p higher_score_better) or PEPs, and fills a map from every score in @p scores_labels to its q-value.
+    /// Labels > 0 are targets. Non-finite (NaN, infinite) scores are skipped. Scores within 1e-9 of the best one of a block are ties.
     void calculateEstimatedQVal_(std::map<double, double> &scores_to_FDR,
                                  ScoreToTgtDecLabelPairs &scores_labels,
                                  bool higher_score_better) const;

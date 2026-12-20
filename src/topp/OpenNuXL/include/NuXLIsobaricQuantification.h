@@ -44,7 +44,16 @@ namespace OpenMS
     struct Settings
     {
       std::string type = "none";           ///< the canonical name of the method (IsobaricQuantitationMethod::methodTypeName()); "none": no quantification
-      bool isotope_correction = true;      ///< correct the intensities for isotope impurities (with the method's default correction matrix)
+      bool isotope_correction = true;      ///< correct the intensities for isotope impurities (with correction_matrix)
+      /// the isotope correction matrix, one row per channel in the method's format (e.g. TMT: "<-2>/<-1>/<+1>/<+2>" in
+      /// percent, as on the reagent lot's data sheet; TMT 32/35-plex: the rows of the non-deuterated channels in their
+      /// 8-column format, the deuterated ones keeping the method's default, or the rows of all channels in the 14-column
+      /// format); empty: the method's default
+      StringList correction_matrix;
+      /// TMT 6-plex only: the method's 'reporter_resolution', "nominal" (the -1/+1 impurities of correction_matrix add
+      /// to the next channels) or "resolved" (they land on the unmeasured C/N partners: they reduce a label's own
+      /// channel but add to no other channel)
+      std::string reporter_resolution = "nominal";
       double reporter_mass_shift = 0.002;  ///< maximal m/z deviation of a reporter ion from its theoretical m/z, in Th
       double min_reporter_intensity = 0.0; ///< reporter ions below this intensity are ignored
       bool sn_subtract_baseline = true;    ///< S/N of a reporter ion: (I - B) / N with the sampled baseline B (false: I / N)
@@ -78,6 +87,17 @@ namespace OpenMS
     /// @throws Exception::InvalidParameter if @p type is not one of types()
     static std::vector<std::string> channelNames(const std::string& type);
 
+    /**
+      @brief Checks the type, the correction matrix and the extraction settings of @p settings (nothing for type
+      "none"), as quantify() would.
+
+      @throws Exception::InvalidParameter if the type is unknown, the correction matrix does not have the method's
+              number of rows (see Settings::correction_matrix), reporter_resolution is not "nominal" for another type than TMT 6-plex, or reporter_mass_shift is
+              too wide for the channels (more than 0.003 Th for TMT 10/11-plex and resolved TMT 6-plex);
+              Exception::InvalidValue if a row of the matrix is malformed (columns, numbers)
+    */
+    static void checkSettings(const Settings& settings);
+
     /// The meta values annotated for method @p type, for the TSV export (empty for "none"): the intensity per channel,
     /// the purity, the MS3 spectrum and the S/N per channel (empty cells where a value is not annotated, e.g. the MS3
     /// spectrum of MS2 data, or the S/N of a spectrum without noise data)
@@ -92,7 +112,9 @@ namespace OpenMS
       @return the quantified spectra (status QUANTIFIED), by native ID of the MS2 spectrum. Logs how many have an S/N,
               and why the others have none.
 
-      @throws Exception::InvalidParameter if the type is unknown or "none"
+      @throws Exception::InvalidParameter if the type is unknown or "none", the correction matrix does not have the
+              method's number of rows (Exception::InvalidValue if a row is malformed), reporter_resolution is not "nominal" for
+              another type than TMT 6-plex, or reporter_mass_shift is too wide for the channels (see checkSettings())
     */
     static Quantifications quantify(const MSExperiment& exp, const Settings& settings);
 

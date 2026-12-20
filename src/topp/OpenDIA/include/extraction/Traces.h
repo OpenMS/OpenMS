@@ -120,7 +120,7 @@ namespace OpenMS::OpenDIA
     /// enableByIonCounts() with the modified sequence of every window given by @p sequence (window index); ions are
     /// generated once per @p precursor_key.
     void enableByIonCounts(const std::function<const std::string&(std::size_t)>& sequence,
-                           const std::function<std::uint64_t(std::size_t)>& precursor_key, double ppm, double intensity_min);
+                           const std::function<std::uint64_t(std::size_t)>& precursor_key, double ppm);
 
     void consumeSpectrum(MSSpectrum& spectrum) override;
     void consumeChromatogram(MSChromatogram&) override;
@@ -184,15 +184,15 @@ namespace OpenMS::OpenDIA
 
       Requires enableEvidence() first; only spectra within its core half width of the apex are considered. For every
       theoretical singly charged b and y ion of the library sequence (modifications included) between 150.06 and 2000 Th,
-      the nearest spectrum peak within @p ppm counts as a match if its intensity exceeds @p intensity_min. Ion mobility is
-      ignored (points are pooled). Targets and decoys are treated identically. Results are in TraceEvidence::byion_b/_y.
+      the nearest spectrum peak within @p ppm counts as a match if its intensity exceeds the median peak intensity of that
+      spectrum (a floor that does not depend on the instrument's intensity scale). Ion mobility is ignored (points are
+      pooled). Targets and decoys are treated identically. Results are in TraceEvidence::byion_b/_y.
 
       @param[in] library The library passed to the constructor (sequences are read from its compounds).
       @param[in] ppm Matching half width in ppm.
-      @param[in] intensity_min Minimum intensity of the matched peak.
       @throws Exception::InvalidParameter If evidence is not enabled, a tolerance is not positive or a sequence cannot be parsed.
     */
-    void enableByIonCounts(const OpenDIA::Library& library, double ppm, double intensity_min);
+    void enableByIonCounts(const OpenDIA::Library& library, double ppm);
     /**
       @brief Evidence of sample i; requires enableEvidence().
 
@@ -246,7 +246,8 @@ namespace OpenMS::OpenDIA
     std::vector<float> byion_mz_;                           ///< Pooled ion m/z: per sample, b ions then y ions.
     std::vector<std::array<std::uint32_t, 3>> byion_range_; ///< Per sample: first b, first y, end in byion_mz_.
     double byion_ppm_ = 0.0;
-    double byion_intensity_min_ = 0.0;
+    double byion_floor_ = 0.0;  ///< Median peak intensity of the spectrum being consumed.
+    std::vector<float> byion_intensities_; ///< Scratch for byion_floor_.
     // Streaming mode (see the constructor).
     static constexpr std::uint32_t NO_SLOT = std::numeric_limits<std::uint32_t>::max();
     static constexpr std::size_t SLOT_CHUNK = 16384;

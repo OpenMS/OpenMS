@@ -5264,6 +5264,8 @@ def testPeakFileOptions():
      PeakFileOptions.setMSLevels
      PeakFileOptions.setMetadataOnly
      PeakFileOptions.setWriteSupplementalData
+     PeakFileOptions.getSampledNoise
+     PeakFileOptions.setSampledNoise
     """
 
     pfo = pyopenms.PeakFileOptions()
@@ -5287,6 +5289,10 @@ def testPeakFileOptions():
     assert pfo.hasIMRange()
     assert pfo.getIMRange().minX() == 0.8
     assert pfo.getIMRange().maxX() == 1.2
+    assert pfo.getSampledNoise() == pyopenms.PeakFileOptions.SampledNoise.FORMAT_DEFAULT
+    pfo.setSampledNoise(pyopenms.PeakFileOptions.SampledNoise.SKIP)
+    assert pfo.getSampledNoise() == pyopenms.PeakFileOptions.SampledNoise.SKIP
+    assert pyopenms.PeakFileOptions(pfo).getSampledNoise() == pyopenms.PeakFileOptions.SampledNoise.SKIP
 
 @report
 def testMRMMapping():

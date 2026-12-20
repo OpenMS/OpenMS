@@ -1324,6 +1324,87 @@ START_SECTION((static void removeGroupScoreThreshold(ProteinIdentification& prot
 }
 END_SECTION
 
+START_SECTION(([EXTRA] FilterPeptideEvidences copies the filter for each peptide hit))
+{
+  // stateful filter: keeps only the first evidence it sees
+  struct KeepFirst
+  {
+    int calls = 0;
+    bool operator()(const PeptideEvidence&) { return ++calls == 1; }
+  };
+  PeptideEvidence ev_a, ev_b;
+  ev_a.setProteinAccession("A");
+  ev_b.setProteinAccession("B");
+  PeptideHit hit;
+  hit.setPeptideEvidences({ev_a, ev_b});
+  PeptideIdentification pep;
+  pep.setHits({hit, hit});
+  PeptideIdentificationList peptides = {pep};
+
+  KeepFirst filter;
+  IDFilter::FilterPeptideEvidences(filter, peptides);
+  // each hit gets a fresh copy of the filter, the caller's filter is not modified:
+  TEST_EQUAL(peptides[0].getHits()[0].getPeptideEvidences().size(), 1)
+  TEST_EQUAL(peptides[0].getHits()[1].getPeptideEvidences().size(), 1)
+  TEST_EQUAL(peptides[0].getHits()[1].getPeptideEvidences()[0].getProteinAccession(), "A")
+  TEST_EQUAL(filter.calls, 0)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] HasMatchingAccession on peptide hits ignores empty accessions))
+{
+  PeptideEvidence ev_empty, ev_a, ev_b;
+  ev_a.setProteinAccession("A");
+  ev_b.setProteinAccession("B");
+  PeptideHit hit;
+  hit.setPeptideEvidences({ev_empty, ev_b});
+
+  set<std::string> with_empty = {"", "A"};
+  // the evidence with an empty accession must not match the empty string in the set:
+  TEST_EQUAL(IDFilter::HasMatchingAccession<PeptideHit>(with_empty)(hit), false)
+  set<std::string> with_b = {"B"};
+  TEST_EQUAL(IDFilter::HasMatchingAccession<PeptideHit>(with_b)(hit), true)
+  hit.setPeptideEvidences({ev_a});
+  TEST_EQUAL(IDFilter::HasMatchingAccession<PeptideHit>(with_empty)(hit), true)
+  hit.setPeptideEvidences({});
+  TEST_EQUAL(IDFilter::HasMatchingAccession<PeptideHit>(with_empty)(hit), false)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] keepBestPeptideHits keeps all tied best hits (lower score better)))
+{
+  PeptideIdentification pep;
+  pep.setHigherScoreBetter(false);
+  vector<PeptideHit> hits;
+  for (double score : {0.3, 0.1, 0.2, 0.1, 0.1})
+  {
+    PeptideHit hit;
+    hit.setScore(score);
+    hits.push_back(hit);
+  }
+  pep.setHits(hits);
+  PeptideIdentificationList peptides = {pep};
+  IDFilter::keepBestPeptideHits(peptides);
+  TEST_EQUAL(peptides[0].getHits().size(), 3)
+  for (const PeptideHit& hit : peptides[0].getHits())
+  {
+    TEST_REAL_SIMILAR(hit.getScore(), 0.1)
+  }
+  // all hits tied:
+  pep.setHits({hits[1], hits[3]});
+  peptides = {pep};
+  IDFilter::keepBestPeptideHits(peptides);
+  TEST_EQUAL(peptides[0].getHits().size(), 2)
+  // single hit is untouched; empty ID stays empty:
+  pep.setHits({hits[0]});
+  PeptideIdentification empty_pep;
+  peptides = {pep, empty_pep};
+  IDFilter::keepBestPeptideHits(peptides);
+  TEST_EQUAL(peptides[0].getHits().size(), 1)
+  TEST_EQUAL(peptides[1].getHits().size(), 0)
+}
+END_SECTION
+
 START_SECTION((static void keepNBestHits(AnnotatedMSRun& annotated_data, Size n)))
 {
   ProteinIdentification prot;

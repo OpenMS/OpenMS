@@ -401,6 +401,29 @@ int main()
     check(absent, "a fold without decoy winners competes in neither tailCompetition nor perFoldCompetition");
   }
 
+  // 5g. No signal: the seeds are noise, so a self-training round finds no positives. Each fold keeps its current model
+  // and the run returns scores (a weak run reports few IDs instead of failing).
+  {
+    std::vector<bool> truth;
+    const auto in = synthetic(3000, 3, 0.0, 33, truth);
+    CrossFitScorer::Options o;
+    o.max_epochs = 4;
+    o.steps_per_epoch = 10;
+    o.batch_positive = 64;
+    o.batch_negative = 256;
+    o.hidden = 8;
+    o.embed = 2;
+    o.seed = 5;
+    o.threads = 2;
+    bool threw = false;
+    CrossFitScorer::Result res;
+    try { res = CrossFitScorer::run(in, o); } catch (const std::exception& e) { threw = true; std::cerr << e.what() << '\n'; }
+    check(!threw && res.q_value.size() == in.rows(), "a run without signal keeps its current models and returns scores");
+    std::size_t passing = 0;
+    for (std::size_t r = 0; r < res.q_value.size(); ++r) passing += !in.decoy[r] && res.q_value[r] <= 0.01;
+    check(passing <= 10, "a run without signal passes almost no target at q <= 0.01 (" + std::to_string(passing) + ")");
+  }
+
   // 6. Input validation.
   {
     std::vector<bool> truth;

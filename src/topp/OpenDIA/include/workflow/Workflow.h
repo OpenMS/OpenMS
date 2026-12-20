@@ -9,6 +9,7 @@
 #pragma once
 
 #include <calibration/Calibration.h>
+#include <calibration/PanelSearch.h>
 #include <scoring/Scorer.h>
 #include <extraction/Search.h>
 
@@ -105,6 +106,8 @@ namespace OpenMS::OpenDIA
     std::unordered_map<std::string, std::uint32_t, IdHash, std::equal_to<>> index;
     /// Calibration candidates: (target, DECOY_ partner or UINT32_MAX) in precursor order, as CalibrationCollector pairs them.
     std::vector<std::pair<std::uint32_t, std::uint32_t>> calibration_pairs;
+    /// The pairs a spectrum search may choose a calibration panel from (RunOptions::panel_search); empty: calibration_pairs.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> search_pairs;
     std::vector<std::uint32_t> sibling_group_sizes;
     std::size_t pairs = 0;
     std::size_t unpaired_targets = 0;  ///< Targets without a decoy (Precursor::unpaired).
@@ -150,20 +153,27 @@ namespace OpenMS::OpenDIA
   {
     CalibrationOptions calibration;
     std::size_t window_panel_targets = 300000;  ///< Windowed second calibration pass (0 disables).
-    std::size_t max_peaks = 5;
+    /// If the calibration on the library panel fails (RunDataError), also in its windowed pass, choose a new panel by a
+    /// spectrum-centric search of the run (PanelSearch) over AnalysisLibrary::search_pairs and calibrate again.
+    bool panel_search = true;
+    /// Calibrate on the spectrum-search panel from the start (the library panel is the fallback, once), if the search
+    /// pool has more pairs than the panel takes.
+    bool panel_search_first = false;
+    /// Candidate peaks per precursor (best co-elution first). 0 = automatic: AUTO_INITIAL_PEAKS in the survey and the
+    /// first pass, then adaptiveMaxPeaks() of the first pass for the later passes.
+    std::size_t max_peaks = 0;
     double search_valley_fraction = 0.5;        ///< XicPickerOptions::valley_fraction of the candidate search.
     /// Multiplies the calibrated 1/K0 half width used by the search, the grid, the trace tensor and the interference
     /// resolver (default 0.6; 1 = as calibrated). The written calibration JSON keeps the calibrated value.
     double im_tolerance_scale = 0.6;
     double trace_tolerance_ppm = 10.0;  ///< Trace-tensor fragment half width in ppm (default 10). Must be positive.
     int gbm_rounds = 5;                 ///< GBM rescore rounds (default 5, fixed; only a degenerate round stops the chain early).
-    double gbm_positive_q = 0.01;       ///< GBM positives: target winners at this per-fold q (default 0.01).
+    double gbm_positive_q = 0.01;       ///< GBM positives, and the seed positives of the sibling rescoring: target winners at this per-fold q (default 0.01).
     std::size_t min_transitions = 1;
     std::size_t population_min_support = 3;     ///< Pairs whose best candidate has fewer supporting fragments are dropped.
     double grid_half_width_s = 15.0;
     double grid_extraction_ppm = 17.5;
     double byion_ppm = 10.0;
-    double byion_intensity_min = 300.0;
     double core_half_width_s = 4.0;
     double anchor_apex_s = 5.0;                 ///< An anchor labels the window of its precursor with apex within this.
     std::size_t decoy_seeds = 6000;
@@ -180,11 +190,18 @@ namespace OpenMS::OpenDIA
     /// Parent directory of a run-local spectrum cache: the first raw read writes MS1/MS2 there and the later passes
     /// replay it (same spectra, same order; outputs unchanged). Removed after the run. Empty = read the raw file each pass.
     std::string spectrum_cache_dir;
+    /// Spectrum caches kept between the stages of the job (null: none). A run takes its kept cache instead of writing a
+    /// new one.
+    std::shared_ptr<SpectrumCacheStore> cache_store;
+    /// Give the run's complete cache to cache_store at the end, for a later stage that reads the run again.
+    bool keep_cache = false;
     /// Extraction with a spectrum cache runs per group of precursors (contiguous in m/z, about equal windows each); each
     /// group replays only the cached spectra that can isolate its precursors. Per-window results are unchanged, and
     /// extraction memory follows the groups in flight. 0 = auto (16). Without a cache extraction is one group.
     std::size_t extraction_groups = 0;
-    /// Groups extracted concurrently, each with threads / this many threads. 0 = auto (threads / 4, at least 1).
+    /// Groups extracted concurrently, each with threads / this many threads. 0 = auto (threads / 2, at least 1). With
+    /// 16 threads on Astral runs, two threads per group extract about 20 % faster than four. One thread per group is not
+    /// faster (extraction is then memory bound) and holds more memory.
     std::size_t extraction_parallel = 0;
     /// Optional native .xipm visualization export, after the final scoring pass. Empty disables all export work.
     std::string peakmaps_path;
@@ -192,22 +209,18 @@ namespace OpenMS::OpenDIA
     double peakmaps_rt_padding_s = 15.0;
     bool peakmaps_include_decoys = false;
     std::uint64_t peakmaps_run_id = 0;
-    /// XicPickerOptions::normalized_coelution in the FASTA survey search only (RunAnalysis::survey).
-    bool survey_normalized_coelution = false;
-    /// Two-stage survey (RunAnalysis::survey): stage 1 searches the first survey_stage1_fragments fragments of each
-    /// precursor. Stage 2 searches every library fragment and the MS1 isotopes M0..M2 again, only in
-    /// +-survey_stage2_window_s around the apex of the best stage-1 peak (largest co-elution), from the spectrum cache.
-    std::size_t survey_stage1_fragments = 6;
+    /// Two-stage survey (RunAnalysis::survey): stage 1 is the calibrated spectrum-centric search. Stage 2 searches every
+    /// library fragment and the MS1 isotopes M0..M2, only in +-survey_stage2_window_s around the RT of the best stage-1
+    /// spectrum, from the spectrum cache.
     double survey_stage2_window_s = 10.0;
-    /// Stage 2 only for the top pairs of the run's stage-1 ranking (max of target and decoy best co-elution), 0 = all.
+    /// Stage 2 only for the top pairs of the run's stage-1 ranking (max of target and decoy best search score), 0 = all.
     std::size_t survey_stage2_pairs = 0;
     /// Inference of peptidoforms after the final scoring pass (IPF::inferRun); off unless ipf.enabled.
     IPF::Options ipf;
   };
 
   /// StreamSearch input from the library calibrated by @p cal (RTs shifted by @p rt_correction when given). The key of
-  /// each search precursor is its library index. @p max_fragments: only the first fragments of each precursor (library
-  /// order). @p fixed_rt: run RT per precursor that replaces the calibrated library RT (NaN: the precursor is not
+  /// each search precursor is its library index. @p fixed_rt: run RT per precursor that replaces the calibrated library RT (NaN: the precursor is not
   /// searched). Precursors with an empty ID, a non-positive m/z or no positive fragment m/z are not searched.
   /// Order (the search numbers precursors in this order): with @p fixed_rt, library order. Else the order of first
   /// appearance in the former query sort (precursor m/z, product m/z, untimed first, RT, transition ID, precursor ID),
@@ -215,12 +228,27 @@ namespace OpenMS::OpenDIA
   /// ID, then library order.
   /// @p rt_window: per precursor RT window half width in seconds (empty or 0: SearchOptions::rt_window_seconds).
   SearchLibrary makeSearchLibrary(const AnalysisLibrary& lib, const CalibrationRT& cal, const std::vector<double>& rt_correction,
-                                  std::size_t max_fragments = SIZE_MAX, const std::vector<double>* fixed_rt = nullptr,
+                                  const std::vector<double>* fixed_rt = nullptr,
                                   int threads = 0, const std::vector<double>& rt_window = {});
 
   /// q-value (run q including the transferred-subset q) at which the cross-run RT pass accepts a transferred target.
   /// Fixed, so the peptide and protein statistics (quantify) do not depend on the reporting cuts (ReportingOptions).
   inline constexpr double TRANSFER_Q = 0.01;
+
+  /// Candidate peaks per precursor of the survey and the first pass with RunOptions::max_peaks = 0.
+  inline constexpr std::size_t AUTO_INITIAL_PEAKS = 10;
+
+  /**
+    @brief Candidate peaks per precursor for the passes after the first (RunOptions::max_peaks = 0).
+
+    @p counts[r] is the number of first-pass target winners at q <= @p q whose peak had co-elution rank r, for r <
+    @p k (the first pass kept @p k peaks). About q x n of the n winners are false, spread evenly over the k ranks
+    (a false winner is a noise peak at any rank): that floor is subtracted. A geometric tail rho^r is fitted (least
+    squares of the log counts) over the ranks k / 2 to k - 1 that stay positive. The result is the smallest K >= k
+    whose expected true winners at ranks >= K are at most q x n (the cut loses no more IDs than the false ones the
+    q-value admits), at most max(k, @p cap). With fewer than two positive ranks, or no winners, the result is k.
+  */
+  std::size_t adaptiveMaxPeaks(const std::vector<std::size_t>& counts, std::size_t k, double q, std::size_t cap);
 
   /// One scored candidate window of the run (the population), with its features and result.
   struct RunWindow
@@ -256,6 +284,8 @@ namespace OpenMS::OpenDIA
     /// none), and the RT window half width of the precursors without their own window.
     std::vector<double> rt_correction;
     double rt_tolerance_s = 0.0;
+    /// Candidate peaks per precursor of the next search pass (0: RunOptions::max_peaks, or AUTO_INITIAL_PEAKS).
+    std::size_t max_peaks = 0;
     /// Per precursor 1 for a target whose windows come from the cross-run RT pass (a transfer, with its decoy partner
     /// scored in the same pass); empty without that pass. IPF fits their peak-group PEPs apart from the other windows.
     std::vector<char> transferred;
@@ -309,7 +339,7 @@ namespace OpenMS::OpenDIA
     /// What survey() measured in one run.
     struct Survey
     {
-      std::vector<double> coelution;  ///< Per library precursor: the largest stage-1 co-elution, 0 without a candidate.
+      std::vector<double> coelution;  ///< Per library precursor: its stage-1 spectrum search score, 0 without one.
       /// Per library precursor, the best stage-1 peak (precursor = library index, UINT32_MAX without one).
       std::vector<SearchPeak> best;
       /// Only the selected pairs enter stage 2. Store the complete evidence only for precursors with a peak.
@@ -326,10 +356,12 @@ namespace OpenMS::OpenDIA
     };
 
     /**
-      @brief Steps 1 and 2 only (the FASTA library prefilter): the unchanged calibration and the two-stage candidate
-      search with the calibrated tolerances (im_tolerance_scale applied as in run()). No extraction, no scoring.
-      Stage 1 is the candidate search on the first RunOptions::survey_stage1_fragments fragments. Stage 2 searches
-      every fragment and the MS1 isotopes near the best stage-1 apex of the top RunOptions::survey_stage2_pairs pairs.
+      @brief Steps 1 and 2 only (the FASTA library prefilter): the unchanged calibration and a two-stage search with the
+      calibrated tolerances. No extraction, no scoring.
+      Stage 1 is the calibrated spectrum-centric search (PanelSearch) of every search pair: the calibrated fragment m/z
+      offset and tolerance, the calibrated 1/K0 and its tolerance, and each member scored only inside its calibrated RT
+      window. Its best score is the stage-1 statistic and the RT of its best spectrum the apex. Stage 2 searches every
+      fragment and the MS1 isotopes near that apex for the top RunOptions::survey_stage2_pairs pairs.
     */
     Survey survey(const std::string& path);
 
@@ -338,14 +370,25 @@ namespace OpenMS::OpenDIA
     /// (precursor ID, run RT).
     std::vector<std::pair<std::string, double>> calibrate_(const std::string& path, RunResult& result, const Log& say,
                                                            std::chrono::steady_clock::time_point t_run);
-    /// Step 2: deliver each library precursor's candidates when its RT window closes.
+    /// The library side of precursor @p pi for the calibration; false without fragments.
+    bool describe_(std::uint32_t pi, CalibrationPrecursor& out) const;
+    /// The finished spectrum-centric search (PanelSearch) of the run over the library's search pairs (both members
+    /// calibrate), with all b and y ions of each sequence. With @p sample, over an even sample of
+    /// CalibrationOptions::search_pool of them.
+    /// With @p cal: the calibrated search of the survey (survey()), with the library fragments.
+    PanelSearch panelSearch_(const std::string& path, const CalibrationOptions& options, const Log& say, bool sample = false,
+                             const CalibrationRT* cal = nullptr);
+    /// Step 2: deliver each library precursor's candidates when its RT window closes. @p max_peaks: candidate peaks
+    /// per precursor (0: RunOptions::max_peaks, else AUTO_INITIAL_PEAKS).
     void search_(const std::string& path, const CalibrationRT& cal, const std::vector<double>& rt_correction,
                  double rt_tolerance_s, const Log& say, const StreamSearch::CandidateSink& consume,
-                 bool normalized_coelution = false, std::string_view pass = "initial",
-                 std::size_t max_fragments = SIZE_MAX, const std::vector<double>* fixed_rt = nullptr,
-                 bool ms1 = false, const std::vector<double>& rt_window = {});
-    /// Opens the run-local spectrum cache when RunOptions::spectrum_cache_dir is set.
-    void openCache_(const Log& say);
+                 std::string_view pass = "initial", const std::vector<double>* fixed_rt = nullptr,
+                 bool ms1 = false, const std::vector<double>& rt_window = {}, std::size_t max_peaks = 0);
+    /// Opens the run-local spectrum cache when RunOptions::spectrum_cache_dir is set: the cache of @p path kept by an
+    /// earlier stage (RunOptions::cache_store), else a new one.
+    void openCache_(const std::string& path, const Log& say);
+    /// Ends the cache: kept for a later stage (RunOptions::keep_cache) or removed.
+    void closeCache_(const std::string& path);
     /// Steps 2-6 into @p result (calibration set). @p rt_correction (seconds per precursor, empty = none) is added to
     /// the calibrated library RT. @p rt_window (seconds per precursor, empty or 0 = @p rt_tolerance_s) is the RT window
     /// half width.

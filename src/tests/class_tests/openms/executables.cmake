@@ -263,6 +263,7 @@ set(format_executables_list
   ThermoRawFileMetadata_test
   MzMLFile_test
   MzPeakFile_test
+  OnDiscMzPeakExperiment_test
   ImzMLFile_test
   ImzMLFile_all_modes_test
   ImzMLImagingReader_test
@@ -589,9 +590,12 @@ set(analysis_executables_list
   FeatureHandle_test
   FIAMSDataProcessor_test
   FIAMSScheduler_test
+  FLASHAnnotatorAlgorithm_test
   FLASHDeconvAlgorithm_test
   TopDownIsobaricQuantification_test
   FLASHDeconvHelperStructs_test
+  FLASHHelperClasses_ProForma_test
+  FLASHTnTCandidateRanker_test
   OpenSearchModificationAnalysis_test
   IDBoostGraph_test
   IDDecoyProbability_test
@@ -644,6 +648,7 @@ set(analysis_executables_list
   MassDecompositionAlgorithm_test
   MassDecomposition_test
   MassFeatureTrace_test
+  MassLadderAlgorithm_test
   MetaboliteFeatureDeconvolution_test
   MetaboliteSpectralMatching_test
   ModifiedPeptideGenerator_test
@@ -663,6 +668,7 @@ set(analysis_executables_list
   PoseClusteringAffineSuperimposer_test
   PoseClusteringShiftSuperimposer_test
   PrecursorPurity_test
+  ProteoformDatabase_test
   QTClusterFinder_test
   ReactionMonitoringTransition_test
   ProSEAlgorithm_test

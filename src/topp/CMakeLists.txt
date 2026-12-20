@@ -56,6 +56,17 @@ endif()
   endif()
 endforeach(i)
 
+# The FLASH tools allocate from many threads at once. On Windows the default process heap serializes such allocations on one lock,
+# so most threads wait (FLASHTnT kept 2-4 of 12 threads busy with large databases); the segment heap does not. MSVC merges this
+# manifest into the tools' default manifest. Output is unchanged; only the allocator differs.
+if(MSVC)
+  foreach(i FLASHDeconv FLASHTnT FLASHAnnotator)
+    if(TARGET ${i})
+      target_sources(${i} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/FLASH_segment_heap.manifest)
+    endif()
+  endforeach(i)
+endif()
+
 # special requirements of some tools
 # FuzzyDiff wraps the FuzzyStringComparator, which lives in the (static) class-test framework library
 target_link_libraries(FuzzyDiff OpenMSTestFramework)
