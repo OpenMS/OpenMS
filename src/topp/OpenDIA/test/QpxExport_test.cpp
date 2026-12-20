@@ -326,18 +326,74 @@ int main(int argc, char** argv)
     auto excluded = sample;
     for (auto& window : excluded.windows)
       window.score = CrossFitScorer::NOT_KEPT;
+    writeCandidateEvidence((output / "excluded").string(), lib, excluded);
     writeQpxDataset((output / "excluded").string(), lib, {excluded}, quant, {}, {});
     auto excluded_features = read(output / "excluded/opendia.feature.parquet");
-    require(column<arrow::StringArray>(excluded_features, "x_opendia_score_kept")->GetString(0) == "false", "diagnostic score mask explicit");
-    auto score_lists = column<arrow::ListArray>(excluded_features, "additional_scores");
-    auto score_structs = std::static_pointer_cast<arrow::StructArray>(score_lists->values());
-    auto score_names = std::static_pointer_cast<arrow::StringArray>(score_structs->field(0));
-    for (std::int64_t i = 0; i < score_names->length(); ++i)
-      require(score_names->GetString(i) != "opendia_score" && score_names->GetString(i) != "opendia_qvalue",
-              "masked sentinel is not a canonical margin or q-value");
-    require(intensities(excluded_features)->null_count() == 3, "unscored candidates have no canonical intensity");
+    require(excluded_features->num_rows() == 0, "unscored candidates are omitted from the canonical feature view");
+    auto excluded_candidates = read(output / "excluded/opendia/acquisition.candidates.parquet");
+    require(excluded_candidates->num_rows() == static_cast<std::int64_t>(excluded.windows.size()),
+            "unscored candidates remain in the diagnostic view");
 
-    // A row group boundary must not change values or drop rows.
+    // Cross the configured Parquet row-group boundary, not merely a conversion batch boundary.
+    auto row_group_boundary = sample;
+    row_group_boundary.windows.clear();
+    row_group_boundary.features.clear();
+    constexpr std::uint32_t row_group_rows = 256 * 4096 + 1;
+    row_group_boundary.windows.reserve(row_group_rows);
+    row_group_boundary.features.reserve(static_cast<std::size_t>(row_group_rows) * 2);
+    for (std::uint32_t i = 0; i < row_group_rows; ++i)
+    {
+      auto w = sample.windows[0];
+      w.candidate = i;
+      row_group_boundary.windows.push_back(w);
+      row_group_boundary.features.insert(row_group_boundary.features.end(), {0.25f, -0.5f});
+    }
+    writeCandidateEvidence((output / "row_group_boundary").string(), lib, row_group_boundary);
+    {
+      auto parquet_reader = parquet::ParquetFileReader::OpenFile(
+        (output / "row_group_boundary/opendia/acquisition.candidates.parquet").string());
+      require(parquet_reader->metadata()->num_rows() == row_group_rows && parquet_reader->metadata()->num_row_groups() == 2,
+              "rows crossing row-group boundary retained");
+      auto boundary_table = read(output / "row_group_boundary/opendia/acquisition.candidates.parquet");
+      require(column<arrow::Int64Array>(boundary_table, "opendia_candidate_row")->Value(0) == 0
+                && column<arrow::Int64Array>(boundary_table, "opendia_candidate_row")->Value(row_group_rows - 1) == row_group_rows - 1,
+              "row-group boundary preserves first and last candidate identities");
+    }
+
+    // Batches continue one row group: batch boundaries must not change values or drop rows.
+    // Kept and omitted rows interleaved across a chunk boundary retain their separate identities.
+    auto mixed = sample;
+    mixed.windows.clear();
+    mixed.features.clear();
+    constexpr std::uint32_t mixed_rows = 2 * 256 * 4096 + 3;
+    for (std::uint32_t i = 0; i < mixed_rows; ++i)
+    {
+      auto w = sample.windows[0];
+      w.candidate = i;
+      w.score = (i % 3 == 1) ? CrossFitScorer::NOT_KEPT : 10.0f + static_cast<float>(i);
+      mixed.windows.push_back(w);
+      mixed.features.insert(mixed.features.end(), {0.25f, -0.5f});
+    }
+    writeCandidateEvidence((output / "mixed").string(), lib, mixed);
+    writeQpxDataset((output / "mixed").string(), lib, {mixed}, {}, {}, {});
+    auto mixed_candidates = read(output / "mixed/opendia/acquisition.candidates.parquet");
+    auto mixed_features = read(output / "mixed/opendia.feature.parquet");
+    const auto expected_kept = static_cast<std::int64_t>(mixed_rows - ((mixed_rows + 1) / 3));
+    require(mixed_candidates->num_rows() == mixed_rows && mixed_features->num_rows() == expected_kept,
+            "mixed omission preserves diagnostic rows and omits only unkept canonical rows");
+    const auto mixed_candidate_ids = column<arrow::Int64Array>(mixed_candidates, "opendia_candidate_row");
+    const auto mixed_feature_ids = column<arrow::Int64Array>(mixed_features, "feature_id");
+    for (std::int64_t i = 0, kept = 0; i < mixed_rows; ++i)
+    {
+      require(mixed_candidate_ids->Value(i) == i, "diagnostic candidate IDs remain canonical");
+      if (i % 3 != 1)
+      {
+        require(mixed_feature_ids->Value(kept) == outputFeatureId(mixed.run, "original_42", static_cast<std::uint32_t>(i)),
+                "canonical IDs skip only omitted rows");
+        ++kept;
+      }
+    }
+
     auto large = sample;
     large.windows.clear();
     large.features.clear();
@@ -352,7 +408,7 @@ int main(int argc, char** argv)
     {
       // Scoped: Windows cannot remove the workspace at the end while this reader holds the file open.
       auto parquet_reader = parquet::ParquetFileReader::OpenFile((output / "large/opendia/acquisition.candidates.parquet").string());
-      require(parquet_reader->metadata()->num_rows() == 8201 && parquet_reader->metadata()->num_row_groups() == 3, "bounded row groups");
+      require(parquet_reader->metadata()->num_rows() == 8201 && parquet_reader->metadata()->num_row_groups() == 1, "batches in one row group");
     }
 #ifdef _OPENMP
     // The wave hand-off must preserve rows and row groups at every thread count.
@@ -365,7 +421,7 @@ int main(int argc, char** argv)
       writeCandidateEvidence(directory.string(), lib, large);
       const auto path = directory / "opendia/acquisition.candidates.parquet";
       auto wave_reader = parquet::ParquetFileReader::OpenFile(path.string());
-      require(wave_reader->metadata()->num_row_groups() == 3, "row groups independent of thread count");
+      require(wave_reader->metadata()->num_row_groups() == 1, "row groups independent of thread count");
       const auto table = read(path);
       if (! wave_reference) wave_reference = table;
       require(table->Equals(*wave_reference), "candidate rows independent of thread count");

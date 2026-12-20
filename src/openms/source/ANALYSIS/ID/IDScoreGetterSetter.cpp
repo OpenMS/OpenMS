@@ -44,12 +44,14 @@ namespace OpenMS
     }
   }
 
-  inline bool isFirstBetterScore_(double first, double second, bool isHigherBetter)
+  namespace
   {
-    if (isHigherBetter) return first > second; else return first < second;
+  bool isFirstBetterScore_(double first, double second, bool isHigherBetter)
+  {
+    return isHigherBetter ? first > second : first < second;
   }
 
-  inline void addToPeptideScoreMap_(
+  void addToPeptideScoreMap_(
     std::unordered_map<std::string, ScoreToTgtDecLabelPair>& seq_to_score_labels,
     const PeptideIdentification& id)
   {
@@ -81,6 +83,7 @@ namespace OpenMS
       it->second.second = is_target;
     }
   }
+  } // namespace
 
   void IDScoreGetterSetter::fillPeptideScoreMap_(
     std::unordered_map<std::string, ScoreToTgtDecLabelPair>& seq_to_score_labels,
@@ -177,8 +180,7 @@ namespace OpenMS
       auto[it, inserted] = picked_scores.try_emplace(tgt_accession, hit.getScore(), target);
       if (!inserted)
       {
-        if ((id.isHigherScoreBetter() && (hit.getScore() > it->second.first)) ||
-        (!id.isHigherScoreBetter() && (hit.getScore() < it->second.first)))
+        if (isFirstBetterScore_(hit.getScore(), it->second.first, id.isHigherScoreBetter()))
         {
           it->second = {hit.getScore(), target};
         }
@@ -189,57 +191,6 @@ namespace OpenMS
       }
     }
   }
-
-  /*static void getPickedProteinScores_(
-      ScoreToTgtDecLabelPairs& scores_labels,
-      const std::vector<ProteinIdentification::ProteinGroup> &grps,
-      const std::unordered_set<std::string> &decoy_accs,
-      const std::string& decoy_string,
-      bool prefix)
-  {
-
-    //TODO potential algorithm: Create a winner set based on single protein scores
-    // Iff a group contains at least one winner, add the group with its group score to the
-    // vector (for input to group FDR).
-    // Otherwise I feel like groups would block/steal too many singles/small groups
-    // On the other hand, with aggregational inference groups and singles will have the same scores anyway
-    std::unordered_map<std::string, std::pair<double, double>> picked_scores;
-    for (const auto& grp : grps)
-    {
-      std::string tgt_accession(grp.accessions);
-      bool target = getTDLabel_(hit);
-      if (!target)
-      {
-        if (decoy_prefix)
-        {
-          tgt_accession = StringUtils::substr(tgt_accession, decoy_string.size(),-1);
-        }
-        else
-        {
-          tgt_accession = StringUtils::substr(tgt_accession, 0,tgt_accession.size()-decoy_string.size());
-        }
-      }
-      auto[it, inserted] = picked_scores.try_emplace(tgt_accession, hit.getScore(), target);
-      if (!inserted)
-      {
-        if ((id.isHigherScoreBetter() && (hit.getScore() > it->second.first)) ||
-        (!id.isHigherScoreBetter() && (hit.getScore() < it->second.first)))
-        {
-          it->second = {hit.getScore(), target};
-        }
-        else if (hit.getScore() == it->second.first)
-        {
-          it->second = {hit.getScore(), true}; //prefer targets
-        }
-      }
-    }
-
-    scores_labels.reserve(picked_scores.size());
-    for(auto& kv : picked_scores)
-    {
-      scores_labels.emplace_back(std::move(kv.second));
-    }
-  }*/
 
   /** @ingroup setScoresFunctions
   * @brief For protein groups. Unaffected by keep_decoy_proteins. Always keeps all for now @todo.
@@ -288,16 +239,17 @@ namespace OpenMS
                                                      std::string const& score_type,
                                                      bool keep_decoys)
   {
+    auto is_decoy = [](const PeptideHit& hit)
+    {
+      const DataValue& target_decoy = hit.getMetaValue("target_decoy");
+      return target_decoy == DataValue::EMPTY || target_decoy == "decoy";
+    };
     for (auto& id : ids)
     {
       if (id.getHits().empty())
       {
         continue;
       }
-      auto is_decoy = [](const PeptideHit& hit)
-      {
-        return hit.getMetaValue("target_decoy") == DataValue::EMPTY || hit.getMetaValue("target_decoy") == "decoy";
-      };
       const auto& best_hit = id.getHits()[0];
       if (!keep_decoys && is_decoy(best_hit))
       {
@@ -313,7 +265,7 @@ namespace OpenMS
       // The best hit gets the FDR/q-value of its peptide, and so does a hit tied with it whose peptide
       // has one. Remove the other hits: they would keep their search score under the FDR/q-value score
       // type.
-      const std::string old_score_type = id.getScoreType();
+      const std::string& old_score_type = id.getScoreType(); // (set only after the loop)
       const double best_score = best_hit.getScore();
       std::vector<PeptideHit> scored;
       for (auto& hit : id.getHits())
@@ -331,4 +283,4 @@ namespace OpenMS
     }
   }
 
-} // namespace std
+} // namespace OpenMS

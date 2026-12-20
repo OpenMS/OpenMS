@@ -42,8 +42,10 @@ namespace OpenMS::OpenDIA
       std::uint16_t precursors;
       std::uint8_t level;
       std::uint8_t drift_unit;
+      std::uint8_t peak_type;
+      std::uint8_t im_peak_type;
     };
-    static_assert(sizeof(Header) == 32, "packed cache record header");
+    static_assert(sizeof(Header) == 40, "cache record header");
 
     template <class T>
     void put(std::vector<char>& out, const T* data, std::size_t count)
@@ -88,6 +90,8 @@ namespace OpenMS::OpenDIA
     h.peaks = static_cast<std::uint32_t>(spectrum.size());
     h.level = static_cast<std::uint8_t>(level);
     h.drift_unit = static_cast<std::uint8_t>(spectrum.getDriftTimeUnit());
+    h.peak_type = static_cast<std::uint8_t>(spectrum.getType());
+    h.im_peak_type = static_cast<std::uint8_t>(spectrum.getIMPeakType());
     h.precursors = static_cast<std::uint16_t>(spectrum.getPrecursors().size());
     h.im_name = NO_IM;
     h.im_values = 0;
@@ -216,6 +220,8 @@ namespace OpenMS::OpenDIA
     out.setMSLevel(h.level);
     out.setDriftTime(h.drift_time);
     out.setDriftTimeUnit(static_cast<DriftTimeUnit>(h.drift_unit));
+    out.setType(static_cast<SpectrumSettings::SpectrumType>(h.peak_type));
+    out.setIMPeakType(static_cast<IMPeakType>(h.im_peak_type));
     out.setPrecursors(std::move(precursors));
     out.resize(h.peaks);
     for (std::size_t i = 0; i < h.peaks; ++i)
@@ -302,5 +308,32 @@ namespace OpenMS::OpenDIA
     producer.join();
     if (consumer_error) std::rethrow_exception(consumer_error);
     if (producer_error) std::rethrow_exception(producer_error);
+  }
+
+  std::unique_ptr<SpectrumCache> SpectrumCacheStore::take(const std::string& run)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = caches_.find(run);
+    if (it == caches_.end()) return nullptr;
+    auto cache = std::move(it->second);
+    caches_.erase(it);
+    return cache;
+  }
+
+  bool SpectrumCacheStore::put(const std::string& run, std::unique_ptr<SpectrumCache> cache)
+  {
+    if (!cache || !cache->complete() || !cache->usable()) return false;
+    std::error_code ec;
+    const auto space = std::filesystem::space(to_path(cache->directory()), ec);
+    if (ec || space.available / std::max<std::uint64_t>(cache->bytes(), 1) < reserve_) return false;
+    std::lock_guard<std::mutex> lock(mutex_);
+    caches_[run] = std::move(cache);  // a cache kept before for the same run is removed
+    return true;
+  }
+
+  std::size_t SpectrumCacheStore::size() const
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return caches_.size();
   }
 }

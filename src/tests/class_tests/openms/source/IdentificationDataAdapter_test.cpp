@@ -652,6 +652,18 @@ START_SECTION((static void replacePrimaryScore(IdentificationData& data, const I
   TEST_EQUAL(exported.peptides[0].getScoreType(), "PEP")
   TEST_REAL_SIMILAR(exported.peptides[0].getHits()[0].getMetaValue("PEP_score"), 0.1)
   TEST_REAL_SIMILAR(exported.peptides[0].getHits()[0].getMetaValue("PEP_score~"), 0.01)
+  // A previous score whose meta value name is invalid (MetaInfoRegistry allows only ASCII) is rejected before any run
+  // changes, as in FalseDiscoveryRate::apply(): no run keeps a new score column.
+  search.setScoreType("Sc\xC3\xB6re");
+  auto invalid = Adapter::fromLegacy({search}, {peptide("Sc\xC3\xB6re", 0.1)});
+  const auto before = invalid;
+  TEST_EXCEPTION(Exception::InvalidMetaValueName,
+                 Adapter::replacePrimaryScore(invalid, q_value, [](const ID::Run&, const ID::Match&, double previous) { return previous; }, "_score"))
+  TEST_TRUE(invalid == before)
+  TEST_EXCEPTION(Exception::InvalidMetaValueName,
+                 Adapter::replacePrimaryScore(invalid, q_value, [](const ID::Run&, const ID::Match&, double previous) { return previous; }, "", true,
+                                              "Sc\xC3\xB6re_score"))
+  TEST_TRUE(invalid == before)
 }
 END_SECTION
 

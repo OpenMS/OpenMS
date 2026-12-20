@@ -16,7 +16,9 @@
 #include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/FORMAT/FileTypes.h>
 #include <OpenMS/FORMAT/DATAACCESS/MSDataStoringConsumer.h>
+#include <OpenMS/FORMAT/DATAACCESS/MSDataTransformingConsumer.h>
 #include <OpenMS/FORMAT/MzMLFile.h>
+#include <OpenMS/FORMAT/MzPeakFile.h>
 #include <OpenMS/IONMOBILITY/IMDataConverter.h>
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/FORMAT/FeatureMapArrowIO.h>
@@ -48,6 +50,7 @@
 #include "BrukerTimsTestData.h"
 #endif
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -1292,6 +1295,42 @@ START_SECTION(([EXTRA] the peaks of chosen MS levels are skipped for any format)
 }
 END_SECTION
 
+START_SECTION(([EXTRA] transformExperiment reads with the options it was called with, also when the consumer changes them))
+{
+  // MzMLFile_1.mzML (and MzPeakFile_1.mzpeak, written from it): MS levels 1, 2, 1, 1 with 15, 10, 15 and 0 peaks. At the
+  // first spectrum the consumer changes the MS levels whose peaks the handler skips: that applies from the next call on.
+  std::vector<std::string> files{OPENMS_GET_TEST_DATA_PATH("MzMLFile_1.mzML")};
+  if (MzPeakFile::isSupported()) { files.push_back(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_1.mzpeak")); }
+  for (const std::string& file : files)
+  {
+    PeakMap full;
+    FileHandler().loadExperiment(file, full);
+    TEST_EQUAL(full.size(), 4)
+    FileHandler fh;
+    fh.getOptions().setSkipPeaksMSLevels({1});
+    for (const std::vector<Int>& next : std::vector<std::vector<Int>>{{2}, {1}})
+    {
+      const std::vector<Int> skipped = fh.getOptions().getSkipPeaksMSLevels();
+      PeakMap got;
+      MSDataTransformingConsumer consumer;
+      consumer.setSpectraProcessingFunc([&](MSSpectrum& s)
+      {
+        if (got.empty()) { fh.getOptions().setSkipPeaksMSLevels(next); }
+        got.addSpectrum(s);
+      });
+      fh.transformExperiment(file, &consumer);
+      TEST_EQUAL(got.size(), full.size())
+      if (got.size() != full.size()) { continue; }
+      for (Size i = 0; i < full.size(); ++i)
+      {
+        const bool skip = std::find(skipped.begin(), skipped.end(), Int(full[i].getMSLevel())) != skipped.end();
+        TEST_EQUAL(got[i].size(), skip ? 0 : full[i].size())
+      }
+    }
+  }
+}
+END_SECTION
+
 START_SECTION(([EXTRA] the ion mobility range of the PeakFileOptions, for any format))
 {
   // FileHandler applies PeakFileOptions::setIMRange() itself, also to the formats whose readers do not know it: the peaks
@@ -1467,10 +1506,67 @@ START_SECTION(([EXTRA] the ion mobility range of the PeakFileOptions, for any fo
 }
 END_SECTION
 
+START_SECTION(([EXTRA] skipping the peaks of an MS level also drops the sampled noise arrays, with or without an ion mobility range))
+{
+  // The mzML reader reads the sampled noise arrays into meta values. It does not decode the spectra of a skipped MS
+  // level, so they have none; with an ion mobility range it decodes them (the range sees the peaks first), and
+  // FileHandler removes the peaks after it: the noise arrays must go with them.
+  const std::vector<std::string> noise{"sampled noise m/z array", "sampled noise intensity array", "sampled noise baseline array"};
+  PeakMap exp;
+  MSSpectrum ms1;
+  ms1.setRT(1.0);
+  ms1.setMSLevel(1);
+  ms1.setNativeID("spectrum=1");
+  ms1.push_back(Peak1D(100.0, 10.0f));
+  ms1.push_back(Peak1D(200.0, 10.0f));
+  ms1.setMetaValue("filter string", "FTMS + p NSI Full ms");
+  for (const std::string& name : noise) { ms1.setMetaValue(name, std::vector<double>{1.0, 2.0, 3.0}); }
+  exp.addSpectrum(ms1);
+  MSSpectrum ms2 = ms1;
+  ms2.setRT(2.0);
+  ms2.setMSLevel(2);
+  ms2.setNativeID("spectrum=2");
+  exp.addSpectrum(ms2);
+  std::string file;
+  NEW_TMP_FILE_EXT(file, ".mzML");
+  MzMLFile().store(file, exp);
+  PeakMap all;
+  FileHandler().loadExperiment(file, all);
+  TEST_EQUAL(all.size(), 2)
+  ABORT_IF(all.size() != 2)
+  TEST_EQUAL(all[0].metaValueExists(noise[0]), true) // (the precondition: the noise arrays are read)
+  for (const bool im : {false, true})
+  {
+    for (const bool stream : {false, true})
+    {
+      FileHandler fh;
+      fh.getOptions().setSkipPeaksMSLevels({1});
+      if (im) { fh.getOptions().setIMRange(DRange<1>(0.0, 100.0)); } // (the spectra have no ion mobility: both stay)
+      PeakMap loaded;
+      MSDataStoringConsumer streamed;
+      if (stream) { fh.transformExperiment(file, &streamed); }
+      else { fh.loadExperiment(file, loaded); }
+      const PeakMap& got = stream ? streamed.getData() : loaded;
+      TEST_EQUAL(got.size(), 2)
+      ABORT_IF(got.size() != 2)
+      TEST_EQUAL(got[0].size(), 0)
+      for (const std::string& name : noise)
+      {
+        TEST_EQUAL(got[0].metaValueExists(name), false)
+        TEST_EQUAL(got[1].metaValueExists(name), true)
+      }
+      TEST_STRING_EQUAL(got[0].getMetaValue("filter string").toString(), "FTMS + p NSI Full ms")
+      TEST_EQUAL(got[1].size(), 2)
+    }
+  }
+}
+END_SECTION
+
 START_SECTION(([EXTRA] skipping the peaks of an MS level keeps the chromatograms of its SRM spectra))
 {
   // SRM spectra (MS2) become chromatograms; skipping the peaks of MS2 must not empty them. One MS1 spectrum besides.
-  // (mzML only: the mzPeak writer does not store the spectrum type, so an mzPeak file of SRM spectra cannot be written)
+  // The same spectra in an mzML and an mzPeak file: both readers skip the peaks themselves and must keep those of SRM
+  // spectra.
   PeakMap srm;
   MSSpectrum survey;
   survey.setRT(0.5);
@@ -1495,9 +1591,18 @@ START_SECTION(([EXTRA] skipping the peaks of an MS level keeps the chromatograms
   NEW_TMP_FILE(file);
   file += ".mzML";
   MzMLFile().store(file, srm);
+  std::vector<std::string> files{file};
+  if (MzPeakFile::isSupported())
+  {
+    std::string mzpeak_file;
+    NEW_TMP_FILE_EXT(mzpeak_file, ".mzpeak");
+    MzPeakFile().store(mzpeak_file, srm);
+    files.push_back(mzpeak_file);
+  }
+  for (const std::string& path : files)
   {
     PeakMap full;
-    FileHandler().loadExperiment(file, full);
+    FileHandler().loadExperiment(path, full);
     TEST_EQUAL(full.getChromatograms().size(), 1)
     ABORT_IF(full.getChromatograms().size() != 1)
     TEST_EQUAL(full.getChromatograms()[0].size(), 2)
@@ -1506,7 +1611,7 @@ START_SECTION(([EXTRA] skipping the peaks of an MS level keeps the chromatograms
       FileHandler fh;
       fh.getOptions().setSkipPeaksMSLevels(levels);
       PeakMap exp;
-      fh.loadExperiment(file, exp);
+      fh.loadExperiment(path, exp);
       TEST_EQUAL(exp.getChromatograms().size(), 1)
       ABORT_IF(exp.getChromatograms().size() != 1)
       TEST_EQUAL(exp.getChromatograms()[0] == full.getChromatograms()[0], true)
@@ -1515,7 +1620,7 @@ START_SECTION(([EXTRA] skipping the peaks of an MS level keeps the chromatograms
       TEST_EQUAL(exp[0].size(), levels.size() == 2 ? 0 : 1)
       // streamed, the SRM spectra stay spectra, with their peaks
       MSDataStoringConsumer streamed;
-      fh.transformExperiment(file, &streamed);
+      fh.transformExperiment(path, &streamed);
       TEST_EQUAL(streamed.getData().size(), 3)
       ABORT_IF(streamed.getData().size() != 3)
       TEST_EQUAL(streamed.getData()[1].size(), 1)

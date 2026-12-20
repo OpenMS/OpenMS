@@ -348,11 +348,15 @@ namespace OpenMS::OpenDIA
       const std::size_t stage2_pairs = 2 * options.prefilter_pairs;
       survey_key = candidates_key + "survey=3\nstage2_pairs=" + std::to_string(stage2_pairs) + "\nmax_peaks=" + std::to_string(run_options.max_peaks) + "\nvalley_fraction=" +
                    number(run_options.search_valley_fraction) + "\nim_tolerance_scale=" + number(run_options.im_tolerance_scale) +
+                   "\nsearch_peaks=" + std::to_string(run_options.calibration.search_peaks) + "\nsearch_im_slice=" + number(run_options.calibration.search_im_slice) +
+                   "\nsearch_ppm=" + number(run_options.calibration.search_ppm) + "\nsearch_im=" + number(run_options.calibration.search_im) +
+                   "\nsearch_pool=" + std::to_string(run_options.calibration.search_pool) + "\nsurvey_stage2_window_s=" +
+                   number(run_options.survey_stage2_window_s) +
                    "\nmin_transitions=" + std::to_string(run_options.min_transitions) + "\nim_array_as_vssc=" +
                    (run_options.im_array_as_vssc ? "1" : "0") + "\npanel_targets=" + std::to_string(run_options.calibration.panel_targets) +
                    "\nwindow_panel_targets=" + std::to_string(run_options.window_panel_targets) +
-                   "\nsurvey_normalized=" + (run_options.survey_normalized_coelution ? "1" : "0") + "\nsurvey_runs=" +
-                   std::to_string(options.survey_runs) + "\npanel_retry=2\n";
+                   "\nsurvey_runs=" + std::to_string(options.survey_runs) + "\npanel_retry=2\npanel_search=" +
+                   (run_options.panel_search ? "1" : "0") + "\nstage1=search\n" + (run_options.panel_search_first ? "panel=search\n" : "");
       paths.runs_key = runsKey(runs, cache_dir);
       survey_key += paths.runs_key;
       // surveyOrder() selects runs by their file names, which the canonical paths in runs_key do not give.
@@ -377,11 +381,12 @@ namespace OpenMS::OpenDIA
       else
       {
         AnalysisLibrary lib = AnalysisLibrary::read(paths.candidates, "", log);
-        // Stage 1 searches the first survey fragments of each precursor, stage 2 also the side-file fragments.
+        // The survey searches the survey fragments of each precursor and the side-file fragments.
         addSurveyExtraFragments(lib, paths.candidates);
         // Only the panel pairs (the leading precursors) calibrate, unchanged from the validated design.
         const std::size_t panel = Preparation::surveyPanelPrecursors(paths.candidates);
-        const auto all_calibration_pairs = lib.calibration_pairs;  // every target-decoy pair (retry panel)
+        // Every target-decoy pair: the retry panel and the spectrum search of a run whose panel fails choose from them.
+        lib.search_pairs = lib.calibration_pairs;
         std::erase_if(lib.calibration_pairs, [&](const auto& pair) { return pair.first >= panel; });
         const std::size_t panel_pairs = lib.calibration_pairs.size();
         say("FASTA survey: library precursors=" + std::to_string(lib.precursors.size()) + " calibration pairs=" +
@@ -395,7 +400,7 @@ namespace OpenMS::OpenDIA
           pairs = std::max(pairs, pair_of[i] + 1);
         }
         std::vector<double> best_target(pairs, 0.0), best_decoy(pairs, 0.0);
-        // Per pair the largest stage-1 co-elution of target and decoy over the runs that calibrated (retry panel).
+        // Per pair the largest stage-1 score of target and decoy over the runs that calibrated (retry panel).
         std::vector<double> stage1_best(pairs, 0.0);
         // Learned survey: one row per run and precursor with a stage-2 peak.
         std::vector<double> pair_mass(pairs, 0.0);
@@ -410,7 +415,7 @@ namespace OpenMS::OpenDIA
           features.open(to_path(features_path));
           if (!features) throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, features_path);
           features.precision(9);
-          features << "run\tprecursor_id\tdecoy\tcharge\tcoelution\tsupport\tmatched_scans\tapex_rt_error_s\tfwhm_s\tapex_intensity\tarea\tpeaks_in_window\n";
+          features << "run\tprecursor_id\tdecoy\tcharge\tstage\tcoelution\tsupport\tmatched_scans\tapex_rt_error_s\tfwhm_s\tapex_intensity\tarea\tpeaks_in_window\n";
         }
         std::vector<std::pair<std::string, std::string>> skipped_runs;
         const std::size_t wanted = options.survey_runs == 0 ? runs.size() : std::min(options.survey_runs, runs.size());
@@ -422,6 +427,8 @@ namespace OpenMS::OpenDIA
           say("FASTA survey: run " + std::to_string(r + 1) + "/" + std::to_string(runs.size()) + ": " + runs[r]);
           RunOptions survey_options = run_options;
           survey_options.survey_stage2_pairs = stage2_pairs;
+          // The run stage reads this run again: it replays the cache.
+          survey_options.keep_cache = !options.survey_only;
           RunAnalysis analysis(lib, survey_options, [&](const std::string& line) { say("  " + line); });
           const RunAnalysis::Survey s = analysis.survey(runs[r]);
           for (std::size_t i = 0; i < lib.precursors.size(); ++i) stage1_best[pair_of[i]] = std::max(stage1_best[pair_of[i]], s.coelution[i]);
@@ -437,9 +444,17 @@ namespace OpenMS::OpenDIA
               learn_s1.push_back(static_cast<float>(c.coelution));
             }
             if (features.is_open())
-              features << r << '\t' << lib.precursors[i].id << '\t' << lib.precursors[i].decoy << '\t' << lib.precursors[i].charge << '\t'
-                       << c.coelution << '\t' << c.transition_support << '\t' << c.matched_scans << '\t' << c.apex_rt_error_seconds << '\t'
-                       << c.fwhm_seconds << '\t' << c.apex_intensity << '\t' << c.area << '\t' << c.peaks_in_window << '\n';
+            {
+              const auto* measured = s.secondPeak(i);
+              features << r << '\t' << lib.precursors[i].id << '\t' << lib.precursors[i].decoy << '\t' << lib.precursors[i].charge << "\tstage2\t"
+                       << (measured ? measured->coelution : std::numeric_limits<double>::quiet_NaN()) << '\t'
+                       << (measured ? measured->transition_support : 0) << '\t' << (measured ? measured->matched_scans : 0) << '\t'
+                       << (measured ? measured->apex_rt_error_seconds : std::numeric_limits<double>::quiet_NaN()) << '\t'
+                       << (measured ? measured->fwhm_seconds : std::numeric_limits<double>::quiet_NaN()) << '\t'
+                       << (measured ? measured->apex_intensity : std::numeric_limits<double>::quiet_NaN()) << '\t'
+                       << (measured ? measured->area : std::numeric_limits<double>::quiet_NaN()) << '\t'
+                       << (measured ? measured->peaks_in_window : 0) << '\n';
+            }
           }
         };
         std::size_t surveyed = surveyRuns(runs, options.survey_runs, survey_one,
@@ -447,19 +462,19 @@ namespace OpenMS::OpenDIA
         if (!failed_runs.empty() && surveyed < wanted)
         {
           // A low-load run can fail calibration on the fixed panel. It gets a second pass with a panel from the
-          // evidence of the runs that passed: the top pairs by stage-1 co-elution (target or decoy, so both enter the
+          // evidence of the runs that passed: the top pairs by stage-1 score (target or decoy, so both enter the
           // ranking alike), as many as the panel pairs. Only pairs that the calibration accepts (both members with
           // library RT and enough fragments) enter the ranking, so that the panel keeps its size.
           std::vector<std::uint64_t> order_tie(pairs);
           for (std::size_t k = 0; k < pairs; ++k) order_tie[k] = CrossFitScorer::fnv1a("panel" + std::to_string(k));
           std::vector<bool> eligible(pairs, false);
-          for (const auto& [target, decoy] : all_calibration_pairs)
+          for (const auto& [target, decoy] : lib.search_pairs)
             if (lib.calibrates(target, run_options.calibration) && lib.calibrates(decoy, run_options.calibration))
               eligible[pair_of[target]] = true;
           std::vector<bool> chosen(pairs, false);
           for (const auto k : Preparation::selectPanelPairs(stage1_best, order_tie, eligible, panel_pairs)) chosen[k] = true;
           std::vector<std::pair<std::uint32_t, std::uint32_t>> retry_pairs;
-          for (const auto& pair : all_calibration_pairs)
+          for (const auto& pair : lib.search_pairs)
             if (chosen[pair_of[pair.first]]) retry_pairs.push_back(pair);
           if (retry_pairs.size() < CalibrationCollector::MIN_PAIRS)
           {

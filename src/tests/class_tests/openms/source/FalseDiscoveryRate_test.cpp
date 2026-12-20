@@ -22,6 +22,7 @@
 #include <OpenMS/NativeIdentificationTest.h>
 
 #include <limits>
+#include <map>
 #include <tuple>
 ///////////////////////////
 
@@ -1922,7 +1923,312 @@ END_SECTION
 
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
-END_TEST
+START_SECTION((void applyEstimated(ProteinIdentification& id, bool groups_too = true) const))
+{
+  // posteriors of a protein inference; q = mean PEP of the targets at least as good, ties accepted together
+  auto makeRun = [](bool as_pep)
+  {
+    ProteinIdentification run;
+    run.setScoreType(as_pep ? "Posterior Error Probability" : "Posterior Probability");
+    run.setHigherScoreBetter(!as_pep);
+    const std::vector<std::tuple<std::string, double, int>> hits {
+      // accession, posterior, 1 target / 0 decoy / -1 no annotation
+      {"P1", 0.99, 1}, {"P2", 0.9, 1}, {"DECOY_X", 0.8, 0}, {"P3", 0.8, 1}, {"P4", 0.5, 1}, {"U", 0.2, -1}};
+    for (const auto& [acc, pp, td] : hits)
+    {
+      ProteinHit h;
+      h.setAccession(acc);
+      h.setScore(as_pep ? 1.0 - pp : pp);
+      if (td >= 0) h.setTargetDecoyType(td == 1 ? ProteinHit::TargetDecoyType::TARGET : ProteinHit::TargetDecoyType::DECOY);
+      run.insertHit(h);
+    }
+    auto group = [&](std::vector<std::string> accs, double pp)
+    {
+      ProteinIdentification::ProteinGroup g;
+      g.accessions = accs;
+      g.probability = as_pep ? 1.0 - pp : pp;
+      run.getIndistinguishableProteins().push_back(g);
+    };
+    group({"P1"}, 0.99);
+    group({"P2", "P3"}, 0.95);
+    group({"DECOY_X"}, 0.8);
+    group({"P4"}, 0.5);
+    return run;
+  };
 
+  for (bool as_pep : {false, true})
+  {
+    ProteinIdentification run = makeRun(as_pep);
+    FalseDiscoveryRate fdr;
+    fdr.applyEstimated(run, true);
+    TEST_EQUAL(run.getScoreType(), "q-value")
+    TEST_EQUAL(run.isHigherScoreBetter(), false)
+    // PEPs of the targets in order: 0.01, 0.1, 0.2 (tied with the decoy), 0.5, 0.8 (no annotation: target)
+    std::map<std::string, double> q;
+    for (const auto& h : run.getHits()) q[h.getAccession()] = h.getScore();
+    TEST_EQUAL(q.size(), 5) // the decoy is removed (add_decoy_proteins false)
+    TEST_REAL_SIMILAR(q["P1"], 0.01)
+    TEST_REAL_SIMILAR(q["P2"], 0.055)
+    TEST_REAL_SIMILAR(q["P3"], 0.31 / 3.0)
+    TEST_REAL_SIMILAR(q["P4"], 0.81 / 4.0)
+    TEST_REAL_SIMILAR(q["U"], 1.61 / 5.0)
+    TEST_REAL_SIMILAR(static_cast<double>(run.getHits()[0].getMetaValue(as_pep ? "Posterior Error Probability_score" : "Posterior Probability_score")),
+                      as_pep ? 0.01 : 0.99)
+    // groups: target PEPs 0.01, 0.05, (decoy group), 0.5
+    const auto& groups = run.getIndistinguishableProteins();
+    TEST_REAL_SIMILAR(groups[0].probability, 0.01)
+    TEST_REAL_SIMILAR(groups[1].probability, 0.03)
+    TEST_REAL_SIMILAR(groups[2].probability, 0.03) // the decoy group accepts no further target
+    TEST_REAL_SIMILAR(groups[3].probability, 0.56 / 3.0)
+    TEST_EQUAL(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE, "").toString(), "q-value")
+  }
+
+  // decoys kept on request, with the q-value at their score; groups untouched without groups_too
+  ProteinIdentification run = makeRun(false);
+  FalseDiscoveryRate fdr;
+  Param p = fdr.getParameters();
+  p.setValue("add_decoy_proteins", "true");
+  fdr.setParameters(p);
+  fdr.applyEstimated(run, false);
+  TEST_EQUAL(run.getHits().size(), 6)
+  TEST_REAL_SIMILAR(run.getHits()[2].getScore(), 0.31 / 3.0)
+  TEST_REAL_SIMILAR(run.getIndistinguishableProteins()[1].probability, 0.95)
+  TEST_EQUAL(run.metaValueExists(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE), false)
+
+  // an undefined posterior (NaN) takes no part in the estimate and is not accepted at any level: q = 1 (for proteins
+  // and groups), even next to a confident one
+  {
+    ProteinIdentification nan_run;
+    nan_run.setScoreType("Posterior Probability");
+    nan_run.setHigherScoreBetter(true);
+    for (const auto& [acc, pp] : std::vector<std::pair<std::string, double>>{{"P1", 0.999}, {"P2", std::numeric_limits<double>::quiet_NaN()}})
+    {
+      ProteinHit h;
+      h.setAccession(acc);
+      h.setScore(pp);
+      h.setTargetDecoyType(ProteinHit::TargetDecoyType::TARGET);
+      nan_run.insertHit(h);
+      ProteinIdentification::ProteinGroup g;
+      g.accessions = {acc};
+      g.probability = pp;
+      nan_run.getIndistinguishableProteins().push_back(g);
+    }
+    FalseDiscoveryRate().applyEstimated(nan_run, true);
+    TEST_REAL_SIMILAR(nan_run.getHits()[0].getScore(), 0.001)
+    TEST_REAL_SIMILAR(nan_run.getHits()[1].getScore(), 1.0)
+    TEST_REAL_SIMILAR(nan_run.getIndistinguishableProteins()[0].probability, 0.001)
+    TEST_REAL_SIMILAR(nan_run.getIndistinguishableProteins()[1].probability, 1.0)
+  }
+
+  // the same for infinite posteriors (+inf and -inf, proteins and groups), in both score directions; it must terminate
+  for (bool as_pep : {false, true})
+  {
+    ProteinIdentification inf_run;
+    inf_run.setScoreType(as_pep ? "Posterior Error Probability" : "Posterior Probability");
+    inf_run.setHigherScoreBetter(!as_pep);
+    const double inf = std::numeric_limits<double>::infinity();
+    for (const auto& [acc, pp] : std::vector<std::pair<std::string, double>>{{"P1", 0.999}, {"P2", inf}, {"P3", -inf}})
+    {
+      ProteinHit h;
+      h.setAccession(acc);
+      h.setScore(as_pep ? 1.0 - pp : pp);
+      h.setTargetDecoyType(ProteinHit::TargetDecoyType::TARGET);
+      inf_run.insertHit(h);
+      ProteinIdentification::ProteinGroup g;
+      g.accessions = {acc};
+      g.probability = as_pep ? 1.0 - pp : pp;
+      inf_run.getIndistinguishableProteins().push_back(g);
+    }
+    FalseDiscoveryRate().applyEstimated(inf_run, true);
+    TEST_EQUAL(inf_run.getHits().size(), 3)
+    TEST_REAL_SIMILAR(inf_run.getHits()[0].getScore(), 0.001)
+    TEST_REAL_SIMILAR(inf_run.getHits()[1].getScore(), 1.0)
+    TEST_REAL_SIMILAR(inf_run.getHits()[2].getScore(), 1.0)
+    TEST_REAL_SIMILAR(inf_run.getIndistinguishableProteins()[0].probability, 0.001)
+    TEST_REAL_SIMILAR(inf_run.getIndistinguishableProteins()[1].probability, 1.0)
+    TEST_REAL_SIMILAR(inf_run.getIndistinguishableProteins()[2].probability, 1.0)
+  }
+
+  // no valid score at all, for the groups or for the proteins: the run is still converted completely (score types,
+  // decoy removal), every invalid score gets q = 1
+  {
+    const double inf = std::numeric_limits<double>::infinity();
+    const auto makeInvalidRun = [inf](double p1, double p2, double g1, double g2)
+    {
+      ProteinIdentification run;
+      run.setScoreType("Posterior Probability");
+      run.setHigherScoreBetter(true);
+      run.setMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD, 0.5);
+      for (const auto& [acc, pp, gp, decoy] : std::vector<std::tuple<std::string, double, double, bool>>{
+             {"P1", p1, g1, false}, {"P2", p2, g2, false}, {"DECOY_P3", -inf, -inf, true}})
+      {
+        ProteinHit h;
+        h.setAccession(acc);
+        h.setScore(pp);
+        h.setTargetDecoyType(decoy ? ProteinHit::TargetDecoyType::DECOY : ProteinHit::TargetDecoyType::TARGET);
+        run.insertHit(h);
+        ProteinIdentification::ProteinGroup g;
+        g.accessions = {acc};
+        g.probability = gp;
+        run.getIndistinguishableProteins().push_back(g);
+      }
+      return run;
+    };
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+
+    // all groups invalid, proteins valid
+    ProteinIdentification bad_groups = makeInvalidRun(0.999, 0.9, -inf, nan);
+    FalseDiscoveryRate().applyEstimated(bad_groups, true);
+    TEST_EQUAL(bad_groups.getScoreType(), "q-value")
+    TEST_EQUAL(bad_groups.getHits().size(), 2)
+    TEST_REAL_SIMILAR(bad_groups.getHits()[0].getScore(), 0.001)
+    TEST_REAL_SIMILAR(bad_groups.getHits()[1].getScore(), (0.001 + 0.1) / 2.0)
+    TEST_EQUAL(bad_groups.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE), "q-value")
+    TEST_EQUAL(bad_groups.metaValueExists(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD), false)
+    for (const auto& g : bad_groups.getIndistinguishableProteins())
+    {
+      TEST_REAL_SIMILAR(g.probability, 1.0)
+    }
+
+    // all proteins invalid, groups valid
+    ProteinIdentification bad_proteins = makeInvalidRun(inf, nan, 0.999, 0.9);
+    FalseDiscoveryRate().applyEstimated(bad_proteins, true);
+    TEST_EQUAL(bad_proteins.getScoreType(), "q-value")
+    TEST_EQUAL(bad_proteins.isHigherScoreBetter(), false)
+    TEST_EQUAL(bad_proteins.getHits().size(), 2) // the decoy is removed
+    TEST_REAL_SIMILAR(bad_proteins.getHits()[0].getScore(), 1.0)
+    TEST_REAL_SIMILAR(bad_proteins.getHits()[1].getScore(), 1.0)
+    TEST_EQUAL(std::isinf(double(bad_proteins.getHits()[0].getMetaValue("Posterior Probability_score"))), true)
+    TEST_REAL_SIMILAR(bad_proteins.getIndistinguishableProteins()[0].probability, 0.001)
+    TEST_REAL_SIMILAR(bad_proteins.getIndistinguishableProteins()[1].probability, (0.001 + 0.1) / 2.0)
+    TEST_REAL_SIMILAR(bad_proteins.getIndistinguishableProteins()[2].probability, 1.0)
+
+    // nothing valid at all
+    ProteinIdentification bad_all = makeInvalidRun(nan, -inf, inf, nan);
+    FalseDiscoveryRate().applyEstimated(bad_all, true);
+    TEST_EQUAL(bad_all.getScoreType(), "q-value")
+    TEST_EQUAL(bad_all.getHits().size(), 2)
+    TEST_EQUAL(bad_all.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE), "q-value")
+    for (const auto& h : bad_all.getHits())
+    {
+      TEST_REAL_SIMILAR(h.getScore(), 1.0)
+    }
+    for (const auto& g : bad_all.getIndistinguishableProteins())
+    {
+      TEST_REAL_SIMILAR(g.probability, 1.0)
+    }
+
+    // a run without proteins is left unchanged
+    ProteinIdentification empty_run;
+    empty_run.setScoreType("Posterior Probability");
+    empty_run.setHigherScoreBetter(true);
+    FalseDiscoveryRate().applyEstimated(empty_run, true);
+    TEST_EQUAL(empty_run.getScoreType(), "Posterior Probability")
+    TEST_EQUAL(empty_run.isHigherScoreBetter(), true)
+  }
+
+  // posteriors that differ only by rounding (within 1e-9) are ties: same q-value whatever their order; a posterior
+  // 1e-6 away is not
+  {
+    ProteinIdentification tie_run;
+    tie_run.setScoreType("Posterior Probability");
+    tie_run.setHigherScoreBetter(true);
+    for (const auto& [acc, pp] : std::vector<std::pair<std::string, double>>{
+           {"P1", 0.99}, {"P2", 0.7 + 1e-6}, {"P3", 0.7 + 2e-13}, {"P4", 0.7}, {"P5", 0.7 + 1e-13}})
+    {
+      ProteinHit h;
+      h.setAccession(acc);
+      h.setScore(pp);
+      h.setTargetDecoyType(ProteinHit::TargetDecoyType::TARGET);
+      tie_run.insertHit(h);
+    }
+    FalseDiscoveryRate().applyEstimated(tie_run, false);
+    std::map<std::string, double> q;
+    for (const auto& h : tie_run.getHits()) q[h.getAccession()] = h.getScore();
+    TEST_REAL_SIMILAR(q["P1"], 0.01)
+    TEST_REAL_SIMILAR(q["P2"], (0.01 + 0.3 - 1e-6) / 2.0)
+    const double tied_q = (0.01 + 0.3 - 1e-6 + 3 * 0.3) / 5.0;
+    TEST_REAL_SIMILAR(q["P3"], tied_q)
+    TEST_REAL_SIMILAR(q["P4"], tied_q)
+    TEST_REAL_SIMILAR(q["P5"], tied_q)
+  }
+
+  // the vector version processes the first run; other score types are rejected
+  std::vector<ProteinIdentification> runs {makeRun(false)};
+  fdr.applyEstimated(runs);
+  TEST_EQUAL(runs[0].getScoreType(), "q-value")
+  ProteinIdentification raw;
+  raw.setScoreType("XTandem");
+  TEST_EXCEPTION(Exception::InvalidValue, fdr.applyEstimated(raw))
+}
+END_SECTION
+
+START_SECTION([EXTRA] apply(PeptideIdentificationList&) with a score type that is no valid meta value name leaves the hits intact)
+{
+  // the search score is kept as meta value "<score type>_score"; a non-ASCII name is rejected by MetaInfoRegistry
+  auto make_ids = []()
+  {
+    PeptideIdentification id;
+    id.setScoreType("Sc\xC3\xB6re");
+    id.setHigherScoreBetter(true);
+    for (const auto& [sequence, charge, score, label] : vector<tuple<string, int, double, string>>{
+           {"PEPTIDER", 3, 9.0, "target"}, {"PEPTIDEK", 2, 8.0, "target"}, {"KEDITPEP", 2, 5.0, "decoy"}})
+    {
+      PeptideHit hit;
+      hit.setSequence(AASequence::fromString(sequence));
+      hit.setCharge(charge);
+      hit.setScore(score);
+      hit.setMetaValue("target_decoy", label);
+      id.insertHit(hit);
+    }
+    return PeptideIdentificationList{id};
+  };
+  FalseDiscoveryRate fdr;
+  Param p = fdr.getParameters();
+  p.setValue("use_all_hits", "true");
+  p.setValue("split_charge_variants", "true");
+  fdr.setParameters(p);
+  // charge 2 is processed first: the charge 3 hit must not have been moved out (leaving an empty hit) when the name is rejected
+  PeptideIdentificationList ids = make_ids();
+  TEST_EXCEPTION(Exception::InvalidMetaValueName, fdr.apply(ids))
+  TEST_EQUAL(ids[0].getHits().size(), 3)
+  TEST_EQUAL(ids[0].getHits()[0].getSequence().toString(), "PEPTIDER")
+  TEST_EQUAL(ids[0].getHits()[0].metaValueExists("target_decoy"), true)
+  TEST_REAL_SIMILAR(ids[0].getHits()[0].getScore(), 9.0)
+
+  // with peptide FDRs: the first hit must not have got its peptide q-value when the name is rejected
+  p.setValue("split_charge_variants", "false");
+  fdr.setParameters(p);
+  ids = make_ids();
+  TEST_EXCEPTION(Exception::InvalidMetaValueName, fdr.apply(ids, true))
+  TEST_EQUAL(ids[0].getHits()[0].getSequence().toString(), "PEPTIDER")
+  TEST_EQUAL(ids[0].getHits()[0].metaValueExists(Constants::UserParam::PEPTIDE_Q_VALUE), false)
+
+  // with the default use_all_hits=false: the identification must not have been cut to its best hit
+  p.setValue("use_all_hits", "false");
+  fdr.setParameters(p);
+  ids = make_ids();
+  TEST_EXCEPTION(Exception::InvalidMetaValueName, fdr.apply(ids))
+  TEST_EQUAL(ids[0].getHits().size(), 3)
+
+  // several identifications: the first (valid name) must not have been converted when the second, with or without
+  // hits, is rejected
+  p.setValue("use_all_hits", "true");
+  fdr.setParameters(p);
+  for (const bool second_has_hits : {true, false})
+  {
+    ids = make_ids();
+    PeptideIdentification second = ids[0];
+    if (!second_has_hits) { second.getHits().clear(); }
+    ids.push_back(second);
+    ids[0].setScoreType("Score");
+    TEST_EXCEPTION(Exception::InvalidMetaValueName, fdr.apply(ids))
+    TEST_EQUAL(ids[0].getHits().size(), 3)
+    TEST_REAL_SIMILAR(ids[0].getHits()[0].getScore(), 9.0)
+  }
+}
+END_SECTION
+
+END_TEST
 
 

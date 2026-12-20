@@ -274,12 +274,12 @@ namespace OpenMS
 
       bool operator()(const PeptideHit& hit) const
       {
-        for (const auto& acc : hit.extractProteinAccessionsSet())
-        {
-          if (accessions.contains(acc))
-            return true;
-        }
-        return false;
+        // same as checking hit.extractProteinAccessionsSet(), without building a set per call
+        // (like extractProteinAccessionsSet(), empty accessions are ignored)
+        return std::ranges::any_of(hit.getPeptideEvidences(), [this](const PeptideEvidence& ev) {
+          const std::string& acc = ev.getProteinAccession();
+          return !acc.empty() && accessions.contains(acc);
+        });
       }
 
       bool operator()(const ProteinHit& hit) const
@@ -314,9 +314,9 @@ namespace OpenMS
 
       GetMatchingItems(std::vector<Entry>& records)
       {
-        for (typename std::vector<Entry>::iterator rec_it = records.begin(); rec_it != records.end(); ++rec_it)
+        for (Entry& rec : records)
         {
-          items[getKey(*rec_it)] = &(*rec_it);
+          items[getKey(rec)] = &rec;
         }
       }
 
@@ -382,9 +382,6 @@ namespace OpenMS
     */
     struct HasMatchingSequence;
 
-    /// Is the list of peptide evidences of this peptide hit empty?
-    struct HasNoEvidence;
-
 
     /**
        @brief Filter Peptide Hit by its digestion product
@@ -429,7 +426,7 @@ namespace OpenMS
 
       void filterPeptideSequences(std::vector<PeptideHit>& hits)
       {
-        hits.erase(std::remove_if(hits.begin(), hits.end(), (*this)), hits.end());
+        removeMatchingItems(hits, *this);
       }
 
       /// Remove the peptide matches that do not pass the filter (the map overloads keep the links of the features)
@@ -487,7 +484,10 @@ namespace OpenMS
 
       void filterPeptideEvidences(PeptideIdentificationList& peptides)
       {
-        IDFilter::FilterPeptideEvidences<IDFilter::DigestionFilter>(*this, peptides);
+        // operator() is const (stateless), so the filter can be passed by reference: FilterPeptideEvidences
+        // otherwise copies it for each peptide hit, incl. the accession index over all FASTA entries
+        auto filter_ref = std::cref(*this);
+        IDFilter::FilterPeptideEvidences(filter_ref, peptides);
       }
 
       /// Remove the sequence evidence of peptide matches that does not pass the filter (matches stay, also without evidence)
@@ -594,9 +594,9 @@ namespace OpenMS
     static Size countHits(const std::vector<IdentificationType>& ids)
     {
       Size counter = 0;
-      for (typename std::vector<IdentificationType>::const_iterator id_it = ids.begin(); id_it != ids.end(); ++id_it)
+      for (const IdentificationType& id : ids)
       {
-        counter += id_it->getHits().size();
+        counter += id.getHits().size();
       }
       return counter;
     }
@@ -604,12 +604,7 @@ namespace OpenMS
     /// @overload
     static Size countHits(const PeptideIdentificationList& ids)
     {
-      Size counter = 0;
-      for (const auto& id : ids)
-      {
-        counter += id.getHits().size();
-      }
-      return counter;
+      return countHits(ids.getData());
     }
 
     /// @overload
@@ -666,10 +661,10 @@ namespace OpenMS
       if (identifications.empty())
         return false;
 
-      typename std::vector<IdentificationType>::const_iterator best_id_it = identifications.end();
+      auto best_id_it = identifications.end();
       typename std::vector<typename IdentificationType::HitType>::const_iterator best_hit_it;
 
-      for (typename std::vector<IdentificationType>::const_iterator id_it = identifications.begin(); id_it != identifications.end(); ++id_it)
+      for (auto id_it = identifications.begin(); id_it != identifications.end(); ++id_it)
       {
         if (id_it->getHits().empty())
           continue;
@@ -685,7 +680,7 @@ namespace OpenMS
         }
 
         bool higher_better = best_id_it->isHigherScoreBetter();
-        for (typename std::vector<typename IdentificationType::HitType>::const_iterator hit_it = id_it->getHits().begin(); hit_it != id_it->getHits().end(); ++hit_it)
+        for (auto hit_it = id_it->getHits().begin(); hit_it != id_it->getHits().end(); ++hit_it)
         {
           if ((higher_better && (hit_it->getScore() > best_hit_it->getScore())) || (!higher_better && (hit_it->getScore() < best_hit_it->getScore())))
           {
@@ -733,13 +728,14 @@ namespace OpenMS
     template<class EvidenceFilter>
     static void FilterPeptideEvidences(EvidenceFilter& filter, PeptideIdentificationList& peptides)
     {
-      for (PeptideIdentificationList::iterator pep_it = peptides.begin(); pep_it != peptides.end(); ++pep_it)
+      for (PeptideIdentification& pep : peptides)
       {
-        for (std::vector<PeptideHit>::iterator hit_it = pep_it->getHits().begin(); hit_it != pep_it->getHits().end(); ++hit_it)
+        for (PeptideHit& hit : pep.getHits())
         {
           std::vector<PeptideEvidence> evidences;
-          remove_copy_if(hit_it->getPeptideEvidences().begin(), hit_it->getPeptideEvidences().end(), back_inserter(evidences), std::not_fn(filter));
-          hit_it->setPeptideEvidences(evidences);
+          // the filter is copied for each hit (as before), so a stateful filter starts afresh for every hit
+          std::copy_if(hit.getPeptideEvidences().begin(), hit.getPeptideEvidences().end(), std::back_inserter(evidences), filter);
+          hit.setPeptideEvidences(evidences); // copy-assign on purpose (reuses the hit's buffer, see filterEvidencesByAccessions)
         }
       }
     }
@@ -856,10 +852,9 @@ namespace OpenMS
     template<class IdentificationType>
     static void filterHitsByScore(std::vector<IdentificationType>& ids, double threshold_score)
     {
-      for (typename std::vector<IdentificationType>::iterator id_it = ids.begin(); id_it != ids.end(); ++id_it)
+      for (IdentificationType& id : ids)
       {
-        struct HasGoodScore<typename IdentificationType::HitType> score_filter(threshold_score, id_it->isHigherScoreBetter());
-        keepMatchingItems(id_it->getHits(), score_filter);
+        filterHitsByScore(id, threshold_score);
       }
     }
 
@@ -972,11 +967,11 @@ namespace OpenMS
     template<class IdentificationType>
     static void keepNBestHits(std::vector<IdentificationType>& ids, Size n)
     {
-      for (typename std::vector<IdentificationType>::iterator id_it = ids.begin(); id_it != ids.end(); ++id_it)
+      for (IdentificationType& id : ids)
       {
-        id_it->sort();
-        if (n < id_it->getHits().size())
-          id_it->getHits().resize(n);
+        id.sort();
+        if (n < id.getHits().size())
+          id.getHits().resize(n);
       }
     }
 
@@ -1050,11 +1045,7 @@ namespace OpenMS
     template<class IdentificationType>
     static void removeDecoyHits(std::vector<IdentificationType>& ids)
     {
-      struct HasDecoyAnnotation<typename IdentificationType::HitType> decoy_filter;
-      for (typename std::vector<IdentificationType>::iterator id_it = ids.begin(); id_it != ids.end(); ++id_it)
-      {
-        removeMatchingItems(id_it->getHits(), decoy_filter);
-      }
+      removeMatchingItemsUnroll(ids, HasDecoyAnnotation<typename IdentificationType::HitType>());
     }
 
     /**
@@ -1065,13 +1056,9 @@ namespace OpenMS
        @note The ranks of the hits may be invalidated.
     */
     template<class IdentificationType>
-    static void removeHitsMatchingProteins(std::vector<IdentificationType>& ids, const std::set<std::string> accessions)
+    static void removeHitsMatchingProteins(std::vector<IdentificationType>& ids, const std::set<std::string>& accessions)
     {
-      HasMatchingAccession<typename IdentificationType::HitType> acc_filter(accessions);
-      for (auto& id_it : ids)
-      {
-        removeMatchingItems(id_it.getHits(), acc_filter);
-      }
+      removeMatchingItemsUnroll(ids, HasMatchingAccession<typename IdentificationType::HitType>(accessions));
     }
 
     /**
@@ -1154,15 +1141,6 @@ namespace OpenMS
     */
     static void filterPeptidesByMZError(PeptideIdentificationList& peptides, double mass_error, bool unit_ppm);
 
-
-    /**
-       @brief Digest a collection of proteins and filter PeptideEvidences based on specificity
-       PeptideEvidences of peptides are removed if the digest of a protein did not produce the peptide sequence
-       @param[in] filter filter function on PeptideEvidence level
-       @param[in] peptides PeptideIdentification that will be scanned and filtered
-     */
-    template<class Filter>
-    static void filterPeptideEvidences(Filter& filter, PeptideIdentificationList& peptides);
 
     /**
        @brief Filters peptide identifications according to p-values from RTPredict.
@@ -1615,7 +1593,8 @@ namespace OpenMS
 
     static void removeUnreferencedProteins(std::vector<ProteinIdentification>& proteins, PeptideIdentificationList& ids)
     {
-      removeUnreferencedProteins(proteins, ids.getData());
+      // forward to the const overload (ids.getData() would implicitly copy into a temporary PeptideIdentificationList)
+      removeUnreferencedProteins(proteins, std::as_const(ids));
     }
   };
 

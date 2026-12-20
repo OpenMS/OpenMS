@@ -100,10 +100,13 @@ namespace OpenMS::OpenDIA
       RT, such as map knots through their own anchors, otherwise give a fit of vanishing width and unbounded
       likelihood). No value with fewer than @p min_targets target or @p min_decoys decoy points, or if the fit has
       less than 20 peaks' worth of signal or a width outside the window.
+      With @p scale_mixture, the Gaussian is then refined to two Gaussians about a common offset (as the fragment mass
+      tolerance: the RT error of predicted library RTs has a wider tail than one Gaussian, which one Gaussian leaves to
+      the background); kept if its likelihood is higher. The width is then the standard deviation of the mixture.
     */
     std::optional<ResidualSpread> fitResidualSpread_(const std::vector<double>& target_residual, const std::vector<double>& decoy_residual,
                                                      double hw, std::size_t bins, std::size_t min_targets, std::size_t min_decoys,
-                                                     double min_width)
+                                                     double min_width, bool scale_mixture = false)
     {
       if (!(hw > 0.0) || bins == 0 || target_residual.size() < min_targets || decoy_residual.size() < min_decoys)
       {
@@ -165,7 +168,64 @@ namespace OpenMS::OpenDIA
           chosen = fit;
         }
       }
-      return chosen;
+      if (!chosen || !scale_mixture) return chosen;
+      // Two Gaussians about a common offset, from a narrow and a wide component around the one-Gaussian fit.
+      const auto gauss = [](double x, double offset, double width)
+      {
+        const double z = (x - offset) / width;
+        return std::exp(-0.5 * z * z) / (width * std::sqrt(2.0 * PI));
+      };
+      const double n = static_cast<double>(target_residual.size());
+      std::optional<ResidualSpread> mixed;
+      for (const double wide : {1.5, 3.0})
+      {
+        double w0 = 0.5 * chosen->share, w1 = 0.5 * chosen->share, offset = chosen->offset;
+        double s0 = std::max(0.7 * chosen->width, min_width), s1 = std::max(wide * chosen->width, min_width);
+        std::vector<std::pair<double, double>> r(target_residual.size());
+        for (int iteration = 0; iteration < 2000; ++iteration)
+        {
+          double n0 = 0.0, n1 = 0.0, weight = 0.0, weighted = 0.0, v0 = 0.0, v1 = 0.0;
+          for (std::size_t i = 0; i < target_residual.size(); ++i)
+          {
+            const double x = target_residual[i];
+            const double g0 = w0 * gauss(x, offset, s0), g1 = w1 * gauss(x, offset, s1);
+            const double total = g0 + g1 + std::max(1.0 - w0 - w1, 0.0) * background[bin_of(x)];
+            r[i] = {g0 / total, g1 / total};
+            n0 += r[i].first;
+            n1 += r[i].second;
+            weight += r[i].first / (s0 * s0) + r[i].second / (s1 * s1);
+            weighted += (r[i].first / (s0 * s0) + r[i].second / (s1 * s1)) * x;
+          }
+          if (!(n0 > 0.0 && n1 > 0.0 && weight > 0.0)) break;
+          const double next_offset = weighted / weight;
+          for (std::size_t i = 0; i < target_residual.size(); ++i)
+          {
+            const double d = target_residual[i] - next_offset;
+            v0 += r[i].first * d * d;
+            v1 += r[i].second * d * d;
+          }
+          const double next_s0 = std::max(std::sqrt(v0 / n0), min_width), next_s1 = std::max(std::sqrt(v1 / n1), min_width);
+          const bool done = std::fabs(next_s0 - s0) < 1e-4 && std::fabs(next_s1 - s1) < 1e-4 && std::fabs(next_offset - offset) < 1e-4;
+          w0 = n0 / n;
+          w1 = n1 / n;
+          offset = next_offset;
+          s0 = next_s0;
+          s1 = next_s1;
+          if (done) break;
+        }
+        if (!(s0 < hw && s1 < hw && (w0 + w1) * n >= 20.0 && w0 + w1 <= 1.0)) continue;
+        double ll = 0.0;
+        for (const double x : target_residual)
+        {
+          ll += std::log(w0 * gauss(x, offset, s0) + w1 * gauss(x, offset, s1) + std::max(1.0 - w0 - w1, 0.0) * background[bin_of(x)]);
+        }
+        if (ll > chosen_ll)
+        {
+          chosen_ll = ll;
+          mixed = ResidualSpread{w0 + w1, offset, std::sqrt((w0 * s0 * s0 + w1 * s1 * s1) / (w0 + w1))};
+        }
+      }
+      return mixed ? mixed : chosen;
     }
 
     /**
@@ -362,6 +422,7 @@ namespace OpenMS::OpenDIA
   void CalibrationCollector::validate_() const
   {
     if (options_.panel_targets < 50 || !(options_.search_ppm > 0.0) || !(options_.search_im > 0.0) ||
+        !(std::isfinite(options_.search_im_slice) && options_.search_im_slice >= 0.0) ||
         options_.candidates == 0 || options_.seed_half_window == 0 || options_.em_knots < 3 || options_.map_library_bins < 2 ||
         options_.map_run_bins < 10 ||
         !(options_.anchor_fdr > 0.0 && options_.anchor_fdr < 1.0))
@@ -1790,7 +1851,9 @@ namespace OpenMS::OpenDIA
     // support, selected on score only (at or above the decoy winners' SPREAD_DECOY_QUANTILE, as at stage 1b): their
     // residuals to the final map are a Gaussian (true peaks) plus background, the background shape taken from the
     // decoy winners' residuals over the same window (same window edges and chance structure). EM fits the Gaussian's
-    // share, offset and width; the tolerance uses that width. With every target winner, the absent precursors (most
+    // share, offset and width, then two Gaussians about the offset (the predicted-RT error has a wide tail: one Gaussian
+    // fitted the core and left the tail to the background, 0010R 46 or 32 s by panel); the tolerance uses the
+    // standard deviation of the fit. With every target winner, the absent precursors (most
     // of the panel on a single-species run of a multi-species FASTA) swamp the peak component and the fit widens
     // (E. coli only diaPASEF: 464 s, a 1854 s tolerance). Falls back to the map's cross-validated sigma when the fit
     // has too few points or no signal.
@@ -1826,7 +1889,7 @@ namespace OpenMS::OpenDIA
         if (score[m] >= cut && std::fabs(r) <= hw) target_residual.push_back(r);
       }
       result.rt_spread_s = result.rt_map.sigma;
-      if (const auto fit = fitResidualSpread_(target_residual, decoy_residual, hw, 40, 50, 200, result.cycle_s))
+      if (const auto fit = fitResidualSpread_(target_residual, decoy_residual, hw, 40, 50, 200, result.cycle_s, true))
       {
         result.rt_spread_s = fit->width;
         result.rt_spread_offset_s = fit->offset;
@@ -1949,7 +2012,7 @@ namespace OpenMS::OpenDIA
         << "  \"version\": 2,\n  \"experimental\": true,\n"
         << "  \"method\": \"pooled target-minus-decoy RT map + co-elution anchors + identification-free latent peak/no-peak RT mixture + paired target-decoy anchors\",\n"
         << "  \"options\": {\"panel_targets\": " << o.panel_targets << ", \"search_ppm\": " << o.search_ppm
-        << ", \"search_im\": " << o.search_im << ", \"candidates\": " << o.candidates
+        << ", \"search_im\": " << o.search_im << ", \"search_im_slice\": " << o.search_im_slice << ", \"search_peaks\": " << o.search_peaks << ", \"search_pool\": " << o.search_pool << ", \"candidates\": " << o.candidates
         << ", \"stage1_fdr\": " << o.stage1_fdr << ", \"map_library_bins\": " << o.map_library_bins << ", \"map_run_bins\": " << o.map_run_bins
          << ", \"correlated_fragments\": " << CORRELATED_FRAGMENTS
         << ", \"presence_prior\": " << o.presence_prior << ", \"em_sigma_fraction\": " << o.em_sigma_fraction << ", \"score_beta\": " << o.score_beta << ", \"em_knots\": " << o.em_knots

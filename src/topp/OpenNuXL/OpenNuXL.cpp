@@ -17,9 +17,6 @@
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/FORMAT/MzMLFile.h>
 #include <OpenMS/FORMAT/FileHandler.h>
-#ifdef WITH_THERMO_RAW
-#include <OpenMS/FORMAT/ThermoRawFile.h>
-#endif
 #include <OpenMS/IONMOBILITY/FAIMSHelper.h>
 #include <OpenMS/METADATA/SpectrumMetaDataLookup.h>
 #include <OpenMS/CONCEPT/LogStream.h>
@@ -1222,10 +1219,30 @@ protected:
       "'none': no quantification.", false, false);
     setValidStrings_("isobaric:type", {"none", "tmt6plex", "tmt10plex", "tmt11plex", "tmt16plex", "tmt18plex", "tmt32plex", "tmt35plex", "itraq4plex", "itraq8plex"});
     registerStringOption_("isobaric:isotope_correction", "<bool>", "true",
-      "Correct the reporter ion intensities for the isotopic impurities of the labels, with the default correction matrix of the method.", false, false);
+      "Correct the reporter ion intensities for the isotopic impurities of the labels, with the correction matrix of "
+      "'isobaric:correction_matrix' (by default the method's).", false, false);
     setValidStrings_("isobaric:isotope_correction", {"true", "false"});
+    registerStringList_("isobaric:correction_matrix", "<rows>", {},
+      "Isotope correction matrix of the reagent lot, one row per channel in the order of the method's channels, in the "
+      "format of the method's 'correction_matrix' (IsobaricAnalyzer), e.g. for TMT 6-plex six rows '<-2>/<-1>/<+1>/<+2>' "
+      "of the impurities in percent as on the lot's data sheet ('0.0/0.0/8.3/0.3 0.0/0.1/7.8/0.1 ...'; 'NA' for none). "
+      "For TMT 32-plex and 35-plex, either the rows of the non-deuterated channels in their 8-column format (the "
+      "deuterated channels keep the method's default) or the rows of all channels in the 14-column format. Give all "
+      "impurities of the data sheet, also for resolved reporter ions (see 'isobaric:reporter_resolution'). Empty: the "
+      "method's default matrix.", false, true);
+    registerStringOption_("isobaric:reporter_resolution", "<mode>", "nominal",
+      "TMT 6-plex only: where the -1/+1 impurities of the correction matrix (mostly one 13C) land; the method's "
+      "'reporter_resolution' (IsobaricAnalyzer). 'resolved': on the unmeasured C/N partners (126 + 13C is 127C at "
+      "127.1311, 6.3 mTh from the measured 127N), so they are only taken from each label's own channel; for Orbitrap "
+      "reporter scans from about 10k at m/z 200 (7,500 at m/z 400 is 10.6k at m/z 200; also SPS-MS3, TurboTMT) "
+      "centroided to the peak height (the instrument's centroids, PeakPickerHiRes), with 'isobaric:reporter_mass_shift' "
+      "at most 0.003. The same as 'tmt10plex' with the matrix rows on 126, 127N, 128C, 129N, 130C and 131. 'nominal': on "
+      "the next 6-plex channels, for ion trap reporter scans, below about 8k at m/z 200, or centroiding that sums the "
+      "merged area. The -2/+2 impurities land on measured channels either way.", false, true);
+    setValidStrings_("isobaric:reporter_resolution", {"nominal", "resolved"});
     registerDoubleOption_("isobaric:reporter_mass_shift", "<Th>", 0.002,
-      "Maximal m/z deviation of a reporter ion from its theoretical m/z (at most 0.003 for TMT 10-plex and 11-plex).", false, true);
+      "Maximal m/z deviation of a reporter ion from its theoretical m/z (at most 0.003 for TMT 10-plex, 11-plex and "
+      "TMT 6-plex with 'isobaric:reporter_resolution' resolved).", false, true);
     setMinFloat_("isobaric:reporter_mass_shift", 0.0001);
     setMaxFloat_("isobaric:reporter_mass_shift", 0.5);
     registerDoubleOption_("isobaric:min_reporter_intensity", "<num>", 0.0,
@@ -1514,42 +1531,19 @@ protected:
   /**
     @brief Loads the input spectra @p filename (see spectraFileTypes_()) with the PeakFileOptions @p options
 
-    With @p noise_data, a Thermo .raw file is read with the noise sampled by the instrument (the spectrum meta values
-    "sampled noise ... array", for the S/N of isobaric reporter ions), which FileHandler does not read; otherwise as
-    FileHandler reads it (Thermo's peak picking). Only the MS levels of @p options are applied to it then: OpenNuXL sets
-    no other options for these reads. An mzML carries the noise arrays if it has them. Without @p noise_data, they are
-    removed after loading: only the isobaric quantification needs them, and the reads for the search and the other
-    steps would otherwise hold them in memory (three arrays per spectrum, e.g. of a .raw converted with
-    ThermoRawFileParser '-N').
+    With @p noise_data, the noise sampled by the instrument is loaded (the spectrum meta values "sampled noise ... array",
+    for the S/N of isobaric reporter ions): FileHandler reads it from a Thermo .raw then, and an mzML carries it if it
+    has the noise arrays (e.g. converted with ThermoRawFileParser '-N'). Without @p noise_data, it is not loaded: only the
+    isobaric quantification needs it, and the reads for the search and the other steps would otherwise hold three arrays
+    per spectrum in memory. (The sampled noise setting of @p options is replaced.)
   */
   static void loadSpectra_(const std::string& filename, PeakMap& spectra, const PeakFileOptions& options = PeakFileOptions(),
                            ProgressLogger::LogType log = ProgressLogger::NONE, bool noise_data = false)
   {
-#ifdef WITH_THERMO_RAW
-    if (noise_data && FileHandler::getType(filename) == FileTypes::RAW)
-    {
-      ThermoRawFile raw;
-      raw.setLogType(log);
-      ThermoRawFile::Options raw_options = raw.getOptions();
-      raw_options.centroid = true;  // as FileHandler
-      raw_options.checksum = false; // as FileHandler
-      raw_options.noise_data = true;
-      if (options.hasMSLevels()) { raw_options.ms_levels = options.getMSLevels(); }
-      raw.setOptions(raw_options);
-      raw.load(filename, spectra);
-      spectra.updateRanges();
-      return;
-    }
-#else
-    (void)noise_data;
-#endif
     FileHandler f;
     f.getOptions() = options;
+    f.getOptions().setSampledNoise(noise_data ? PeakFileOptions::SampledNoise::LOAD : PeakFileOptions::SampledNoise::SKIP);
     f.loadExperiment(filename, spectra, spectraFileTypes_(), log);
-    if (!noise_data)
-    {
-      for (MSSpectrum& s : spectra) { removeSampledNoise_(s); }
-    }
   }
 
   /// Removes the noise sampled by the instrument (the meta values of IsobaricSpectrumQuantifier) from @p spectrum
@@ -5174,10 +5168,27 @@ protected:
     NuXLIsobaricQuantification::Settings isobaric_settings;
     isobaric_settings.type = getStringOption_("isobaric:type");
     isobaric_settings.isotope_correction = getStringOption_("isobaric:isotope_correction") == "true";
+    isobaric_settings.correction_matrix = getStringList_("isobaric:correction_matrix");
+    isobaric_settings.reporter_resolution = getStringOption_("isobaric:reporter_resolution");
     isobaric_settings.reporter_mass_shift = getDoubleOption_("isobaric:reporter_mass_shift");
     isobaric_settings.min_reporter_intensity = getDoubleOption_("isobaric:min_reporter_intensity");
     isobaric_settings.sn_subtract_baseline = getStringOption_("isobaric:sn_subtract_baseline") == "true";
     const std::vector<std::string> isobaric_channels = NuXLIsobaricQuantification::channelNames(isobaric_settings.type);
+    if (isobaric_settings.reporter_resolution != "nominal" && isobaric_settings.type != "none" && isobaric_settings.type != "tmt6plex")
+    {
+      OPENMS_LOG_ERROR << "'isobaric:reporter_resolution' applies to TMT 6-plex only, not to " << isobaric_settings.type << "." << endl;
+      return ILLEGAL_PARAMETERS;
+    }
+    try
+    {
+      NuXLIsobaricQuantification::checkSettings(isobaric_settings); // before the search, not after it
+    }
+    catch (const Exception::BaseException& e)
+    {
+      // e.g. a malformed 'isobaric:correction_matrix', or an 'isobaric:reporter_mass_shift' too wide for the channels
+      OPENMS_LOG_ERROR << "Invalid isobaric settings for " << isobaric_settings.type << ": " << e.what() << endl;
+      return ILLEGAL_PARAMETERS;
+    }
 
     const bool lfq = getStringOption_("lfq:enabled") == "true";
     NuXLLabelFreeQuantification::Settings lfq_settings;

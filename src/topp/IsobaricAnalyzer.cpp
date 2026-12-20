@@ -70,7 +70,8 @@ Usually, Orbitraps deliver precision of about 0.0001 Th at this low mass range. 
 By default, the mass range is set to ~0.002 Th, which should be sufficient for all instruments (~15 ppm).
 The tool will throw an Exception if you set it below 0.0001 Th (~0.7ppm).
 The tool will also throw an Exception if you set @p reporter_mass_shift > 0.003 Th for TMT-10plex and TMT-11plex, since this could
-lead to ambiguities with neighbouring channels (which are ~0.006 Th apart in most cases).
+lead to ambiguities with neighbouring channels (which are ~0.006 Th apart in most cases), and for TMT-6plex with
+'reporter_resolution' resolved, whose unmeasured C/N partners are as close.
 
 For quality control purposes, the tool reports the median distance between the theoretical vs. observed reporter ion peaks in each channel.
 The search radius is fixed to 0.5 Th (regardless of the user defined search radius). This allows to track calibration issues.

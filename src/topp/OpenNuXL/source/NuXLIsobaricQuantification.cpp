@@ -36,6 +36,52 @@ namespace OpenMS
       }
       return IsobaricQuantitationMethod::create(mt);
     }
+
+    // the method of @p settings, with its correction matrix if one is given (parsed here: a malformed one fails before
+    // any spectrum is read, also without isotope correction)
+    std::unique_ptr<IsobaricQuantitationMethod> createMethod(const NuXLIsobaricQuantification::Settings& settings)
+    {
+      if (settings.reporter_resolution != "nominal" && settings.type != "tmt6plex")
+      {
+        throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+          "The reporter resolution '" + settings.reporter_resolution + "' applies to TMT 6-plex only, not to '" + settings.type + "'.");
+      }
+      std::unique_ptr<IsobaricQuantitationMethod> method = createMethod(settings.type);
+      if (settings.type == "tmt6plex")
+      {
+        Param p = method->getParameters();
+        p.setValue("reporter_resolution", settings.reporter_resolution); // checked against "nominal" and "resolved"
+        method->setParameters(p);
+      }
+      if (!settings.correction_matrix.empty())
+      {
+        Param p = method->getParameters();
+        p.setValue("correction_matrix", settings.correction_matrix);
+        method->setParameters(p);
+        method->getIsotopeCorrectionMatrix(); // throws for a malformed matrix
+      }
+      return method;
+    }
+
+    // whether the given matrix has rows for the non-deuterated channels only (TMT 32/35-plex): the deuterated ones keep
+    // the method's default ('correction_matrix_deuterated')
+    bool partialMatrix(const IsobaricQuantitationMethod& method, const NuXLIsobaricQuantification::Settings& settings)
+    {
+      return !settings.correction_matrix.empty() && settings.correction_matrix.size() < method.getNumberOfChannels();
+    }
+
+    // the parameters of the quantification of @p settings (IsobaricChannelExtractor checks the reporter mass shift
+    // against the method's channels, e.g. at most 0.003 Th for TMT 10/11-plex and resolved TMT 6-plex)
+    void setParameters(IsobaricSpectrumQuantifier& quantifier, const NuXLIsobaricQuantification::Settings& settings)
+    {
+      Param p = quantifier.getParameters();
+      p.setValue("isotope_correction", settings.isotope_correction ? "true" : "false");
+      p.setValue("reporter_mass_shift", settings.reporter_mass_shift);
+      p.setValue("min_reporter_intensity", settings.min_reporter_intensity);
+      p.setValue("calculate_id_purity", "true"); // for SPS-MS3: the purity of the MS2 spectrum, as IsobaricAnalyzer reports it
+      p.setValue("sn_subtract_baseline", settings.sn_subtract_baseline ? "true" : "false");
+      quantifier.setParameters(p);
+    }
   }
 
   StringList NuXLIsobaricQuantification::types()
@@ -61,6 +107,14 @@ namespace OpenMS
     return names;
   }
 
+  void NuXLIsobaricQuantification::checkSettings(const Settings& settings)
+  {
+    if (settings.type == "none") return;
+    const auto method = createMethod(settings);
+    IsobaricSpectrumQuantifier quantifier(*method);
+    setParameters(quantifier, settings);
+  }
+
   StringList NuXLIsobaricQuantification::metaValueNames(const std::string& type)
   {
     StringList names;
@@ -83,15 +137,9 @@ namespace OpenMS
 
   NuXLIsobaricQuantification::Quantifications NuXLIsobaricQuantification::quantify(const MSExperiment& exp, const Settings& settings)
   {
-    const auto method = createMethod(settings.type);
+    const auto method = createMethod(settings);
     IsobaricSpectrumQuantifier quantifier(*method);
-    Param p = quantifier.getParameters();
-    p.setValue("isotope_correction", settings.isotope_correction ? "true" : "false");
-    p.setValue("reporter_mass_shift", settings.reporter_mass_shift);
-    p.setValue("min_reporter_intensity", settings.min_reporter_intensity);
-    p.setValue("calculate_id_purity", "true"); // for SPS-MS3: the purity of the MS2 spectrum, as IsobaricAnalyzer reports it
-    p.setValue("sn_subtract_baseline", settings.sn_subtract_baseline ? "true" : "false");
-    quantifier.setParameters(p);
+    setParameters(quantifier, settings);
 
     IsobaricSpectrumQuantifier::Summary summary;
     const std::vector<IsobaricSpectrumQuantifier::Result> results = quantifier.quantifyAll(exp, &summary);
@@ -111,6 +159,12 @@ namespace OpenMS
 
     OPENMS_LOG_INFO << "Isobaric quantification (" << IsobaricQuantitationMethod::methodDisplayName(method->getMethodType())
                     << (summary.has_ms3 ? ", reporter ions from the MS3 spectra" : ", reporter ions from the MS2 spectra")
+                    << (!settings.isotope_correction ? ", no isotope correction"
+                        : settings.correction_matrix.empty() ? ", isotope correction with the method's default matrix"
+                        : partialMatrix(*method, settings) ? ", isotope correction with the given matrix (deuterated channels: the method's default)"
+                                                             : ", isotope correction with the given matrix")
+                    << (settings.isotope_correction && settings.reporter_resolution == "resolved"
+                          ? ", reporter ions resolved (the -1/+1 impurities on no measured channel)" : "")
                     << "): " << summary.quantified << " of " << results.size() << " MS2 spectra quantified";
     if (summary.no_ms3 > 0) OPENMS_LOG_INFO << ", " << summary.no_ms3 << " without MS3 spectrum";
     if (summary.scan_window_incomplete > 0) OPENMS_LOG_INFO << ", " << summary.scan_window_incomplete << " with a scan window that misses reporter ions";

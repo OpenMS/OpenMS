@@ -749,6 +749,9 @@ void IdentificationDataAdapter::replacePrimaryScore(ID& data, const ID::ScoreDef
   const auto previous = data.getPrimaryScoreDefinition();
   if (! previous) return;
   const std::string previous_name = previous_meta.empty() ? previous->name + previous_suffix : previous_meta;
+  // An invalid meta value name throws here, before any run gets the new score (as in FalseDiscoveryRate::apply()).
+  MetaInfoInterface::metaRegistry().registerName(previous_name);
+  if (keep_different) MetaInfoInterface::metaRegistry().registerName(previous_name + "~");
   replacePrimary(data, definition, value, &previous_name, keep_different);
 }
 
