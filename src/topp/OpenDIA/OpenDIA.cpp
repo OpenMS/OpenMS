@@ -53,6 +53,67 @@ using namespace OpenMS;
 namespace
 {
   namespace Preparation = OpenMS::OpenDIA::Preparation;
+
+  /// The feature matrix of a run between the first passes and its cross-run pass, in a temporary file, so the memory of
+  /// the runs waiting for that pass does not hold it (on diaPASEF about 12 GB per run, which kept runs from running at
+  /// the same time). The file is removed when it is read back or when this object ends.
+  class FeatureSpill
+  {
+  public:
+    FeatureSpill() = default;
+    FeatureSpill(const FeatureSpill&) = delete;
+    FeatureSpill& operator=(const FeatureSpill&) = delete;
+    ~FeatureSpill() { remove_(); }
+
+    /// Moves @p features to a file in @p dir if the disk has room for it (twice its size free). Returns false (and
+    /// leaves @p features in memory) otherwise or on a write error.
+    bool write(const std::string& dir, const std::string& name, std::vector<float>& features)
+    {
+      if (features.empty()) return false;
+      const std::uintmax_t bytes = features.size() * sizeof(float);
+      std::error_code ec;
+      const auto space = std::filesystem::space(to_path(dir), ec);
+      if (ec || space.available < 2 * bytes) return false;
+      path_ = dir + "/opendia_features_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "_" + name + ".bin";
+      {
+        std::ofstream out(to_path(path_), std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(features.data()), static_cast<std::streamsize>(bytes));
+        if (!out)
+        {
+          out.close();
+          remove_();
+          return false;
+        }
+      }
+      count_ = features.size();
+      std::vector<float>().swap(features);
+      return true;
+    }
+
+    /// Reads the features back into @p features (if they were written) and removes the file.
+    void read(std::vector<float>& features)
+    {
+      if (path_.empty()) return;
+      features.resize(count_);
+      std::ifstream in(to_path(path_), std::ios::binary);
+      in.read(reinterpret_cast<char*>(features.data()), static_cast<std::streamsize>(count_ * sizeof(float)));
+      if (!in || in.gcount() != static_cast<std::streamsize>(count_ * sizeof(float)))
+        throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path_);
+      in.close();
+      remove_();
+    }
+
+  private:
+    void remove_()
+    {
+      if (path_.empty()) return;
+      std::error_code ec;
+      std::filesystem::remove(to_path(path_), ec);
+      path_.clear();
+    }
+    std::string path_;
+    std::size_t count_ = 0;
+  };
 }
 
 /**
@@ -768,6 +829,9 @@ protected:
     // alone logs directly. A run beside others logs one line when it starts, and its whole block when it ends.
     std::vector<std::optional<OpenDIA::RunResult>> slots(run_count);
     std::vector<double> slot_seconds(run_count, 0.0);
+    // Feature matrices of the runs that wait for the cross-run pass (by input index).
+    std::vector<FeatureSpill> feature_spills(run_count);
+    const std::string spill_dir = options.spectrum_cache_dir.empty() ? out_dir : options.spectrum_cache_dir;
     const bool peakmaps_out = getFlag_("report:peakmaps_out");
     const bool features_out = getFlag_("report:features_out");
     options.peakmaps_q = getDoubleOption_("report:peakmaps_q");
@@ -934,6 +998,9 @@ protected:
         result.calibration_result = {};  // The rows are written: free them.
         // The cross-run RT pass replaces this result. A run without centres keeps it, so its features are kept until then.
         if (!cross_pass) writeRun(name, result, seconds, threads, say);
+        // Until then they wait on disk, so that the memory of this run (which the pool sets aside for every waiting run)
+        // does not hold them.
+        else feature_spills[r].write(spill_dir, name, result.features);
         slots[r] = std::move(result);
         slot_seconds[r] = seconds;
         return seconds;
@@ -1017,6 +1084,7 @@ protected:
           run_options.peakmaps_path = peakmaps_out ? out_dir + "/" + name + ".xipm" : "";
           run_options.peakmaps_run_id = analyzed_index[k];
           OpenDIA::RunAnalysis analysis(library, run_options, say);
+          feature_spills[analyzed_index[k]].read(results[k].features);
           if (!analysis.crossRunPass(analyzed[k], results[k], cross))
             say("Cross-run RT pass " + std::to_string(k + 1) + ": skipped, the earlier result is kept");
           const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
