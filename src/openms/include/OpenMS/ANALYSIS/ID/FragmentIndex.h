@@ -1051,6 +1051,11 @@ protected:
     };
     std::vector<SpanRepeat_> span_repeats_; ///< ordered by (kept_protein, kept_start, length, protein, start)
     size_t span_repeat_entries_{0}; ///< the entries the spans in span_repeats_ would have had (build() reports the peptides to searched_spectra as without span dedup)
+    /// peptide:deduplicate: generatePeptides() collapses the repeated spans with at least this many subsets of
+    /// modification slots. Collapsing a span costs about as much as generating one or two entries and removing them in
+    /// build(); a canonical proteome repeats 6 % of its spans, a redundant database most of them. With 4, the spans that
+    /// are not collapsed have at most 3 entries each. (Tests set it.)
+    size_t span_collapse_min_subsets_{4};
     /// Appends the spans that repeat the span {@p protein, @p start, @p length} (span_repeats_) to @p occurrences
     void appendSpanRepeats_(UInt32 protein, uint16_t start, uint16_t length, std::vector<std::pair<UInt32, UInt32>>& occurrences) const;
     std::vector<Fragment> fi_fragments_; ///< vector of all theoretical fragments (b- and y- ions); in peptide-mass mode the prefix entries, unless packed_entries_

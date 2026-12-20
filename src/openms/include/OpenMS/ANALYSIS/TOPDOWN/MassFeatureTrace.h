@@ -60,6 +60,32 @@ namespace OpenMS
     std::vector<FLASHHelperClasses::MassFeature> findFeaturesAndUpdateQscore2D(const PrecalculatedAveragine& averagine, std::vector<DeconvolvedSpectrum>& deconvolved_spectra, int ms_level = 1,
                                                                                      bool is_decoy = false);
 
+    /// The features of one tracing before they are numbered: per feature, the peak groups it labels (index of the spectrum in the traced
+    /// vector, index of the peak group in the spectrum) and its 2D Qscore
+    struct TracedFeatures
+    {
+      std::vector<FLASHHelperClasses::MassFeature> features;
+      std::vector<std::vector<std::pair<Size, Size>>> peak_groups;
+      std::vector<double> qscores;
+    };
+
+    /// restart the feature indices at 1 (FLASHDeconvAlgorithm::run calls it per run; the indices continued over runs in one process)
+    static void resetFeatureIndex();
+
+    /// The tracing of findFeaturesAndUpdateQscore2D without numbering the features and labelling their peak groups (reads the spectra only)
+    TracedFeatures traceFeatures(const PrecalculatedAveragine& averagine, const std::vector<DeconvolvedSpectrum>& deconvolved_spectra, int ms_level = 1,
+                                 bool is_decoy = false) const;
+
+    /**
+       @brief Numbers traced features with the process-wide feature index, in their order, and labels their peak groups (feature index and
+       2D Qscore), which findFeaturesAndUpdateQscore2D does feature by feature.
+       @param[in,out] traced the traced features (moved out)
+       @param[in,out] deconvolved_spectra the traced spectra, or the vector they were taken from when @p spectrum_indices is given
+       @param[in] spectrum_indices if not empty, the index in @p deconvolved_spectra of each traced spectrum
+       */
+    static std::vector<FLASHHelperClasses::MassFeature> numberFeatures(TracedFeatures& traced, std::vector<DeconvolvedSpectrum>& deconvolved_spectra,
+                                                                       const std::vector<Size>& spectrum_indices = {});
+
   protected:
     void updateMembers_() override;
 

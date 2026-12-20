@@ -15,6 +15,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -105,7 +107,9 @@ namespace
 
   void same(const MSSpectrum& a, const MSSpectrum& b, const std::string& what)
   {
-    require(a.getRT() == b.getRT() && a.getMSLevel() == b.getMSLevel(), what + ": RT/level");
+    require(a.getRT() == b.getRT() && a.getMSLevel() == b.getMSLevel() && a.getType() == b.getType() &&
+                a.getIMPeakType() == b.getIMPeakType(),
+            what + ": RT/level/type");
     require(a.size() == b.size(), what + ": size");
     for (std::size_t i = 0; i < a.size(); ++i)
       require(a[i].getMZ() == b[i].getMZ() && a[i].getIntensity() == b[i].getIntensity(), what + ": peak " + std::to_string(i));
@@ -148,6 +152,10 @@ int main()
   input.push_back(make(3, 11.0, 5, false, false, true));   // MS3: not cached
   input.push_back(make(2, 11.25, 30, false, true, false)); // scalar IM, unsorted
   input.push_back(make(1, 12.0, 20, true, false, true));
+  input[1].setType(SpectrumSettings::SpectrumType::CENTROID);
+  input[4].setType(SpectrumSettings::SpectrumType::PROFILE);
+  input[1].setIMPeakType(IMPeakType::IM_PROFILE);
+  input[4].setIMPeakType(IMPeakType::IM_CENTROIDED);
   {
     OpenDIA::SpectrumCache cache((base / "c1").string());
     require(std::filesystem::exists(base / "c1" / "spectra.bin"), "cache file created");
@@ -219,6 +227,29 @@ int main()
     require(threw, "replay of an incomplete cache throws");
   }
   require(!std::filesystem::exists(base / "c2"), "discarded cache directory removed");
+  {
+    // Store: a complete cache is kept and taken once; an incomplete one, or one without disk room, is removed.
+    OpenDIA::SpectrumCacheStore store;
+    auto cache = std::make_unique<OpenDIA::SpectrumCache>((base / "c3").string());
+    for (const auto& s : input) cache->append(s);
+    cache->finishWriting();
+    require(store.put("run.mzML", std::move(cache)) && store.size() == 1, "complete cache kept");
+    require(std::filesystem::exists(base / "c3" / "spectra.bin"), "kept cache file stays");
+    require(store.take("other.mzML") == nullptr, "no cache for another run");
+    auto kept = store.take("run.mzML");
+    require(kept && kept->complete() && kept->index().size() == 5 && store.size() == 0, "kept cache taken");
+    Collect replayed;
+    kept->replay(replayed, {1, 2});
+    require(replayed.spectra.size() == 5, "kept cache replays");
+    require(store.take("run.mzML") == nullptr, "a cache is taken once");
+    auto partial = std::make_unique<OpenDIA::SpectrumCache>((base / "c4").string());
+    partial->append(input[0]);
+    const bool partial_kept = store.put("run.mzML", std::move(partial));
+    require(!partial_kept && !std::filesystem::exists(base / "c4"), "incomplete cache removed");
+    OpenDIA::SpectrumCacheStore full(std::numeric_limits<std::size_t>::max());
+    const bool full_kept = full.put("run.mzML", std::move(kept));
+    require(!full_kept && !std::filesystem::exists(base / "c3"), "cache without disk room removed");
+  }
   std::filesystem::remove_all(base);
   std::cout << "OpenDIASpectrumCache_test passed\n";
   return 0;

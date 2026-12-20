@@ -129,6 +129,13 @@ public:
   std::shared_ptr<const MinimalSpectrumMetadataMap> minimal_spectrum_metadata(
       const std::function<std::optional<MinimalSpectrumMetadataMap>()>& build) const;
 
+  /// (OpenMS change) The Full-only columns of the MetadataDetail::Deferred
+  /// map (SpectrumExtras), read with @p build on first request and shared from
+  /// there on.  Thread-safe, as spectrum_metadata(); its own lock, so a build
+  /// of the one does not wait for the other.
+  std::shared_ptr<const SpectrumExtras>
+  spectrum_extras(const std::function<std::shared_ptr<const SpectrumExtras>()>& build) const;
+
 private:
   std::shared_ptr<MzPeak::IO::Archive> archive_;
   std::shared_ptr<RowGroupCache> row_group_cache_ = std::make_shared<RowGroupCache>();
@@ -151,6 +158,8 @@ private:
   mutable std::optional<std::shared_ptr<const MinimalSpectrumMetadataMap>>
       minimal_spectrum_metadata_;
   mutable std::mutex spectrum_metadata_mutex_;
+  mutable std::shared_ptr<const SpectrumExtras> spectrum_extras_;
+  mutable std::mutex spectrum_extras_mutex_;
 
   // Each member's parsed Parquet footer, by file name, from the first Parquet
   // opened over it; see parquet().  Mutable for the same reason as above.

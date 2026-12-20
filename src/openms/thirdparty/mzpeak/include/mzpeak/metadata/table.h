@@ -71,6 +71,10 @@ public:
   std::optional<Util::IndexMap<MinimalSpectrumMetadata>>
   read_minimal_spectrum_metadata() const;
 
+  /// (OpenMS change) The Full-only columns of a MetadataDetail::Deferred map;
+  /// see Util::read_spectrum_extras().
+  std::shared_ptr<const SpectrumExtras> read_spectrum_extras() const;
+
 private:
   struct Impl;
   std::unique_ptr<Impl> impl_;

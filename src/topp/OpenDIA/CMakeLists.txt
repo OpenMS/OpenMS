@@ -19,6 +19,7 @@ add_library(OpenDIA_impl STATIC
   source/extraction/Traces.cpp
   source/calibration/RTMap.cpp
   source/calibration/Calibration.cpp
+  source/calibration/PanelSearch.cpp
   source/features/PeakFeatures.cpp
   source/extraction/PeakPicker.cpp
   source/io/SpectrumCache.cpp
@@ -79,6 +80,7 @@ add_library(OpenDIA_impl STATIC
   include/extraction/Traces.h
   include/calibration/RTMap.h
   include/calibration/Calibration.h
+  include/calibration/PanelSearch.h
   include/features/PeakFeatures.h
   include/extraction/PeakPicker.h
   include/io/SpectrumCache.h

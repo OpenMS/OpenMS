@@ -24,11 +24,21 @@
 #include <OpenMS/METADATA/SourceFile.h>
 #include <OpenMS/SYSTEM/File.h>
 
+#include <algorithm>
+#include <chrono>
+#include <clocale>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <set>
+#include <thread>
+
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 
 using namespace OpenMS;
 using namespace std;
@@ -69,6 +79,13 @@ void compareSpectra(const PeakMap& expected, const PeakMap& got)
   }
 }
 
+/// Whether @p name is registered as a temporary file, which END_TEST removes (NEW_TMP_FILE registers the name it makes,
+/// not one with a suffix appended to it later)
+bool registeredTmpFile(const std::string& name)
+{
+  return std::find(TEST::tmp_file_list.begin(), TEST::tmp_file_list.end(), name) != TEST::tmp_file_list.end();
+}
+
 /// The bytes of the mzPeak archive @p path as text (its members are stored uncompressed, so the index JSON is in it as written)
 std::string archiveText(const std::string& path)
 {
@@ -87,6 +104,58 @@ std::string between(const std::string& text, const std::string& from, const std:
   if (end == std::string::npos) { return ""; }
   return text.substr(begin, end - begin);
 }
+
+/// A run of @p n MS1 spectra of one peak each, with the filter strings @p filter followed by the spectrum's number
+PeakMap filteredRun(Size n, const std::string& filter)
+{
+  PeakMap exp;
+  for (Size i = 0; i < n; ++i)
+  {
+    MSSpectrum s;
+    s.setRT(10.0 + static_cast<double>(i));
+    s.setNativeID("scan=" + std::to_string(i));
+    s.setMSLevel(1);
+    s.setMetaValue("filter string", filter + std::to_string(i));
+    s.emplace_back(100.0 + static_cast<double>(i), 1.0f);
+    exp.addSpectrum(s);
+  }
+  return exp;
+}
+
+/// A progress display that records the depth of each display it starts, and runs a hook once (at_start at the next
+/// start, at_end at the next end; each is cleared before it runs), as a progress logger may run any code there. A hook
+/// runs inside a try block, as an end may be called by a destructor; ran tells whether the last one completed.
+struct HookedProgress : ProgressLogger::ProgressLoggerImpl
+{
+  mutable std::vector<int> starts;
+  mutable std::function<void()> at_start, at_end;
+  mutable bool ran = false;
+
+  void startProgress(const SignedSize, const SignedSize, const std::string&, const int current_recursion_depth) const override
+  {
+    starts.push_back(current_recursion_depth);
+    run(at_start);
+  }
+  void setProgress(const SignedSize, const int) const override {}
+  SignedSize nextProgress() const override { return 0; }
+  void endProgress(const int, UInt64) const override { run(at_end); }
+
+  void run(std::function<void()>& hook) const
+  {
+    if (!hook) { return; }
+    const std::function<void()> h = std::move(hook);
+    hook = nullptr;
+    ran = false;
+    try
+    {
+      h();
+      ran = true;
+    }
+    catch (...)
+    {
+    }
+  }
+};
 
 START_TEST(MzPeakFile, "$Id$")
 
@@ -195,6 +264,45 @@ START_SECTION((void load(const std::string& filename, PeakMap& exp)))
   // errors
   TEST_EXCEPTION(Exception::FileNotFound, file.load(OPENMS_GET_TEST_DATA_PATH("does_not_exist.mzpeak"), exp))
   TEST_EXCEPTION(Exception::ParseError, file.load(OPENMS_GET_TEST_DATA_PATH("MzMLFile_1.mzML"), exp))
+}
+END_SECTION
+
+START_SECTION([EXTRA] the scan-level options keep the spectra the mzML reader keeps)
+{
+  // MzPeakFile_1.mzpeak was written from MzMLFile_1.mzML: with the same MS level, RT and precursor m/z options, both
+  // readers keep the same spectra (selected from the metadata map, before any peaks are read)
+  const auto ids = [](const PeakMap& exp)
+  {
+    std::vector<std::string> out;
+    for (const MSSpectrum& s : exp) { out.push_back(s.getNativeID()); }
+    return out;
+  };
+  double precursor_mz = 0;
+  for (const MSSpectrum& s : reference)
+  {
+    if (!s.getPrecursors().empty()) { precursor_mz = s.getPrecursors()[0].getMZ(); break; }
+  }
+  TEST_EQUAL(precursor_mz > 0, true)
+  std::vector<PeakFileOptions> cases(6);
+  cases[1].addMSLevel(2);
+  cases[2].setRTRange(DRange<1>(reference[1].getRT(), reference[3].getRT()));
+  cases[3].setPrecursorMZRange(DRange<1>(precursor_mz - 0.5, precursor_mz + 0.5));
+  cases[4] = cases[3];
+  cases[4].addMSLevel(2);
+  cases[4].setRTRange(DRange<1>(reference[0].getRT(), reference[reference.size() - 1].getRT()));
+  cases[5].addMSLevel(3); // (none)
+  for (Size c = 0; c < cases.size(); ++c)
+  {
+    PeakMap from_mzml, from_mzpeak;
+    MzMLFile mzml;
+    mzml.getOptions() = cases[c];
+    mzml.load(OPENMS_GET_TEST_DATA_PATH("MzMLFile_1.mzML"), from_mzml);
+    MzPeakFile mzpeak;
+    mzpeak.getOptions() = cases[c];
+    mzpeak.load(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_1.mzpeak"), from_mzpeak);
+    TEST_EQUAL(from_mzpeak.getNrSpectra(), from_mzml.getNrSpectra())
+    TEST_EQUAL(ids(from_mzpeak) == ids(from_mzml), true)
+  }
 }
 END_SECTION
 
@@ -430,6 +538,323 @@ START_SECTION([EXTRA] store(): the file content and the software as CV terms)
 }
 END_SECTION
 
+START_SECTION([EXTRA] a run of more than 1024 spectra: scans and precursors read in index ranges)
+{
+  // From 1024 spectra on, the reader joins the scans, precursors and selected ions of four index ranges on threads of
+  // their own (mzPeak's kParallelAttachMinSpectra): every spectrum still gets its own filter string, scan ion mobility
+  // and precursor, the spectra at the range boundaries included.
+  std::string tmp;
+  NEW_TMP_FILE_EXT(tmp, ".mzpeak");
+  TEST_EQUAL(registeredTmpFile(tmp), true)
+  const Size n = 1501;
+  PeakMap many;
+  for (Size i = 0; i < n; ++i)
+  {
+    MSSpectrum s;
+    s.setRT(1.0 + static_cast<double>(i));
+    s.setNativeID("scan=" + std::to_string(i));
+    s.setMSLevel(i % 3 == 0 ? 1 : 2);
+    s.setMetaValue("filter string", "FTMS + p NSI Full ms [100.00-" + std::to_string(1000 + i) + ".00]");
+    s.setDriftTime(0.5 + 0.001 * static_cast<double>(i));
+    s.setDriftTimeUnit(DriftTimeUnit::VSSC);
+    if (s.getMSLevel() == 2)
+    {
+      Precursor prec;
+      prec.setMZ(400.0 + static_cast<double>(i));
+      prec.setCharge(2 + static_cast<Int>(i % 3));
+      s.getPrecursors().push_back(prec);
+    }
+    s.emplace_back(100.0 + static_cast<double>(i), 1.0f);
+    many.addSpectrum(s);
+  }
+  MzPeakFile file;
+  file.store(tmp, many);
+  PeakMap exp;
+  file.load(tmp, exp);
+  TEST_EQUAL(exp.getNrSpectra(), n)
+  ABORT_IF(exp.getNrSpectra() != n)
+  Size wrong_filter = 0, wrong_drift = 0, wrong_precursor = 0;
+  for (Size i = 0; i < n; ++i)
+  {
+    wrong_filter += exp[i].getMetaValue("filter string").toString() != many[i].getMetaValue("filter string").toString();
+    wrong_drift += exp[i].getDriftTime() != many[i].getDriftTime();
+    const bool same_precursor = exp[i].getPrecursors().size() == many[i].getPrecursors().size()
+      && (many[i].getPrecursors().empty()
+          || (exp[i].getPrecursors()[0].getMZ() == many[i].getPrecursors()[0].getMZ()
+              && exp[i].getPrecursors()[0].getCharge() == many[i].getPrecursors()[0].getCharge()));
+    wrong_precursor += !same_precursor;
+  }
+  TEST_EQUAL(wrong_filter, 0)
+  TEST_EQUAL(wrong_drift, 0)
+  TEST_EQUAL(wrong_precursor, 0)
+  TEST_STRING_EQUAL(exp[n - 1].getMetaValue("filter string").toString(), "FTMS + p NSI Full ms [100.00-2500.00]")
+}
+END_SECTION
+
+START_SECTION([EXTRA] transform() over several batches: the readers kept from one batch to the next)
+{
+  // More spectra than one batch of transform() (2048): the per-thread readers made for the first batch read the later
+  // ones; a metadata-only pass makes none. Each spectrum has its own peaks, so a reader that read the wrong spectrum
+  // would show.
+  std::string tmp;
+  NEW_TMP_FILE_EXT(tmp, ".mzpeak");
+  TEST_EQUAL(registeredTmpFile(tmp), true)
+  const Size n = 5000;
+  PeakMap many;
+  for (Size i = 0; i < n; ++i)
+  {
+    MSSpectrum s;
+    s.setRT(1.0 + static_cast<double>(i));
+    s.setNativeID("scan=" + std::to_string(i));
+    s.setMSLevel(i % 4 == 0 ? 1 : 2);
+    if (s.getMSLevel() == 2)
+    {
+      Precursor prec;
+      prec.setMZ(400.0 + static_cast<double>(i));
+      s.getPrecursors().push_back(prec);
+    }
+    for (Size k = 0; k <= i % 5; ++k) { s.emplace_back(100.0 + static_cast<double>(i) + static_cast<double>(k), static_cast<float>(i + k + 1)); }
+    many.addSpectrum(s);
+  }
+  MzPeakFile file;
+  file.store(tmp, many);
+  for (const int mode : {0, 1, 2}) // all peaks, no MS1 peaks, metadata only
+  {
+    PeakMap exp;
+    MSDataTransformingConsumer consumer;
+    consumer.setSpectraProcessingFunc([&exp](MSSpectrum& s) { exp.addSpectrum(s); });
+    file.getOptions() = PeakFileOptions();
+    if (mode == 1) { file.getOptions().setSkipPeaksMSLevels({1}); }
+    if (mode == 2) { file.getOptions().setFillData(false); }
+    file.transform(tmp, &consumer);
+    TEST_EQUAL(exp.getNrSpectra(), n)
+    ABORT_IF(exp.getNrSpectra() != n)
+    Size wrong = 0;
+    for (Size i = 0; i < n; ++i)
+    {
+      const bool peaks = mode == 0 || (mode == 1 && many[i].getMSLevel() == 2);
+      // (the RT within rounding: some stored minutes give the seconds one bit off, e.g. 31.000000000000004 for 31)
+      bool same = exp[i].getNativeID() == many[i].getNativeID() && std::abs(exp[i].getRT() - many[i].getRT()) < 1e-9 * many[i].getRT()
+                  && exp[i].getPrecursors().size() == many[i].getPrecursors().size() && exp[i].size() == (peaks ? many[i].size() : 0);
+      for (Size k = 0; same && k < exp[i].size(); ++k) { same = exp[i][k].getMZ() == many[i][k].getMZ() && exp[i][k].getIntensity() == many[i][k].getIntensity(); }
+      wrong += !same;
+    }
+    TEST_EQUAL(wrong, 0)
+  }
+  // The next batch is decoded while the consumer takes the spectra of one: a consumer that throws stops the read
+  // (after the decode in flight), and the spectra it got are those up to there, in order. A consumer that changes the
+  // calling thread's OpenMP threads between batches gets the same spectra.
+  {
+    file.getOptions() = PeakFileOptions();
+    struct Throwing : MSDataTransformingConsumer
+    {
+      Size seen = 0;
+      Size wrong = 0;
+      const PeakMap* expected = nullptr;
+      void consumeSpectrum(SpectrumType& s) override
+      {
+        if (seen == 3000) { throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "stop here", "3000"); }
+        wrong += s.getNativeID() != (*expected)[seen].getNativeID();
+        ++seen;
+#ifdef _OPENMP
+        if (seen % 1000 == 0) { omp_set_num_threads(static_cast<int>(1 + seen / 1000)); }
+#endif
+      }
+    };
+#ifdef _OPENMP
+    const int threads_before = omp_get_max_threads();
+#endif
+    Throwing consumer;
+    consumer.expected = &many;
+    TEST_EXCEPTION(Exception::InvalidValue, file.transform(tmp, &consumer))
+    TEST_EQUAL(consumer.seen, 3000)
+    TEST_EQUAL(consumer.wrong, 0)
+#ifdef _OPENMP
+    omp_set_num_threads(threads_before);
+#endif
+  }
+}
+END_SECTION
+
+START_SECTION((void setSpectrumIndices(const std::vector<Size>& indices)))
+{
+  // A run of more than one batch of transform(), with MS1 and MS2 spectra that differ in peaks and metadata: a read of
+  // some positions gives the spectra a read of the whole run gives there, in file order, and only those.
+  std::string tmp;
+  NEW_TMP_FILE_EXT(tmp, ".mzpeak");
+  TEST_EQUAL(registeredTmpFile(tmp), true)
+  const Size n = 3000;
+  PeakMap run;
+  for (Size i = 0; i < n; ++i)
+  {
+    MSSpectrum s;
+    s.setRT(10.0 + static_cast<double>(i));
+    s.setNativeID("scan=" + std::to_string(i + 1));
+    s.setMSLevel(i % 3 == 0 ? 1 : 2);
+    if (s.getMSLevel() == 2)
+    {
+      Precursor prec;
+      prec.setMZ(300.0 + static_cast<double>(i));
+      prec.setCharge(static_cast<Int>(1 + i % 4));
+      s.getPrecursors().push_back(prec);
+    }
+    for (Size k = 0; k <= i % 7; ++k) { s.emplace_back(150.0 + static_cast<double>(i) + static_cast<double>(k), static_cast<float>(2 * i + k + 1)); }
+    run.addSpectrum(s);
+  }
+  MzPeakFile writer;
+  writer.store(tmp, run);
+
+  /// a consumer that keeps the spectra and the size it was told
+  struct Keep : Interfaces::IMSDataConsumer
+  {
+    std::vector<MSSpectrum> spectra;
+    Size expected = 0;
+    Size chromatograms = 0;
+    void consumeSpectrum(SpectrumType& s) override { spectra.push_back(s); }
+    void consumeChromatogram(ChromatogramType&) override { ++chromatograms; }
+    void setExpectedSize(Size n_spectra, Size) override { expected = n_spectra; }
+    void setExperimentalSettings(const ExperimentalSettings&) override {}
+  };
+  const auto read = [&tmp](const PeakFileOptions& options, const std::vector<Size>* indices)
+  {
+    MzPeakFile file;
+    file.setOptions(options);
+    if (indices != nullptr) { file.setSpectrumIndices(*indices); }
+    Keep keep;
+    file.transform(tmp, &keep);
+    return keep;
+  };
+  // the positions of the spectra of a full read with the same options: the spectra a read of @p indices must give
+  const auto expected = [](const std::vector<Size>& all_positions, const std::vector<Size>& indices)
+  {
+    std::vector<Size> out;
+    for (Size k = 0; k < all_positions.size(); ++k)
+    {
+      if (std::find(indices.begin(), indices.end(), all_positions[k]) != indices.end()) { out.push_back(k); }
+    }
+    return out;
+  };
+  std::vector<std::vector<Size>> sets = {
+    {},
+    {0},
+    {n - 1},
+    {2999, 5, 5, 2048, 2047, 2046, 100000, 7}, // unsorted, a duplicate, a position past the last spectrum
+  };
+  sets.emplace_back();
+  for (Size i = 0; i < n; i += 7) { sets.back().push_back(i); }
+  sets.emplace_back();
+  for (Size i = 0; i < n; ++i) { sets.back().push_back(i); }
+  for (const int mode : {0, 1, 2, 3}) // all, no MS1 peaks, metadata only, MS2 only
+  {
+    PeakFileOptions options;
+    if (mode == 1) { options.setSkipPeaksMSLevels({1}); }
+    if (mode == 2) { options.setFillData(false); }
+    if (mode == 3) { options.addMSLevel(2); }
+    const Keep full = read(options, nullptr);
+    // the position of each spectrum of the full read (MS2 only: two of every three)
+    std::vector<Size> positions;
+    for (Size i = 0; i < n; ++i)
+    {
+      if (mode != 3 || i % 3 != 0) { positions.push_back(i); }
+    }
+    TEST_EQUAL(full.spectra.size(), positions.size())
+    ABORT_IF(full.spectra.size() != positions.size())
+    for (const std::vector<Size>& indices : sets)
+    {
+      const Keep part = read(options, &indices);
+      const std::vector<Size> want = expected(positions, indices);
+      TEST_EQUAL(part.spectra.size(), want.size())
+      TEST_EQUAL(part.expected, want.size())
+      TEST_EQUAL(part.chromatograms, full.chromatograms)
+      ABORT_IF(part.spectra.size() != want.size())
+      Size wrong = 0;
+      for (Size k = 0; k < want.size(); ++k) { wrong += !(part.spectra[k] == full.spectra[want[k]]); }
+      TEST_EQUAL(wrong, 0)
+    }
+  }
+  // load() as well; and clearSpectrumIndices() reads all again
+  MzPeakFile file;
+  TEST_EQUAL(file.hasSpectrumIndices(), false)
+  file.setSpectrumIndices({40, 3, 3, 2500});
+  TEST_EQUAL(file.hasSpectrumIndices(), true)
+  TEST_EQUAL(file.getSpectrumIndices().size(), 3)
+  TEST_EQUAL(file.getSpectrumIndices()[0], 3)
+  TEST_EQUAL(file.getSpectrumIndices()[2], 2500)
+  PeakMap all, some;
+  MzPeakFile().load(tmp, all);
+  file.load(tmp, some);
+  TEST_EQUAL(some.getNrSpectra(), 3)
+  ABORT_IF(some.getNrSpectra() != 3)
+  TEST_EQUAL(some[0] == all[3], true)
+  TEST_EQUAL(some[1] == all[40], true)
+  TEST_EQUAL(some[2] == all[2500], true)
+  file.setSpectrumIndices({});
+  TEST_EQUAL(file.hasSpectrumIndices(), true)
+  file.load(tmp, some);
+  TEST_EQUAL(some.getNrSpectra(), 0)
+  file.clearSpectrumIndices();
+  TEST_EQUAL(file.hasSpectrumIndices(), false)
+  file.load(tmp, some);
+  TEST_EQUAL(some.getNrSpectra(), n)
+}
+END_SECTION
+
+#if defined(_OPENMP) && (defined(__linux__) || defined(__APPLE__)) // (the open descriptors are listed in /dev/fd)
+START_SECTION([EXTRA] a read of few spectra makes readers only for the threads that decode peaks)
+{
+  // Every reader holds a descriptor (at least) of the peak member. The descriptors open while the consumer gets the
+  // spectrum: a read of one spectrum holds as many with 8 threads as with 1, and a read of a spectrum whose peaks are
+  // skipped as many as a read without peaks (none of them makes a reader).
+  std::string tmp;
+  NEW_TMP_FILE_EXT(tmp, ".mzpeak");
+  TEST_EQUAL(registeredTmpFile(tmp), true)
+  PeakMap run;
+  for (Size i = 0; i < 100; ++i)
+  {
+    MSSpectrum s;
+    s.setRT(1.0 + static_cast<double>(i));
+    s.setNativeID("scan=" + std::to_string(i));
+    s.setMSLevel(i % 4 == 0 ? 1 : 2);
+    s.emplace_back(100.0 + static_cast<double>(i), 1.0f);
+    run.addSpectrum(s);
+  }
+  MzPeakFile().store(tmp, run);
+  const auto open_fds = []()
+  {
+    std::error_code ec;
+    Size count = 0;
+    for (std::filesystem::directory_iterator it("/dev/fd", ec), end; !ec && it != end; it.increment(ec)) { ++count; }
+    return count;
+  };
+  struct CountFds : MSDataTransformingConsumer
+  {
+    std::function<Size()> count;
+    Size fds = 0;
+    void consumeSpectrum(SpectrumType&) override { fds = count(); }
+  };
+  const auto fds = [&tmp, &open_fds](int threads, const PeakFileOptions& options, Size position)
+  {
+    omp_set_num_threads(threads);
+    MzPeakFile f;
+    f.setOptions(options);
+    f.setSpectrumIndices({position});
+    CountFds consumer;
+    consumer.count = open_fds;
+    f.transform(tmp, &consumer);
+    return consumer.fds;
+  };
+  const int threads_before = omp_get_max_threads();
+  fds(8, PeakFileOptions(), 1); // (warm-up: what the first read of a process opens and keeps)
+  TEST_EQUAL(fds(8, PeakFileOptions(), 1), fds(1, PeakFileOptions(), 1))
+  PeakFileOptions skip, none;
+  skip.setSkipPeaksMSLevels({1});
+  none.setFillData(false);
+  TEST_EQUAL(fds(8, skip, 0), fds(8, none, 0)) // (position 0: an MS1 spectrum)
+  omp_set_num_threads(threads_before);
+}
+END_SECTION
+#endif
+
 START_SECTION([EXTRA] FileHandler preserves independent SRM traces and unique spectrum IDs in mzPeak)
 {
   PeakMap input;
@@ -607,6 +1032,430 @@ START_SECTION((void transform(const std::string& filename, Interfaces::IMSDataCo
 }
 END_SECTION
 
+START_SECTION([EXTRA] reads of one archive at the same time share it; a store() in between is seen)
+{
+  // A read of an archive while another read of it runs shares that read's open archive (and its metadata): the
+  // spectra must be those of a read on its own, whatever the options of either read.
+  std::string path;
+  NEW_TMP_FILE_EXT(path, ".mzpeak");
+  std::filesystem::copy_file(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_small.mzpeak"), path, std::filesystem::copy_options::overwrite_existing);
+  PeakMap full, meta;
+  MzPeakFile file;
+  file.load(path, full);
+  MzPeakFile meta_file;
+  meta_file.getOptions().setFillData(false);
+  meta_file.load(path, meta);
+  TEST_EQUAL(full.getNrSpectra(), 48)
+  ABORT_IF(full.getNrSpectra() != 48 || meta.getNrSpectra() != 48)
+  const auto same = [](const PeakMap& a, const PeakMap& b)
+  {
+    if (a.getNrSpectra() != b.getNrSpectra() || a.getNrChromatograms() != b.getNrChromatograms()) { return false; }
+    for (Size i = 0; i < a.getNrSpectra(); ++i)
+    {
+      if (!(a[i] == b[i])) { return false; }
+    }
+    for (Size i = 0; i < a.getNrChromatograms(); ++i)
+    {
+      if (!(a.getChromatograms()[i] == b.getChromatograms()[i])) { return false; }
+    }
+    return true;
+  };
+
+  // from inside the consumer of a transform of the same archive (as a metadata pass beside a streamed read)
+  {
+    PeakMap outer, inner_meta, inner_full;
+    MSDataTransformingConsumer consumer;
+    consumer.setSpectraProcessingFunc([&](MSSpectrum& s)
+    {
+      if (outer.empty())
+      {
+        meta_file.load(path, inner_meta);
+        MSDataTransformingConsumer inner;
+        inner.setSpectraProcessingFunc([&inner_full](MSSpectrum& t) { inner_full.addSpectrum(t); });
+        inner.setChromatogramProcessingFunc([&inner_full](MSChromatogram& c) { inner_full.addChromatogram(c); });
+        MzPeakFile().transform(path, &inner);
+      }
+      outer.addSpectrum(s);
+    });
+    consumer.setChromatogramProcessingFunc([&outer](MSChromatogram& c) { outer.addChromatogram(c); });
+    file.transform(path, &consumer);
+    TEST_EQUAL(same(outer, full), true)
+    TEST_EQUAL(same(inner_full, full), true)
+    TEST_EQUAL(same(inner_meta, meta), true)
+  }
+
+  // on other threads, with full and metadata-only reads at once
+  {
+    constexpr Size threads = 4, rounds = 5;
+    std::vector<std::string> errors(threads); // (what went wrong on each thread: TEST_* only on this one)
+    std::vector<std::thread> pool;
+    for (Size t = 0; t < threads; ++t)
+    {
+      pool.emplace_back([&, t]()
+      {
+#ifdef _OPENMP
+        // (a few decode threads each: every read sizes its readers to the open-file limit as if it were the only one)
+        omp_set_num_threads(2);
+#endif
+        MzPeakFile f;
+        f.getOptions().setFillData(t % 2 == 0);
+        for (Size r = 0; r < rounds && errors[t].empty(); ++r)
+        {
+          PeakMap got;
+          try { f.load(path, got); }
+          catch (const Exception::BaseException& e) { errors[t] = std::string("round ") + std::to_string(r) + ": " + e.what(); }
+          catch (const std::exception& e) { errors[t] = std::string("round ") + std::to_string(r) + ": " + e.what(); }
+          if (errors[t].empty() && !same(got, t % 2 == 0 ? full : meta))
+          {
+            errors[t] = "round " + std::to_string(r) + ": other spectra (" + std::to_string(got.getNrSpectra()) + ")";
+          }
+        }
+      });
+    }
+    for (std::thread& t : pool) { t.join(); }
+    for (Size t = 0; t < threads; ++t) { TEST_STRING_EQUAL(errors[t], "") }
+  }
+
+#ifndef _WIN32 // (symbolic links need privileges there)
+  // a read through a symbolic link that is pointed elsewhere while the read runs: a read of the file it pointed to
+  // shares that read's archive, and must still get this file's spectra (not those of the link's new target)
+  {
+    std::string other_path, link;
+    NEW_TMP_FILE_EXT(other_path, ".mzpeak");
+    NEW_TMP_FILE(link)
+    link += ".mzpeak"; // (removed below: END_TEST would find the link's target removed already, and skip the link)
+    PeakMap two;
+    two.addSpectrum(reference[0]);
+    two.addSpectrum(reference[1]);
+    file.store(other_path, two);
+    const auto point = [&link](const std::string& target)
+    {
+      const std::string tmp_link = link + ".new";
+      std::filesystem::remove(tmp_link);
+      std::filesystem::create_symlink(std::filesystem::absolute(target), tmp_link);
+      std::filesystem::rename(tmp_link, link); // (as ln -sfn)
+    };
+    point(path);
+    PeakMap outer, inner;
+    std::string error;
+    MSDataTransformingConsumer consumer;
+    consumer.setSpectraProcessingFunc([&](MSSpectrum& s)
+    {
+      if (outer.empty())
+      {
+        point(other_path);
+        try { file.load(path, inner); }
+        catch (const Exception::BaseException& e) { error = e.what(); }
+        catch (const std::exception& e) { error = e.what(); }
+        point(path); // (back, for the chromatograms the transform reads after the spectra)
+      }
+      outer.addSpectrum(s);
+    });
+    consumer.setChromatogramProcessingFunc([&outer](MSChromatogram& c) { outer.addChromatogram(c); });
+    file.transform(link, &consumer);
+    TEST_STRING_EQUAL(error, "")
+    TEST_EQUAL(inner.getNrSpectra(), 48)
+    TEST_EQUAL(same(inner, full), true)
+    TEST_EQUAL(same(outer, full), true)
+    std::filesystem::remove(link);
+    std::filesystem::remove(other_path);
+  }
+#endif
+
+  // a store() to the archive between two loads is seen by the second, also while a read of the archive that started
+  // before the store() still runs (it holds the old archive, which the second load must not share)
+  PeakMap two;
+  two.addSpectrum(reference[0]);
+  two.addSpectrum(reference[1]);
+  file.store(path, two);
+  PeakMap got;
+  file.load(path, got);
+  TEST_EQUAL(got.getNrSpectra(), 2)
+#ifndef _WIN32 // (Windows does not replace a file that a reader holds open)
+  std::filesystem::copy_file(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_small.mzpeak"), path, std::filesystem::copy_options::overwrite_existing);
+  {
+    PeakMap outer, inner;
+    MSDataTransformingConsumer consumer;
+    consumer.setSpectraProcessingFunc([&](MSSpectrum& s)
+    {
+      // (the 48 spectra are one batch: decoded before the consumer sees the first, so the transform reads nothing more)
+      if (outer.empty())
+      {
+        file.store(path, two);
+        file.load(path, inner);
+      }
+      outer.addSpectrum(s);
+    });
+    file.transform(path, &consumer);
+    TEST_EQUAL(outer.getNrSpectra(), 48)
+    TEST_EQUAL(inner.getNrSpectra(), 2)
+    ABORT_IF(inner.getNrSpectra() != 2)
+    TEST_STRING_EQUAL(inner[1].getNativeID(), reference[1].getNativeID())
+  }
+#endif
+  std::filesystem::remove(path);
+}
+END_SECTION
+
+START_SECTION([EXTRA] an archive replaced while a transform() of it runs: the read fails instead of mixing two files)
+{
+  // The metadata map is read before the consumer gets the experiment's size; the rest of each spectrum's metadata and
+  // the peaks are read with the first batch, from members opened again by the archive's path. An archive replaced in
+  // between (here by the consumer, as by any other writer) must fail the read. Without the check, a new file laid out
+  // like the old one (the same lengths: here only the filter strings' first letter differs) gave the old file's spectra
+  // with the new file's filter strings, without an error; another one, a Parquet error about the page headers.
+#ifndef _WIN32 // (Windows does not replace a file that a reader holds open)
+  std::string path;
+  NEW_TMP_FILE_EXT(path, ".mzpeak");
+  const auto run = [](const std::string& id, const std::string& filter, double rt, double mz)
+  {
+    PeakMap exp;
+    for (Size i = 0; i < 40; ++i)
+    {
+      MSSpectrum s;
+      s.setRT(rt + static_cast<double>(i));
+      s.setNativeID(id + std::to_string(i));
+      s.setMSLevel(1);
+      s.setMetaValue("filter string", filter + std::to_string(i));
+      s.emplace_back(mz + static_cast<double>(i), 1.0f);
+      exp.addSpectrum(s);
+    }
+    return exp;
+  };
+  const PeakMap first = run("scan=", "FTMS + p NSI Full ms ", 10.0, 100.0);
+  const PeakMap same_layout = run("scan=", "ITMS + p NSI Full ms ", 10.0, 100.0);
+  const PeakMap other_layout = run("other=", "ITMS + c NSI Full ms ", 5000.0, 900.0);
+  struct Replacing : MSDataTransformingConsumer
+  {
+    std::function<void()> replace;
+    void setExpectedSize(Size spectra, Size chromatograms) override
+    {
+      MSDataTransformingConsumer::setExpectedSize(spectra, chromatograms);
+      replace();
+    }
+  };
+  MzPeakFile file;
+  for (const PeakMap* second : {&same_layout, &other_layout})
+  {
+    for (const bool peaks : {true, false})
+    {
+      file.store(path, first);
+      PeakMap got;
+      Replacing consumer;
+      consumer.replace = [&path, second]() { MzPeakFile().store(path, *second); };
+      consumer.setSpectraProcessingFunc([&got](MSSpectrum& s) { got.addSpectrum(s); });
+      file.getOptions().setFillData(peaks);
+      std::string error;
+      try { file.transform(path, &consumer); }
+      catch (const Exception::BaseException& e) { error = e.what(); }
+      Size mixed = 0; // (spectra of the first file with the filter string of the second)
+      for (const MSSpectrum& s : got) { mixed += s.getMetaValue("filter string").toString().rfind("ITMS", 0) == 0; }
+      TEST_EQUAL(mixed, 0)
+      TEST_EQUAL(got.getNrSpectra(), 0)
+      TEST_EQUAL(error.find("changed while it was being read") != std::string::npos, true)
+    }
+  }
+  file.getOptions() = PeakFileOptions();
+  // a read that is not disturbed reads the archive that is there now
+  PeakMap now;
+  file.load(path, now);
+  TEST_EQUAL(now.getNrSpectra(), 40)
+  ABORT_IF(now.getNrSpectra() != 40)
+  TEST_STRING_EQUAL(now[0].getNativeID(), "other=0")
+  TEST_STRING_EQUAL(now[0].getMetaValue("filter string").toString(), "ITMS + c NSI Full ms 0")
+  std::filesystem::remove(path);
+#endif
+}
+END_SECTION
+
+START_SECTION([EXTRA] an archive written to in place while a transform() of it runs: the read fails; one renamed over it does not)
+{
+  // After the first batch, the reader of the one decoding thread (made with the first spectrum) reads the later
+  // batches from the members it holds open and opens nothing by the archive's path. Another file renamed over the path
+  // (as store() writes one) leaves it the file it opened; a write to that file in place (a copy over it, as
+  // std::filesystem::copy_file with overwrite_existing does) gives it its new bytes, and must fail the read. Three
+  // batches, so that the third is decoded after the consumer changed the file, whenever the second was; 256 peaks per
+  // spectrum, so that the third batch is the second row group (the writer ends a row group at 2^20 points), which the
+  // reader reads after the change. One thread: with more, a thread that got no spectrum of the first batch makes its
+  // reader in a later one, by the path, which fails the read after a rename as well (see the class documentation).
+#ifdef _OPENMP
+  struct OneThread // (the thread count before is restored at the section's end, also after an ABORT_IF)
+  {
+    const int before = omp_get_max_threads();
+    OneThread() { omp_set_num_threads(1); }
+    ~OneThread() { omp_set_num_threads(before); }
+  } one_thread;
+#endif
+  std::string path;
+  NEW_TMP_FILE_EXT(path, ".mzpeak");
+  const Size n = 5000, peaks = 256;
+  PeakMap many = filteredRun(n, "FTMS + p NSI Full ms ");
+  for (MSSpectrum& s : many)
+  {
+    for (Size k = 1; k < peaks; ++k) { s.emplace_back(s[0].getMZ() + 0.001 * static_cast<double>(k), 1.0f); }
+  }
+  MzPeakFile file;
+  file.store(path, many);
+  // written to in place: the same file with another modification time (a write that keeps the inode changes it)
+  {
+    Size got = 0;
+    bool touched = false;
+    std::string error;
+    MSDataTransformingConsumer consumer;
+    consumer.setSpectraProcessingFunc([&](MSSpectrum&)
+    {
+      if (got++ == 0)
+      {
+        std::error_code ec;
+        const std::filesystem::file_time_type mtime = std::filesystem::last_write_time(path, ec);
+        if (!ec) { std::filesystem::last_write_time(path, mtime + std::chrono::hours(1), ec); }
+        touched = !ec;
+      }
+    });
+    try { file.transform(path, &consumer); }
+    catch (const Exception::BaseException& e) { error = e.what(); }
+    if (touched)
+    {
+      TEST_EQUAL(error.find("changed while it was being read") != std::string::npos, true)
+      TEST_EQUAL(got < n, true)
+    }
+    else { STATUS("the modification time of the open archive cannot be set here: not checked") }
+  }
+#ifndef _WIN32 // (Windows does not replace a file that a reader holds open)
+  // another file renamed over the path: the read gives the spectra of the file it opened, the last ones (the second
+  // row group) read after the rename
+  {
+    Size got = 0;
+    MSSpectrum last;
+    std::string error;
+    MSDataTransformingConsumer consumer;
+    consumer.setSpectraProcessingFunc([&](MSSpectrum& s)
+    {
+      if (got++ == 0) { MzPeakFile().store(path, filteredRun(3, "ITMS + c NSI Full ms ")); }
+      last = s;
+    });
+    try { file.transform(path, &consumer); }
+    catch (const Exception::BaseException& e) { error = e.what(); }
+    TEST_STRING_EQUAL(error, "")
+    TEST_EQUAL(got, n)
+    TEST_STRING_EQUAL(last.getNativeID(), many[n - 1].getNativeID())
+    TEST_EQUAL(last.size(), peaks)
+    ABORT_IF(last.size() != peaks)
+    TEST_REAL_SIMILAR(last.front().getMZ(), many[n - 1].front().getMZ())
+    TEST_REAL_SIMILAR(last.back().getMZ(), many[n - 1].back().getMZ())
+  }
+#endif
+  std::filesystem::remove(path);
+}
+END_SECTION
+
+START_SECTION([EXTRA] a read that fails after its progress display started ends it)
+{
+  // The depth of the progress displays is shared by all loggers of the process: a display a failed read leaves open
+  // would indent every later one. Each display started is recorded with its depth.
+  std::string path;
+  NEW_TMP_FILE_EXT(path, ".mzpeak");
+  const PeakMap first = filteredRun(40, "FTMS + p NSI Full ms ");
+  MzPeakFile().store(path, first);
+  MzPeakFile file;
+  HookedProgress* progress = new HookedProgress;
+  file.setLogger(progress); // (owned by file)
+  // a consumer that throws
+  struct Throwing : MSDataTransformingConsumer
+  {
+    void consumeSpectrum(SpectrumType&) override { throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "stop here", "0"); }
+  };
+  Throwing throwing;
+  TEST_EXCEPTION(Exception::InvalidValue, file.transform(path, &throwing))
+  PeakMap exp;
+  file.load(path, exp);
+  TEST_EQUAL(progress->starts.size(), 2)
+  ABORT_IF(progress->starts.size() != 2)
+  TEST_EQUAL(progress->starts[1], progress->starts[0])
+#ifndef _WIN32 // (Windows does not replace a file that a reader holds open)
+  // an archive replaced once the display started (here by the display, as by any other writer), with one of the same
+  // layout (only the filter strings' first letter differs): the read fails where it checks the archive, in load()
+  // after the spectra were decoded, in transform() after the first batch
+  const PeakMap same_layout = filteredRun(40, "ITMS + p NSI Full ms ");
+  progress->at_start = [&path, &same_layout] { MzPeakFile().store(path, same_layout); };
+  TEST_EXCEPTION(Exception::ParseError, file.load(path, exp))
+  TEST_EQUAL(progress->ran, true)
+  MzPeakFile().store(path, first);
+  progress->at_start = [&path, &same_layout] { MzPeakFile().store(path, same_layout); };
+  MSDataTransformingConsumer consumer;
+  TEST_EXCEPTION(Exception::ParseError, file.transform(path, &consumer))
+  TEST_EQUAL(progress->ran, true)
+  file.load(path, exp);
+  TEST_EQUAL(progress->starts.size(), 5)
+  for (const int depth : progress->starts) { TEST_EQUAL(depth, progress->starts[0]) }
+#endif
+  std::filesystem::remove(path);
+}
+END_SECTION
+
+START_SECTION([EXTRA] a load() whose archive is replaced after its spectra leaves no spectra in the experiment)
+{
+  // load() reads the chromatograms after the spectra, from a member opened again by the archive's path: an archive
+  // replaced in between (here by the progress display, which ends between the two) fails the load before the
+  // experiment gets the spectra of one file and the chromatograms of another
+#ifndef _WIN32 // (Windows does not replace a file that a reader holds open)
+  std::string path;
+  NEW_TMP_FILE_EXT(path, ".mzpeak");
+  MzPeakFile().store(path, filteredRun(40, "FTMS + p NSI Full ms "));
+  const PeakMap other = filteredRun(30, "ITMS + c NSI Full ms ");
+  MzPeakFile file;
+  HookedProgress* progress = new HookedProgress;
+  file.setLogger(progress); // (owned by file)
+  progress->at_end = [&path, &other] { MzPeakFile().store(path, other); };
+  PeakMap exp;
+  TEST_EXCEPTION(Exception::ParseError, file.load(path, exp))
+  TEST_EQUAL(progress->ran, true)
+  TEST_EQUAL(exp.getNrSpectra(), 0)
+  TEST_EQUAL(exp.getNrChromatograms(), 0)
+  // the next load reads the archive that is there now
+  file.load(path, exp);
+  TEST_EQUAL(exp.getNrSpectra(), 30)
+  std::filesystem::remove(path);
+#endif
+}
+END_SECTION
+
+START_SECTION([EXTRA] load(): the spectra and the chromatograms are read with the options at the start of the call)
+{
+  // MzPeakFile_chromatogram_precursor.mzpeak: MzPeakFile_1.mzpeak with the four chromatogram members of
+  // MzPeakFile_small.mzpeak (its TIC) added with pyarrow, the member checksums of the index updated. The two precursor
+  // facets, empty there, got one row each with their schemas: the TIC's precursor has the isolation window target m/z
+  // 400 and the selected ion m/z 401. (The writer stores no chromatograms.)
+  const std::string path = OPENMS_GET_TEST_DATA_PATH("MzPeakFile_chromatogram_precursor.mzpeak");
+  PeakMap exp;
+  MzPeakFile file;
+  file.load(path, exp);
+  compareSpectra(reference, exp);
+  TEST_EQUAL(exp.getNrChromatograms(), 1)
+  ABORT_IF(exp.getNrChromatograms() != 1)
+  TEST_REAL_SIMILAR(exp.getChromatograms()[0].getPrecursor().getMZ(), 401.0)
+  file.getOptions().setPrecursorMZSelectedIon(false);
+  file.load(path, exp);
+  ABORT_IF(exp.getNrChromatograms() != 1)
+  TEST_REAL_SIMILAR(exp.getChromatograms()[0].getPrecursor().getMZ(), 400.0)
+  // a progress display may run any code, also code that changes the options while a load runs: the chromatograms,
+  // read after the spectra, are read with the options of the call's start as well
+  file.getOptions() = PeakFileOptions();
+  HookedProgress* progress = new HookedProgress;
+  file.setLogger(progress); // (owned by file)
+  progress->at_start = [&file] { file.getOptions().setPrecursorMZSelectedIon(false); };
+  file.load(path, exp);
+  TEST_EQUAL(progress->ran, true)
+  TEST_EQUAL(file.getOptions().getPrecursorMZSelectedIon(), false)
+  ABORT_IF(exp.getNrChromatograms() != 1)
+  TEST_REAL_SIMILAR(exp.getChromatograms()[0].getPrecursor().getMZ(), 401.0)
+  // the next load starts with the option changed
+  file.load(path, exp);
+  ABORT_IF(exp.getNrChromatograms() != 1)
+  TEST_REAL_SIMILAR(exp.getChromatograms()[0].getPrecursor().getMZ(), 400.0)
+}
+END_SECTION
+
 START_SECTION([EXTRA] FileHandler type detection and loading)
 {
   TEST_EQUAL(FileHandler::getTypeByFileName("x.mzpeak"), FileTypes::MZPEAK)
@@ -665,6 +1514,18 @@ START_SECTION([EXTRA] a file of the reference implementation)
   TEST_EQUAL(exp[2].getPrecursors()[0].metaValueExists("collision energy"), true)
   TEST_REAL_SIMILAR(double(exp[2].getPrecursors()[0].getMetaValue("collision energy")), 35.0)
   TEST_REAL_SIMILAR(exp[2].getPrecursors()[0].getActivationEnergy(), 0.0)
+  // the scan windows and the scan's CV and user parameters (as meta values named after the term). The OpenMS writer
+  // stores none of these, so only a file of the reference writer reaches the readers of the scans facet's lists.
+  TEST_EQUAL(exp[0].getInstrumentSettings().getScanWindows().size(), 1)
+  TEST_EQUAL(exp[2].getInstrumentSettings().getScanWindows().size(), 1)
+  ABORT_IF(exp[0].getInstrumentSettings().getScanWindows().empty() || exp[2].getInstrumentSettings().getScanWindows().empty())
+  TEST_REAL_SIMILAR(exp[0].getInstrumentSettings().getScanWindows()[0].begin, 200.0)
+  TEST_REAL_SIMILAR(exp[0].getInstrumentSettings().getScanWindows()[0].end, 2000.0)
+  TEST_REAL_SIMILAR(exp[2].getInstrumentSettings().getScanWindows()[0].begin, 210.0)
+  TEST_REAL_SIMILAR(exp[2].getInstrumentSettings().getScanWindows()[0].end, 1635.0)
+  TEST_STRING_EQUAL(exp[0].getMetaValue("mass resolving power").toString(), "100000") // MS:1000800
+  TEST_EQUAL(exp[2].metaValueExists("mass resolving power"), false)
+  TEST_STRING_EQUAL(exp[2].getMetaValue("[Thermo Trailer Extra]Monoisotopic M/Z:").toString(), "0")
   TEST_EQUAL(exp.getChromatograms().size(), 1)
   ABORT_IF(exp.getChromatograms().empty())
   TEST_STRING_EQUAL(exp.getChromatograms()[0].getNativeID(), "TIC")
@@ -687,6 +1548,120 @@ START_SECTION([EXTRA] a file of the reference implementation)
   ABORT_IF(exp.getSourceFiles().size() != 1)
   TEST_STRING_EQUAL(exp.getSourceFiles()[0].getNameOfFile(), "MzPeakFile_small.mzpeak")
   TEST_STRING_EQUAL(exp.getSourceFiles()[0].getChecksum(), "")
+}
+END_SECTION
+
+START_SECTION([EXTRA] the chunked layout of the reference implementation)
+{
+  // MzPeakFile_small_chunked.mzpeak: test/files/small.chunked.mzpeak of https://github.com/okohlbacher/mzpeak-openms,
+  // the chunked twin of MzPeakFile_small.mzpeak: m/z delta encoded in chunks with null marking, intensities with nulls
+  // read as zero. m/z chunks with nulls take the decoder's Arrow path (null marking maps the decoded chunk first); all
+  // other chunks, intensity chunks with nulls included, are read from the Arrow buffers directly. Both paths must give
+  // the peaks of the point layout: exactly, except the m/z the null
+  // marking reconstructs for a zero-intensity point, which depends on where the chunks end (16 points of the file,
+  // up to 4e-6 off).
+  PeakMap point, chunked;
+  MzPeakFile file;
+  file.load(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_small.mzpeak"), point);
+  file.load(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_small_chunked.mzpeak"), chunked);
+  TEST_EQUAL(chunked.getNrSpectra(), 48)
+  ABORT_IF(chunked.getNrSpectra() != point.getNrSpectra())
+  Size peaks = 0, differ = 0, reconstructed = 0;
+  for (Size i = 0; i < point.getNrSpectra(); ++i)
+  {
+    TEST_EQUAL(chunked[i].size(), point[i].size())
+    if (chunked[i].size() != point[i].size()) { continue; }
+    for (Size k = 0; k < point[i].size(); ++k)
+    {
+      const Peak1D& c = chunked[i][k];
+      const Peak1D& p = point[i][k];
+      ++peaks;
+      if (c.getIntensity() != p.getIntensity() || (p.getIntensity() != 0 && c.getMZ() != p.getMZ()))
+      {
+        ++differ;
+      }
+      else if (c.getMZ() != p.getMZ())
+      {
+        ++reconstructed;
+        TEST_REAL_SIMILAR(c.getMZ(), p.getMZ())
+      }
+    }
+  }
+  TEST_EQUAL(peaks, 243054)
+  TEST_EQUAL(differ, 0)
+  TEST_EQUAL(reconstructed, 16)
+}
+END_SECTION
+
+START_SECTION([EXTRA] CV parameter values are numbers in any C locale)
+{
+  // MzPeakFile_cv_numbers.mzpeak: MzPeakFile_1.mzpeak with a parameters column (of the reference writer's type) added to
+  // its scans member with pyarrow, and its member checksums updated. Spectrum 0 has the user parameters "test exponent"
+  // (1.5e-10), "test large" (1.25e20) and "test fraction" (30.5), spectrum 2 (MS1, without an ion_mobility_value) the
+  // term MS:1002476 (ion mobility drift time, 1.25 ms), all as float values; the index has an instrument configuration
+  // with MS:1000028 (detector resolution, 2.5) as a JSON number. The library gives these values as text with '.' as
+  // the decimal point, which must be read the same in a C locale with a decimal comma (QApplication sets the user's).
+  const std::string file = OPENMS_GET_TEST_DATA_PATH("MzPeakFile_cv_numbers.mzpeak");
+  struct Read
+  {
+    std::string locale;
+    std::string error;
+    PeakMap exp;
+    Size in_im_range = 0; ///< the spectra a load with the ion mobility range [2, 3] keeps
+  };
+  const auto read = [&file](const std::string& locale)
+  {
+    Read r;
+    r.locale = locale;
+    try
+    {
+      MzPeakFile().load(file, r.exp);
+      MzPeakFile f;
+      f.getOptions().setIMRange(DRange<1>(DPosition<1>(2.0), DPosition<1>(3.0)));
+      PeakMap in_range;
+      f.load(file, in_range);
+      r.in_im_range = in_range.getNrSpectra();
+    }
+    catch (const Exception::BaseException& e) { r.error = e.what(); }
+    catch (const std::exception& e) { r.error = e.what(); }
+    return r;
+  };
+  std::vector<Read> reads;
+  reads.push_back(read("C")); // (first: it also loads the PSI-MS CV in the C locale)
+  // then in a C locale with a decimal comma, where one is installed (the TEST macros run after the locale is restored)
+  const std::string saved = std::setlocale(LC_ALL, nullptr);
+  for (const char* name : {"de_DE.UTF-8", "de_DE.utf8", "de_DE", "fr_FR.UTF-8", "fr_FR.utf8", "fr_FR", "German_Germany.1252"})
+  {
+    if (std::setlocale(LC_ALL, name) != nullptr && std::localeconv()->decimal_point[0] == ',')
+    {
+      reads.push_back(read(name));
+      break;
+    }
+  }
+  std::setlocale(LC_ALL, saved.c_str());
+  if (reads.size() == 1) { STATUS("no C locale with a decimal comma is installed: read in the C locale only") }
+  for (const Read& r : reads)
+  {
+    STATUS("C locale " << r.locale)
+    TEST_STRING_EQUAL(r.error, "")
+    TEST_EQUAL(r.exp.getNrSpectra(), 4)
+    if (r.exp.getNrSpectra() != 4) { continue; }
+    // the scan's drift time (spectrum 2), and so the ion mobility range: spectra 0 and 1 (7.1 and 8.1 ms, the scans
+    // facet's ion_mobility_value) and 2 are outside it, spectrum 3 has no ion mobility and is kept
+    TEST_EQUAL(r.exp[2].getDriftTime(), 1.25)
+    TEST_EQUAL(static_cast<int>(r.exp[2].getDriftTimeUnit()), static_cast<int>(DriftTimeUnit::MILLISECOND))
+    TEST_EQUAL(r.in_im_range, 1)
+    // numbers, exactly (also those whose exponent ends in 0)
+    for (const auto& [name, value] : std::vector<std::pair<std::string, double>>{{"test exponent", 1.5e-10}, {"test large", 1.25e20}, {"test fraction", 30.5}})
+    {
+      const DataValue& v = r.exp[0].getMetaValue(name);
+      TEST_EQUAL(static_cast<int>(v.valueType()), static_cast<int>(DataValue::DOUBLE_VALUE))
+      if (v.valueType() == DataValue::DOUBLE_VALUE) { TEST_EQUAL(double(v), value) }
+    }
+    const DataValue& resolution = r.exp.getInstrument().getMetaValue("detector resolution");
+    TEST_EQUAL(static_cast<int>(resolution.valueType()), static_cast<int>(DataValue::DOUBLE_VALUE))
+    if (resolution.valueType() == DataValue::DOUBLE_VALUE) { TEST_EQUAL(double(resolution), 2.5) }
+  }
 }
 END_SECTION
 

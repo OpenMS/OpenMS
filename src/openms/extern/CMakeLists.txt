@@ -24,6 +24,7 @@ file(WRITE ${TPLICENSEFILE} "The OpenMS library links statically to the followin
 ##
 ## internal packages (not checked if they exist externally)
 ##
+add_subdirectory(CRoaring) # compressed bitmaps (5.2.2, amalgamation)
 add_subdirectory(GTE)
 add_subdirectory(Quadtree)
 
