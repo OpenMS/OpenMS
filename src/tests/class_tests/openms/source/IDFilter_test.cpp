@@ -1342,13 +1342,14 @@ END_SECTION
 
 START_SECTION(([EXTRA] FilterPeptideEvidences copies the filter for each peptide hit))
 {
-  // stateful filter: its own counter shows whether the caller's object was used, the shared counter
-  // counts all calls (independent of how often the standard library copies the predicate)
-  struct CountingFilter
+  // stateful filter: every call logs the call count of the filter object it is made on. A fresh copy for each
+  // hit sees 0 on the first call of each hit; one object shared across hits would see 2 at the start of the
+  // second hit. Only the first call per hit is checked, so further predicate copies inside copy_if don't matter.
+  struct LoggingFilter
   {
     int calls = 0;
-    std::shared_ptr<int> total = std::make_shared<int>(0);
-    bool operator()(const PeptideEvidence&) { ++calls; ++*total; return true; }
+    std::shared_ptr<std::vector<int>> log = std::make_shared<std::vector<int>>();
+    bool operator()(const PeptideEvidence&) { log->push_back(calls++); return true; }
   };
   PeptideEvidence ev_a, ev_b;
   ev_a.setProteinAccession("A");
@@ -1359,11 +1360,12 @@ START_SECTION(([EXTRA] FilterPeptideEvidences copies the filter for each peptide
   pep.setHits({hit, hit});
   PeptideIdentificationList peptides = {pep};
 
-  CountingFilter filter;
+  LoggingFilter filter;
   IDFilter::FilterPeptideEvidences(filter, peptides);
-  // the filter is copied (the caller's object is not modified), and each evidence is tested exactly once:
-  TEST_EQUAL(filter.calls, 0)
-  TEST_EQUAL(*filter.total, 4)
+  TEST_EQUAL(filter.calls, 0) // the caller's object is not used
+  TEST_EQUAL(filter.log->size(), 4) // each evidence is tested exactly once
+  TEST_EQUAL((*filter.log)[0], 0) // first hit starts with fresh filter state
+  TEST_EQUAL((*filter.log)[2], 0) // second hit starts with fresh filter state again
   TEST_EQUAL(peptides[0].getHits()[0].getPeptideEvidences().size(), 2)
   TEST_EQUAL(peptides[0].getHits()[1].getPeptideEvidences().size(), 2)
 }
