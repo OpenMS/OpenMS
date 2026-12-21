@@ -29,6 +29,8 @@ add_subdirectory(GTE)
 add_subdirectory(Quadtree)
 
 if(ENABLE_TDL)
+    unset(INSTALL_TDL CACHE)
+    set(INSTALL_TDL OFF CACHE INTERNAL "OpenMS embeds TDL privately; do not install it.")
     add_subdirectory(tool_description_lib)
 endif()
 
