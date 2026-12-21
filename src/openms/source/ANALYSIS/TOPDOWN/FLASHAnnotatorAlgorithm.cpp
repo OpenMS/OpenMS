@@ -629,8 +629,12 @@ namespace
     // n copies of one protein
     for (Size i = 0; i < proteins.size(); i++)
     {
-      double lightest = proteins[i].masses[0].second;
-      for (const auto& m : proteins[i].masses) lightest = std::min(lightest, m.second);
+      // the lightest positive mass bounds the copies (a mass variant of zero or less never ends them; @p add takes no such composition)
+      double lightest = std::numeric_limits<double>::max();
+      for (const auto& m : proteins[i].masses)
+      {
+        if (m.second > 0) lightest = std::min(lightest, m.second);
+      }
       for (int n = 1; n * lightest <= max_mass; n++)
       {
         std::vector<int> copies(proteins.size(), 0);

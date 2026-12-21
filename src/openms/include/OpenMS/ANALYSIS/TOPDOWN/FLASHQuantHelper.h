@@ -1,4 +1,4 @@
-// Copyright (c) 2002-2023, The OpenMS Team -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
 //
 // --------------------------------------------------------------------------
@@ -232,18 +232,18 @@ namespace FLASHQuantHelper
     std::vector<FeatureSeed> feature_seeds_;
 
     /// information of the deconvolved mass
-    double monoisotopic_mass_;
+    double monoisotopic_mass_ = 0;
     /// charge range
-    int min_abs_charge_, max_abs_charge_; // absolute charge states.
+    int min_abs_charge_ = 0, max_abs_charge_ = 0; // absolute charge states.
     /// the largest isotope index
-    int max_isotope_index_;
+    int max_isotope_index_ = 0;
     /// summed intensities of feature_seeds_
-    double intensity_;
+    double intensity_ = 0;
     /// RT value from most abundant MassTrace.
-    double centroid_rt_of_most_abundant_mt_;
+    double centroid_rt_of_most_abundant_mt_ = 0;
 
     /// scores
-    float isotope_cosine_score_;
+    float isotope_cosine_score_ = 0;
 
     /// list of charges from feature_seeds
     std::set<int> charges_;
@@ -258,7 +258,7 @@ namespace FLASHQuantHelper
     /// variables for writing results only
     std::vector<float> per_charge_int_;
     std::vector<float> per_charge_cos_;
-    double average_mass_;
+    double average_mass_ = 0;
 
     /// store theoretical shapes
     std::vector<FeatureSeed> theoretical_shapes_;

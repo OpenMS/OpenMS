@@ -86,6 +86,18 @@ namespace OpenMS
       if (! int_str.empty()) int_str.pop_back();
     }
 
+    // The number of masses in the isolation window of an MSn spectrum. The entry of mass 0 holds the total intensity; a precursor given
+    // from outside (SD:precursor_charge or SD:precursor_mass without a survey spectrum) has no window at all.
+    Size windowMassCount(const DeconvolvedSpectrum& dspec)
+    {
+      Size count = 0;
+      for (const auto& entry : dspec.getPrecursorMassIntensityMap())
+      {
+        if (std::get<0>(entry) > 0) count++;
+      }
+      return count;
+    }
+
     /// TopPIC's name of an activation method: TopPIC knows CID, HCD, ETD, ETCID, ETHCD, MPD and UVPD (res/base_data/activation_base.xml
     /// of TopPIC 2.1) and stops at any other name; ECD gives the c/z-dot ions of ETD, photodissociation those of UVPD, infrared
     /// multiphoton dissociation those of MPD, the other collisional methods those of CID. Empty if unknown.
@@ -205,7 +217,7 @@ namespace OpenMS
                      << std::to_string(dspec.getPrecursorPeakGroup().getQscore()) << "\t" << dspec.getPrecursorPeakGroup().getQscore2D() << "\t";
 
         precursor_ss <<std::to_string(dspec.getDeconvolvedPrecursor().getMZ()) << "\t" << dspec.getDeconvolvedPrecursor().getIntensity()  << "\t" << pg_intensity << "\t"
-                     << dspec.getPrecursorMassIntensityMap().size() - 1 << "\t" << mass_str << "\t" << int_str << "\t" << total_int << "\t";
+                     << windowMassCount(dspec) << "\t" << mass_str << "\t" << int_str << "\t" << total_int << "\t";
 
         if (report_decoy) { precursor_ss << dspec.getPrecursorPeakGroup().getQvalue() << "\t" << decoy_precursor; }
       }
@@ -406,11 +418,9 @@ namespace OpenMS
     if (dspec.empty()) return;
     auto& indices = writerIndices_();
     auto& carries = writerCarries_();
-    while (indices.size() <= dspec.getOriginalSpectrum().getMSLevel())
-    {
-      indices.push_back(1);
-      carries.push_back(.5);
-    }
+    // each by its own size: the writer of several spectra (below) grows the indices only
+    while (indices.size() <= dspec.getOriginalSpectrum().getMSLevel()) indices.push_back(1);
+    while (carries.size() <= dspec.getOriginalSpectrum().getMSLevel()) carries.push_back(.5);
     writeDeconvolvedMasses_(dspec, os, file_name, avg, decoy_avg, tol, write_detail, report_decoy, noise_decoy_weight, indices[dspec.getOriginalSpectrum().getMSLevel() - 1],
                             carries[dspec.getOriginalSpectrum().getMSLevel() - 1], abundances);
   }
@@ -716,7 +726,7 @@ namespace OpenMS
         windowMasses(dspec, total_int, pg_intensity, mass_str, int_str);
 
         ss << std::to_string(dspec.getDeconvolvedPrecursor().getMZ()) << "\t" << dspec.getDeconvolvedPrecursor().getIntensity() << "\t"
-           << pg_intensity << "\t" << dspec.getPrecursorMassIntensityMap().size() - 1 << "\t" << mass_str << "\t" << int_str << "\t";
+           << pg_intensity << "\t" << windowMassCount(dspec) << "\t" << mass_str << "\t" << int_str << "\t";
       }
       else
       {

@@ -1,4 +1,4 @@
-// Copyright (c) 2002-2025, The OpenMS Team -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
 //
 // --------------------------------------------------------------------------
@@ -43,14 +43,14 @@ public:
   /// destructor
   ~FLASHTnTAlgorithm() override = default;
 
-  /// copy constructor
-  FLASHTnTAlgorithm(const FLASHTnTAlgorithm&);
+  /// copy constructor (the parameters with the members set from them, the scoring model, the raw spectrum loader and the results)
+  FLASHTnTAlgorithm(const FLASHTnTAlgorithm&) = default;
 
   /// move constructor
   FLASHTnTAlgorithm(FLASHTnTAlgorithm&& other) = default;
 
-  /// assignment operator
-  FLASHTnTAlgorithm& operator=(const FLASHTnTAlgorithm& other);
+  /// assignment operator (as the copy constructor)
+  FLASHTnTAlgorithm& operator=(const FLASHTnTAlgorithm& other) = default;
 
   /// Find sequence tags from @p mzs and @p intensities then store them in @p tags.
   /**

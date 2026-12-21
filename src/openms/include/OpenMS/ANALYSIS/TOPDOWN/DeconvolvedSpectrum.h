@@ -67,7 +67,7 @@ namespace OpenMS
     /// get precursor peak group for MSn (n>1) spectrum. It returns an empty peak group if no peak group is registered (by registerPrecursor)
     const PeakGroup& getPrecursorPeakGroup() const;
 
-    /// get deconvolved precursor peak group for MSn (n>1) spectrum. It returns an empty peak group if no peak group is registered (by registerPrecursor)
+    /// get the deconvolved precursor of an MSn (n>1) spectrum (set by setDeconvolvedPrecursor). A default-constructed Precursor if none was set
     const Precursor& getDeconvolvedPrecursor() const;
 
     /// precursor charge getter (set in registerPrecursor)
@@ -76,7 +76,7 @@ namespace OpenMS
     /// get precursor peak
     const Precursor& getPrecursor() const;
 
-    /// get CV for FAIMS
+    /// get CV for FAIMS: the number after "cv=" in the filter string of the original spectrum; 1e5 if it has none
     double getCV() const;
 
     /// get possible max mass of the deconvolved masses - for MS1 (or without a precursor peak group), max mass specified by user

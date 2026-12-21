@@ -1,4 +1,4 @@
-// Copyright (c) 2002-2023, The OpenMS Team -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
 //
 // --------------------------------------------------------------------------
@@ -52,8 +52,8 @@ namespace OpenMS
     /// move constructor
     FLASHQuantAlgorithm(FLASHQuantAlgorithm&& other) = default;
 
-    /// assignment operator
-    FLASHQuantAlgorithm& operator=(const FLASHQuantAlgorithm& fd);
+    /// assignment operator (not available, as the copy constructor)
+    FLASHQuantAlgorithm& operator=(const FLASHQuantAlgorithm& fd) = delete;
 
     /// main method of FeatureFindingMetabo
     void run(std::vector<MassTrace> &input_mtraces, std::vector<FeatureGroup> &out_fgroups);
@@ -68,7 +68,9 @@ namespace OpenMS
       them, with its charge and the isotope index relative to the group's monoisotopic mass). The traces two groups share are then resolved
       as in FLASHQuant (elution model of each group from its own traces, isotope pattern, non-negative least squares), and the abundance of
       a group is FLASHQuant's quantity: the area of each of its traces down to 10% of its apex, summed. A group without any trace of at least
-      4 peaks gets NaN (and a trace count of 0). The ion mode is that of the masses (in negative mode, m/z = mass / charge - proton mass).
+      4 peaks gets NaN (and a trace count of 0): MassTraceDetection keeps no trace of fewer than 4 peaks (its min_trace_scans), and the
+      elution peaks a trace is split into have at least 4 (min_nr_peaks_in_mtraces_), so the lower bound of 3 peaks that this mode sets for
+      a trace (min_peaks_of_trace_()) is never reached. The ion mode is that of the masses (in negative mode, m/z = mass / charge - proton mass).
       @param ms1_map the MS1 spectra as loaded (before FLASHDeconv's peak filtering), each sorted by m/z; with fewer than 3, no traces
       (every abundance NaN, with a warning)
       @param deconvolved_spectra FLASHDeconv's deconvolved spectra; the MS1 ones are quantified
@@ -189,8 +191,6 @@ namespace OpenMS
                                    const MassTrace& obs_masstrace, const Size& org_index_of_obs_mt,
                                    const std::vector<std::vector<double>>& components);
 
-    bool isThisMassOneOfTargets_(const double &candi_mass, const double &candi_rt) const;
-
     void makeMSSpectrum_(std::vector<FeatureSeed *> &local_traces, MSSpectrum &spec, const double &rt) const;
 
     void setFeatureGroupMembersForResultWriting_(std::vector<FeatureGroup> &f_groups) const;
@@ -227,10 +227,6 @@ namespace OpenMS
 
     /// SpectralDeconvolution class for deconvolution
     SpectralDeconvolution deconv_;
-
-    // loop up table
-    std::vector<std::pair<double, double>> target_masses_; // mass and rt
-    bool with_target_masses_ = false;
 
     /// for detailed outputs (mostly test purpose)
     bool shared_output_requested_;
