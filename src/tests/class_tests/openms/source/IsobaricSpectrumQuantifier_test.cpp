@@ -833,7 +833,8 @@ START_SECTION(([EXTRA] signal-to-noise ratios from the noise sampled by the inst
         TEST_REAL_SIMILAR(results[0].noise[i], noise)
         TEST_REAL_SIMILAR(results[0].sn[i], x[i] / noise)
       }
-      TEST_TRUE(results[0].uncorrected_sn[1] > 800.0) // the impurity of 126 in 127 is there before the correction
+      // the impurity of 126 in 127 is there before the correction: 8.6 of its 108.9 ions (main peak 100 %), S/N about 768
+      TEST_REAL_SIMILAR(results[0].uncorrected_sn[1], x[0] * 8.6 / 108.9 / (130.0 - (channels[1].center - 100.0)))
     }
     // all labels
     {

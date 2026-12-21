@@ -26,9 +26,10 @@ public:
   IsobaricChannelList channel_list;
   StringList correction_list;
 
-  // a generic test stub; not a real method, so it reports MethodType::UNKNOWN to the base c'tor
-  TestQuantitationMethod() :
-    IsobaricQuantitationMethod(MethodType::UNKNOWN)
+  // a generic test stub; not a real method, so it reports MethodType::UNKNOWN to the base c'tor (or the type given,
+  // which decides how the impurities are read)
+  explicit TestQuantitationMethod(MethodType type = MethodType::UNKNOWN) :
+    IsobaricQuantitationMethod(type)
   {
     setName("TestQuantitationMethod");
     channel_list.push_back(IsobaricChannelInformation("114", 0, "", 114.1112, {-1, -1, 1, 2}));
@@ -135,6 +136,54 @@ START_SECTION((virtual Matrix<double> getIsotopeCorrectionMatrix() const =0 with
   TEST_EQUAL(quant_method->getIsotopeCorrectionMatrix().rows(), 4)
   TEST_EQUAL(quant_method->getIsotopeCorrectionMatrix()(1, 1), 0.0) // clamped to 0, not -1.4e-16
   delete quant_method;
+}
+END_SECTION
+
+START_SECTION([EXTRA] TMT data sheets: impurities relative to the main peak)
+{
+  // the same rows as below, read as a TMT data sheet (main peak 100 %): of 100 + S ions of a label, 100 are in its own
+  // channel; iTRAQ and UNKNOWN read them as shares of all ions (100 - S)
+  const std::string rows = "0.0/1.0/5.9/0.2,0.0/2.0/5.6/0.1,0.0/3.0/4.5/0.1,0.1/4.0/3.5/0.1";
+  TestQuantitationMethod tmt(IsobaricQuantitationMethod::MethodType::TMT_6PLEX);
+  tmt.correction_list = ListUtils::create<std::string>(rows);
+  const Matrix<double> m = tmt.getIsotopeCorrectionMatrix();
+  ABORT_IF(m.rows() != 4)
+  TEST_REAL_SIMILAR(m(0, 0), 100.0 / 107.1)
+  TEST_REAL_SIMILAR(m(1, 0), 5.9 / 107.1)
+  TEST_REAL_SIMILAR(m(2, 0), 0.2 / 107.1)
+  TEST_REAL_SIMILAR(m(0, 1), 2.0 / 107.7)
+  TEST_REAL_SIMILAR(m(1, 1), 100.0 / 107.7)
+  // 117: 0.1 % at -2, 4.0 % at -1, the +1/+2 (3.6 %) on no channel of the method: they count for the share all the same
+  TEST_REAL_SIMILAR(m(3, 3), 100.0 / 107.7)
+  TEST_REAL_SIMILAR(m(1, 3), 0.1 / 107.7)
+  TEST_REAL_SIMILAR(m(2, 3), 4.0 / 107.7)
+  // a column whose impurities all land on channels of the method sums to 1 (115), one with an impurity outside does
+  // not (114: its -1, 1.0 %)
+  TEST_REAL_SIMILAR(m(0, 1) + m(1, 1) + m(2, 1) + m(3, 1), 1.0)
+  TEST_REAL_SIMILAR(m(0, 0) + m(1, 0) + m(2, 0) + m(3, 0), 106.1 / 107.1)
+
+  TestQuantitationMethod itraq(IsobaricQuantitationMethod::MethodType::ITRAQ_4PLEX);
+  itraq.correction_list = tmt.correction_list;
+  TEST_REAL_SIMILAR(itraq.getIsotopeCorrectionMatrix()(0, 0), 0.929)
+  TEST_REAL_SIMILAR(itraq.getIsotopeCorrectionMatrix()(1, 0), 0.059)
+
+  // impurities above 100 % in sum: no share left for iTRAQ, impurities larger than the main peak for TMT
+  tmt.correction_list = ListUtils::create<std::string>("0.0/1.0/5.9/0.2,60.0/60.0/0.0/0.0,0.0/3.0/4.5/0.1,0.1/4.0/3.5/0.1");
+  TEST_EXCEPTION(Exception::InvalidValue, tmt.getIsotopeCorrectionMatrix())
+  itraq.correction_list = tmt.correction_list;
+  TEST_EXCEPTION(Exception::InvalidValue, itraq.getIsotopeCorrectionMatrix())
+  // exactly 100 %: a whole iTRAQ label in other channels (diagonal 0), but for TMT impurities as large as the main peak
+  // (reciprocal ones would make two columns identical: 126 and 127 each with 100 % at the other's position)
+  tmt.correction_list = ListUtils::create<std::string>("0.0/0.0/100.0/0.0,0.0/100.0/0.0/0.0,0.0/3.0/4.5/0.1,0.1/4.0/3.5/0.1");
+  TEST_EXCEPTION(Exception::InvalidValue, tmt.getIsotopeCorrectionMatrix())
+  itraq.correction_list = tmt.correction_list;
+  TEST_EQUAL(itraq.getIsotopeCorrectionMatrix()(0, 0), 0.0)
+  // just below the main peak: accepted, and the label keeps more than half of its ions (100 / 199.9)
+  tmt.correction_list = ListUtils::create<std::string>("0.0/0.0/99.9/0.0,0.0/1.0/5.9/0.2,0.0/3.0/4.5/0.1,0.1/4.0/3.5/0.1");
+  TEST_REAL_SIMILAR(tmt.getIsotopeCorrectionMatrix()(0, 0), 100.0 / 199.9)
+  // a misplaced decimal point (83/30 for 8.3/0.3)
+  tmt.correction_list = ListUtils::create<std::string>("0.0/0.0/83.0/30.0,0.0/1.0/5.9/0.2,0.0/3.0/4.5/0.1,0.1/4.0/3.5/0.1");
+  TEST_EXCEPTION(Exception::InvalidValue, tmt.getIsotopeCorrectionMatrix())
 }
 END_SECTION
 

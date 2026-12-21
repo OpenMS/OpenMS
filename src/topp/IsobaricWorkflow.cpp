@@ -205,6 +205,11 @@ using namespace std;
   0.0/0.2/4.6/0.0,
   ...
   </pre>
+  The TMT data sheets give the impurities relative to the main peak ("Monoisotopic", 100 %): of 105 ions of the 126 label
+  above, 100 are counted in channel 126 and 5 in channel 127, so the correction takes 100/105 of them as the label's own
+  share. The iTRAQ certificates give shares of all ions of a label instead (a row sums to 100 % with the main peak), and
+  the main peak is 100 % minus the impurities. (Before OpenMS 3.7, the TMT impurities were also read as shares of all ions,
+  which overestimated the cross-talk by up to about 1 % of a channel.)
 
   <B>The command line parameters of this tool are:</B>
   @verbinclude TOPP_IsobaricWorkflow.cli

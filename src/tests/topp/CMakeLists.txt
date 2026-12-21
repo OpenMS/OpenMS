@@ -1634,9 +1634,11 @@ add_test("TOPP_IsobaricWorkflow_sn_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/Isobaric
 set_tests_properties("TOPP_IsobaricWorkflow_sn_out2" PROPERTIES DEPENDS "TOPP_IsobaricWorkflow_sn")
 # S/N quantification with normalization: in -out_tsv, 'sn' is the S/N before the normalization and 'value' the
 # normalized one, so sn/value must be one factor per channel: the median of the channel's S/N ratios to the reference
-# channel 126 (factor 1: it keeps its S/N), recomputed independently from the 'sn' column (1, 1.0379, 0.8049, 0.7288,
-# 0.9010, 0.7991, 0.8779, 0.8296, 0.9438, 1.0119). The second run normalizes to the virtual reference instead, the mean
-# of all channels of a feature (1.2094, 1.2553, 0.9236, 0.8814, 1.0897, 0.9053, 0.6543, 1.0309, 0.8716, 0.8535).
+# channel 126 (factor 1: it keeps its S/N; sn/value of the table: 1, 1.0375, 0.8070, 0.7321, 0.9047, 0.8020, 0.8802,
+# 0.8295, 0.9452, 1.0143). The second run normalizes to the virtual reference instead, the mean of all channels of a
+# feature, recomputed independently from the 'sn' column (1.2069, 1.2522, 0.9242, 0.8836, 1.0919, 0.9068, 0.6555,
+# 1.0286, 0.8709, 0.8545). (With the TMT impurities read relative to the main peak; before, the factors differed by up
+# to 0.4 %.)
 foreach(_ref "reference_channel" "virtual")
   if(_ref STREQUAL "virtual")
     set(_name "IsobaricWorkflow_sn_normalization_virtual")
@@ -3783,13 +3785,14 @@ if (NOT MSVC) # currently some minor numeric differences on windows. needs fixin
   ${DATA_DIR_TOPP}/OpenNuXL_isobaric_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_matrix_invalid_output.tmp.idXML -NuXL:decoys "false" -isobaric:type tmt6plex
   -isobaric:correction_matrix 0.0/0.0/8.3/0.3 0.0/0.1/7.8/0.1 0.0/1.3/5.7/0.1 0.0/1.5/5.7/0.1 0.0/3.1/3.6/0.0)
   set_tests_properties("TOPP_OpenNuXL_isobaric_matrix_invalid" PROPERTIES PASS_REGULAR_EXPRESSION "Invalid isobaric settings for tmt6plex: .*Expected 6 entries")
-  # isobaric:reporter_resolution (TMT 6-plex): 20 % of 126 at +1 (126 + 13C). Of the 1250 of 126, 1000 are measured at
-  # 126; 'nominal' takes the other 250 from 127 (2000 measured: 1750), 'resolved' leaves them at the unmeasured 127C
+  # isobaric:reporter_resolution (TMT 6-plex): 20 % of 126 at +1 (126 + 13C), relative to the main peak as on the data
+  # sheet. The 1000 measured at 126 are the main peak of 1200; 'nominal' takes the other 200 from 127 (2000 measured:
+  # 1800), 'resolved' leaves them at the unmeasured 127C
   foreach(resolution nominal resolved)
     if (resolution STREQUAL "nominal")
-      set(expected_intensities 1250 1750 3000 4000 5000 6000)
+      set(expected_intensities 1200 1800 3000 4000 5000 6000)
     else()
-      set(expected_intensities 1250 2000 3000 4000 5000 6000)
+      set(expected_intensities 1200 2000 3000 4000 5000 6000)
     endif()
     add_test("TOPP_OpenNuXL_isobaric_${resolution}" ${TOPP_BIN_PATH}/OpenNuXL -test -precursor:mass_tolerance 10.0 -in
     ${DATA_DIR_TOPP}/OpenNuXL_isobaric_input.mzML -database ${DATA_DIR_TOPP}/OpenNuXL_1_input.fasta -out ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_${resolution}_output.tmp.idXML -out_tsv ${TESTS_TEMP_DIR}/OpenNuXL_isobaric_${resolution}_output.tmp.tsv -NuXL:decoys "false" -isobaric:type tmt6plex -isobaric:isotope_correction true
