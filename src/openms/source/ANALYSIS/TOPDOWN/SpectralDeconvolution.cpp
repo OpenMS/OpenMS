@@ -134,18 +134,18 @@ namespace OpenMS
 
     defaults_.setValue(
       "precursor_mz", 0.0,
-      "Target precursor m/z value. This option must be used in combination with the -precursor_charge or the -precursor_mass option; otherwise, "
-      "it will be ignored. If one of them is specified but this option is not, the precursor m/z value from the input mzML file will be used as "
-      "the default.");
+      "Target precursor m/z value. This parameter must be used in combination with the parameter precursor_charge or precursor_mass; otherwise, "
+      "it will be ignored. If one of them is specified but this parameter is not, the precursor m/z value from the input mzML file will be used "
+      "as the default.");
     defaults_.setMinFloat("precursor_mz", 0.0);
     defaults_.addTag("precursor_mz", "advanced");
 
     defaults_.setValue(
       "precursor_mass", 0.0,
       "Mass of the isolated precursor ion (Da), for when the mass is known and the charge is not: the mass of what was isolated, i.e. of "
-      "the whole complex if a complex was isolated, not of a subunit. Used when -precursor_charge is 0: the precursor charge of each MSn "
-      "spectrum is then round(precursor_mass / (precursor m/z - proton mass)), with the precursor m/z of the mzML file (or -precursor_mz), "
-      "and everything else is as with -precursor_charge at that charge (positive mode). The mass only decides the charge; an average or a "
+      "the whole complex if a complex was isolated, not of a subunit. Used when precursor_charge is 0: the precursor charge of each MSn "
+      "spectrum is then round(precursor_mass / (precursor m/z - proton mass)), with the precursor m/z of the mzML file (or precursor_mz), "
+      "and everything else is as with precursor_charge at that charge (positive mode). The mass only decides the charge; an average or a "
       "monoisotopic mass gives the same charge. 0: not used.");
     defaults_.setMinFloat("precursor_mass", 0.0);
 
@@ -183,7 +183,7 @@ namespace OpenMS
     if (spec.getPrecursors().empty() && target_precursor_mz_ == 0)
     {
       OPENMS_LOG_INFO << "Attempted to set target precursor charge but failed - no precursor is found in MS2 spectra. Specify target precursor m/z "
-                         "with -target_precursor_mz option"
+                         "with the parameter precursor_mz"
                       << std::endl;
       return;
     }
