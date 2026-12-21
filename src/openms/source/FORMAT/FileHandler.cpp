@@ -109,13 +109,7 @@ namespace OpenMS
     /// The OpenMS SQLite format was removed; point users to the last release that converts it.
     [[noreturn]] void unsupportedOMS_(const std::string& filename)
     {
-      throw Exception::InvalidFileType(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename,
-        "The OpenMS SQLite format (.oms) is no longer supported. Convert existing files with OpenMS 3.6: "
-        "identifications with IDFileConverter (e.g. to idXML); feature and consensus maps, which no OpenMS 3.6 tool "
-        "reads from .oms, with the OpenMS 3.6 library (OMSFile::load, IdentificationDataConverter::exportFeatureIDs or "
-        "exportConsensusIDs, then FeatureXMLFile or ConsensusXMLFile::store; see the migration notes of the "
-        "identification data documentation). Use idparquet, featureparquet or consensusparquet to store "
-        "identification data natively.");
+      throw Exception::InvalidFileType(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, FileHandler::unsupportedOMSMessage());
     }
 
     /// The four-table .idparquet layout of OpenMS 3.6 was dropped without an importer; point users to the release that reads it.
@@ -479,6 +473,16 @@ namespace OpenMS
   bool FileHandler::isRemote(const std::string& filename)
   {
     return HTTPInputSource::isURL(filename) || S3InputSource::isS3URI(filename);
+  }
+
+  std::string FileHandler::unsupportedOMSMessage()
+  {
+    return "The OpenMS SQLite format (.oms) is no longer supported. Convert existing files with OpenMS 3.6: "
+           "identifications with IDFileConverter (e.g. to idXML); feature and consensus maps, which no OpenMS 3.6 tool "
+           "reads from .oms, with the OpenMS 3.6 library (OMSFile::load, IdentificationDataConverter::exportFeatureIDs or "
+           "exportConsensusIDs, then FeatureXMLFile or ConsensusXMLFile::store; see the migration notes of the "
+           "identification data documentation). Use idparquet, featureparquet or consensusparquet to store "
+           "identification data natively.";
   }
 
   std::string FileHandler::displayName(const std::string& filename)

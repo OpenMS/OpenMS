@@ -93,6 +93,13 @@ public:
     static std::string displayName(const std::string& filename);
 
     /**
+      @brief Why an OpenMS SQLite file (.oms) can no longer be read or written, and how to convert it with OpenMS 3.6
+
+      The message of the errors that FileHandler and the TOPP tools give for such files.
+    */
+    static std::string unsupportedOMSMessage();
+
+    /**
       @brief @p text with every URL in it shown as by displayName(): without user info, query and fragment
 
       For messages that can hold remote locations as the user gave them, e.g. an echo of the command line or of

@@ -190,6 +190,9 @@ set_tests_properties("TOPP_IDMerger_5_out1" PROPERTIES DEPENDS "TOPP_IDMerger_5"
 add_test("TOPP_IDMerger_7" ${TOPP_BIN_PATH}/IDMerger -test -in ${DATA_DIR_TOPP}/IDMerger_7_input.idXML -add_to ${DATA_DIR_TOPP}/IDMerger_5_input1.idXML -out ${TESTS_TEMP_DIR}/IDMerger_7_output.tmp.idXML -annotate_file_origin "false")
 add_test("TOPP_IDMerger_7_load" ${TOPP_BIN_PATH}/FileInfo -test -in ${TESTS_TEMP_DIR}/IDMerger_7_output.tmp.idXML)
 set_tests_properties("TOPP_IDMerger_7_load" PROPERTIES DEPENDS "TOPP_IDMerger_7")
+# TOPP_IDMerger_8: an .oms file in an input file list gets the conversion hint as well (see TOPP_IDFileConverter_37)
+add_test("TOPP_IDMerger_8" ${TOPP_BIN_PATH}/IDMerger -test -in ${DATA_DIR_TOPP}/IDMerger_1_input1.idXML ${DATA_DIR_TOPP}/IDFileConverter_37_input.oms -out ${TESTS_TEMP_DIR}/IDMerger_8_output.tmp.idXML)
+set_tests_properties("TOPP_IDMerger_8" PROPERTIES PASS_REGULAR_EXPRESSION "Input file '[^']*IDFileConverter_37_input[.]oms': The OpenMS SQLite format [(][.]oms[)] is no longer supported")
 
 # native identification bundles - inputs are share/OpenMS/examples/BSA/BSA3_OMSSA.idXML (input1) and
 # BSA2_OMSSA.idXML (input2) imported with IdentificationDataAdapter::fromLegacy and stored with IdentificationDataFile;
@@ -2350,6 +2353,13 @@ add_test("TOPP_IDFileConverter_36_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFileCon
 set_tests_properties("TOPP_IDFileConverter_36_out1" PROPERTIES DEPENDS "TOPP_IDFileConverter_36")
 add_test("TOPP_IDFileConverter_36_out2" ${TOPP_BIN_PATH}/ParquetDiff -in1 ${TESTS_TEMP_DIR}/IDFileConverter_36_output.tmp.idparquet/matches.parquet -in2 ${DATA_DIR_TOPP}/IDFileConverter_34_input.idparquet/matches.parquet -pk run_uuid match_id -min_rows 5)
 set_tests_properties("TOPP_IDFileConverter_36_out2" PROPERTIES DEPENDS "TOPP_IDFileConverter_36")
+# TOPP_IDFileConverter_37/38: .oms (OpenMS SQLite) files are no longer read or written; as input or output file the
+# tool says how to convert them with OpenMS 3.6 instead of listing the valid formats. PASS_REGULAR_EXPRESSION ignores
+# the exit code, so the message itself is the check.
+add_test("TOPP_IDFileConverter_37" ${TOPP_BIN_PATH}/IDFileConverter -test -in ${DATA_DIR_TOPP}/IDFileConverter_37_input.oms -out ${TESTS_TEMP_DIR}/IDFileConverter_37_output.tmp.idXML)
+set_tests_properties("TOPP_IDFileConverter_37" PROPERTIES PASS_REGULAR_EXPRESSION "Input file '[^']*IDFileConverter_37_input[.]oms': The OpenMS SQLite format [(][.]oms[)] is no longer supported[.] Convert existing files with OpenMS 3[.]6")
+add_test("TOPP_IDFileConverter_38" ${TOPP_BIN_PATH}/IDFileConverter -test -in ${DATA_DIR_TOPP}/IDMerger_1_input1.idXML -out ${TESTS_TEMP_DIR}/IDFileConverter_38_output.tmp.oms)
+set_tests_properties("TOPP_IDFileConverter_38" PROPERTIES PASS_REGULAR_EXPRESSION "Output file '[^']*IDFileConverter_38_output[.]tmp[.]oms': The OpenMS SQLite format [(][.]oms[)] is no longer supported")
 
 #------------------------------------------------------------------------------
 # StaticModification tests
