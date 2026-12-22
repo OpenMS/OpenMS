@@ -133,6 +133,71 @@ START_SECTION((DeconvolvedSpectrum& performSpectrumDeconvolution(const MSSpectru
 }
 END_SECTION
 
+START_SECTION((void setSharedAveragine(std::shared_ptr<const PrecalculatedAveragine> avg)))
+{
+  SpectralDeconvolution own_algo, shared_algo;
+  own_algo.setParameters(fd_param);
+  own_algo.calculateAveragine(false);
+  shared_algo.setParameters(fd_param);
+
+  TEST_EXCEPTION(Exception::InvalidParameter, shared_algo.setSharedAveragine(nullptr))
+
+  auto shared = std::make_shared<const SpectralDeconvolution::PrecalculatedAveragine>(own_algo.getAveragine());
+  shared_algo.setSharedAveragine(shared);
+  TEST_TRUE(&shared_algo.getAveragine() == shared.get())
+
+  // the same averagine, owned or shared, finds the same masses
+  own_algo.performSpectrumDeconvolution(input[3], 4, PeakGroup());
+  shared_algo.performSpectrumDeconvolution(input[3], 4, PeakGroup());
+  const DeconvolvedSpectrum& own_result = own_algo.getDeconvolvedSpectrum();
+  const DeconvolvedSpectrum& shared_result = shared_algo.getDeconvolvedSpectrum();
+  TEST_FALSE(own_result.empty())
+  TEST_EQUAL(shared_result.size(), own_result.size())
+  for (Size i = 0; i < std::min(own_result.size(), shared_result.size()); ++i)
+  {
+    TEST_TRUE(shared_result[i] == own_result[i]) // mono mass and intensity
+  }
+
+  // calculateAveragine and setAveragine return to the own averagine
+  shared_algo.calculateAveragine(false);
+  TEST_FALSE(&shared_algo.getAveragine() == shared.get())
+  shared_algo.setSharedAveragine(shared);
+  shared_algo.setAveragine(*shared);
+  TEST_FALSE(&shared_algo.getAveragine() == shared.get())
+}
+END_SECTION
+
+START_SECTION((void releasePools()))
+{
+  SpectralDeconvolution kept, released;
+  for (auto* sd : {&kept, &released})
+  {
+    sd->setParameters(fd_param);
+    sd->calculateAveragine(false);
+    sd->performSpectrumDeconvolution(input[3], 4, PeakGroup());
+  }
+  TEST_FALSE(kept.getDeconvolvedSpectrum().empty())
+
+  // the result survives, and deconvolving again gives the same as without releasing the pools
+  released.releasePools();
+  for (int run = 0; run < 2; ++run) // 0: the first result, 1: after deconvolving again
+  {
+    if (run == 1)
+    {
+      kept.performSpectrumDeconvolution(input[3], 4, PeakGroup());
+      released.performSpectrumDeconvolution(input[3], 4, PeakGroup());
+    }
+    const DeconvolvedSpectrum& expected = kept.getDeconvolvedSpectrum();
+    const DeconvolvedSpectrum& result = released.getDeconvolvedSpectrum();
+    TEST_EQUAL(result.size(), expected.size())
+    for (Size i = 0; i < std::min(expected.size(), result.size()); ++i)
+    {
+      TEST_TRUE(result[i] == expected[i])
+    }
+  }
+}
+END_SECTION
+
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 START_SECTION((static float getCosine(const std::vector<float>& a, int a_start, int a_end, const IsotopeDistribution& b, int offset, int min_iso_len)))
