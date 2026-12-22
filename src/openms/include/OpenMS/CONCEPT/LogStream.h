@@ -562,8 +562,9 @@ private:
         @brief Construct a guard that removes @p stream, if attached, and re-inserts it on destruction.
 
         @param[in,out] log_stream The LogStream to remove the stream from (and re-insert into on destruction)
-        @param[in] stream The stream to temporarily remove (e.g., std::cout); if it is not one of
-                      @p log_stream's destinations, the guard does nothing
+        @param[in,out] stream The stream to temporarily remove (e.g., std::cout); if attached, any
+                      pending text is drained to it on construction before removal. If it is not
+                      one of @p log_stream's destinations, the guard does nothing
       */
       LogSinkGuard(LogStream& log_stream, std::ostream& stream)
         : log_stream_(log_stream), stream_(stream), was_attached_(log_stream.hasStream(stream))
