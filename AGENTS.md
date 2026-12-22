@@ -387,8 +387,12 @@ void MyClass::process(const MSSpectrum& spectrum)
   Doxygen help output is generated. There is no separate registry file to edit.
 - The same macros (`cmake/topp_tool_macros.cmake`) are installed with the CLI layer as
   `OpenMSToolMacros.cmake`, which `OpenMSConfig.cmake` includes for `COMPONENTS CLI`: add-ons
-  (OpenMS-TOPP-GUI, OpenMS-MetaProSIP) register their tools with them, so keep their signatures stable
-  (`check_tool_macros.cmake` and `src/tests/external` test them).
+  (OpenMS-TOPP-GUI, OpenMS-MetaProSIP, OpenMS-TopDown) register their tools with them, so keep their
+  signatures stable (`check_tool_macros.cmake` and `src/tests/external` test them).
+- The classes in `ANALYSIS/TOPDOWN` (`SpectralDeconvolution`, `DeconvolvedSpectrum`, `PeakGroup`,
+  `PeakGroupScoring`, `FLASHHelperClasses`) are also the API of the add-on OpenMS-TopDown: do not remove
+  public members because nothing in OpenMS calls them. Before changing them, run the "Build and Test"
+  workflow of OpenMS-TopDown with `core_ref` set to your branch of OpenMS/OpenMS.
 - Define parameters in `registerOptionsAndFlags_()`; read with `getStringOption_` and related helpers.
 - Document the tool and add to `doc/doxygen/public/TOPP.doxygen` where applicable.
 - Add TOPP tests in `src/tests/topp/CMakeLists.txt`.
