@@ -94,6 +94,8 @@ public:
       Add the identifications that the features of a feature map link (with the matches they link) to their
       corresponding spectra, as the function above.
       RT and m/z are taken from the identifications, or (if missing) from the feature itself.
+      If features link different matches of one identification and map to different spectra, each of these spectra gets the
+      matches of its features: the identification is copied for them, within its run and source.
 
       @param[in,out] map MSExperiment to receive the identifications
       @param[in] fmap FeatureMap with PeptideIdentifications for the MSExperiment

@@ -212,6 +212,113 @@ START_SECTION((void annotate(AnnotatedMSRun& map, const FeatureMap& fmap, const 
   TEST_EQUAL(annotated_experiment.hasSpectrumIdentifications(), false)
 END_SECTION
 
+START_SECTION([EXTRA] void annotate(AnnotatedMSRun&, const FeatureMap&, bool, bool) - features that link different matches of one identification)
+{
+  using ID = IdentificationData;
+  // an identification without position and spectrum reference: features of different RT link one of its matches each
+  FeatureMap features;
+  auto& run = features.getIdentificationData().addRun("search");
+  ID::ScoreDefinition score;
+  score.name = "score";
+  run.setPrimaryScore(run.addScore(score));
+  ID::SourceFile file;
+  file.path = "a.mzML";
+  ID::Observation observation;
+  observation.setMetaValue("origin", "query");
+  const auto query = run.addIdentification(run.addSource(file), observation);
+  const auto addMatch = [&](const std::string& sequence, double value)
+  {
+    ID::MatchData match;
+    match.representation = sequence;
+    match.charge = 2;
+    match.setMetaValue("origin", sequence);
+    return ID::MatchReference {run.getUuid(), run.addMatch(query, match, {value})};
+  };
+  const auto a = addMatch("PEPTIDEA", 1.0);
+  const auto b = addMatch("PEPTIDEC", 5.0); // a better score
+  const auto addFeature = [&](double rt, const std::vector<ID::MatchReference>& matches)
+  {
+    Feature feature;
+    feature.setRT(rt);
+    feature.setMZ(500.0);
+    feature.addIDQuery({run.getUuid(), query});
+    for (const auto& match : matches) feature.addIDMatch(match);
+    features.push_back(feature);
+  };
+  addFeature(10.0, {a});
+  addFeature(30.0, {b});
+
+  AnnotatedMSRun annotated;
+  for (double rt : {10.0, 30.0, 50.0, 70.0})
+  {
+    MSSpectrum spectrum;
+    spectrum.setRT(rt);
+    spectrum.setMSLevel(2);
+    Precursor precursor;
+    precursor.setMZ(500.0);
+    spectrum.getPrecursors().push_back(precursor);
+    annotated.getMSExperiment().addSpectrum(spectrum);
+  }
+  IDMapper mapper;
+  Param p = mapper.getParameters();
+  p.setValue("rt_tolerance", 1.0);
+  mapper.setParameters(p);
+  // the sequences and scores that a spectrum has, one entry for each identification
+  const auto matchesOf = [&](Size index)
+  {
+    std::vector<std::string> result;
+    for (const auto& identification : annotated.getSpectrumIdentifications(index))
+    {
+      std::string text;
+      for (const auto* match : identification.matches)
+      {
+        text += match->representation + ":" + StringUtils::toStr(*identification.run->getScores(*match)[0]) + ";";
+        TEST_EQUAL(match->getMetaValue("origin").toString(), match->representation)
+      }
+      // each identification has the values, the run and the source of the original one
+      TEST_EQUAL(identification.query->getMetaValue("origin").toString(), "query")
+      TEST_EQUAL(identification.run->getUuid(), run.getUuid())
+      result.push_back(text);
+    }
+    return result;
+  };
+  using Matches = std::vector<std::string>;
+  for (bool map_ms1 : {false, true})
+  {
+    mapper.annotate(annotated, features, true, map_ms1);
+    TEST_TRUE(matchesOf(0) == Matches({"PEPTIDEA:1.0;"}))
+    TEST_TRUE(matchesOf(1) == Matches({"PEPTIDEC:5.0;"}))
+    TEST_TRUE(matchesOf(2).empty())
+    TEST_EQUAL(annotated.getIdentificationData().getRuns()[0].getNumberOfMatches(), 2)
+    TEST_EQUAL(annotated.getIdentificationData().getRuns()[0].getSources().size(), 1)
+    annotated.getIdentificationData().validate();
+  }
+  // the identifications of the features stay as they are
+  TEST_EQUAL(run.getNumberOfMatches(), 2)
+  TEST_EQUAL(run.getSources()[0].identifications.size(), 1)
+
+  // features at one spectrum: it has the matches of both; spectra with the same matches share an identification
+  addFeature(50.0, {a});
+  addFeature(50.1, {b});
+  addFeature(70.0, {b});
+  mapper.annotate(annotated, features, true, false);
+  TEST_TRUE(matchesOf(0) == Matches({"PEPTIDEA:1.0;"}))
+  TEST_TRUE(matchesOf(1) == Matches({"PEPTIDEC:5.0;"}))
+  TEST_TRUE(matchesOf(2) == Matches({"PEPTIDEA:1.0;PEPTIDEC:5.0;"}))
+  TEST_TRUE(matchesOf(3) == Matches({"PEPTIDEC:5.0;"}))
+  TEST_TRUE(annotated.getSpectrumIDQueries(1) == annotated.getSpectrumIDQueries(3))
+  TEST_EQUAL(annotated.getIdentificationData().getRuns()[0].getSources()[0].identifications.size(), 3)
+
+  // a feature that links the identification without its matches: so does its spectrum
+  features.clear(false);
+  addFeature(10.0, {});
+  addFeature(30.0, {a, b});
+  mapper.annotate(annotated, features, true, false);
+  TEST_TRUE(matchesOf(0) == Matches({""}))
+  TEST_TRUE(matchesOf(1) == Matches({"PEPTIDEA:1.0;PEPTIDEC:5.0;"}))
+}
+END_SECTION
+
 START_SECTION((void annotate(AnnotatedMSRun& map, const PeptideIdentificationList& peptide_ids, const std::vector<ProteinIdentification>& protein_ids, const bool clear_ids = false, const bool mapMS1 = false)))
   // load id
   PeptideIdentificationList identifications;

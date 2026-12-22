@@ -17,7 +17,9 @@
 #include <OpenMS/SYSTEM/File.h>
 
 #include <functional>
+#include <map>
 #include <optional>
+#include <set>
 #include <unordered_set>
 
 using namespace std;
@@ -310,6 +312,95 @@ namespace OpenMS
     addToSpectra_(map, IdentificationData(ids), queries, mapToSpectra_(map.getMSExperiment(), candidates, map_ms1));
   }
 
+  namespace
+  {
+    using ID = IdentificationData;
+
+    /// An ID for new identifications of @p data, greater than those of all its identifications, so that export lists them after those
+    UInt64 nextQueryId(const ID& data)
+    {
+      UInt64 next = 1;
+      for (const auto& run : data.getRuns())
+      {
+        next = std::max(next, run.getNextQueryId());
+      }
+      return next;
+    }
+
+    /// The spectra (indices) that link an identification
+    using SpectrumLinks = std::map<ID::QueryReference, std::vector<Size>>;
+
+    /**
+      The links of the spectra to the identifications of @p data, for the matches @p matches that each spectrum gets of an
+      identification. All other matches are erased.
+
+      A spectrum links an identification with all its matches. If the spectra get different matches of an identification, each
+      set of matches needs an identification of its own: the first one keeps the identification, the others get copies of it.
+    */
+    SpectrumLinks linkSpectra(ID& data, const std::map<ID::QueryReference, std::map<Size, std::set<ID::MatchId>>>& matches)
+    {
+      struct Copy
+      {
+        std::string run;
+        ID::SourceId source;
+        ID::Observation observation;
+        std::vector<std::pair<ID::MatchData, std::vector<std::optional<double>>>> matches;
+        std::vector<Size> spectra;
+      };
+      SpectrumLinks links;
+      std::set<ID::MatchReference> kept;
+      std::vector<Copy> copies;
+      for (const auto& run : data.getRuns())
+      {
+        for (const auto& source : run.getSources())
+        {
+          for (const auto& query : source.identifications)
+          {
+            const ID::QueryReference reference {run.getUuid(), query.getId()};
+            const auto found = matches.find(reference);
+            if (found == matches.end()) continue;
+            const auto& first = found->second.begin()->second;
+            for (const auto& match : first) kept.insert({run.getUuid(), match});
+            std::map<std::set<ID::MatchId>, Size> copy_of; // the copies of this identification, by their matches
+            for (const auto& [spectrum, subset] : found->second)
+            {
+              if (subset == first)
+              {
+                links[reference].push_back(spectrum);
+                continue;
+              }
+              const auto [copy, is_new] = copy_of.emplace(subset, copies.size());
+              if (is_new)
+              {
+                copies.push_back({run.getIdentifier(), source.id, query.getObservation(), {}, {}});
+                for (const auto& match : query.getMatches())
+                {
+                  if (subset.contains(match.getId())) copies.back().matches.emplace_back(match.getData(), run.getScores(match));
+                }
+              }
+              copies[copy->second].spectra.push_back(spectrum);
+            }
+          }
+        }
+      }
+      data.eraseMatches([&](const ID::Run& run, const ID::Identification&, const ID::Match& match) {
+        return !kept.contains({run.getUuid(), match.getId()});
+      });
+      UInt64 next = nextQueryId(data);
+      for (auto& copy : copies)
+      {
+        auto& run = data.getRun(copy.run);
+        const auto query = run.importIdentification(copy.source, ID::QueryId {next++}, std::move(copy.observation));
+        for (const auto& [match, scores] : copy.matches)
+        {
+          run.addMatch(query, match, scores);
+        }
+        links[{run.getUuid(), query}] = std::move(copy.spectra);
+      }
+      return links;
+    }
+  }
+
   void IDMapper::annotate(AnnotatedMSRun& map, const FeatureMap& fmap, const bool clear_ids, const bool map_ms1)
   {
     if (clear_ids)
@@ -319,28 +410,42 @@ namespace OpenMS
 
     IdentificationData data = fmap.getIdentificationData();
     std::vector<SpectrumCandidate_> candidates;
-    std::vector<IdentificationData::QueryReference> queries;
-    std::set<IdentificationData::MatchReference> linked_matches;
+    std::vector<IdentificationData::QueryMatches> linked_by_features;
     for (const Feature& feature : fmap)
     {
-      for (const auto& linked : feature.getLinkedIdentifications(data))
+      for (auto& linked : feature.getLinkedIdentifications(data))
       {
         // if the identification has no m/z or RT, use the values of the feature
         candidates.push_back({linked.query->data_id, linked.query->rt.value_or(feature.getRT()), linked.query->mz.value_or(feature.getMZ())});
-        queries.push_back({linked.run->getUuid(), linked.query->getId()});
-        for (const auto* match : linked.matches)
-        {
-          linked_matches.insert({linked.run->getUuid(), match->getId()});
-        }
+        linked_by_features.push_back(std::move(linked));
       }
     }
     if (candidates.empty()) return;
 
-    // the matches that features link (a feature can link some of the matches of an identification)
-    data.eraseMatches([&](const IdentificationData::Run& run, const IdentificationData::Identification&, const IdentificationData::Match& match) {
-      return !linked_matches.contains({run.getUuid(), match.getId()});
-    });
-    addToSpectra_(map, std::move(data), queries, mapToSpectra_(map.getMSExperiment(), candidates, map_ms1));
+    // The matches that each spectrum gets: a feature can link some of the matches of an identification, and features that
+    // link different ones can map to different spectra.
+    const auto mapped = mapToSpectra_(map.getMSExperiment(), candidates, map_ms1);
+    std::map<IdentificationData::QueryReference, std::map<Size, std::set<IdentificationData::MatchId>>> matches;
+    for (Size i = 0; i < mapped.size(); ++i)
+    {
+      const auto& linked = linked_by_features[i];
+      for (Size spectrum : mapped[i])
+      {
+        auto& subset = matches[{linked.run->getUuid(), linked.query->getId()}][spectrum];
+        for (const auto* match : linked.matches)
+        {
+          subset.insert(match->getId());
+        }
+      }
+    }
+    std::vector<IdentificationData::QueryReference> queries;
+    std::vector<std::vector<Size>> spectra;
+    for (auto& [query, indices] : linkSpectra(data, matches))
+    {
+      queries.push_back(query);
+      spectra.push_back(std::move(indices));
+    }
+    addToSpectra_(map, std::move(data), queries, spectra);
   }
 
   enum class NATIVE_ID_TYPE
@@ -367,8 +472,6 @@ namespace OpenMS
 
   namespace
   {
-    using ID = IdentificationData;
-
     /// An identification to map, with its run and the source that holds it
     struct Entry
     {
@@ -442,17 +545,6 @@ namespace OpenMS
       const StringList files = IdentificationDataAdapter::legacyFiles(*entry.run);
       if (!files.empty()) return files.front();
       return StringUtils::toStr(entry.query->getMetaValue(Constants::UserParam::BASE_NAME, ""));
-    }
-
-    /// An ID for new identifications of @p data, greater than those of all its identifications, so that export lists them after those
-    UInt64 nextQueryId(const ID& data)
-    {
-      UInt64 next = 1;
-      for (const auto& run : data.getRuns())
-      {
-        next = std::max(next, run.getNextQueryId());
-      }
-      return next;
     }
 
     /**
