@@ -642,6 +642,35 @@ def test_id_mapper_links_features_to_identification_data():
     assert len(oms.IdentificationDataConverter.exportMapIdentifications(features).at([0])) == 1
 
 
+@pytest.mark.parametrize("feature_class", [oms.BaseFeature, oms.Feature, oms.ConsensusFeature])
+def test_feature_links_can_be_replaced_and_removed(feature_class):
+    run, query, first, second, _ = make_run()
+    data = ID()
+    data.addRun(run)
+    uuid = run.getUuid()
+    feature = feature_class()
+    feature.addIDQuery(ID.QueryReference(run_uuid=uuid, query=query))
+    feature.addIDMatch(ID.MatchReference(run_uuid=uuid, match=first))
+    feature.addIDMatch(ID.MatchReference(run_uuid=uuid, match=second))
+    feature.getAnnotationState(data)
+
+    # keep the links to the matches that remain after filtering
+    remaining = data.run_view("search")
+    remaining.filterMatches(lambda match: match.getId() == first)
+    feature.setIDMatches({link for link in feature.getIDMatches() if remaining.findMatch(link.match) is not None})
+    assert feature.getIDMatches() == {ID.MatchReference(run_uuid=uuid, match=first)}
+    feature.getAnnotationState(data)  # raises an error for a link to a match that data does not have
+    feature.setIDMatches(set())
+    feature.setIDQueries(set())
+    assert feature.getIDMatches() == set() and feature.getIDQueries() == set()
+
+    assert not feature.hasPrimaryID()
+    feature.setPrimaryID(ID.MoleculeIdentity(encoding=ID.Encoding.AA_SEQUENCE, representation="PEPTIDE"))
+    assert feature.hasPrimaryID() and feature.getPrimaryID().representation == "PEPTIDE"
+    feature.clearPrimaryID()
+    assert not feature.hasPrimaryID()
+
+
 def test_native_filter_writes_reduced_dataset_with_explicit_inference_policy(tmp_path):
     data, query, first, second = make_data_with_inference()
     source = str(tmp_path / "source")

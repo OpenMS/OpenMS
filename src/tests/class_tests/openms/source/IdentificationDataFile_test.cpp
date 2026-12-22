@@ -1328,4 +1328,45 @@ START_SECTION(([EXTRA] Writer: typed metadata columns are chosen from the first 
 }
 END_SECTION
 
+START_SECTION(([EXTRA] an existing bundle is replaced in place; files of the user are kept, parent directories created))
+{
+  Fixture fixture;
+  std::string base;
+  NEW_TMP_FILE(base)
+  base += "_dir";
+  const std::string path = base + "/new/parent/x.idparquet";
+  Native::store(path, fixture.data); // creates the parent directories
+  std::ofstream(path + "/notes.txt") << "user data";
+  fs::create_directories(path + "/plots");
+  std::ofstream(path + "/plots/plot.txt") << "plot";
+  TEST_EXCEPTION(Exception::InvalidValue, Native::store(path, fixture.data))
+  Native::Options replace;
+  replace.replace_existing = true;
+  Native::store(path, fixture.data, replace);
+  const auto kept = [&]() {
+    // one directory: neither a staging directory nor the previous bundle is left beside it
+    return std::distance(fs::directory_iterator(base + "/new/parent"), fs::directory_iterator()) == 1 && fs::exists(path + "/notes.txt")
+           && fs::exists(path + "/plots/plot.txt");
+  };
+  TEST_TRUE(kept())
+  // Filter with the input as output: its files must be closed before the directory is replaced (Windows).
+  for (const Size threads : {1, 2})
+  {
+    replace.threads = threads;
+    Native::filter(path, path, [](const auto&, const Native::MatchRecord&) { return true; }, ID::InferencePolicy::PRESERVE, true, replace);
+    ID loaded;
+    Native::load(path, loaded);
+    // (the metadata of the fixture has NaN values, so the datasets do not compare equal)
+    TEST_EQUAL(loaded.getRun("search-one").getNumberOfMatches(), fixture.data.getRun("search-one").getNumberOfMatches())
+    TEST_EQUAL(loaded.getRun("search-one").getNumberOfIdentifications(), fixture.data.getRun("search-one").getNumberOfIdentifications())
+    TEST_EQUAL(loaded.getInferenceResults().size(), fixture.data.getInferenceResults().size())
+    TEST_TRUE(kept())
+  }
+  Native::filter(path, path, [](const auto&, const Native::MatchRecord&) { return false; }, ID::InferencePolicy::DISCARD, false, replace);
+  TEST_EQUAL(Native::loadRun(path, "search-one").getNumberOfMatches(), 0)
+  TEST_TRUE(kept())
+  fs::remove_all(base);
+}
+END_SECTION
+
 END_TEST

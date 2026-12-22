@@ -326,4 +326,42 @@ START_SECTION([EXTRA] an evidence - only run can share later database sequences)
 }
 END_SECTION
 
+START_SECTION([EXTRA] entries of one protein may differ in their description and metadata)
+{
+  ID data;
+  addRun(data, "A", "dbA", true);
+  addRun(data, "B", "dbA", true);
+  const auto edit = [&](const std::string& run, const auto& change) {
+    auto sequences = *data.getRun(run).getDatabaseSequences();
+    change(sequences[0]);
+    data.getRun(run).setDatabaseSequences(sequences);
+  };
+  edit("A", [](auto& protein) {
+    protein.setMetaValue("note", "A");
+    protein.target_decoy = ID::TargetDecoy::UNKNOWN;
+  });
+  edit("B", [](auto& protein) {
+    protein.description = "a protein";
+    protein.setMetaValue("note", "B");
+    protein.setMetaValue("gene", "G");
+    protein.target_decoy = ID::TargetDecoy::DECOY;
+  });
+  const auto result = Inference::infer(data, inputs(data), "pooled");
+  ABORT_IF(result.proteins.getHits().size() != 1)
+  const auto& protein = result.proteins.getHits()[0];
+  TEST_EQUAL(protein.getDescription(), "a protein")
+  TEST_EQUAL(protein.getMetaValue("note").toString(), "A") // of the first run that has the value
+  TEST_EQUAL(protein.getMetaValue("gene").toString(), "G")
+  TEST_TRUE(protein.getTargetDecoyType() == ProteinHit::TargetDecoyType::DECOY)
+  // Another target/decoy state or sequence is another protein.
+  edit("A", [](auto& protein) { protein.target_decoy = ID::TargetDecoy::TARGET; });
+  TEST_EXCEPTION(Exception::InvalidParameter, Inference::infer(data, inputs(data), "pooled"))
+  edit("A", [](auto& protein) {
+    protein.target_decoy = ID::TargetDecoy::DECOY;
+    protein.sequence = "PEPTIDEOTHERS";
+  });
+  TEST_EXCEPTION(Exception::InvalidParameter, Inference::infer(data, inputs(data), "pooled"))
+}
+END_SECTION
+
 END_TEST

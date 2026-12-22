@@ -41,7 +41,8 @@ public:
     /// load() also reads up to this many runs concurrently.
     Size threads = 1;
     /// Writing replaces an existing native identification bundle at the destination (moved aside,
-    /// then deleted after publication). Any other existing file or directory is still rejected.
+    /// then deleted after publication; files in it that do not belong to the bundle are kept). Any other
+    /// existing file or directory is still rejected.
     bool replace_existing = false;
   };
   struct OPENMS_DLLAPI Projection

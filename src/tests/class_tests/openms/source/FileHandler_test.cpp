@@ -826,6 +826,37 @@ START_SECTION(([EXTRA] RNA idXML is read into identification data as oligonucleo
   IdentificationData stored;
   FileHandler().loadIdentifications(bundle, stored, {FileTypes::IDPARQUET});
   check(stored);
+  // ... and read back as legacy values, as tools without support for identification data do
+  std::vector<ProteinIdentification> restored_proteins;
+  PeptideIdentificationList restored_peptides;
+  FileHandler().loadIdentifications(bundle, restored_proteins, restored_peptides, {FileTypes::IDPARQUET});
+  TEST_EQUAL(restored_proteins.size(), 1)
+  TEST_EQUAL(restored_peptides.size(), peptides.size())
+  ABORT_IF(restored_peptides.empty() || restored_peptides[0].getHits().size() != 1 || peptides[0].getHits().size() != 1)
+  TEST_EQUAL(restored_peptides[0].getIdentifier(), restored_proteins[0].getIdentifier())
+  TEST_EQUAL(restored_peptides[0].getScoreType(), "hyperscore")
+  TEST_REAL_SIMILAR(restored_peptides[0].getHits()[0].getScore(), peptides[0].getHits()[0].getScore())
+  TEST_EQUAL(restored_peptides[0].getHits()[0].getMetaValue("label").toString(), "UGAGGUAGUAGGUUGUAUAGU")
+  TEST_EQUAL(restored_peptides[0].getHits()[0].getMetaValue("molecule_type").toString(), "RNA")
+  File::removeDirRecursively(bundle);
+
+  // The definition of a second score has no place in legacy values: the error lists it and says how to convert the bundle.
+  auto& run = stored.getRun(stored.getRuns()[0].getIdentifier());
+  IdentificationData::ScoreDefinition qvalue;
+  qvalue.name = "q-value";
+  run.addScore(qvalue);
+  FileHandler().storeIdentifications(bundle, stored, {FileTypes::IDPARQUET});
+  std::string message;
+  try
+  {
+    FileHandler().loadIdentifications(bundle, restored_proteins, restored_peptides, {FileTypes::IDPARQUET});
+  }
+  catch (const Exception::InvalidParameter& error)
+  {
+    message = error.what();
+  }
+  TEST_TRUE(message.find("- Legacy export cannot retain complete secondary score definitions") != std::string::npos)
+  TEST_TRUE(message.find("convert it with IDFileConverter (e.g. to idXML) and its flag 'allow_loss'") != std::string::npos)
   File::removeDirRecursively(bundle);
 }
 END_SECTION

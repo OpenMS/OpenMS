@@ -218,6 +218,21 @@ START_SECTION((owning digestion retains repeated evidence and target / decoy mem
   run.setDatabaseSequences(std::vector {parent});
   output = rd.digest(run);
   TEST_EQUAL(output.size(), 2);
+
+  // Neighbors are single letters: modified nucleotides count as the ones they derive from.
+  rd.setEnzyme("cusativin");
+  parent.sequence = "AC[m1A]GC[Gm]A";
+  run.setDatabaseSequences(std::vector {parent});
+  output = rd.digest(run);
+  const auto middle = std::find_if(output.begin(), output.end(), [](const auto& oligo) { return oligo.sequence_evidence[0].start.value() == 2; });
+  ABORT_IF(middle == output.end())
+  TEST_EQUAL(middle->sequence.toString(), "[m1A]GCp")
+  TEST_EQUAL(middle->sequence_evidence[0].before, 'C')
+  TEST_EQUAL(middle->sequence_evidence[0].after, 'G')
+  const auto first = std::find_if(output.begin(), output.end(), [](const auto& oligo) { return oligo.sequence_evidence[0].start.value() == 0; });
+  ABORT_IF(first == output.end())
+  TEST_EQUAL(first->sequence_evidence[0].before, '[')
+  TEST_EQUAL(first->sequence_evidence[0].after, 'A')
 }
 END_SECTION
 

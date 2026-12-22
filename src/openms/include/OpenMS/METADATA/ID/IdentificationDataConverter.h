@@ -69,7 +69,13 @@ public:
   */
   static MzTab exportMzTab(const IdentificationData& data, const std::set<std::string>& observation_meta_keys = {},
                            const std::set<std::string>& match_meta_keys = {});
-  /// Add @p database to @p run (or find an equal one) and its FASTA entries as database sequences; returns the database.
+  /**
+    @brief Add @p database to @p run (or find an equal one) and its FASTA entries as database sequences
+
+    An entry that is listed more than once (e.g. in concatenated FASTA files) is added once.
+    @return The database
+    @throw Exception::InvalidParameter if entries with the same identifier have different sequences
+  */
   static IdentificationData::DatabaseId importSequences(IdentificationData::Run& run, const IdentificationData::Database& database,
                                                         const std::vector<FASTAFile::FASTAEntry>& fasta, const std::string& decoy_pattern = "");
   static void exportSequenceEvidence(const std::vector<IdentificationData::SequenceEvidence>& evidence, PeptideHit& hit);

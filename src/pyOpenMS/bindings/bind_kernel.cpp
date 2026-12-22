@@ -3921,10 +3921,25 @@ A basic LC-MS feature
             [](const OpenMS::BaseFeature& self, const OpenMS::IdentificationData& data) { return self.getAnnotationState(data); }, "data"_a)
           .def("getIDMatches", [](const OpenMS::BaseFeature& self) { return self.getIDMatches(); })
           .def("addIDMatch", &OpenMS::BaseFeature::addIDMatch, "match"_a)
+          .def(
+            "setIDMatches",
+            [](OpenMS::BaseFeature& self, const std::set<OpenMS::IdentificationData::MatchReference>& matches) { self.getIDMatches() = matches; },
+            "matches"_a,
+            "Replaces the links to matches of the map's IdentificationData, e.g. by an empty set, or by those that remain after filtering it")
           .def("getIDQueries", [](const OpenMS::BaseFeature& self) { return self.getIDQueries(); })
           .def("addIDQuery", &OpenMS::BaseFeature::addIDQuery, "query"_a)
+          .def(
+            "setIDQueries",
+            [](OpenMS::BaseFeature& self, const std::set<OpenMS::IdentificationData::QueryReference>& queries) { self.getIDQueries() = queries; },
+            "queries"_a,
+            "Replaces the links to queries of the map's IdentificationData, e.g. by an empty set, or by those that remain after filtering it")
           .def("getPrimaryID", [](const OpenMS::BaseFeature& self) { return self.getPrimaryID(); })
           .def("setPrimaryID", &OpenMS::BaseFeature::setPrimaryID, "molecule"_a)
+          .def(
+            "hasPrimaryID", [](const OpenMS::BaseFeature& self) { return self.hasPrimaryID(); },
+            "Whether a primary ID was assigned (getPrimaryID() raises an error if not)")
+          .def(
+            "clearPrimaryID", [](OpenMS::BaseFeature& self) { self.clearPrimaryID(); }, "Removes the primary ID")
 
       ;
     // AnnotationState enum nested under BaseFeature
@@ -4037,10 +4052,25 @@ Get access to the underlying features through getFeatureList()
         [](const OpenMS::ConsensusFeature& self, const OpenMS::IdentificationData& data) { return self.getAnnotationState(data); }, "data"_a)
       .def("getIDMatches", [](const OpenMS::ConsensusFeature& self) { return self.getIDMatches(); })
       .def("addIDMatch", &OpenMS::ConsensusFeature::addIDMatch, "match"_a)
+      .def(
+        "setIDMatches",
+        [](OpenMS::ConsensusFeature& self, const std::set<OpenMS::IdentificationData::MatchReference>& matches) { self.getIDMatches() = matches; },
+        "matches"_a,
+        "Replaces the links to matches of the map's IdentificationData, e.g. by an empty set, or by those that remain after filtering it")
       .def("getIDQueries", [](const OpenMS::ConsensusFeature& self) { return self.getIDQueries(); })
       .def("addIDQuery", &OpenMS::ConsensusFeature::addIDQuery, "query"_a)
+      .def(
+        "setIDQueries",
+        [](OpenMS::ConsensusFeature& self, const std::set<OpenMS::IdentificationData::QueryReference>& queries) { self.getIDQueries() = queries; },
+        "queries"_a,
+        "Replaces the links to queries of the map's IdentificationData, e.g. by an empty set, or by those that remain after filtering it")
       .def("getPrimaryID", [](const OpenMS::ConsensusFeature& self) { return self.getPrimaryID(); })
       .def("setPrimaryID", &OpenMS::ConsensusFeature::setPrimaryID, "molecule"_a)
+      .def(
+        "hasPrimaryID", [](const OpenMS::ConsensusFeature& self) { return self.hasPrimaryID(); },
+        "Whether a primary ID was assigned (getPrimaryID() raises an error if not)")
+      .def(
+        "clearPrimaryID", [](OpenMS::ConsensusFeature& self) { self.clearPrimaryID(); }, "Removes the primary ID")
       .def(
         "computeDechargeConsensus",
         [](OpenMS::ConsensusFeature& self, const OpenMS::FeatureMap& fm, bool intensity_weighted_averaging) {
@@ -4236,10 +4266,25 @@ Sets the charge state of the feature
         "data"_a)
       .def("getIDMatches", [](const OpenMS::Feature& self) { return self.getIDMatches(); })
       .def("addIDMatch", &OpenMS::Feature::addIDMatch, "match"_a)
+      .def(
+        "setIDMatches",
+        [](OpenMS::Feature& self, const std::set<OpenMS::IdentificationData::MatchReference>& matches) { self.getIDMatches() = matches; },
+        "matches"_a,
+        "Replaces the links to matches of the map's IdentificationData, e.g. by an empty set, or by those that remain after filtering it")
       .def("getIDQueries", [](const OpenMS::Feature& self) { return self.getIDQueries(); })
       .def("addIDQuery", &OpenMS::Feature::addIDQuery, "query"_a)
+      .def(
+        "setIDQueries",
+        [](OpenMS::Feature& self, const std::set<OpenMS::IdentificationData::QueryReference>& queries) { self.getIDQueries() = queries; },
+        "queries"_a,
+        "Replaces the links to queries of the map's IdentificationData, e.g. by an empty set, or by those that remain after filtering it")
       .def("getPrimaryID", [](const OpenMS::Feature& self) { return self.getPrimaryID(); })
       .def("setPrimaryID", &OpenMS::Feature::setPrimaryID, "molecule"_a)
+      .def(
+        "hasPrimaryID", [](const OpenMS::Feature& self) { return self.hasPrimaryID(); },
+        "Whether a primary ID was assigned (getPrimaryID() raises an error if not)")
+      .def(
+        "clearPrimaryID", [](OpenMS::Feature& self) { self.clearPrimaryID(); }, "Removes the primary ID")
 
       .def("__copy__", [](const OpenMS::Feature& self) { return OpenMS::Feature(self); })
       .def(

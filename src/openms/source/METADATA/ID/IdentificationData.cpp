@@ -149,6 +149,11 @@ namespace
     }
     return true;
   }
+  /// SearchParameters::operator== leaves out the metadata, e.g. engine parameters and the producers of scores.
+  bool sameSearch(const SearchParameters& first, const SearchParameters& second)
+  {
+    return first == second && static_cast<const MetaInfoInterface&>(first) == static_cast<const MetaInfoInterface&>(second);
+  }
   bool sameHypothesis(const ID::MatchData& first, const ID::MatchData& second)
   {
     const auto& a = first.details.value_or_default();
@@ -1228,6 +1233,17 @@ void ID::addInferenceResult(InferenceResult result)
     if (! validUuid(input.run_uuid)) invalid("Inference input needs a run UUID");
   }
   inference_.push_back(std::move(result));
+}
+bool ID::RunSettings::operator==(const RunSettings& other) const
+{
+  return MetaInfoInterface::operator==(other) && software == other.software && software_version == other.software_version && date == other.date
+         && sameSearch(search, other.search);
+}
+bool ID::InferenceResult::operator==(const InferenceResult& other) const
+{
+  return identifier == other.identifier && proteins == other.proteins
+         && sameSearch(proteins.getSearchParameters(), other.proteins.getSearchParameters()) && protein_score == other.protein_score
+         && group_score == other.group_score && qualified_accessions == other.qualified_accessions && inputs == other.inputs;
 }
 bool ID::Run::operator==(const Run& other) const
 {

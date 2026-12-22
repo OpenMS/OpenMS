@@ -121,21 +121,34 @@ namespace
       if (value == "compound") return ID::MoleculeKind::COMPOUND;
       invalid("Unsupported idXML molecule_type: " + value);
     };
+    // The kind and the score type of a run are those of its first identification with hits: one without hits scores nothing.
+    using RunKey = std::pair<std::string, ID::MoleculeKind>;
+    const auto score_type_of
+      = [](const auto& item) { return std::make_pair(item.getScoreType(), item.getScoreType().empty() || item.isHigherScoreBetter()); };
+    std::map<std::string, ID::MoleculeKind> kinds;
+    std::map<RunKey, std::pair<std::string, bool>> score_types;
+    for (const auto& item : peptides)
+      if (! item.getHits().empty())
+      {
+        const auto kind = hit_kind(item.getHits().front());
+        kinds.try_emplace(item.getIdentifier(), kind);
+        score_types.try_emplace({item.getIdentifier(), kind}, score_type_of(item));
+      }
     for (const auto& item : peptides)
     {
       const auto original = processing.find(item.getIdentifier());
       if (original == processing.end()) invalid("Missing protein run for identification");
-      auto kind = item.getHits().empty() ? ID::MoleculeKind::PEPTIDE : hit_kind(item.getHits().front());
-      if (item.getHits().empty())
-        for (const auto& candidate : peptides)
-          if (candidate.getIdentifier() == item.getIdentifier() && ! candidate.getHits().empty())
-          {
-            kind = hit_kind(candidate.getHits().front());
-            break;
-          }
+      const auto known_kind = kinds.find(item.getIdentifier());
+      const auto kind = ! item.getHits().empty()    ? hit_kind(item.getHits().front())
+                        : known_kind != kinds.end() ? known_kind->second
+                                                    : ID::MoleculeKind::PEPTIDE;
       if (std::any_of(item.getHits().begin(), item.getHits().end(), [&](const auto& hit) { return hit_kind(hit) != kind; }))
         invalid("Mixed molecular kinds in one idXML identification");
-      const auto key = std::make_pair(item.getIdentifier(), kind);
+      const RunKey key {item.getIdentifier(), kind};
+      const auto score_type = score_types.find(key); // none if no identification of the run has hits; the run is scoreless then
+      if (! item.getHits().empty() && score_type->second != score_type_of(item))
+        invalid("Inconsistent idXML PSM score contract: run '" + item.getIdentifier() + "' has hits with the score types '" + score_type->second.first
+                + "' and '" + item.getScoreType() + "'");
       auto found = runs.find(key);
       if (found == runs.end())
       {
@@ -177,20 +190,16 @@ namespace
           sequences.push_back(std::move(sequence));
         }
         if (! sequences.empty()) run.setDatabaseSequences(std::move(sequences));
-        if (! item.getScoreType().empty())
+        if (score_type != score_types.end() && ! score_type->second.first.empty())
         {
           ID::ScoreDefinition definition;
-          definition.name = item.getScoreType();
-          definition.higher_better = item.isHigherScoreBetter();
+          std::tie(definition.name, definition.higher_better) = score_type->second;
           std::tie(definition.software, definition.software_version) = metadata.getScoreSoftware(definition.name);
           run.setPrimaryScore(run.addScore(definition));
         }
         found = runs.emplace(key, &run).first;
       }
       auto& run = *found->second;
-      if (run.getPrimaryScore()
-          && (run.getScoreDefinitions()[0].name != item.getScoreType() || run.getScoreDefinitions()[0].higher_better != item.isHigherScoreBetter()))
-        invalid("Inconsistent idXML PSM score contract");
       ID::Observation observation;
       static_cast<MetaInfoInterface&>(observation) = item;
       // The source is the file, so the index into the legacy file list is not kept.
@@ -252,7 +261,8 @@ namespace
           match.sequence_evidence.push_back(std::move(evidence));
         }
         run.addMatch(query, match,
-                     run.getPrimaryScore() ? std::vector<std::optional<double>> {hit.getScore()} : std::vector<std::optional<double>> {});
+                     run.getPrimaryScore() ? std::vector<std::optional<double>> {Adapter::legacyScore(item, hit)}
+                                           : std::vector<std::optional<double>> {});
       }
     }
     // Reuse the checked protein adapter for inference and protein-only input runs.
@@ -612,8 +622,18 @@ ID::DatabaseId IdentificationDataConverter::importSequences(ID::Run& run, const 
 {
   const auto database_id = run.addDatabase(database);
   auto sequences = run.getDatabaseSequences().value_or(std::vector<ID::DatabaseSequence> {});
+  // An entry may be listed more than once, e.g. in concatenated FASTA files; the first one is kept.
+  std::map<std::string, Size> known;
+  for (Size i = 0; i < sequences.size(); ++i)
+    if (sequences[i].database == database_id) known.emplace(sequences[i].accession, i);
   for (const auto& entry : fasta)
   {
+    if (const auto [existing, added] = known.emplace(entry.identifier, sequences.size()); ! added)
+    {
+      if (sequences[existing->second].sequence != entry.sequence)
+        invalid("The FASTA database has entries with the identifier '" + entry.identifier + "' and different sequences");
+      continue;
+    }
     ID::DatabaseSequence sequence;
     sequence.database = database_id;
     sequence.accession = entry.identifier;

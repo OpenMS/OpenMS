@@ -19,12 +19,10 @@
 #include <parquet/arrow/writer.h>
 #include <parquet/properties.h>
 
-#include <chrono>
 #include <map>
 #include <optional>
 #include <set>
 #include <system_error>
-#include <thread>
 
 namespace OpenMS::Internal::MapIdentificationParquet
 {
@@ -60,19 +58,6 @@ namespace
     return arrow::schema({arrow::field("feature_unique_id", arrow::int64(), false), arrow::field("link", arrow::utf8(), false),
                           arrow::field("run_uuid", run_uuid_type, true), arrow::field("record_id", arrow::uint64(), true),
                           arrow::field("encoding", arrow::uint8(), true), arrow::field("representation", arrow::utf8(), true)});
-  }
-
-  std::error_code renameWithRetry(const fs::path& from, const fs::path& to)
-  {
-    // On Windows, a scanner or indexer may still hold a handle for a moment.
-    std::error_code ec;
-    for (int attempt = 0; attempt < 5; ++attempt)
-    {
-      fs::rename(from, to, ec);
-      if (! ec) return ec;
-      std::this_thread::sleep_for(std::chrono::milliseconds(50 * (attempt + 1)));
-    }
-    return ec;
   }
 } // namespace
 
@@ -266,7 +251,9 @@ StagedBundle::StagedBundle(const std::string& target, const std::string& main_fi
     fileError(target_, "Output exists and is neither empty nor a bundle containing " + main_file_);
   fs::path parent = target_.parent_path();
   if (parent.empty()) parent = ".";
-  if (! fs::is_directory(parent, ec)) fileError(parent, "Output parent directory does not exist");
+  fs::create_directories(parent, ec);
+  if (std::error_code status; ! fs::is_directory(parent, status))
+    fileError(parent, "Cannot create the output parent directory: " + (ec ? ec : status).message());
   for (Size attempt = 0; attempt < 100; ++attempt)
   {
     path_ = sibling_(".tmp-");
@@ -295,10 +282,10 @@ void StagedBundle::publish()
     if (! replaceable_()) fileError(target_, "Output appeared while writing and is not a bundle containing " + main_file_);
     // Move the previous output aside, publish, then delete it. If publication fails, restore it.
     previous = sibling_(".old-");
-    ec = renameWithRetry(target_, previous);
+    ec = IO::renameWithRetry(target_, previous);
     if (ec) fileError(target_, "Cannot replace the existing output: " + ec.message());
   }
-  ec = renameWithRetry(path_, target_);
+  ec = IO::renameWithRetry(path_, target_);
   if (ec)
   {
     std::error_code restore;
@@ -306,7 +293,14 @@ void StagedBundle::publish()
     fileError(target_, ec.message());
   }
   published_ = true;
-  if (! previous.empty()) fs::remove_all(previous, ec); // best effort; the new bundle is already published
+  if (previous.empty()) return;
+  // Only the files of the bundle are deleted; others a user keeps in the directory move into the new bundle.
+  const auto identifications = previous / IDENTIFICATIONS_DIRECTORY;
+  if (fs::exists(identifications / "manifest.json", ec))
+    IO::discardPreviousBundle(identifications, target_ / IDENTIFICATIONS_DIRECTORY, IO::BUNDLE_FILES);
+  IO::discardPreviousBundle(
+    previous, target_,
+    {main_file_, "psms.parquet", "proteins.parquet", "protein_groups.parquet", "search_params.parquet", IDENTIFICATIONS_DIRECTORY, LINKS_FILE});
 }
 
 fs::path StagedBundle::sibling_(const std::string& infix) const

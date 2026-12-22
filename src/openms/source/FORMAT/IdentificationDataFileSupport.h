@@ -15,6 +15,9 @@
 #include <nlohmann/json.hpp>
 #include <parquet/arrow/reader.h>
 #include <parquet/arrow/writer.h>
+#include <set>
+#include <string>
+#include <system_error>
 #include <tuple>
 #include <type_traits>
 
@@ -81,6 +84,17 @@ void validateText(const std::string& text);
 void validateJsonText(const Json& json);
 void validateOptions(const IdentificationDataFile::Options& options);
 std::filesystem::path tablePath(const std::filesystem::path& root, const std::string& relative);
+
+/// The files of a native bundle (all in its directory)
+extern const std::set<std::string> BUNDLE_FILES;
+/// Renames, retrying briefly: on Windows a scanner or indexer may still hold a handle.
+std::error_code renameWithRetry(const std::filesystem::path& from, const std::filesystem::path& to);
+/**
+  Deletes the @p files of @p previous, a bundle that was moved aside when the new one at @p current was published.
+  Other entries, e.g. notes a user keeps beside the tables, are moved into @p current. What cannot be moved stays in
+  @p previous, which is then kept and named in a warning.
+*/
+void discardPreviousBundle(const std::filesystem::path& previous, const std::filesystem::path& current, const std::set<std::string>& files);
 
 template<class B, class T>
 void append(arrow::ArrayBuilder& builder, const T& item)
