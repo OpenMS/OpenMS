@@ -10,6 +10,7 @@
 
 #include <OpenMS/ANALYSIS/TOPDOWN/SpectralDeconvolution.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHHelperClasses.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHQuantHelper.h>
 #include <OpenMS/CHEMISTRY/ISOTOPEDISTRIBUTION/CoarseIsotopePatternGenerator.h>
 #include <OpenMS/CHEMISTRY/ISOTOPEDISTRIBUTION/IsotopeDistribution.h>
@@ -84,7 +85,7 @@ namespace OpenMS
     void runFromDeconvolvedMasses(const PeakMap& ms1_map, const std::vector<DeconvolvedSpectrum>& deconvolved_spectra,
                                   const FLASHHelperClasses::PrecalculatedAveragine& avg,
                                   std::vector<std::vector<MassAbundance>>& mass_abundances, std::map<uint, MassAbundance>& feature_abundances,
-                                  const std::vector<FLASHHelperClasses::MassFeature>* mass_features = nullptr);
+                                  const std::vector<TopDownHelperClasses::MassFeature>* mass_features = nullptr);
 
     /// a mass to quantify in a run from its raw traces (FLASHQuantConsensus: a consensus feature in every run)
     struct QuantTarget

@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/FORMAT/FLASHDeconvFeatureFile.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <algorithm>
 #include <exception>
 #include <iomanip>
@@ -50,11 +51,11 @@ namespace OpenMS
     os.flush();
   }
 
-  void FLASHDeconvFeatureFile::writeFeatures(const std::vector<FLASHHelperClasses::MassFeature>& mass_features, const std::string& file_name, std::ostream& os, bool report_decoy,
+  void FLASHDeconvFeatureFile::writeFeatures(const std::vector<TopDownHelperClasses::MassFeature>& mass_features, const std::string& file_name, std::ostream& os, bool report_decoy,
                                              const std::map<uint, std::pair<double, Size>>* abundances)
   {
     // the row of a feature
-    const auto write_row = [&file_name, report_decoy, abundances](const FLASHHelperClasses::MassFeature& mass_feature, std::stringstream& ss) {
+    const auto write_row = [&file_name, report_decoy, abundances](const TopDownHelperClasses::MassFeature& mass_feature, std::stringstream& ss) {
       const auto& mt = mass_feature.mt;
       double mass = mt.getCentroidMZ() + mass_feature.iso_offset * Constants::ISOTOPE_MASSDIFF_55K_U;
       double avg_mass = mass_feature.avg_mass;
@@ -148,7 +149,7 @@ namespace OpenMS
     }
   }
 
-  void FLASHDeconvFeatureFile::writeTopFDFeatures(std::vector<DeconvolvedSpectrum>& deconvolved_spectra, const std::vector<FLASHHelperClasses::MassFeature>& mass_features,
+  void FLASHDeconvFeatureFile::writeTopFDFeatures(std::vector<DeconvolvedSpectrum>& deconvolved_spectra, const std::vector<TopDownHelperClasses::MassFeature>& mass_features,
                                                   const std::map<int, double>& scan_rt_map, const std::string& file_name, std::ostream& os, uint ms_level)
   {
     std::stringstream ss;
@@ -211,7 +212,7 @@ namespace OpenMS
     {
       // The MS1 target features by their index. A precursor without one got an index beyond them in the MS1 pass above, which may be
       // the index of a decoy feature (report_FDR) or an MSn feature as well, so a feature is looked up by its index among these only.
-      std::map<uint, const FLASHHelperClasses::MassFeature*> ms1_features;
+      std::map<uint, const TopDownHelperClasses::MassFeature*> ms1_features;
       for (const auto& mass_feature : mass_features)
       {
         if (mass_feature.ms_level != 1 || mass_feature.is_decoy) continue;

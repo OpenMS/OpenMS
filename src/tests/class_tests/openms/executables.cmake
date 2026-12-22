@@ -589,7 +589,8 @@ set(analysis_executables_list
   FLASHDeconvAlgorithm_test
   TopDownIsobaricQuantification_test
   FLASHDeconvHelperStructs_test
-  FLASHHelperClasses_ProForma_test
+  TopDownHelperClasses_ProForma_test
+  TopDownHelperClasses_test
   FLASHTnTCandidateRanker_test
   OpenSearchModificationAnalysis_test
   IDBoostGraph_test

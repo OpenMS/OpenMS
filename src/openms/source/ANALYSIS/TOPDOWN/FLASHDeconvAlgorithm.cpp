@@ -12,6 +12,7 @@
 #include <OpenMS/ANALYSIS/TOPDOWN/PeakGroup.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/Qvalue.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/TopDownIsobaricQuantification.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/PROCESSING/CENTROIDING/PeakPickerHiRes.h>
 #include <OpenMS/PROCESSING/FILTERING/ThresholdMower.h>
 #include <OpenMS/METADATA/SpectrumLookup.h>
@@ -549,14 +550,14 @@ void FLASHDeconvAlgorithm::runSpectralDeconvolution_(MSExperiment& map, std::vec
       for (auto& worker : workers)
       {
         worker.sd.setParameters(sd_param);
-        worker.sd.setSharedAveragine_(avg);
+        worker.sd.setSharedAveragine(avg);
         if (! report_decoy_) continue;
         worker.noise_decoy_sd.setParameters(sd_noise_decoy_.getParameters());
         worker.noise_decoy_sd.setTargetDecoyType(PeakGroup::TargetDecoyType::noise_decoy, worker.sd.getDeconvolvedSpectrum());
-        worker.noise_decoy_sd.setSharedAveragine_(noise_decoy_avg);
+        worker.noise_decoy_sd.setSharedAveragine(noise_decoy_avg);
         worker.signal_decoy_sd.setParameters(sd_signal_decoy_.getParameters());
         worker.signal_decoy_sd.setTargetDecoyType(PeakGroup::TargetDecoyType::signal_decoy, worker.sd.getDeconvolvedSpectrum());
-        worker.signal_decoy_sd.setSharedAveragine_(avg);
+        worker.signal_decoy_sd.setSharedAveragine(avg);
       }
     }
   }
@@ -829,7 +830,7 @@ void FLASHDeconvAlgorithm::determineTolerance_(const MSExperiment& map, const Pa
     {
       SpectralDeconvolution sd;
       sd.setParameters(p);
-      sd.setSharedAveragine_(shared_avg);
+      sd.setSharedAveragine(shared_avg);
 #pragma omp for schedule(dynamic, 1)
       for (SignedSize k = 0; k < (SignedSize)positions.size(); k++)
       {
@@ -946,7 +947,7 @@ void FLASHDeconvAlgorithm::determineTolerance_(const MSExperiment& map, const Pa
 
 void FLASHDeconvAlgorithm::run(MSExperiment& map,
                                std::vector<DeconvolvedSpectrum>& deconvolved_spectra,
-                               std::vector<FLASHHelperClasses::MassFeature>& deconvolved_features)
+                               std::vector<TopDownHelperClasses::MassFeature>& deconvolved_features)
 {
   // the precursors, decoy precursors and counters of an earlier run of this instance are not part of this one (native IDs can repeat)
   native_id_precursor_peak_map_.clear();
@@ -1546,7 +1547,7 @@ Param FLASHDeconvAlgorithm::featureTraceParam_() const
   return mf_param;
 }
 
-std::vector<FLASHHelperClasses::MassFeature> FLASHDeconvAlgorithm::traceMinLevelFeatures_(std::vector<DeconvolvedSpectrum>& deconvolved_spectra)
+std::vector<TopDownHelperClasses::MassFeature> FLASHDeconvAlgorithm::traceMinLevelFeatures_(std::vector<DeconvolvedSpectrum>& deconvolved_spectra)
 {
   auto mass_tracer = MassFeatureTrace();
   mass_tracer.setParameters(featureTraceParam_()); // maybe go to set param
@@ -1564,7 +1565,7 @@ std::vector<FLASHHelperClasses::MassFeature> FLASHDeconvAlgorithm::traceMinLevel
 }
 
 void FLASHDeconvAlgorithm::runFeatureFinding_(std::vector<DeconvolvedSpectrum>& deconvolved_spectra,
-                                              std::vector<FLASHHelperClasses::MassFeature>& deconvolved_features)
+                                              std::vector<TopDownHelperClasses::MassFeature>& deconvolved_features)
 {
   // the features of the minimum MS level: traced during the wave of the last MS level if possible (runSpectralDeconvolution_)
   if (min_level_trace_error_)

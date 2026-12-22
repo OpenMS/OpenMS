@@ -22,6 +22,7 @@ set(sources_list_h
         PeakGroupScoring.h
         ProteoformDatabase.h
         Qvalue.h
+        TopDownHelperClasses.h
         TopDownIsobaricQuantification.h
 )
 

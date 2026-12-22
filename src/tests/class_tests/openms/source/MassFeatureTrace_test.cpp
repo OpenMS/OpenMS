@@ -13,6 +13,7 @@
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/DeconvolvedSpectrum.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHHelperClasses.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/MassFeatureTrace.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/PeakGroup.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/SpectralDeconvolution.h>
@@ -148,7 +149,7 @@ deconvolved_specs.push_back(deconv_spec3);
 /// - storeInformationFromDeconvolvedSpectrum : only private variables are affected (cannot test)
 /// - copy, assignment, move constructor -> not used.
 /// - size
-START_SECTION((std::vector<FLASHHelperClasses::MassFeature> findFeatures(const PrecalculatedAveragine &averagine)))
+START_SECTION((std::vector<TopDownHelperClasses::MassFeature> findFeatures(const PrecalculatedAveragine &averagine)))
 {
   // prepare findFeature arguments
   std::unordered_map<int, PeakGroup> null_map;
@@ -162,7 +163,7 @@ START_SECTION((std::vector<FLASHHelperClasses::MassFeature> findFeatures(const P
   FLASHHelperClasses::PrecalculatedAveragine averagine = fd.getAveragine();
 
   uint next_feature_index = 1;
-  std::vector<FLASHHelperClasses::MassFeature> found_feature = mass_tracer.findFeaturesAndUpdateQscore2D(averagine, deconvolved_specs, 1, false, next_feature_index);
+  std::vector<TopDownHelperClasses::MassFeature> found_feature = mass_tracer.findFeaturesAndUpdateQscore2D(averagine, deconvolved_specs, 1, false, next_feature_index);
   OPENMS_LOG_INFO << found_feature.size() << std::endl;
   // the features are numbered from the given index on, and the counter ends one past the last
   TEST_EQUAL(next_feature_index, 1 + found_feature.size())

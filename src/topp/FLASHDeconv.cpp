@@ -25,6 +25,7 @@
 #endif
 #ifdef TRAIN_OUT
   #include <OpenMS/ANALYSIS/TOPDOWN/PeakGroupScoring.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #endif
 
 using namespace OpenMS;
@@ -306,10 +307,10 @@ protected:
       opt.setMSLevels(ms_levels);
     }
 
-    FLASHHelperClasses::loadExperiment(in_file, map, opt, log_type_, getStringOption_("raw_spectra") == "profile");
+    TopDownHelperClasses::loadExperiment(in_file, map, opt, log_type_, getStringOption_("raw_spectra") == "profile");
 
     std::vector<DeconvolvedSpectrum> deconvolved_spectra;
-    std::vector<FLASHHelperClasses::MassFeature> deconvolved_features;
+    std::vector<TopDownHelperClasses::MassFeature> deconvolved_features;
     std::map<int, double> scan_rt_map;
 
     // -quant: the MS1 spectra as loaded (FLASHDeconv removes low peaks from map in place)
