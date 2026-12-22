@@ -61,7 +61,10 @@ public:
     where possible, identifications are transferred between runs.
 
     @param[in] features The input feature maps (same fraction) to link.
-    @param[in,out] consensus The resulting consensus map of grouped features; existing content is kept and new consensus features are appended.
+    @param[in,out] consensus The resulting consensus map of grouped features. Existing content is kept, new consensus
+                      features are added, and the combined map is sorted before return. When passing a populated map,
+                      the input runs must correspond to the map's existing columns (same runs, same order): new
+                      handles are keyed by the input positions of this call.
 
     @pre The input maps must be retention-time aligned (e.g. via a map-alignment
          algorithm) and originate from the same fraction.
