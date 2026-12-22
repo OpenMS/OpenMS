@@ -46,6 +46,7 @@
 #include <mzpeak/spectra.h>
 #include <mzpeak/spectrum.h>
 #include <mzpeak/util/decode_pool.h>
+#include <mzpeak/util/manager.h>
 #include <mzpeak/writer.h>
 
 #include <boost/json.hpp>
@@ -882,10 +883,13 @@ namespace OpenMS
       {
         std::weak_ptr<const MzPeak::Index> index;
         FileStamp stamp;
+        bool forward_only = false; ///< the row-group cache still uses the smaller forward-read budget
       };
       std::mutex mutex;
       std::map<std::filesystem::path, Entry> entries;
     };
+
+    enum class ArchiveAccess { Random, Forward };
 
     IndexCache& indexCache()
     {
@@ -956,12 +960,21 @@ namespace OpenMS
     /// Opens the archive, or shares the Index of a read of it that is still running (see IndexCache), with the
     /// library's errors as OpenMS exceptions. An archive file that changes while it is opened is not shared, and the
     /// read fails at its first checkUnchanged().
-    OpenArchive openIndex(const std::string& filename)
+    OpenArchive openIndex(const std::string& filename, ArchiveAccess access = ArchiveAccess::Random)
     {
       if (!File::exists(filename)) { throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename); }
       const std::filesystem::path key = cacheKey(filename);
       FileStamp stamp;
       const bool shared = !key.empty() && fileStamp(key, stamp);
+      const bool forward_only = access == ArchiveAccess::Forward;
+      const auto promote = [forward_only](IndexCache::Entry& entry, const MzPeak::Index& index)
+      {
+        if (entry.forward_only && !forward_only)
+        {
+          index.manager()->row_group_cache().set_budget(MzPeak::Util::RowGroupCache::kDefaultBudget);
+          entry.forward_only = false;
+        }
+      };
       IndexCache& cache = indexCache();
       if (shared)
       {
@@ -969,7 +982,11 @@ namespace OpenMS
         const auto it = cache.entries.find(key);
         if (it != cache.entries.end() && it->second.stamp == stamp)
         {
-          if (std::shared_ptr<const MzPeak::Index> index = it->second.index.lock()) { return {index, key, stamp}; }
+          if (std::shared_ptr<const MzPeak::Index> index = it->second.index.lock())
+          {
+            promote(it->second, *index);
+            return {index, key, stamp};
+          }
         }
       }
       // opened outside the lock (it reads the archive's index member), so that other archives open meanwhile; by its
@@ -986,6 +1003,14 @@ namespace OpenMS
       {
         throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, std::string("cannot open mzPeak run: ") + e.what());
       }
+      if (forward_only)
+      {
+        // transform() walks sorted spectrum indices in batches. Its readers
+        // keep the current groups alive and can still decode ahead. Retain
+        // less history until a concurrent non-forward reader needs the full budget.
+        constexpr std::size_t stream_budget = MzPeak::Util::RowGroupCache::kDefaultBudget / 2;
+        index->manager()->row_group_cache().set_budget(stream_budget);
+      }
       if (!shared) { return {index, {}, {}}; }
       FileStamp after;
       if (!fileStamp(key, after) || !(after == stamp)) { return {index, key, stamp}; } // (changed while being opened: not shared)
@@ -994,10 +1019,15 @@ namespace OpenMS
       if (entry.stamp == stamp)
       {
         // opened by another thread meanwhile: share the first one (this one closes again)
-        if (std::shared_ptr<const MzPeak::Index> other = entry.index.lock()) { return {other, key, stamp}; }
+        if (std::shared_ptr<const MzPeak::Index> other = entry.index.lock())
+        {
+          promote(entry, *other);
+          return {other, key, stamp};
+        }
       }
       entry.index = index;
       entry.stamp = stamp;
+      entry.forward_only = forward_only;
       std::erase_if(cache.entries, [](const auto& e) { return e.second.index.expired(); }); // (closed archives)
       return {index, key, stamp};
     }
@@ -1599,7 +1629,7 @@ namespace OpenMS
   {
     ReleaseDecodeBuffers release; // (first: destroyed after the index and the reader)
     if (consumer == nullptr) { throw Exception::NullPointer(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION); }
-    const OpenArchive archive = openIndex(filename);
+    const OpenArchive archive = openIndex(filename, ArchiveAccess::Forward);
     const MzPeak::Index& index = *archive.index;
     // The run's settings are made on a thread of their own while the reader reads the metadata map (the first ones
     // of a process load the PSI-MS CV). An error of theirs comes first, as when they were made before the reader.
