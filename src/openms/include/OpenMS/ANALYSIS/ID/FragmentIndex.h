@@ -618,10 +618,10 @@ namespace OpenMS
                             bool tolerance_ppm) const;
 
     /// Reconstruct a realized sub-peptide (the first @p realized_length residues of the mother) as an AASequence.
-    /// @param mother the mother Peptide entry
-    /// @param fasta_entries the FASTA entries used to build the index
-    /// @param realized_length the length of the realized sub-peptide (SpectrumMatch::realized_length_)
-    /// @param subset_bitmask active slots from buildModSlots_(seq_ptr, realized_length, ...)
+    /// @param[in] mother the mother Peptide entry
+    /// @param[in] fasta_entries the FASTA entries used to build the index
+    /// @param[in] realized_length the length of the realized sub-peptide (SpectrumMatch::realized_length_)
+    /// @param[in] subset_bitmask active slots from buildModSlots_(seq_ptr, realized_length, ...)
     ///        to apply as variable modifications (SpectrumMatch::subset_bitmask_). 0 = unmodified.
     /// @return AASequence representing the realized sub-peptide with any variable mods from subset_bitmask applied
     AASequence reconstructRealizedSubSequence(const Peptide& mother,
@@ -830,11 +830,11 @@ protected:
     /// mods. As in ModifiedPeptideGenerator, residues with a fixed modification get no variable residue slot
     /// (a residue-specific terminal modification still gets its terminal slot), and a terminus with a fixed
     /// terminal modification no terminal one.
-    /// @param sequence raw amino acid character array
-    /// @param seq_len length of the sequence
-    /// @param out_slots output array for modification slots (must have space for MAX_MOD_SLOTS entries)
-    /// @param is_protein_nterm true if this peptide starts at protein position 0
-    /// @param is_protein_cterm true if this peptide ends at the last protein residue
+    /// @param[in] sequence raw amino acid character array
+    /// @param[in] seq_len length of the sequence
+    /// @param[out] out_slots output array for modification slots (must have space for MAX_MOD_SLOTS entries)
+    /// @param[in] is_protein_nterm true if this peptide starts at protein position 0
+    /// @param[in] is_protein_cterm true if this peptide ends at the last protein residue
     size_t buildModSlots_(const char* sequence, size_t seq_len, ModSlot* out_slots,
                           bool is_protein_nterm = false, bool is_protein_cterm = false) const;
 
@@ -843,8 +843,8 @@ protected:
     /// Configuration-global; does not consider per-peptide residue inventory.
     /// Per-peptide applicability is enforced at query-time subset enumeration.
     ///
-    /// @param include_prot_nterm_mods include mods with PROTEIN_N_TERM specificity
-    /// @param include_prot_cterm_mods include mods with PROTEIN_C_TERM specificity
+    /// @param[in] include_prot_nterm_mods include mods with PROTEIN_N_TERM specificity
+    /// @param[in] include_prot_cterm_mods include mods with PROTEIN_C_TERM specificity
     /// @return sorted ascending distinct Σ values; always includes 0.0
     std::vector<double> computeSigmaDeltaSet_(bool include_prot_nterm_mods,
                                               bool include_prot_cterm_mods) const;
