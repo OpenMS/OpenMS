@@ -67,8 +67,9 @@ namespace OpenMS::OpenDIA
       /// Cores that the process may use. Default: SysInfo::getAvailablePhysicalCores(). Tests can replace it.
       std::function<int()> cores;
       /// Memory of one run measured by an earlier call (for example the first passes, for the cross-run pass), and the
-      /// memory measured by this call. If it holds a transient peak on entry, the automatic number of runs uses it and no
-      /// run is measured alone. A call that measures a run writes its measurement here. Null: measure in this call only.
+      /// memory measured by this call. The earlier peak is reused only with the same thread share and when the computed
+      /// pool size is greater than one. If it holds a transient peak on entry, no run is measured alone. A call that
+      /// measures a run writes its measurement here. Null: measure in this call only.
       struct Measurement
       {
         double transient_kb = 0.0; ///< Peak of one run above the process memory before it (0: not measured).
