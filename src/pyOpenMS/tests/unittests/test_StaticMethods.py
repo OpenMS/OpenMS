@@ -590,19 +590,8 @@ class TestTransformationDescriptionStaticMethods(unittest.TestCase):
         self.assertIn("linear", result)
 
 
-class TestFLASHDeconvStaticMethods(unittest.TestCase):
-    """Test FLASHDeconv static methods."""
-
-    def test_FLASHDeconvAlgorithm_getScanNumber(self):
-        """Test FLASHDeconvAlgorithm.getScanNumber static method."""
-        exp = pyopenms.MSExperiment()
-        spectrum = pyopenms.MSSpectrum()
-        # Set native ID with scan number (required for getScanNumber)
-        spectrum.setNativeID("scan=42")
-        exp.addSpectrum(spectrum)
-        scan_num = pyopenms.FLASHDeconvAlgorithm.getScanNumber(exp, 0)
-        self.assertIsInstance(scan_num, int)
-        self.assertEqual(scan_num, 42)
+class TestFLASHHelperClassesStaticMethods(unittest.TestCase):
+    """Test FLASHHelperClasses static methods."""
 
     def test_FLASHHelperClasses_getLogMz(self):
         """Test FLASHHelperClasses.getLogMz static method."""

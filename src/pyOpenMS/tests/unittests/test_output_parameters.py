@@ -544,21 +544,6 @@ class TestAbsoluteQuantitation:
         assert isinstance(result, list), f"Expected list, got {type(result)}"
 
 
-class TestFLASHDeconvAlgorithm:
-    """run() took 2 output vectors by mutable ref.
-
-    The binding is correct (returns tuple of deconvolved_spectra and mass_features),
-    but run() segfaults with minimal/empty data because the C++ implementation
-    requires realistic MS data with proper parameter initialization.
-    """
-
-    def test_run_exists(self):
-        """run() method must exist on FLASHDeconvAlgorithm."""
-        from pyopenms import FLASHDeconvAlgorithm
-        algo = FLASHDeconvAlgorithm()
-        assert hasattr(algo, 'run')
-
-
 class TestIDRipper:
     """rip() took output map/vectors by mutable ref."""
 

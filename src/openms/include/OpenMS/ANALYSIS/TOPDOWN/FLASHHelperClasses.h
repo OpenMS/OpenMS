@@ -35,7 +35,7 @@ namespace OpenMS
    * ii) IsobaricQuantities - the quantities from isobaric quantification (implemented within FLASHDeconv)
    * iii) LogMzPeak - Log transformed peak from original peak. Contains information such as charge, isotope index, and
    * uncharged mass.
-   * What only the top-down tools need (mass features, sequence tags, the tag graph, ProForma, reading the input) is in TopDownHelperClasses.
+   * What only the top-down tools need is in the separate repository OpenMS-TopDown.
    * @see SpectralDeconvolution
    */
   struct OPENMS_DLLAPI FLASHHelperClasses

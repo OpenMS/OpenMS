@@ -127,7 +127,7 @@ namespace OpenMS
     void setTargetDecoyType(PeakGroup::TargetDecoyType target_decoy_type, const DeconvolvedSpectrum& target_dspec_for_decoy_calcualtion);
 
     /**
-      @brief Use @p avg, an immutable averagine shared by several instances (e.g. the spectrum workers of FLASHDeconvAlgorithm), instead of
+      @brief Use @p avg, an immutable averagine shared by several instances (e.g. the spectrum workers of FLASHDeconv), instead of
       the own one. calculateAveragine and setAveragine return to the own averagine.
       @param[in] avg the shared averagine (not null; not modified while shared)
       @throws Exception::InvalidParameter if @p avg is null

@@ -66,7 +66,8 @@ SetCompressor /SOLID lzma
 ##################
 
 ## Add-ons come with installers of their own: the GUI applications (TOPPView, TOPPAS,
-## INIFileEditor) with that of OpenMS-TOPP-GUI, MetaProSIP with that of OpenMS-MetaProSIP.
+## INIFileEditor) with that of OpenMS-TOPP-GUI, MetaProSIP with that of OpenMS-MetaProSIP,
+## the FLASH tools with that of OpenMS-TopDown.
 ## An add-on installer installs into the folder of this installation, which it reads, with the
 ## version, from the values InstallLocation and DisplayVersion that NsisMultiUser writes to
 ## the uninstall key below (PRODUCT_UNINST_KEY; DisplayVersion of a current-user installation

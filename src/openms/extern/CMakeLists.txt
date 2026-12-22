@@ -97,21 +97,3 @@ if(USE_EXTERNAL_EOLBSPLINE)
 else()
     add_subdirectory(eol-bspline)
 endif()
-
-##
-## fetched packages (compiled here when cmake/cmake_findExternalLibs.cmake found no installation)
-##
-if(OPENMS_ROARING_TARGET STREQUAL "CRoaring")
-    # CRoaring: a static library that libOpenMS links privately. No LTO: the C compiler may differ from the C++
-    # compiler, and their LTO objects cannot be linked together (as for HiGHS, cmake_findExternalLibs.cmake).
-    # Hidden visibility: libOpenMS does not export the CRoaring functions, so they cannot be mixed up with those of
-    # another CRoaring version that is loaded into the same process.
-    file(GLOB_RECURSE CROARING_SOURCES "${croaring_SOURCE_DIR}/src/*.c")
-    add_library(CRoaring STATIC ${CROARING_SOURCES})
-    target_include_directories(CRoaring SYSTEM PUBLIC "${croaring_SOURCE_DIR}/include" "${croaring_SOURCE_DIR}/cpp")
-    target_include_directories(CRoaring PRIVATE "${croaring_SOURCE_DIR}/src")
-    set_target_properties(CRoaring PROPERTIES POSITION_INDEPENDENT_CODE ON C_STANDARD 11 C_STANDARD_REQUIRED ON
-                                              C_VISIBILITY_PRESET hidden INTERPROCEDURAL_OPTIMIZATION OFF)
-    file(APPEND ${TPLICENSEFILE} "\nCRoaring:\n")
-    cat(${croaring_SOURCE_DIR}/LICENSE ${TPLICENSEFILE})
-endif()

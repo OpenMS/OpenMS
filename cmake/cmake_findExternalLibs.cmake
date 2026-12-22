@@ -207,36 +207,6 @@ message(STATUS "Using zstd target: ${OPENMS_ZSTD_TARGET}")
 find_package(Libzip REQUIRED)
 
 #------------------------------------------------------------------------------
-# CRoaring (compressed bitmaps: the protein window index of FLASHGappedTaggerAlgorithm)
-# CRoaring is taken from vcpkg (port "roaring" in vcpkg.json) or the system if found, otherwise its sources are
-# fetched via FetchContent and compiled into libOpenMS (src/openms/extern/CMakeLists.txt).
-# 4.7 is the release that the vcpkg baseline (vcpkg-configuration.json) provides. The minimum is checked here
-# and not given to find_package(): CRoaring's package version file is written with SameMajorVersion
-# compatibility, so a request for 4.7 would reject 5.x.
-find_package(roaring QUIET CONFIG)
-if (roaring_FOUND AND NOT roaring_VERSION VERSION_LESS 4.7)
-  set(OPENMS_ROARING_TARGET "roaring::roaring")
-  message(STATUS "CRoaring: ${roaring_VERSION} (system, ${roaring_DIR})")
-else()
-  if (roaring_FOUND)
-    message(STATUS "CRoaring: system installation ${roaring_VERSION} (${roaring_DIR}) not used, 4.7 or newer is required")
-  endif()
-  include(FetchContent)
-  FetchContent_Declare(
-    croaring
-    GIT_REPOSITORY https://github.com/RoaringBitmap/CRoaring.git
-    GIT_TAG        v4.7.0  # d1d31bda15c3d077fd0c541958a1ff14e6484521
-    GIT_SHALLOW    TRUE
-    # A subdirectory without a CMakeLists.txt: FetchContent_MakeAvailable() then only downloads the sources.
-    # CRoaring's own CMakeLists.txt would bring its install rules, CTest and CPack settings into the OpenMS build.
-    SOURCE_SUBDIR  _no_cmake
-  )
-  FetchContent_MakeAvailable(croaring)
-  set(OPENMS_ROARING_TARGET "CRoaring")
-  message(STATUS "CRoaring: 4.7.0 (FetchContent)")
-endif()
-
-#------------------------------------------------------------------------------
 # Find Eigen
 # creates Eigen3::Eigen3 package
 # CMake is garbage https://gitlab.kitware.com/cmake/cmake/-/issues/24581

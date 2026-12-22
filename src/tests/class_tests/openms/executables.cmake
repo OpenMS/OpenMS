@@ -217,8 +217,6 @@ set(format_executables_list
   FASTAFile_test
   FeatureFileOptions_test
   FeatureXMLFile_test
-  FLASHDeconvFeatureFile_test
-  FLASHDeconvSpectrumFile_test
   FLASHHelperClasses_test
   FileHandler_test
   FileNameUtils_test
@@ -585,13 +583,7 @@ set(analysis_executables_list
   FeatureHandle_test
   FIAMSDataProcessor_test
   FIAMSScheduler_test
-  FLASHAnnotatorAlgorithm_test
-  FLASHDeconvAlgorithm_test
-  TopDownIsobaricQuantification_test
   FLASHDeconvHelperStructs_test
-  TopDownHelperClasses_ProForma_test
-  TopDownHelperClasses_test
-  FLASHTnTCandidateRanker_test
   OpenSearchModificationAnalysis_test
   IDBoostGraph_test
   IDDecoyProbability_test
@@ -643,8 +635,6 @@ set(analysis_executables_list
   MapAlignmentTransformer_test
   MassDecompositionAlgorithm_test
   MassDecomposition_test
-  MassFeatureTrace_test
-  MassLadderAlgorithm_test
   MetaboliteFeatureDeconvolution_test
   MetaboliteSpectralMatching_test
   ModifiedPeptideGenerator_test
@@ -664,7 +654,6 @@ set(analysis_executables_list
   PoseClusteringAffineSuperimposer_test
   PoseClusteringShiftSuperimposer_test
   PrecursorPurity_test
-  ProteoformDatabase_test
   QTClusterFinder_test
   ReactionMonitoringTransition_test
   ProSEAlgorithm_test

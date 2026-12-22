@@ -76,7 +76,6 @@
 #include <OpenMS/ANALYSIS/TARGETED/TargetedExperimentHelper.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/DeconvolvedSpectrum.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHHelperClasses.h>
-#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/PeakGroup.h>
 #include <OpenMS/ANALYSIS/XLMS/OPXLDataStructs.h>
 #include <OpenMS/ANALYSIS/XLMS/OPXLHelper.h>
@@ -1547,41 +1546,6 @@ Caap evaluation algorithm to obtain a recall value
         .def_static("transformRetentionTimes", [](OpenMS::ConsensusMap& cmap, const OpenMS::TransformationDescription& trafo, bool store_original_rt) { return OpenMS::MapAlignmentTransformer::transformRetentionTimes(cmap, trafo, store_original_rt); }, "cmap"_a, "trafo"_a, "store_original_rt"_a, "Applies the given transformation to a consensus map")
         .def_static("transformRetentionTimes", [](OpenMS::PeptideIdentificationList& pep_ids, const OpenMS::TransformationDescription& trafo, bool store_original_rt) { return OpenMS::MapAlignmentTransformer::transformRetentionTimes(pep_ids, trafo, store_original_rt); }, "pep_ids"_a, "trafo"_a, "store_original_rt"_a, "Applies the given transformation to peptide identifications")
         .def_static("transformRetentionTimes", [](OpenMS::IdentificationData& id_data, const OpenMS::TransformationDescription& trafo, bool store_original_rt) { return OpenMS::MapAlignmentTransformer::transformRetentionTimes(id_data, trafo, store_original_rt); }, "id_data"_a, "trafo"_a, "store_original_rt"_a, "Applies the given transformation to a peak map")
-        ;
-
-    // -----------------------------------------------------------------------
-    // MassFeature_FDHS
-    // -----------------------------------------------------------------------
-    nb::class_<OpenMS::TopDownHelperClasses::MassFeature>(m, "MassFeature_FDHS", 
-        R"doc(
-Mass feature (Deconvolved masses in spectra are traced to generate mass features).
-Similar to LC-MS features but for deconvolved masses.
-)doc")
-        .def(nb::init<>())
-        .def(nb::init<const OpenMS::TopDownHelperClasses::MassFeature &>())
-        .def("__copy__", [](const OpenMS::TopDownHelperClasses::MassFeature& self) { return OpenMS::TopDownHelperClasses::MassFeature(self); })
-        .def("__deepcopy__", [](const OpenMS::TopDownHelperClasses::MassFeature& self, nb::dict) { return OpenMS::TopDownHelperClasses::MassFeature(self); }, "memo"_a)
-        .def(nb::self < nb::self)
-        .def(nb::self > nb::self)
-        .def(nb::self == nb::self)
-        .def_rw("index", &OpenMS::TopDownHelperClasses::MassFeature::index)
-        .def_rw("mt", &OpenMS::TopDownHelperClasses::MassFeature::mt)
-        .def_rw("per_charge_intensity", &OpenMS::TopDownHelperClasses::MassFeature::per_charge_intensity)
-        .def_rw("per_isotope_intensity", &OpenMS::TopDownHelperClasses::MassFeature::per_isotope_intensity)
-        .def_rw("iso_offset", &OpenMS::TopDownHelperClasses::MassFeature::iso_offset)
-        .def_rw("scan_number", &OpenMS::TopDownHelperClasses::MassFeature::scan_number)
-        .def_rw("min_scan_number", &OpenMS::TopDownHelperClasses::MassFeature::min_scan_number)
-        .def_rw("max_scan_number", &OpenMS::TopDownHelperClasses::MassFeature::max_scan_number)
-        .def_rw("rep_charge", &OpenMS::TopDownHelperClasses::MassFeature::rep_charge)
-        .def_rw("avg_mass", &OpenMS::TopDownHelperClasses::MassFeature::avg_mass)
-        .def_rw("min_charge", &OpenMS::TopDownHelperClasses::MassFeature::min_charge)
-        .def_rw("max_charge", &OpenMS::TopDownHelperClasses::MassFeature::max_charge)
-        .def_rw("charge_count", &OpenMS::TopDownHelperClasses::MassFeature::charge_count)
-        .def_rw("isotope_score", &OpenMS::TopDownHelperClasses::MassFeature::isotope_score)
-        .def_rw("qscore", &OpenMS::TopDownHelperClasses::MassFeature::qscore)
-        .def_rw("rep_mz", &OpenMS::TopDownHelperClasses::MassFeature::rep_mz)
-        .def_rw("is_decoy", &OpenMS::TopDownHelperClasses::MassFeature::is_decoy)
-        .def_rw("ms_level", &OpenMS::TopDownHelperClasses::MassFeature::ms_level)
         ;
 
     // -----------------------------------------------------------------------

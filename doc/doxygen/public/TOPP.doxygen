@@ -178,9 +178,9 @@
   - @subpage TOPP_XFDR - Calculates false discovery rate estimates on cross-link identifications.
 
   <b>Top down</b>
-  - @subpage TOPP_FLASHDeconv - Computes a feature deconvolution from Top down MS data.
-  - @subpage TOPP_FLASHTnT - Identifies proteoforms in Top down MS data from sequence tags matched against a protein database.
-  - @subpage TOPP_FLASHAnnotator - Annotates the proteoform-spectrum matches of FLASHTnT on the raw MS2 spectra.
+  - <a href="../html-topdown/TOPP_FLASHDeconv.html">FLASHDeconv</a> - Computes a feature deconvolution from Top down MS data. (add-on in the separate repository <a href="https://github.com/OpenMS/OpenMS-TopDown">OpenMS-TopDown</a>)
+  - <a href="../html-topdown/TOPP_FLASHTnT.html">FLASHTnT</a> - Identifies proteoforms in Top down MS data from sequence tags matched against a protein database. (add-on in the separate repository <a href="https://github.com/OpenMS/OpenMS-TopDown">OpenMS-TopDown</a>)
+  - <a href="../html-topdown/TOPP_FLASHAnnotator.html">FLASHAnnotator</a> - Annotates the proteoform-spectrum matches of FLASHTnT on the raw MS2 spectra. (add-on in the separate repository <a href="https://github.com/OpenMS/OpenMS-TopDown">OpenMS-TopDown</a>)
 
   <b>Quality Control</b>
   - @subpage TOPP_QualityControl - A one-in-all QC tool to generate an augmented mzTab
