@@ -196,12 +196,37 @@ set_tests_properties("TOPP_IDMerger_8" PROPERTIES PASS_REGULAR_EXPRESSION "Input
 
 # native identification bundles - inputs are share/OpenMS/examples/BSA/BSA3_OMSSA.idXML (input1) and
 # BSA2_OMSSA.idXML (input2) imported with IdentificationDataAdapter::fromLegacy and stored with IdentificationDataFile;
-# the expected output equals IDMerger on both idXML files, except for the "file_origin" annotations of the legacy merge
+# the expected output equals IDMerger on both idXML files, except for the file names in the "file_origin" annotations
 add_test("TOPP_IDMerger_6" ${TOPP_BIN_PATH}/IDMerger -test -in ${DATA_DIR_TOPP}/IDMerger_6_input1.idparquet ${DATA_DIR_TOPP}/IDMerger_6_input2.idparquet -out ${TESTS_TEMP_DIR}/IDMerger_6_output1.tmp.idparquet)
 add_test("TOPP_IDMerger_6_out1" ${TOPP_BIN_PATH}/IDFileConverter -in ${TESTS_TEMP_DIR}/IDMerger_6_output1.tmp.idparquet -out ${TESTS_TEMP_DIR}/IDMerger_6_output2.tmp.idXML -out_type idXML)
 set_tests_properties("TOPP_IDMerger_6_out1" PROPERTIES DEPENDS "TOPP_IDMerger_6")
 add_test("TOPP_IDMerger_6_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDMerger_6_output2.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDMerger_6_output.idXML)
 set_tests_properties("TOPP_IDMerger_6_out2" PROPERTIES DEPENDS "TOPP_IDMerger_6_out1")
+# TOPP_IDMerger_9: the options that select or combine identifications work on bundles as on idXML files (same output as TOPP_IDMerger_5)
+add_test("TOPP_IDMerger_9_prep" ${TOPP_BIN_PATH}/IDFileConverter -test -in ${DATA_DIR_TOPP}/IDMerger_2_input1.idXML -out ${TESTS_TEMP_DIR}/IDMerger_9_input.tmp.idparquet)
+add_test("TOPP_IDMerger_9" ${TOPP_BIN_PATH}/IDMerger -test -in ${TESTS_TEMP_DIR}/IDMerger_9_input.tmp.idparquet -add_to ${DATA_DIR_TOPP}/IDMerger_5_input1.idXML -out ${TESTS_TEMP_DIR}/IDMerger_9_output.tmp.idparquet -annotate_file_origin "false")
+add_test("TOPP_IDMerger_9_convert" ${TOPP_BIN_PATH}/IDFileConverter -test -in ${TESTS_TEMP_DIR}/IDMerger_9_output.tmp.idparquet -out ${TESTS_TEMP_DIR}/IDMerger_9_output.tmp.idXML)
+add_test("TOPP_IDMerger_9_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDMerger_9_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDMerger_5_output.idXML)
+set_tests_properties("TOPP_IDMerger_9" PROPERTIES DEPENDS "TOPP_IDMerger_9_prep")
+set_tests_properties("TOPP_IDMerger_9_convert" PROPERTIES DEPENDS "TOPP_IDMerger_9")
+set_tests_properties("TOPP_IDMerger_9_out1" PROPERTIES DEPENDS "TOPP_IDMerger_9_convert")
+# TOPP_IDMerger_10: the same for -merge_proteins_add_PSMs, compared with the merge of the idXML files of the bundles
+add_test("TOPP_IDMerger_10_idXML" ${TOPP_BIN_PATH}/IDMerger -test -merge_proteins_add_PSMs -in ${DATA_DIR_SHARE}/examples/BSA/BSA3_OMSSA.idXML ${DATA_DIR_SHARE}/examples/BSA/BSA2_OMSSA.idXML -out ${TESTS_TEMP_DIR}/IDMerger_10_reference.tmp.idXML -annotate_file_origin "false")
+add_test("TOPP_IDMerger_10" ${TOPP_BIN_PATH}/IDMerger -test -merge_proteins_add_PSMs -in ${DATA_DIR_TOPP}/IDMerger_6_input1.idparquet ${DATA_DIR_TOPP}/IDMerger_6_input2.idparquet -out ${TESTS_TEMP_DIR}/IDMerger_10_output.tmp.idparquet -annotate_file_origin "false")
+add_test("TOPP_IDMerger_10_convert" ${TOPP_BIN_PATH}/IDFileConverter -test -in ${TESTS_TEMP_DIR}/IDMerger_10_output.tmp.idparquet -out ${TESTS_TEMP_DIR}/IDMerger_10_output.tmp.idXML)
+add_test("TOPP_IDMerger_10_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDMerger_10_output.tmp.idXML -in2 ${TESTS_TEMP_DIR}/IDMerger_10_reference.tmp.idXML)
+set_tests_properties("TOPP_IDMerger_10_convert" PROPERTIES DEPENDS "TOPP_IDMerger_10")
+set_tests_properties("TOPP_IDMerger_10_out1" PROPERTIES DEPENDS "TOPP_IDMerger_10_convert;TOPP_IDMerger_10_idXML")
+# TOPP_IDMerger_11: bundles with different scores cannot share a bundle; the error says how to merge them
+add_test("TOPP_IDMerger_11" ${TOPP_BIN_PATH}/IDMerger -test -in ${DATA_DIR_TOPP}/IDMerger_6_input1.idparquet ${DATA_DIR_TOPP}/IDMerger_idparquet_input1.idparquet -out ${TESTS_TEMP_DIR}/IDMerger_11_output.tmp.idparquet)
+set_tests_properties("TOPP_IDMerger_11" PROPERTIES PASS_REGULAR_EXPRESSION "IDMerger_idparquet_input1[.]idparquet' has other scores than the files before it.*convert them to idXML")
+# TOPP_IDMerger_12: a run that several files have is kept once, also if one of them is a merged bundle (with "file_origin" annotations)
+add_test("TOPP_IDMerger_12" ${TOPP_BIN_PATH}/IDMerger -test -in ${TESTS_TEMP_DIR}/IDMerger_6_output1.tmp.idparquet ${DATA_DIR_TOPP}/IDMerger_6_input1.idparquet -out ${TESTS_TEMP_DIR}/IDMerger_12_output.tmp.idparquet)
+add_test("TOPP_IDMerger_12_convert" ${TOPP_BIN_PATH}/IDFileConverter -test -in ${TESTS_TEMP_DIR}/IDMerger_12_output.tmp.idparquet -out ${TESTS_TEMP_DIR}/IDMerger_12_output.tmp.idXML)
+add_test("TOPP_IDMerger_12_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDMerger_12_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDMerger_6_output.idXML -whitelist "file_origin")
+set_tests_properties("TOPP_IDMerger_12" PROPERTIES DEPENDS "TOPP_IDMerger_6")
+set_tests_properties("TOPP_IDMerger_12_convert" PROPERTIES DEPENDS "TOPP_IDMerger_12")
+set_tests_properties("TOPP_IDMerger_12_out1" PROPERTIES DEPENDS "TOPP_IDMerger_12_convert")
 
 # .idparquet merge: two idparquet inputs -> merged idparquet -> convert to idXML -> diff
 # fixtures generated with: IDFileConverter -in IDMerger_1_inputX.idXML -out IDMerger_idparquet_inputX.idparquet
@@ -215,8 +240,8 @@ add_test("TOPP_IDMerger_idparquet_convert"
     -in ${TESTS_TEMP_DIR}/IDMerger_idparquet_output.tmp.idparquet
     -out ${TESTS_TEMP_DIR}/IDMerger_idparquet_output.tmp.idXML)
 set_tests_properties("TOPP_IDMerger_idparquet_convert" PROPERTIES DEPENDS "TOPP_IDMerger_idparquet")
-# All inputs are native, so IDMerger merges natively: the runs stay as they are, and unlike the legacy merge
-# of the idXML files (IDMerger_1_output.idXML) no "file_origin" annotations are added.
+# The expected output equals the merge of the idXML files (IDMerger_1_output.idXML), except for the file names in the
+# "file_origin" annotations.
 add_test("TOPP_IDMerger_idparquet_diff"
   ${DIFF}
     -in1 ${TESTS_TEMP_DIR}/IDMerger_idparquet_output.tmp.idXML
@@ -292,7 +317,7 @@ set_tests_properties("TOPP_ParquetDiff_8" PROPERTIES WILL_FAIL 1)
 
 # .idparquet rip: the legacy merge of two idXML files (IDMerger_1_output.idXML, which annotates every
 # identification with its file of origin), converted to .idparquet, is split back into per-run .idparquet
-# directories. (A native merge keeps the runs apart but records no file of origin.) -numeric_filenames +
+# directories. (TOPP_IDRipper_idparquet_merged does the same with merged bundles.) -numeric_filenames +
 # -split_ident_runs make output names deterministic (<input>_<ident_run_idx>_<file_origin_idx>.idparquet)
 # so the diff also implicitly verifies that the per-run output ordering matches the input order.
 add_test("TOPP_IDRipper_idparquet_merge"
@@ -306,6 +331,16 @@ add_test("TOPP_IDRipper_idparquet"
     -out ${TESTS_TEMP_DIR}/IDRipper_idparquet_out
     -split_ident_runs -numeric_filenames)
 set_tests_properties("TOPP_IDRipper_idparquet" PROPERTIES DEPENDS "TOPP_IDRipper_idparquet_merge")
+
+# a bundle that IDMerger merged from bundles is split again: its identifications have their file of origin
+file(MAKE_DIRECTORY ${TESTS_TEMP_DIR}/IDRipper_idparquet_merged_out)
+add_test("TOPP_IDRipper_idparquet_merged"
+  ${TOPP_BIN_PATH}/IDRipper -test
+    -in ${TESTS_TEMP_DIR}/IDMerger_idparquet_output.tmp.idparquet
+    -out ${TESTS_TEMP_DIR}/IDRipper_idparquet_merged_out
+    -split_ident_runs -numeric_filenames)
+set_tests_properties("TOPP_IDRipper_idparquet_merged" PROPERTIES DEPENDS "TOPP_IDMerger_idparquet"
+  PASS_REGULAR_EXPRESSION "IDMerger_idparquet_output.tmp_0_0.idparquet.*IDMerger_idparquet_output.tmp_1_1.idparquet")
 
 add_test("TOPP_IDRipper_idparquet_convert_0"
   ${TOPP_BIN_PATH}/IDFileConverter
@@ -5101,6 +5136,35 @@ add_test("TOPP_AccurateMassSearch_6_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/Accurat
 add_test("TOPP_AccurateMassSearch_6_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/AccurateMassSearch_6_output.tmp.featureXML -in2 ${DATA_DIR_TOPP}/AccurateMassSearch_6_output.featureXML -whitelist "IdentificationRun id=\"PI_0\" date=" "database_location")
 set_tests_properties("TOPP_AccurateMassSearch_6_out1" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_6")
 set_tests_properties("TOPP_AccurateMassSearch_6_out2" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_6")
+# the identifications that the input has (here from an earlier search in legacy format) are kept
+add_test("TOPP_AccurateMassSearch_7" ${TOPP_BIN_PATH}/AccurateMassSearch -test -in ${DATA_DIR_TOPP}/AccurateMassSearch_2_output.featureXML -out ${TESTS_TEMP_DIR}/AccurateMassSearch_7_output.tmp.mzTab -out_annotation ${TESTS_TEMP_DIR}/AccurateMassSearch_7_output.tmp.featureXML -db:mapping ${DATA_DIR_TOPP}/AMS_test_Mapping.tsv -db:struct ${DATA_DIR_TOPP}/AMS_test_Struct.tsv -positive_adducts ${DATA_DIR_TOPP}/AMS_PositiveAdducts.tsv -negative_adducts ${DATA_DIR_TOPP}/AMS_NegativeAdducts.tsv -algorithm:id_format ID)
+add_test("TOPP_AccurateMassSearch_7_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/AccurateMassSearch_7_output.tmp.featureXML -in2 ${DATA_DIR_TOPP}/AccurateMassSearch_7_output.featureXML -whitelist "IdentificationRun id=" "database_location")
+set_tests_properties("TOPP_AccurateMassSearch_7_out1" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_7")
+
+# Tools on a map bundle with native identification data (from TOPP_AccurateMassSearch_5; TOPP_AccurateMassSearch_6 has the
+# same identifications in a featureXML file): exporters convert the identifications
+add_test("TOPP_TextExporter_11" ${TOPP_BIN_PATH}/TextExporter -test -in ${TESTS_TEMP_DIR}/AccurateMassSearch_5_output.tmp.featureparquet -out ${TESTS_TEMP_DIR}/TextExporter_11_output.tmp.csv)
+add_test("TOPP_TextExporter_11_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/TextExporter_11_output.tmp.csv -in2 ${DATA_DIR_TOPP}/TextExporter_11_output.csv -whitelist "RUN,AccurateMassSearch" "features extracted from")
+set_tests_properties("TOPP_TextExporter_11" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_5")
+set_tests_properties("TOPP_TextExporter_11_out1" PROPERTIES DEPENDS "TOPP_TextExporter_11")
+add_test("TOPP_MzTabExporter_9" ${TOPP_BIN_PATH}/MzTabExporter -test -in ${TESTS_TEMP_DIR}/AccurateMassSearch_5_output.tmp.featureparquet -out ${TESTS_TEMP_DIR}/MzTabExporter_9_output.tmp.mzTab)
+add_test("TOPP_MzTabExporter_9_reference" ${TOPP_BIN_PATH}/MzTabExporter -test -in ${TESTS_TEMP_DIR}/AccurateMassSearch_6_output.tmp.featureXML -out ${TESTS_TEMP_DIR}/MzTabExporter_9_reference.tmp.mzTab)
+add_test("TOPP_MzTabExporter_9_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/MzTabExporter_9_output.tmp.mzTab -in2 ${TESTS_TEMP_DIR}/MzTabExporter_9_reference.tmp.mzTab -whitelist "uri[1]")
+set_tests_properties("TOPP_MzTabExporter_9" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_5")
+set_tests_properties("TOPP_MzTabExporter_9_reference" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_6")
+set_tests_properties("TOPP_MzTabExporter_9_out" PROPERTIES DEPENDS "TOPP_MzTabExporter_9;TOPP_MzTabExporter_9_reference")
+# ... tools that would write native identifications unfiltered or unresolved stop
+add_test("TOPP_IDConflictResolver_6" ${TOPP_BIN_PATH}/IDConflictResolver -test -in ${TESTS_TEMP_DIR}/AccurateMassSearch_5_output.tmp.featureparquet -out ${TESTS_TEMP_DIR}/IDConflictResolver_6_output.tmp.featureparquet)
+set_tests_properties("TOPP_IDConflictResolver_6" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_5" PASS_REGULAR_EXPRESSION "which IDConflictResolver cannot resolve[.] Convert the file to featureXML")
+add_test("TOPP_IDFilter_26_prep" ${TOPP_BIN_PATH}/FileConverter -test -in ${TESTS_TEMP_DIR}/AccurateMassSearch_5_output.tmp.featureparquet -out ${TESTS_TEMP_DIR}/IDFilter_26_input.tmp.consensusparquet -out_type consensusparquet)
+add_test("TOPP_IDFilter_26" ${TOPP_BIN_PATH}/IDFilter -test -in ${TESTS_TEMP_DIR}/IDFilter_26_input.tmp.consensusparquet -out ${TESTS_TEMP_DIR}/IDFilter_26_output.tmp.consensusparquet -score:psm 0.01)
+set_tests_properties("TOPP_IDFilter_26_prep" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_5")
+set_tests_properties("TOPP_IDFilter_26" PROPERTIES DEPENDS "TOPP_IDFilter_26_prep" PASS_REGULAR_EXPRESSION "which IDFilter cannot filter in maps[.] Convert the file to consensusXML")
+# ... and feature linking, which does not transfer them, warns and writes a valid bundle without them
+add_test("TOPP_FeatureLinkerUnlabeledQT_native" ${TOPP_BIN_PATH}/FeatureLinkerUnlabeledQT -test -in ${TESTS_TEMP_DIR}/AccurateMassSearch_5_output.tmp.featureparquet ${TESTS_TEMP_DIR}/AccurateMassSearch_5_output.tmp.featureparquet -out ${TESTS_TEMP_DIR}/FeatureLinkerUnlabeledQT_native.tmp.consensusparquet)
+set_tests_properties("TOPP_FeatureLinkerUnlabeledQT_native" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_5" PASS_REGULAR_EXPRESSION "linking does not transfer: the linked features have no identifications from it.*of size  2:      2")
+add_test("TOPP_FeatureLinkerUnlabeledQT_native_load" ${TOPP_BIN_PATH}/FileConverter -test -in ${TESTS_TEMP_DIR}/FeatureLinkerUnlabeledQT_native.tmp.consensusparquet -out ${TESTS_TEMP_DIR}/FeatureLinkerUnlabeledQT_native.tmp.consensusXML)
+set_tests_properties("TOPP_FeatureLinkerUnlabeledQT_native_load" PROPERTIES DEPENDS "TOPP_FeatureLinkerUnlabeledQT_native")
 
 # SiriusExport
 # without featureinfo

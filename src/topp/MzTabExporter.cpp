@@ -14,6 +14,7 @@
 #include <OpenMS/PROCESSING/ID/IDFilter.h>
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/CONCEPT/LogStream.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 #include <OpenMS/FORMAT/MzTabFile.h>
 #include <OpenMS/FORMAT/FileTypes.h>
@@ -121,6 +122,8 @@ protected:
         // load featureXML/featureparquet
         FeatureMap feature_map;
         FileHandler().loadFeatures(in, feature_map, {FileTypes::FEATUREXML, FileTypes::FEATUREPARQUET});
+        // a .featureparquet file may hold its identifications as identification data
+        if (!feature_map.getIdentificationData().empty()) { IdentificationDataConverter::exportFeatureIDs(feature_map); }
 
         // calculate coverage
         PeptideIdentificationList pep_ids;
@@ -188,6 +191,8 @@ protected:
       {
         ConsensusMap consensus_map;
         FileHandler().loadConsensusFeatures(in, consensus_map, {FileTypes::CONSENSUSXML, FileTypes::CONSENSUSPARQUET});
+        // a .consensusparquet file may hold its identifications as identification data
+        if (!consensus_map.getIdentificationData().empty()) { IdentificationDataConverter::exportConsensusIDs(consensus_map); }
         IDFilter::removeEmptyIdentifications(consensus_map); // MzTab stream exporter currently doesn't support IDs with empty hits.
         MzTabFile().store(out,
            consensus_map,

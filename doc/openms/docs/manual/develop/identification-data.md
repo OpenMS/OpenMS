@@ -174,9 +174,10 @@ Run UUIDs are random version-4 UUIDs written as 36-character lowercase strings
 get the full string at about 4 bytes per row; plain string columns are accepted on input. Inference
 identifiers are stored the same way.
 
-Writes go to a temporary sibling directory that is renamed into place when every table is closed.
-An existing destination is rejected unless `Options::replace_existing` is set, which replaces an
-existing native bundle (and nothing else). `FileHandler::storeIdentifications(filename,
+Writes go to a temporary sibling directory that is renamed into place when every table is closed;
+missing parent directories are created. An existing destination is rejected unless
+`Options::replace_existing` is set, which replaces an existing native bundle (and nothing else); files
+in it that do not belong to the bundle, such as notes, are kept. `FileHandler::storeIdentifications(filename,
 IdentificationData)` sets it, so a tool rerun overwrites its previous output. Owning loads validate
 into a temporary dataset and leave the destination unchanged on failure.
 
@@ -310,11 +311,15 @@ Query links join `identifications/queries.parquet` on `run_uuid` and `query_id` 
 
 Every link must resolve and linked features need distinct valid unique IDs; otherwise the export
 throws `Exception::InvalidValue`. Map bundles are also written to a temporary sibling directory; an
-existing bundle of the same kind or an empty directory is replaced, any other existing path is left
-alone. Maps without native identification data write neither part.
+existing bundle of the same kind or an empty directory is replaced (other files in it are kept), any
+other existing path is left alone. Maps without native identification data write neither part.
 
 AccurateMassSearch writes its ID-format annotations (`-out_annotation *.featureparquet`) this way;
-unmatched masses are queries without candidates.
+unmatched masses are queries without candidates. Repeated searches of one map add a run each. TextExporter and
+MzTabExporter convert the native identifications of a map bundle for their output. Tools that work on the peptide
+identifications of a map do not change native ones: IDFilter and IDConflictResolver stop with an error for a map
+that has them, and the FeatureLinker tools warn and write the linked features without them. Convert such a bundle
+to featureXML or consensusXML with FileConverter first.
 
 featureXML and consensusXML hold legacy identifications only. A map with native identification data
 and no legacy identifications is written with the native ones converted
@@ -385,10 +390,12 @@ imports other identification formats with `IdentificationDataConverter::importID
 identifications through the adapter (`fromLegacy`), and oligonucleotide and compound identifications
 of idXML in their convention (`molecule_type`, `label`).
 `FileHandler::storeIdentifications(filename, const IdentificationData&)` writes `.idparquet` natively
-and other formats through strict export.
+and other formats through strict export. Reading a bundle into protein and peptide identifications, as most TOPP
+tools do, is strict as well: if they cannot hold everything, the error lists what would be lost, and
+`IDFileConverter -allow_loss` converts the bundle without it.
 
-TOPP tools using the owning model: IDMerger and MapAlignerIdentification merge or align native
-bundles when all inputs are native; NucleicAcidSearchEngine writes its digest and results as native
+TOPP tools using the owning model: IDMerger merges native bundles (its options `add_to`, `pepxml_protxml` and
+`merge_proteins_add_PSMs` work on peptide identifications), and MapAlignerIdentification aligns them; NucleicAcidSearchEngine writes its digest and results as native
 bundles (`-digest_out`, `-db_out`) and reads digests (`-digest`); AccurateMassSearch as above.
 IDFileConverter reads `.idparquet` natively. It writes another bundle unchanged, and converts to
 other formats with `exportIDs`. If the conversion would lose information, it fails and lists the
@@ -461,3 +468,7 @@ Owning loads keep every record in memory; datasets larger than memory are proces
 code that builds large runs record by record can call it as well. Inference over many runs may still need substantial memory. A bundle
 is rewritten as a whole: there are no partial updates on disk; scores changed in memory (for
 example by an Arrow patch) are stored by writing a new bundle. Arbitrary non-UTF-8 strings are rejected rather than converted.
+
+Scores are finite numbers; NaN stands for a missing value in the score columns. A legacy hit with a NaN or
+infinite score cannot be imported or stored as `.idparquet`: the error names its spectrum and hit. Remove such
+hits first, or keep the idXML file.

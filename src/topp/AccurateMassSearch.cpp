@@ -106,6 +106,23 @@ protected:
     return p;
   }
 
+  /// featureXML holds peptide identifications only: add the results (identification data) to those of the input.
+  static void addAsPeptideIdentifications_(FeatureMap& features)
+  {
+    FeatureMap results = features;
+    IdentificationDataConverter::exportFeatureIDs(results, true);
+    const auto append = [](auto& to, const auto& from) { to.insert(to.end(), from.begin(), from.end()); };
+    append(features.getProteinIdentifications(), results.getProteinIdentifications());
+    append(features.getUnassignedPeptideIdentifications(), results.getUnassignedPeptideIdentifications());
+    for (Size i = 0; i < features.size(); ++i) // the results belong to features, not to subordinates
+    {
+      append(features[i].getPeptideIdentifications(), results[i].getPeptideIdentifications());
+      features[i].getIDQueries().clear();
+      features[i].getIDMatches().clear();
+    }
+    features.getIdentificationData().clear();
+  }
+
   ExitCodes main_(int, const char**) override
   {
     //-------------------------------------------------------------
@@ -165,8 +182,7 @@ protected:
 
       if (StringUtils::hasSuffix(file_ann, "featureXML"))
       {
-        // featureXML holds peptide identifications: the results of the ID format replace those of the input
-        if (id_format) IdentificationDataConverter::exportFeatureIDs(ms_feat_map, true);
+        if (id_format) { addAsPeptideIdentifications_(ms_feat_map); }
         FileHandler().storeFeatures(file_ann, ms_feat_map, {FileTypes::FEATUREXML});
       }
       else if (StringUtils::hasSuffix(file_ann, "featureparquet"))

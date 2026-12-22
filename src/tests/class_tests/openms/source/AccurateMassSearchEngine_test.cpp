@@ -458,6 +458,33 @@ START_SECTION([EXTRA] void run(FeatureMap&, MzTabM&) const - negative mode and u
 }
 END_SECTION
 
+START_SECTION([EXTRA] void run(FeatureMap&, MzTabM&) const - repeated searches of one map are kept side by side)
+{
+  FeatureMap fm;
+  FeatureXMLFile().load(OPENMS_GET_TEST_DATA_PATH("AccurateMassSearchEngine_input1.featureXML"), fm);
+  MzTabM mztabm;
+  ams_feat_test.run(fm, mztabm);
+  const Size links = fm[0].getIDMatches().size();
+  TEST_TRUE(links > 0)
+  ams_feat_test.run(fm, mztabm);
+  const auto& runs = fm.getIdentificationData().getRuns();
+  ABORT_IF(runs.size() != 2)
+  TEST_EQUAL(runs[0].getIdentifier(), "AccurateMassSearch")
+  TEST_EQUAL(runs[1].getIdentifier(), "AccurateMassSearch#2")
+  TEST_EQUAL(runs[0].getNumberOfMatches(), runs[1].getNumberOfMatches())
+  TEST_EQUAL(fm[0].getIDMatches().size(), 2 * links)
+  // with identification data of another score, the search is rejected and the map stays as it is
+  auto& other = fm.getIdentificationData();
+  other.clear();
+  auto& run = other.addRun("other");
+  IdentificationData::ScoreDefinition score;
+  score.name = "other score";
+  run.setPrimaryScore(run.addScore(score));
+  TEST_EXCEPTION(Exception::BaseException, ams_feat_test.run(fm, mztabm))
+  TEST_EQUAL(fm.getIdentificationData().getRuns().size(), 1)
+}
+END_SECTION
+
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 /// check the temporary files written above against their XML schema (types without a validator are skipped)

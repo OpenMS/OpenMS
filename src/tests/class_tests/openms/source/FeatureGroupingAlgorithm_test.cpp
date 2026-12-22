@@ -16,6 +16,8 @@
 #include <OpenMS/ANALYSIS/MAPMATCHING/FeatureGroupingAlgorithmLabeled.h>
 #include <OpenMS/ANALYSIS/MAPMATCHING/FeatureGroupingAlgorithmUnlabeled.h>
 #include <OpenMS/ANALYSIS/MAPMATCHING/FeatureGroupingAlgorithmKD.h>
+#include <OpenMS/ANALYSIS/MAPMATCHING/FeatureGroupingAlgorithmQT.h>
+#include <OpenMS/DATASTRUCTURES/ListUtils.h>
 
 using namespace OpenMS;
 using namespace std;
@@ -56,6 +58,68 @@ START_SECTION((virtual void group(const vector< FeatureMap > &maps, ConsensusMap
 	ConsensusMap map;
 	fga.group(in,map);
 	TEST_EQUAL(map.getColumnHeaders()[0].filename, "bla")
+END_SECTION
+
+START_SECTION(([EXTRA] linking drops the links to identification data that it does not transfer))
+{
+	vector<FeatureMap> maps(2);
+	for (Size i = 0; i < maps.size(); ++i)
+	{
+		auto& run = maps[i].getIdentificationData().addRun("search", IdentificationData::MoleculeKind::COMPOUND);
+		const auto query = run.addIdentification(run.addSource({}), {});
+		IdentificationData::MatchData match;
+		match.encoding = IdentificationData::Encoding::DATABASE_ID;
+		match.representation = "HMDB:1";
+		Feature feature;
+		feature.setRT(100);
+		feature.setMZ(500);
+		feature.setIntensity(1000);
+		feature.addIDQuery({run.getUuid(), query});
+		feature.addIDMatch({run.getUuid(), run.addMatch(query, match)});
+		feature.setUniqueId(i + 1);
+		maps[i].push_back(feature);
+		maps[i].updateRanges();
+	}
+	const auto check = [](const ConsensusMap& out)
+	{
+		TEST_EQUAL(out.size(), 1)
+		TEST_TRUE(out.getIdentificationData().empty())
+		for (const ConsensusFeature& feature : out)
+		{
+			TEST_EQUAL(feature.getIDQueries().size(), 0)
+			TEST_EQUAL(feature.getIDMatches().size(), 0)
+		}
+	};
+	ConsensusMap unlabeled, qt, kd;
+	FeatureGroupingAlgorithmUnlabeled().group(maps, unlabeled);
+	check(unlabeled);
+	FeatureGroupingAlgorithmQT().group(maps, qt);
+	check(qt);
+	FeatureGroupingAlgorithmKD().group(maps, kd);
+	check(kd);
+
+	// light and heavy feature in one map
+	ConsensusMap labeled;
+	labeled.getColumnHeaders()[0].label = "light";
+	labeled.getColumnHeaders()[1].label = "heavy";
+	FeatureMap pair = maps[0];
+	Feature heavy = pair[0];
+	heavy.setUniqueId(3);
+	pair[0].setCharge(1);
+	heavy.setCharge(1);
+	heavy.setMZ(504);
+	heavy.setQuality(0, 1);
+	pair.push_back(heavy);
+	pair.updateRanges();
+	FeatureGroupingAlgorithmLabeled algorithm;
+	Param parameters = algorithm.getParameters();
+	parameters.setValue("rt_estimate", "false");
+	parameters.setValue("rt_pair_dist", 0.0);
+	parameters.setValue("mz_pair_dists", ListUtils::create<double>("4.0"));
+	algorithm.setParameters(parameters);
+	algorithm.group({pair}, labeled);
+	check(labeled);
+}
 END_SECTION
 
 START_SECTION((void transferSubelements(const vector<ConsensusMap>& maps, ConsensusMap& out) const))

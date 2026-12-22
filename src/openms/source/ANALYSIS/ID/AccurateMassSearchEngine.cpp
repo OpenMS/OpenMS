@@ -579,7 +579,12 @@ namespace OpenMS
     database.path = database_name_;
     database.version = database_version_;
     candidate_run.addDatabase(database);
-    auto& run = id.addRun(std::move(candidate_run));
+    // The map may have earlier results, e.g. of the other ion mode: merging gives the new run a name of its own.
+    const std::string run_uuid = candidate_run.getUuid();
+    IdentificationData search;
+    search.addRun(std::move(candidate_run));
+    id.merge(search);
+    auto& run = *id.findRunByUuid(run_uuid);
 
     // map for storing overall results
     QueryResultsTable overall_results;
