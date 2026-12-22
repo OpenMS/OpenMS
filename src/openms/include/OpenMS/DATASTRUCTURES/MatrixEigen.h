@@ -35,7 +35,7 @@ namespace OpenMS
    * Zero-copy: the returned Map operates directly on the Matrix's buffer.
    * The Matrix must outlive the returned Map.
    *
-   * @param mat The matrix to view
+   * @param[in] mat The matrix to view
    * @return Eigen::Map providing full Eigen matrix operations
    *
    * @note Internal use only. This function requires Eigen headers.
@@ -52,7 +52,7 @@ namespace OpenMS
    * Zero-copy: the returned Map operates directly on the Matrix's buffer.
    * The Matrix must outlive the returned Map.
    *
-   * @param mat The matrix to view
+   * @param[in] mat The matrix to view
    * @return Const Eigen::Map for read-only Eigen operations
    */
   template <typename Value>
@@ -66,7 +66,7 @@ namespace OpenMS
    *
    * Zero-copy: the returned Map operates directly on the vector's buffer.
    *
-   * @param vec The vector to view
+   * @param[in] vec The vector to view
    * @return Eigen::Map treating the vector as a column vector
    */
   template <typename Value>
@@ -87,8 +87,8 @@ namespace OpenMS
   /**
    * @brief Create an Eigen::Map view of a raw pointer + size as column vector.
    *
-   * @param data Pointer to the first element
-   * @param size Number of elements
+   * @param[in] data Pointer to the first element
+   * @param[in] size Number of elements
    * @return Eigen::Map treating the data as a column vector
    */
   template <typename Value>
@@ -109,9 +109,9 @@ namespace OpenMS
   /**
    * @brief Create an Eigen::Map view of a raw pointer + dimensions as a matrix.
    *
-   * @param data Pointer to the first element (column-major storage)
-   * @param rows Number of rows
-   * @param cols Number of columns
+   * @param[in] data Pointer to the first element (column-major storage)
+   * @param[in] rows Number of rows
+   * @param[in] cols Number of columns
    * @return Eigen::Map treating the data as a matrix
    */
   template <typename Value>

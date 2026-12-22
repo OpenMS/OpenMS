@@ -68,7 +68,7 @@ public:
       Use this constructor for dependency injection, e.g., with InMemoryDataProvider
       for testing or custom providers for alternative data sources.
 
-      @param providers Vector of data providers; each will be called once to load modifications.
+      @param[in] providers Vector of data providers; each will be called once to load modifications.
     */
     explicit ModificationsDB(std::vector<std::unique_ptr<ModificationDataProvider>> providers);
 

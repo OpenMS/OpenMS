@@ -561,8 +561,8 @@ private:
       /**
         @brief Construct a guard that removes @p stream, if attached, and re-inserts it on destruction.
 
-        @param log_stream The LogStream to remove the stream from (and re-insert into on destruction)
-        @param stream The stream to temporarily remove (e.g., std::cout); if it is not one of
+        @param[in,out] log_stream The LogStream to remove the stream from (and re-insert into on destruction)
+        @param[in] stream The stream to temporarily remove (e.g., std::cout); if it is not one of
                       @p log_stream's destinations, the guard does nothing
       */
       LogSinkGuard(LogStream& log_stream, std::ostream& stream)
@@ -651,7 +651,7 @@ private:
     It also undoes a local removal (or insertion) of std::cout on the calling thread's debug stream.
     Pending and cached messages of the calling thread are flushed to the previous destinations first.
 
-    @param enabled Attach std::cout if true, detach it otherwise
+    @param[in] enabled Attach std::cout if true, detach it otherwise
   */
   OPENMS_DLLAPI void setConsoleDebugLogging(bool enabled);
 
