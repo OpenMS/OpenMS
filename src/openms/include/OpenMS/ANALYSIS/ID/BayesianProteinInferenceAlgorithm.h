@@ -176,12 +176,12 @@ namespace OpenMS
      * In the inference, A of a protein is the highest log10 intensity (meta value PRECURSOR_INTENSITY of the
      * PeptideIdentification, if positive) of its PSMs with a posterior probability of at least 0.5. A protein without
      * one gets the 10% quantile of the A of the calibration. Its detectabilities d become min(1, d * f(A) / f).
+     * An empty @p reference_runs, or one without a present protein, turns the scaling off.
      *
      * @param[in] reference_runs Per reference run, its PSMs: peptide sequence and precursor intensity (0 if unknown)
      * @param[in] enzyme Enzyme of the theoretical peptides
      * @param[in] nr_bins Maximal number of bins of the calibration
      * @throws Exception::MissingInformation if @p reference_runs is not empty but no theoretical peptides are set
-     * An empty @p reference_runs, or one without a present protein, turns the scaling off.
      */
     void setIntensityCalibration(const std::vector<std::vector<std::pair<std::string, double>>>& reference_runs,
                                  const std::string& enzyme,
