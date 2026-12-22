@@ -977,4 +977,30 @@ START_SECTION([EXTRA] load - an empty file list ('spectra_data') is not stored)
 }
 END_SECTION
 
+START_SECTION([EXTRA] load - the width is taken from FWHM without changing or rejecting the meta value)
+{
+  // FWHM values that a float cannot represent, or that are no number at all
+  ConsensusMap map;
+  for (const DataValue& fwhm : {DataValue(0.1), DataValue("n/a")})
+  {
+    ConsensusFeature f;
+    f.setUniqueId(map.size() + 1);
+    f.setMetaValue("FWHM", fwhm);
+    map.push_back(f);
+  }
+
+  std::string tmp;
+  NEW_TMP_FILE(tmp)
+  ConsensusXMLFile().store(tmp, map);
+  ConsensusMap loaded;
+  ConsensusXMLFile().load(tmp, loaded);
+  TEST_EQUAL(loaded.size(), 2)
+  ABORT_IF(loaded.size() != 2)
+  TEST_REAL_SIMILAR(loaded[0].getWidth(), 0.1)
+  TEST_TRUE(loaded[0].getMetaValue("FWHM") == DataValue(0.1)) // exact, not rounded to float
+  TEST_REAL_SIMILAR(loaded[1].getWidth(), 0.0)
+  TEST_EQUAL(loaded[1].getMetaValue("FWHM"), "n/a")
+}
+END_SECTION
+
 END_TEST

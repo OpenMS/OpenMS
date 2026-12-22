@@ -32,9 +32,11 @@ namespace OpenMS
     // Applies to the feature and (recursively) to its subordinates.
     void setWidthFromFWHM(Feature& feature)
     {
-      if (feature.metaValueExists("FWHM"))
+      const DataValue fwhm = feature.getMetaValue("FWHM");
+      if (fwhm.valueType() == DataValue::DOUBLE_VALUE || fwhm.valueType() == DataValue::INT_VALUE)
       {
-        feature.setWidth((double)feature.getMetaValue("FWHM"));
+        feature.setWidth((double)fwhm);
+        feature.setMetaValue("FWHM", fwhm); // setWidth() rounds it to float: keep the value of the file
       }
       for (Feature& subordinate : feature.getSubordinates())
       {
