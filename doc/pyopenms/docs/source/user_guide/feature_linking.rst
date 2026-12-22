@@ -109,32 +109,23 @@ This then prints:
             
 .. code-block:: output
 
-    Map 0: Filename = BSA1_F1.featureXML, Size = 256, UniqueID = 15391035140702131759
-    Map 1: Filename = BSA2_F1.featureXML, Size = 235, UniqueID = 4409371154349730995
-    Map 2: Filename = BSA3_F1.featureXML, Size = 204, UniqueID = 16851873442542870272
     Total number of consensus features: 474
 
 
-    ConsensusFeature Size Distribution: {3: 55, 2: 111, 1: 308} 
+    ConsensusFeature Size Distribution: {1: 308, 2: 111, 3: 55}
 
 
-    ConsensusFeature: average int: 674365.6875, RT: 1925.75138611056, m/z: 387.7128198087733
-     -- Feature: map#: 0, int: 1432460.0, RT: 1961.42395727216
-     -- Feature: map#: 1, int: 285228.0, RT: 1914.26950841529
-     -- Feature: map#: 2, int: 305409.0, RT: 1901.56069264423
-    ConsensusFeature: average int: 1154167.0, RT: 1787.5601793634498, m/z: 662.2911690419279
-     -- Feature: map#: 0, int: 834075.0, RT: 1836.92005770327
-     -- Feature: map#: 1, int: 2119760.0, RT: 1748.02632036743
-     -- Feature: map#: 2, int: 508666.0, RT: 1777.73416001965
-    ConsensusFeature: average int: 562620.0, RT: 1650.6520418306134, m/z: 779.7355985805051
-     -- Feature: map#: 0, int: 661665.0, RT: 1662.1136104186
-     -- Feature: map#: 1, int: 751397.0, RT: 1616.78250841374
-     -- Feature: map#: 2, int: 274798.0, RT: 1673.0600066595
-    ConsensusFeature: average int: 23445466.0, RT: 1877.1572820450535, m/z: 738.310987605286
-     -- Feature: map#: 0, int: 34988800.0, RT: 1901.57762589719
-     -- Feature: map#: 1, int: 25276700.0, RT: 1849.00759248543
-     -- Feature: map#: 2, int: 10070900.0, RT: 1880.88662775254
-            
+    ConsensusFeature: average int: 101176.0, RT: 1514.6284675317, m/z: 405.300000494305
+     -- Feature: map#: 0, int: 101176.0, RT: 1514.6284675317
+    ConsensusFeature: average int: 1341530.0, RT: 1514.97666012609, m/z: 612.181774608208
+     -- Feature: map#: 1, int: 1341530.0, RT: 1514.97666012609
+    ConsensusFeature: average int: 112067.0, RT: 1515.12746547674, m/z: 636.200139842
+     -- Feature: map#: 1, int: 112067.0, RT: 1515.12746547674
+    ConsensusFeature: average int: 4289540.0, RT: 1515.16115201097, m/z: 610.18432591977
+     -- Feature: map#: 1, int: 4289540.0, RT: 1515.16115201097
+
+The consensus features are sorted by position (RT first), and the first four contain a feature from only one map.
+
 The results here are not ideal, since we only found 55 features which are present in all three feature maps. The remaining consensus features have a missing value for at least one feature map.
 We could tweak the parameters used for grouping, but you should make sure that the, for example, acceptable RT deltas are sensible. There is a tradeoff between sensitivity and specificity here.
 
@@ -159,3 +150,11 @@ Finally, we add some meta-data to the consensus map, which allows us to track th
     file_descriptions = consensus_map.getColumnHeaders()
     for index, header in file_descriptions.items():
         print(f"Map {index}: Filename = {header.filename}, Size = {header.size}, UniqueID = {header.unique_id}")
+
+which prints:
+
+.. code-block:: output
+
+    Map 0: Filename = BSA1_F1.featureXML, Size = 256, UniqueID = 15391035140702131759
+    Map 1: Filename = BSA2_F1.featureXML, Size = 235, UniqueID = 4409371154349730995
+    Map 2: Filename = BSA3_F1.featureXML, Size = 204, UniqueID = 16851873442542870272

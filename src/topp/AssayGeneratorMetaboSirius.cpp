@@ -61,7 +61,7 @@ using namespace OpenMS;
 
   - Use the SiriusExport TOPP tool with each samples mzML and featureXML files to generate a SIRIUS input ms file.
   @code
-    SiriusExport -in sample.mzML -in_featureinfo sample.featureXML -out_ms sample.ms
+    SiriusExport -in sample.mzML -in_featureinfo sample.featureXML -out sample.ms
   @endcode
   - Run SIRIUS externally with "--no-compression" flag and the formula, passatutto (optional, for decoy generation) and write-summaries tools.
   - This tool was tested with the SIRIUS project directory generated with SIRIUS versions >= 5.5.1 and <= 5.8.6.
