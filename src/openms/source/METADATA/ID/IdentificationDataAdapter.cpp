@@ -680,7 +680,7 @@ IdentificationDataAdapter::ImportResult IdentificationDataAdapter::importLegacy(
         evidence.after = item_evidence.getAAAfter();
         match.sequence_evidence.push_back(std::move(evidence));
       }
-      run.addMatch(query, match, {hit.getScore()});
+      run.addMatch(query, match, {legacyScore(item, hit)});
     }
   }
   std::vector<ProteinHit> empty_hits;
@@ -847,6 +847,17 @@ ID::SourceId IdentificationDataAdapter::legacySource(ID::Run& run, Size n_files,
   const auto unknown = std::find_if(sources.begin(), sources.end(), [](const auto& source) { return source.file.path.empty(); });
   if (unknown != sources.end()) return unknown->id;
   return run.addSource(ID::SourceFile {});
+}
+
+double IdentificationDataAdapter::legacyScore(const PeptideIdentification& item, const PeptideHit& hit)
+{
+  if (std::isfinite(hit.getScore())) return hit.getScore();
+  std::string message = "The score '" + item.getScoreType() + "' of a hit is not finite (" + StringUtils::toStr(hit.getScore()) + "): spectrum '"
+                        + item.getSpectrumReference() + "'";
+  if (item.hasRT()) message += ", RT " + StringUtils::toStr(item.getRT());
+  if (item.hasMZ()) message += ", m/z " + StringUtils::toStr(item.getMZ());
+  message += hit.metaValueExists("label") ? ", hit '" + hit.getMetaValue("label").toString() + "'" : ", hit '" + hit.getSequence().toString() + "'";
+  invalid(message + ". Identification data (and its format .idparquet) holds finite scores only; remove such hits, or write idXML.");
 }
 
 StringList IdentificationDataAdapter::legacyFiles(const ID::Run& run)

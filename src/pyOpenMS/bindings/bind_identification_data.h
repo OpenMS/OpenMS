@@ -1004,7 +1004,8 @@ inline void bind(nb::module_& m)
     .def_static("importFeatureIDs", &OpenMS::IdentificationDataConverter::importFeatureIDs, nb::arg("features"),
                 nb::arg("clear_original") = true,
                 "Turn the PeptideIdentifications of the features (e.g. from IDMapper) into links to the map's IdentificationData; "
-                "with clear_original, the copies, unassigned identifications and protein runs are removed")
+                "with clear_original, the copies, unassigned identifications and protein runs are removed. Raises an error if "
+                "the map already has IdentificationData besides its PeptideIdentifications")
     .def_static("exportFeatureIDs", &OpenMS::IdentificationDataConverter::exportFeatureIDs, nb::arg("features"),
                 nb::arg("clear_original") = true,
                 "Turn the links of the features into PeptideIdentifications; with clear_original, the links and the "

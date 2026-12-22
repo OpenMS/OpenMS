@@ -153,6 +153,13 @@ public:
     @throw Exception::InvalidParameter if 'id_merge_index' is not an index into the @p n_files files
   */
   static IdentificationData::SourceId legacySource(IdentificationData::Run& run, Size n_files, const PeptideIdentification& item);
+  /**
+    @brief The score of @p hit, a hit of @p item
+
+    @throw Exception::InvalidParameter naming the identification if the score is not finite, as identification data holds
+    finite scores only (NaN is the missing value of its score columns)
+  */
+  static double legacyScore(const PeptideIdentification& item, const PeptideHit& hit);
   /// The legacy file list of @p run: the paths of its sources that name a file, in order.
   static StringList legacyFiles(const IdentificationData::Run& run);
   //@}

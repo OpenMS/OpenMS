@@ -121,6 +121,18 @@ namespace OpenMS
         "with IDFileConverter of OpenMS 3.6.");
     }
 
+    /// The identifications of a native bundle for code that works on peptide identifications. What those cannot hold is not
+    /// dropped silently: it is an error that lists every loss.
+    IdentificationDataAdapter::LegacyResult legacyIdentifications_(const std::string& filename, const IdentificationData& data, const std::string& advice)
+    {
+      IdentificationDataAdapter::LegacyResult result;
+      result.losses = IdentificationDataConverter::exportIDs(data, result.proteins, result.peptides, IdentificationDataAdapter::LossPolicy::ALLOW);
+      if (result.losses.empty()) return result;
+      std::string message = "'" + filename + "': peptide identifications cannot hold everything the identification data has:";
+      for (const auto& loss : result.losses) message += "\n- " + loss;
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, message + "\n" + advice);
+    }
+
     /// Native bundle options with the threads of the caller (a tool's -threads), as the XML formats use them;
     /// one thread inside a parallel region.
     IdentificationDataFile::Options nativeOptions_()
@@ -2071,7 +2083,8 @@ namespace OpenMS
         if (!native) unsupportedLegacyBundle_(filename);
         IdentificationData data;
         IdentificationDataFile::load(filename, data, nativeOptions_());
-        auto converted = IdentificationDataAdapter::toLegacy(data);
+        auto converted = legacyIdentifications_(filename, data,
+          "To use the bundle without this information, convert it with IDFileConverter (e.g. to idXML) and its flag 'allow_loss'.");
         additional_proteins = std::move(converted.proteins);
         additional_peptides = std::move(converted.peptides);
         // Like the other legacy loaders (e.g. IdXMLFile), give every protein run a fresh identifier, so the runs of
@@ -2127,7 +2140,7 @@ namespace OpenMS
       return;
     }
     if (type == FileTypes::OMS) unsupportedOMS_(filename);
-    const auto converted = IdentificationDataAdapter::toLegacy(data);
+    const auto converted = legacyIdentifications_(filename, data, "Write '.idparquet' to keep it.");
     storeIdentifications(filename, converted.proteins, converted.peptides, allowed_types, log);
   }
 

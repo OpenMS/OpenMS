@@ -163,7 +163,8 @@ public:
     std::string software_version;
     DateTime date;
     SearchParameters search;
-    bool operator==(const RunSettings&) const = default;
+    /// Compares all members, with the metadata of the search parameters (which SearchParameters::operator== leaves out).
+    bool operator==(const RunSettings& other) const;
   };
   /// One file that identifications come from (e.g. an mzML file, or the FASTA of a digest catalog).
   /// An empty @p path stands for a file that is not known.
@@ -583,7 +584,8 @@ public:
     std::optional<ScoreDefinition> group_score;
     std::map<std::string, QualifiedAccession> qualified_accessions;
     std::vector<InferenceInput> inputs;
-    bool operator==(const InferenceResult&) const = default;
+    /// Compares all members, with the metadata of the search parameters of @p proteins.
+    bool operator==(const InferenceResult& other) const;
   };
 
   IdentificationData() = default;

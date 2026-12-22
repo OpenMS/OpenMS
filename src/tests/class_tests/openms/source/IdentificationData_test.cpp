@@ -759,6 +759,21 @@ START_SECTION((merging appends runs, keeps existing run references valid and is 
   TEST_EQUAL(data.getRuns().size(), 2)
   TEST_EQUAL(&data.getRun("A") == address, true)
 
+  // Copies of a run or result that differ only in the metadata of the search parameters are different.
+  ID edited(data);
+  auto settings = edited.getRun("A").getSettings();
+  settings.search.setMetaValue("ScoreSoftware:q-value", "Percolator");
+  TEST_FALSE(settings == edited.getRun("A").getSettings())
+  edited.getRun("A").setSettings(settings);
+  TEST_FALSE(edited == data)
+  TEST_EXCEPTION(Exception::InvalidValue, data.merge(edited))
+  auto result_copy = data.getInferenceResults()[0];
+  TEST_TRUE(result_copy == data.getInferenceResults()[0])
+  auto parameters = result_copy.proteins.getSearchParameters();
+  parameters.setMetaValue("engine:parameter", 1);
+  result_copy.proteins.setSearchParameters(parameters);
+  TEST_FALSE(result_copy == data.getInferenceResults()[0])
+
   // Edits of runs are checked by the runs, so merge() does not validate this dataset again; only a run
   // identity restored to that of another run of the dataset is caught there.
   ID repeated(data);

@@ -65,12 +65,25 @@ public:
   */
   static MzTab exportMzTab(const IdentificationData& data, const std::set<std::string>& observation_meta_keys = {},
                            const std::set<std::string>& match_meta_keys = {});
-  /// Add @p database to @p run (or find an equal one) and its FASTA entries as database sequences; returns the database.
+  /**
+    @brief Add @p database to @p run (or find an equal one) and its FASTA entries as database sequences
+
+    An entry that is listed more than once (e.g. in concatenated FASTA files) is added once.
+    @return The database
+    @throw Exception::InvalidParameter if entries with the same identifier have different sequences
+  */
   static IdentificationData::DatabaseId importSequences(IdentificationData::Run& run, const IdentificationData::Database& database,
                                                         const std::vector<FASTAFile::FASTAEntry>& fasta, const std::string& decoy_pattern = "");
   static void exportSequenceEvidence(const std::vector<IdentificationData::SequenceEvidence>& evidence, PeptideHit& hit);
+  /**
+    @brief Turn the peptide identifications of a map into links to its identification data
+
+    With @p clear_original, the peptide identifications (also the unassigned ones) and the protein runs are removed.
+    @throw Exception::InvalidParameter if the map has peptide identifications and identification data; it is unchanged then
+  */
   static void importFeatureIDs(FeatureMap& features, bool clear_original = true);
   static void exportFeatureIDs(FeatureMap& features, bool clear_original = true);
+  /// importFeatureIDs() for a consensus map
   static void importConsensusIDs(ConsensusMap& consensus, bool clear_original = true);
   static void exportConsensusIDs(ConsensusMap& consensus, bool clear_original = true);
 

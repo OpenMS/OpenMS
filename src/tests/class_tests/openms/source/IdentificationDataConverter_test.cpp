@@ -731,4 +731,126 @@ START_SECTION(([EXTRA] maps: linked and unassigned identifications follow their 
 }
 END_SECTION
 
+START_SECTION(([EXTRA] a map with peptide identifications and identification data is not imported))
+{
+  // The map holds matches (e.g. of AccurateMassSearch) and gets peptide identifications (e.g. of IDMapper).
+  FeatureMap map;
+  map.resize(1);
+  map.getIdentificationData() = fixture();
+  IdentificationDataConverter::exportFeatureIDs(map, true);
+  map.getIdentificationData() = fixture(ID::MoleculeKind::OLIGONUCLEOTIDE);
+  const auto original = map;
+  TEST_EQUAL(map.getUnassignedPeptideIdentifications().size(), 1)
+  TEST_EXCEPTION(Exception::InvalidParameter, IdentificationDataConverter::importFeatureIDs(map))
+  TEST_EXCEPTION(Exception::InvalidParameter, IdentificationDataConverter::importFeatureIDs(map, false))
+  TEST_TRUE(map == original)
+  ConsensusMap consensus;
+  consensus.getProteinIdentifications() = map.getProteinIdentifications();
+  consensus.getUnassignedPeptideIdentifications() = map.getUnassignedPeptideIdentifications();
+  consensus.getIdentificationData() = map.getIdentificationData();
+  TEST_EXCEPTION(Exception::InvalidParameter, IdentificationDataConverter::importConsensusIDs(consensus))
+  TEST_EQUAL(consensus.getUnassignedPeptideIdentifications().size(), 1)
+}
+END_SECTION
+START_SECTION(([EXTRA] the score type of an RNA run is that of its identifications with hits))
+{
+  const auto from_legacy = [](const std::vector<ProteinIdentification>& proteins, const PeptideIdentificationList& peptides) {
+    ID data;
+    IdentificationDataConverter::importIDs(data, proteins, peptides);
+    return data;
+  };
+  std::vector<ProteinIdentification> proteins;
+  PeptideIdentificationList scored;
+  IdentificationDataConverter::exportIDs(fixture(ID::MoleculeKind::OLIGONUCLEOTIDE), proteins, scored);
+  ABORT_IF(scored.size() != 1 || scored[0].getHits().size() != 1)
+  // A spectrum without hits comes first, without a score type or with another one.
+  for (const std::string score_type : {"", "other"})
+  {
+    auto empty = scored[0];
+    empty.setHits({});
+    empty.setSpectrumReference("scan=41");
+    empty.setScoreType(score_type);
+    empty.setHigherScoreBetter(false);
+    const auto data = from_legacy(proteins, {empty, scored[0]});
+    TEST_EQUAL(data.getRuns().size(), 1)
+    const auto& run = data.getRuns()[0];
+    TEST_EQUAL(run.getNumberOfIdentifications(), 2)
+    TEST_TRUE(run.getPrimaryScore().has_value())
+    ABORT_IF(! run.getPrimaryScore())
+    TEST_EQUAL(run.getScoreDefinition(*run.getPrimaryScore()).name, "score")
+    TEST_TRUE(run.getScoreDefinition(*run.getPrimaryScore()).higher_better)
+    const auto& identifications = run.getSources()[0].identifications;
+    TEST_EQUAL(identifications[0].getMatches().size(), 0)
+    ABORT_IF(identifications[1].getMatches().size() != 1)
+    TEST_REAL_SIMILAR(*run.getScore(identifications[1].getMatches()[0].getId(), *run.getPrimaryScore()), 99.0)
+  }
+  // Hits with different score types cannot share a run: rejected, not stored without their scores.
+  for (const std::string score_type : {"", "other"})
+  {
+    auto other = scored[0];
+    other.setSpectrumReference("scan=43");
+    other.setScoreType(score_type);
+    TEST_EXCEPTION(Exception::InvalidParameter, from_legacy(proteins, {other, scored[0]}))
+    TEST_EXCEPTION(Exception::InvalidParameter, from_legacy(proteins, {scored[0], other}))
+  }
+  // A run without any hits has no scores.
+  auto empty = scored[0];
+  empty.setHits({});
+  const auto data = from_legacy(proteins, {empty});
+  TEST_TRUE(! data.getRuns()[0].getPrimaryScore())
+}
+END_SECTION
+START_SECTION(([EXTRA] a score that is not finite is rejected with the name of its spectrum))
+{
+  for (const auto kind : {ID::MoleculeKind::PEPTIDE, ID::MoleculeKind::OLIGONUCLEOTIDE})
+    for (const double score : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()})
+    {
+      std::vector<ProteinIdentification> proteins;
+      PeptideIdentificationList peptides;
+      IdentificationDataConverter::exportIDs(fixture(kind), proteins, peptides);
+      ABORT_IF(peptides.size() != 1 || peptides[0].getHits().size() != 1)
+      peptides[0].getHits()[0].setScore(score);
+      std::string message;
+      try
+      {
+        ID data;
+        IdentificationDataConverter::importIDs(data, proteins, peptides);
+      }
+      catch (const Exception::InvalidParameter& error)
+      {
+        message = error.what();
+      }
+      TEST_TRUE(message.find("The score 'score' of a hit is not finite") != std::string::npos)
+      TEST_TRUE(message.find("spectrum 'scan=42'") != std::string::npos)
+      TEST_TRUE(message.find(kind == ID::MoleculeKind::PEPTIDE ? "PEPM(Oxidation)K" : "ACUGp") != std::string::npos)
+    }
+}
+END_SECTION
+START_SECTION((static IdentificationData::DatabaseId importSequences(IdentificationData::Run & run,
+                                                                     const IdentificationData::Database& database,
+                                                                     const std::vector<FASTAFile::FASTAEntry>& fasta,
+                                                                     const std::string& decoy_pattern = "")))
+{
+  ID data;
+  auto& run = data.addRun("RNA", ID::MoleculeKind::OLIGONUCLEOTIDE);
+  ID::Database database;
+  database.path = "combined.fasta";
+  // Two concatenated files list the same entry.
+  const std::vector<FASTAFile::FASTAEntry> fasta {{"tRNA", "first", "ACUG"}, {"DECOY_tRNA", "", "GUCA"}, {"tRNA", "second", "ACUG"}};
+  const auto id = IdentificationDataConverter::importSequences(run, database, fasta, "DECOY_");
+  ABORT_IF(! run.getDatabaseSequences())
+  TEST_EQUAL(run.getDatabaseSequences()->size(), 2)
+  TEST_EQUAL((*run.getDatabaseSequences())[0].description, "first")
+  TEST_TRUE((*run.getDatabaseSequences())[1].target_decoy == ID::TargetDecoy::DECOY)
+  // adding the same entries again changes nothing; other entries are added
+  TEST_TRUE(IdentificationDataConverter::importSequences(run, database, fasta, "DECOY_") == id)
+  TEST_EQUAL(run.getDatabaseSequences()->size(), 2)
+  IdentificationDataConverter::importSequences(run, database, {{"rRNA", "", "AAAA"}});
+  TEST_EQUAL(run.getDatabaseSequences()->size(), 3)
+  // the same identifier with another sequence is an error
+  TEST_EXCEPTION_WITH_MESSAGE(Exception::InvalidParameter, IdentificationDataConverter::importSequences(run, database, {{"tRNA", "", "ACUGG"}}),
+                              "The FASTA database has entries with the identifier 'tRNA' and different sequences")
+  TEST_EQUAL(run.getDatabaseSequences()->size(), 3)
+}
+END_SECTION
 END_TEST
