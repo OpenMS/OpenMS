@@ -24,6 +24,25 @@ using namespace std;
 
 namespace OpenMS
 {
+  namespace
+  {
+    // !!! Hack: set feature FWHM from meta info entries as
+    // long as featureXML doesn't support a width entry.
+    // See also hack in BaseFeature::setWidth().
+    // Applies to the feature and (recursively) to its subordinates.
+    void setWidthFromFWHM(Feature& feature)
+    {
+      if (feature.metaValueExists("FWHM"))
+      {
+        feature.setWidth((double)feature.getMetaValue("FWHM"));
+      }
+      for (Feature& subordinate : feature.getSubordinates())
+      {
+        setWidthFromFWHM(subordinate);
+      }
+    }
+  }
+
   FeatureXMLFile::FeatureXMLFile() :
     Internal::XMLFile("/SCHEMAS/FeatureXML_1_9.xsd", "1.9")
   {
@@ -55,15 +74,10 @@ namespace OpenMS
     handler.setLogType(getLogType());
     parse_(filename, &handler);
 
-    // !!! Hack: set feature FWHM from meta info entries as
-    // long as featureXML doesn't support a width entry.
-    // See also hack in BaseFeature::setWidth().
-    for (auto& feature : feature_map)
+    // featureXML stores the width only as meta value
+    for (Feature& feature : feature_map)
     {
-      if (feature.metaValueExists("FWHM"))
-      {
-        feature.setWidth((double)feature.getMetaValue("FWHM"));
-      }
+      setWidthFromFWHM(feature);
     }
 
     // put ranges into defined state
