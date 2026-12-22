@@ -13,6 +13,7 @@
 #include <OpenMS/INTERFACES/IMSDataConsumer.h>
 #include <OpenMS/KERNEL/StandardTypes.h>
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -147,6 +148,21 @@ public:
       @exception Exception::NotImplemented is thrown if OpenMS was built without mzPeak support
     */
     void store(const std::string& filename, const PeakMap& exp) const;
+
+    /**
+      @brief Writes spectra from @p next to an mzPeak archive in input order.
+
+      The callback returns a pointer to the next spectrum, or nullptr at end of input.
+      Each spectrum must remain valid until the next callback invocation. Run metadata
+      comes from @p settings. The destination is replaced only after the archive has
+      been sealed. The writer retains spectrum metadata and a bounded buffer of peaks.
+      Per-peak ion mobility is rejected, as in store().
+
+      @exception Exception::NotImplemented is thrown if OpenMS was built without mzPeak support
+    */
+    void storeStreaming(const std::string& filename, const ExperimentalSettings& settings,
+                        const std::function<const MSSpectrum*()>& next) const;
+
 
     /**
       @brief Whether @p path looks like an mzPeak run: a directory holding 'mzpeak_index.json', or a file that is a ZIP

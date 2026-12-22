@@ -178,6 +178,8 @@ namespace OpenMS
     /// tracing (runSpectralDeconvolution_); taken by runFeatureFinding_
     std::optional<std::vector<FLASHHelperClasses::MassFeature>> min_level_features_;
     std::exception_ptr min_level_trace_error_;
+    /// the index of the next mass feature of the current run (run() restarts it at 1); one thread at a time numbers features
+    uint next_feature_index_ = 1;
 
     /// read dataset to update ms level information
     void updateMSLevels_(MSExperiment& map);

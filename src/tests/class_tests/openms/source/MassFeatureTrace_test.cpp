@@ -161,8 +161,12 @@ START_SECTION((std::vector<FLASHHelperClasses::MassFeature> findFeatures(const P
   fd.calculateAveragine(false);
   FLASHHelperClasses::PrecalculatedAveragine averagine = fd.getAveragine();
 
-  std::vector<FLASHHelperClasses::MassFeature> found_feature = mass_tracer.findFeaturesAndUpdateQscore2D(averagine, deconvolved_specs, 1);
+  uint next_feature_index = 1;
+  std::vector<FLASHHelperClasses::MassFeature> found_feature = mass_tracer.findFeaturesAndUpdateQscore2D(averagine, deconvolved_specs, 1, false, next_feature_index);
   OPENMS_LOG_INFO << found_feature.size() << std::endl;
+  // the features are numbered from the given index on, and the counter ends one past the last
+  TEST_EQUAL(next_feature_index, 1 + found_feature.size())
+  for (Size i = 0; i < found_feature.size(); i++) TEST_EQUAL(found_feature[i].index, 1 + i)
 }
 END_SECTION
 

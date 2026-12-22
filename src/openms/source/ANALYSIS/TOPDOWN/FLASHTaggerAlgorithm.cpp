@@ -1,9 +1,9 @@
-// Copyright (c) 2002-2024, The OpenMS Team -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
 //
 // --------------------------------------------------------------------------
 // $Maintainer: Kyowon Jeong $
-// $Authors: Kyowon Jeong$
+// $Authors: Kyowon Jeong $
 // --------------------------------------------------------------------------
 
 #include <OpenMS/ANALYSIS/TOPDOWN/DeconvolvedSpectrum.h>
@@ -288,6 +288,7 @@ FLASHTaggerAlgorithm::FLASHTaggerAlgorithm(): DefaultParamHandler("FLASHTaggerAl
 
 FLASHTaggerAlgorithm::FLASHTaggerAlgorithm(const FLASHTaggerAlgorithm& other): DefaultParamHandler(other), ProgressLogger(other)
 {
+  updateMembers_(); // the members set from the parameters
 }
 
 FLASHTaggerAlgorithm& FLASHTaggerAlgorithm::operator=(const FLASHTaggerAlgorithm& rhs)
@@ -295,6 +296,7 @@ FLASHTaggerAlgorithm& FLASHTaggerAlgorithm::operator=(const FLASHTaggerAlgorithm
   if (this == &rhs) return *this;
 
   DefaultParamHandler::operator=(rhs);
+  updateMembers_(); // the members set from the parameters
   return *this;
 }
 
@@ -442,6 +444,7 @@ void FLASHTaggerAlgorithm::updateMembers_()
 void FLASHTaggerAlgorithm::run(const DeconvolvedSpectrum& deconvolved_spectrum, double ppm)
 {
   // setLogType(CMD);
+  tags_.clear(); // the tags of an earlier run are those of another spectrum
   if (deconvolved_spectrum.empty() || deconvolved_spectrum.isDecoy()) return;
 
   for (int mode = 0; mode < (common_shifts_.empty() ? 3 : 1); mode++)

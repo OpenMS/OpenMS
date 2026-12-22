@@ -488,6 +488,22 @@ START_SECTION((void store(const std::string& filename, const PeakMap& exp) const
   TEST_EXCEPTION(Exception::IllegalArgument, file.store(tmp, im_per_peak))
   file.load(tmp, exp);
   compareSpectra(reference, exp);
+  // The streaming path consumes each spectrum in order and leaves an existing archive intact on failure.
+  Size next = 0;
+  file.storeStreaming(tmp, reference, [&]() -> const MSSpectrum*
+  {
+    return next < reference.size() ? &reference[next++] : nullptr;
+  });
+  file.load(tmp, exp);
+  compareSpectra(reference, exp);
+  next = 0;
+  const auto invalid_second = [&]() -> const MSSpectrum*
+  {
+    return next++ == 0 ? &reference[0] : &im_per_peak[0];
+  };
+  TEST_EXCEPTION(Exception::IllegalArgument, file.storeStreaming(tmp, reference, invalid_second))
+  file.load(tmp, exp);
+  compareSpectra(reference, exp);
   // via FileHandler
   FileHandler().storeExperiment(tmp, reference, {FileTypes::MZPEAK});
   FileHandler().loadExperiment(tmp, exp, {FileTypes::MZPEAK});

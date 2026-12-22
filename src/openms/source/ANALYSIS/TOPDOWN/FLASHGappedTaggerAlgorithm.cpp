@@ -1,4 +1,4 @@
-// Copyright (c) 2002-2026, The OpenMS Team -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
 //
 // --------------------------------------------------------------------------
@@ -10,14 +10,17 @@
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHTaggerAlgorithm.h>
 #include <OpenMS/CHEMISTRY/Residue.h>
 #include <OpenMS/CHEMISTRY/ResidueDB.h>
-#include <roaring.hh>
+#include <roaring/roaring.hh>
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
 #include <map>
+#include <memory>
 #include <numeric>
+#include <type_traits>
 #include <unordered_map>
+#include <utility>
 #ifdef _OPENMP
   #include <omp.h>
 #endif
@@ -32,6 +35,33 @@ constexpr double min_residue_mass = 57.02146;
 /// residue masses are rounded to the 0.1 mDa grid of the plausibility set; their sum over up to max_gap_mass / 57 residues can be off by
 /// this much (35 x 0.05 mDa), so a plausibility window is widened by it
 constexpr double plausible_margin = 0.002;
+
+/// an allocator whose value-less construction leaves the element uninitialized (resize without zero-filling), for buffers that are
+/// written in full before they are read
+template<class T>
+struct DefaultInitAllocator : std::allocator<T>
+{
+  template<class U>
+  struct rebind
+  {
+    using other = DefaultInitAllocator<U>;
+  };
+  DefaultInitAllocator() noexcept = default;
+  template<class U>
+  DefaultInitAllocator(const DefaultInitAllocator<U>&) noexcept
+  {
+  }
+  template<class U>
+  void construct(U* p) noexcept(std::is_nothrow_default_constructible<U>::value)
+  {
+    ::new (static_cast<void*>(p)) U;
+  }
+  template<class U, class... Args>
+  void construct(U* p, Args&&... args)
+  {
+    ::new (static_cast<void*>(p)) U(std::forward<Args>(args)...);
+  }
+};
 
 /// dst |= src << shift (bits) in the words [begin, end) of dst, both of the same length and distinct
 void orShifted(std::vector<std::uint64_t>& dst, const std::vector<std::uint64_t>& src, std::int64_t shift, Size begin, Size end)
@@ -134,6 +164,12 @@ void FLASHGappedTaggerAlgorithm::buildIndex(const std::vector<std::string>& prot
   // residues concatenated
   Size total = 0;
   for (const auto& s : protein_seqs) total += s.size();
+  // positions, classes and postings are 32-bit numbers (also in the bitmaps), and the largest one marks a position without a class
+  if (total >= (Size)std::numeric_limits<std::uint32_t>::max())
+  {
+    throw Exception::InvalidSize(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, total,
+                                 "the gapped tag index holds fewer than 4294967295 residues; search a smaller database or without gapped tags");
+  }
   cum_mass_.assign(total + 1, 0);
   valid_.assign(total, 0);
   offsets_.assign(1, 0);
@@ -201,6 +237,7 @@ void FLASHGappedTaggerAlgorithm::buildIndex(const std::vector<std::string>& prot
     {
       const std::int64_t key = key_(cum_mass_[stop] - base);
       if (key > key_max_) break;
+      if (key < key_min_) continue; // a window made lighter than the first bin by negative fixed masses has no bin
       f(key);
     }
   };
@@ -834,7 +871,11 @@ void FLASHGappedTaggerAlgorithm::search(const DeconvolvedSpectrum& dspec, double
           for (int k : kept) qsum += nodes[path[k]].qscore;
           const std::uint64_t id = ((std::uint64_t)p << 1) | (prefix ? 1 : 0);
           auto it = best_landing.find(id);
-          if (it != best_landing.end() && ((int)it->second.masses.size() > kn || it->second.qscore_sum >= qsum)) continue;
+          if (it != best_landing.end()
+              && ((int)it->second.masses.size() > kn || ((int)it->second.masses.size() == kn && it->second.qscore_sum >= qsum)))
+          {
+            continue;
+          }
           Landing l;
           l.protein = protein;
           l.start = (int)(p - offsets_[protein]);

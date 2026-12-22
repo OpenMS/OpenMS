@@ -1,9 +1,9 @@
-// Copyright (c) 2002-present, The OpenMS Team -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
 //
 // --------------------------------------------------------------------------
-// $Maintainer: Kyowon Jeong$
-// $Authors: Kyowon Jeong$
+// $Maintainer: Kyowon Jeong $
+// $Authors: Kyowon Jeong $
 // --------------------------------------------------------------------------
 
 #include <OpenMS/ANALYSIS/TOPDOWN/DeconvolvedSpectrum.h>
@@ -135,9 +135,9 @@ protected:
                        "Protein database. Two formats, recognised from the file content (else from the file name):\n"
                        "- FASTA (e.g. .fasta, .fa): one entry per protein. An entry whose accession starts with DECOY is a decoy and is used as given. "
                        "A target without a decoy in the file (DECOY_ + its accession) gets one for this run: its residues shuffled, the first "
-                       "two kept, with a fixed seed. Needs nothing: a file without decoys is enough, and it gives the same search as the file "
-                       "DecoyDatabase writes from it with -method shuffle -enzyme 'no cleavage' (seed 1); a file with all its decoys is "
-                       "searched unchanged. The log reports the number of decoys generated.\n"
+                       "two kept, with a fixed seed. Needs nothing: a file without decoys is enough; a file with all its decoys is searched "
+                       "unchanged. The decoys of DecoyDatabase -method shuffle -enzyme 'no cleavage' are other sequences: it shuffles every "
+                       "residue. The log reports the number of decoys generated.\n"
                        "- PEFF, PSI Extended FASTA (first line '# PEFF', or .peff; e.g. written by UniPEFF -annotation_identifiers): every annotated "
                        "proteoform is a database entry, i.e. each processed form of a protein (full length, mature chains, without the initiator Met, "
                        "signal, transit peptide or propeptide) with up to -peff_max_mods annotated modification units fixed on it (\\ModResPsi, "
@@ -520,9 +520,9 @@ protected:
     {
       FASTAFile fasta_file;
       fasta_file.load(in_db, fasta_entry);
-      // A target without a decoy in the file (DECOY_ + its identifier) gets one, as DecoyDatabase makes a protein decoy (-method shuffle,
-      // -enzyme 'no cleavage', seed 1): the residues shuffled, the first two kept, placed right after its target. Decoys of the file
-      // are used as given, so a file with all its decoys is searched as before.
+      // A target without a decoy in the file (DECOY_ + its identifier) gets one: the residues shuffled (seed 1), the first two kept,
+      // placed right after its target. DecoyDatabase -method shuffle -enzyme 'no cleavage' shuffles the first two residues as well, so
+      // its decoys differ. Decoys of the file are used as given, so a file with all its decoys is searched as before.
       std::unordered_set<std::string> identifiers;
       for (const auto& e : fasta_entry) identifiers.insert(e.identifier);
       std::vector<FASTAFile::FASTAEntry> with_decoys;
@@ -546,13 +546,12 @@ protected:
       {
         OPENMS_LOG_INFO << "FASTA database: " << file_targets << " target and " << fasta_entry.size() - file_targets
                         << " decoy proteins in the file, " << generated
-                        << " decoys generated (residues shuffled, the first two kept, seed 1, as DecoyDatabase -method shuffle -enzyme 'no cleavage')"
-                        << endl;
+                        << " decoys generated (residues shuffled, the first two kept, seed 1)" << endl;
       }
       fasta_entry.swap(with_decoys);
     }
     // Target proteins (-target): the entries of -db with their sequence, else added with a decoy of their own (shuffled, the first two
-    // residues kept, as the protein decoys of DecoyDatabase with which the native decoy margin was set)
+    // residues kept, as the decoys generated above; the native decoy margin was set with decoys that keep their first two residues)
     std::set<std::string> target_proteins;
     if (! in_target.empty())
     {

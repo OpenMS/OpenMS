@@ -111,6 +111,21 @@ function(openms_install_vcpkg_licenses)
     openms_add_third_party_notice("LICENSES/vcpkg/${_port}.txt" "${_copyright}")
     math(EXPR _count "${_count} + 1")
   endforeach()
+  ## CRoaring's src/isadetection.c carries a BSD 3-Clause notice of its own, which its LICENSE file does not
+  ## hold. The copyright file of the roaring port has it from port version 5.2.3 on; for an older port the
+  ## notice is installed from cmake/third_party_licenses/CRoaring.
+  set(_roaring_copyright "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/roaring/copyright")
+  if(EXISTS "${_roaring_copyright}")
+    file(STRINGS "${_roaring_copyright}" _roaring_notice REGEX "Idiap Research Institute" LIMIT_COUNT 1)
+    if(NOT _roaring_notice)
+      set(_roaring_notice "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/third_party_licenses/CRoaring/BSD-3-Clause-isadetection.txt")
+      install(FILES "${_roaring_notice}"
+              DESTINATION "${INSTALL_SHARE_DIR}/LICENSES/vcpkg"
+              RENAME "roaring-isadetection.txt"
+              COMPONENT share)
+      openms_add_third_party_notice("LICENSES/vcpkg/roaring-isadetection.txt" "${_roaring_notice}")
+    endif()
+  endif()
   message(STATUS "Installing the license texts of ${_count} vcpkg ports")
   if(_helpers)
     list(JOIN _helpers ", " _helpers)
@@ -449,7 +464,7 @@ endfunction()
 
 ## Installs the licenses of the libraries under src/openms/extern and src/openms/thirdparty,
 ## of the third-party code in other OpenMS source files (libkdtree++ in KDTree.h,
-## MSNumpress), and of HiGHS and opentims when the build fetches them and links them into libOpenMS
+## MSNumpress), and of HiGHS, CRoaring and opentims when the build fetches them and links them into libOpenMS
 ## (cmake_findExternalLibs.cmake), under share/OpenMS/LICENSES/vendored. A library of src/openms/extern that the
 ## build takes from vcpkg or the system instead (USE_EXTERNAL_<name>) is left out; for a vcpkg
 ## port, openms_install_vcpkg_licenses() installs its license.
@@ -496,6 +511,14 @@ function(openms_install_vendored_licenses)
   if(DEFINED highs_SOURCE_DIR)
     _openms_install_vendored_license(HiGHS "${highs_SOURCE_DIR}/LICENSE.txt")
   endif()
+  ## The same for CRoaring: fetched, its sources are compiled into libOpenMS (src/openms/extern/CMakeLists.txt).
+  ## Its src/isadetection.c carries a BSD 3-Clause notice that the LICENSE file does not hold (README.txt).
+  if(OPENMS_ROARING_TARGET STREQUAL "CRoaring")
+    _openms_install_vendored_license(CRoaring
+                                     "${croaring_SOURCE_DIR}/LICENSE"
+                                     "${_texts}/CRoaring/README.txt"
+                                     "${_texts}/CRoaring/BSD-3-Clause-isadetection.txt")
+  endif()
   ## The same for opentims (cmake_findExternalLibs.cmake). NOTICE holds the licenses of the
   ## SQLite, Zstandard and mio code that opentims bundles. Unlike highs_SOURCE_DIR,
   ## opentims_SOURCE_DIR is cached by opentims's own project() call, so it outlives a switch
@@ -516,7 +539,7 @@ function(openms_install_vendored_licenses)
   endif()
 
   ## <directory in src/openms/extern>/<its license file>
-  set(_extern_licenses CRoaring/LICENSE GTE/LICENSE Quadtree/LICENSE)
+  set(_extern_licenses GTE/LICENSE Quadtree/LICENSE)
   if(NOT USE_EXTERNAL_JSON)
     list(APPEND _extern_licenses nlohmann_json/LICENSE.MIT)
   endif()

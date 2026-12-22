@@ -1,9 +1,9 @@
-// Copyright (c) 2002-2024, The OpenMS Team -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
 //
 // --------------------------------------------------------------------------
 // $Maintainer: Kyowon Jeong $
-// $Authors: Kyowon Jeong$
+// $Authors: Kyowon Jeong $
 // --------------------------------------------------------------------------
 
 #include <OpenMS/ANALYSIS/ID/AhoCorasickAmbiguous.h>
@@ -301,18 +301,6 @@ private:
 FLASHTnTAlgorithm::FLASHTnTAlgorithm(): DefaultParamHandler("FLASHTnTAlgorithm"), ProgressLogger()
 {
   setDefaultParams_();
-}
-
-FLASHTnTAlgorithm::FLASHTnTAlgorithm(const FLASHTnTAlgorithm& other): DefaultParamHandler(other), ProgressLogger(other)
-{
-}
-
-FLASHTnTAlgorithm& FLASHTnTAlgorithm::operator=(const FLASHTnTAlgorithm& rhs)
-{
-  if (this == &rhs) return *this;
-
-  DefaultParamHandler::operator=(rhs);
-  return *this;
 }
 
 void FLASHTnTAlgorithm::setDefaultParams_()
@@ -1434,9 +1422,20 @@ void FLASHTnTAlgorithm::run(const MSExperiment& map, const std::vector<FASTAFile
 {
   setLogType(CMD);
 
-  // ion types from the fragmentation method (ion_type auto): one set for the run
+  // ion types from the fragmentation method (ion_type auto): one set for the run. The parameter holds them while the run lasts and gets
+  // its given value back when the run ends (also by an exception), so that the next run resolves auto for its own spectra.
+  struct IonTypeRestorer
   {
-    const auto given = param_.getValue("ion_type").toStringVector();
+    Param& param;
+    std::vector<std::string> given;
+    bool resolved = false;
+    ~IonTypeRestorer()
+    {
+      if (resolved) param.setValue("ion_type", given);
+    }
+  } ion_type_restorer {param_, param_.getValue("ion_type").toStringVector()};
+  {
+    const auto& given = ion_type_restorer.given;
     std::string summary;
     const auto ion_types = FLASHHelperClasses::resolveIonTypes(given, param_.getValue("fragmentation").toString(),
                                                               FLASHHelperClasses::countFragmentation(map), false, summary);
@@ -1446,9 +1445,14 @@ void FLASHTnTAlgorithm::run(const MSExperiment& map, const std::vector<FASTAFile
     {
       for (const auto& t : ion_types) ion_types_from_fragmentation_ += (ion_types_from_fragmentation_.empty() ? "" : ",") + t;
       param_.setValue("ion_type", ion_types);
+      ion_type_restorer.resolved = true;
       updateMembers_();
     }
   }
+
+  // the results of an earlier run of this object are not part of this one (the tags and hits are appended below)
+  releaseResults();
+  std::vector<ProteinHit>().swap(alternative_hits_);
 
   // The database (ProteoformDatabase): without one, the FASTA entries are the proteins (the identity database), and every step below
   // that reads it is the search as before. With a PEFF database, an entry is a processed form of a protein with fixed modifications: the
@@ -2108,7 +2112,7 @@ void FLASHTnTAlgorithm::run(const MSExperiment& map, const std::vector<FASTAFile
   // Infliximab, carbonic anhydrase, VAMP2, semiSWEET; 43 expected proteins) against E. coli + the expected proteins, native mode found as
   // many expected proteins as without it (29) and 8 other proteins instead of 27 (6 instead of 8 of them chains of another antibody or
   // porins next to OMPF); against databases without the expected proteins, it called 1 protein instead of 33. The margin is 2.5 since the
-  // decoys keep their first two residues (DecoyDatabase): on these spectra with decoy seeds 1-3, null-database calls 1/1/1 -> 0/0/0,
+  // decoys keep their first two residues: on these spectra with decoy seeds 1-3, null-database calls 1/1/1 -> 0/0/0,
   // expected proteins 35/33/36 -> 34/33/35 of 43, other proteins 6/7/7 -> 5/5/6, the mAb chains 20/20 unchanged. 2.3, just above the best
   // null candidate (2.27), also called no null protein (34/33/36 expected), with less room to the null.
   // The margin holds per spectrum: a run of N spectra makes N such tests, so native_margin is raised by log10 N (Bonferroni over the
