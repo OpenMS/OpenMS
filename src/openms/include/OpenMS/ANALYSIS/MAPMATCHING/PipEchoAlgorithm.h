@@ -60,8 +60,8 @@ public:
     Features representing the same identified peptide are grouped together and,
     where possible, identifications are transferred between runs.
 
-    @param features The input feature maps (same fraction) to link.
-    @param consensus The resulting consensus map of grouped features.
+    @param[in] features The input feature maps (same fraction) to link.
+    @param[out] consensus The resulting consensus map of grouped features.
 
     @pre The input maps must be retention-time aligned (e.g. via a map-alignment
          algorithm) and originate from the same fraction.

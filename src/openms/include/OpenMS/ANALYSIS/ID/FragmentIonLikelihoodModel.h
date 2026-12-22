@@ -165,8 +165,8 @@ namespace OpenMS
     /**
       @brief Untrained model.
 
-      @param context_set Contexts and outcomes to distinguish.
-      @param pseudo_count Pseudo-count of the back-off smoothing (must be finite and positive).
+      @param[in] context_set Contexts and outcomes to distinguish.
+      @param[in] pseudo_count Pseudo-count of the back-off smoothing (must be finite and positive).
       @throws Exception::InvalidParameter if the pseudo-count is not finite and positive
     */
     explicit FragmentIonLikelihoodModel(ContextSet context_set = ContextSet::RICH, double pseudo_count = 20.0);
@@ -209,15 +209,15 @@ namespace OpenMS
     /**
       @brief Match the named ions of a theoretical spectrum against peak list @p index: one Ion per recognised ion.
 
-      @param peaks Peak lists of the run.
-      @param index Peak list of the PSM's spectrum.
-      @param theoretical Sorted theoretical spectrum with ion names (first StringDataArray) and charges (first
+      @param[in] peaks Peak lists of the run.
+      @param[in] index Peak list of the PSM's spectrum.
+      @param[in] theoretical Sorted theoretical spectrum with ion names (first StringDataArray) and charges (first
              IntegerDataArray), as TheoreticalSpectrumGenerator writes them with add_metainfo. Without charges every
              ion counts as singly charged.
-      @param peptide The peptide of the theoretical spectrum (length; residues at the cleavage sites for RICH).
-      @param precursor_charge Precursor charge of the PSM.
-      @param tolerance Positive finite matching tolerance.
-      @param ppm Whether the tolerance is in ppm rather than Da.
+      @param[in] peptide The peptide of the theoretical spectrum (length; residues at the cleavage sites for RICH).
+      @param[in] precursor_charge Precursor charge of the PSM.
+      @param[in] tolerance Positive finite matching tolerance.
+      @param[in] ppm Whether the tolerance is in ppm rather than Da.
       @param[out] ions The matched ions, in the order of the theoretical spectrum.
       @throws Exception::InvalidValue if the theoretical spectrum lacks ion names
       @throws Exception::InvalidParameter if the tolerance is not finite and positive

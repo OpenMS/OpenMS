@@ -120,10 +120,10 @@ namespace OpenMS
       Decoy proteins among the accessions are ignored: a peptide found in an entrapment protein and in a decoy protein
       is in no original target protein, so it is an entrapment discovery.
 
-      @param hit The hit; its peptide evidences carry the accessions
-      @param entrapment_prefix Accession prefix of entrapment proteins (e.g. "ENTRAP_")
-      @param decoy_string Decoy string of the database (empty: no accession is treated as decoy)
-      @param decoy_is_prefix Whether @p decoy_string is a prefix (else a suffix, as for estimateTERatio())
+      @param[in] hit The hit; its peptide evidences carry the accessions
+      @param[in] entrapment_prefix Accession prefix of entrapment proteins (e.g. "ENTRAP_")
+      @param[in] decoy_string Decoy string of the database (empty: no accession is treated as decoy)
+      @param[in] decoy_is_prefix Whether @p decoy_string is a prefix (else a suffix, as for estimateTERatio())
       @return DECOY if the hit is annotated as decoy, ENTRAPMENT if it has non-decoy accessions and all start with
               @p entrapment_prefix, TARGET otherwise
     */
@@ -200,23 +200,23 @@ namespace OpenMS
     /**
       @brief Evaluate the identifications at a q-value threshold
 
-      @param pep_ids Identifications (only the first hit of each is used; hits are expected to be sorted)
-      @param q_threshold Accept discoveries with q <= this value
-      @param entrapment_prefix Accession prefix of entrapment proteins
-      @param te_ratio T/E (see estimateTERatio())
-      @param level Count PSMs or peptides
-      @param class_meta_value If not empty, results are additionally reported per value of this hit meta value
+      @param[in] pep_ids Identifications (only the first hit of each is used; hits are expected to be sorted)
+      @param[in] q_threshold Accept discoveries with q <= this value
+      @param[in] entrapment_prefix Accession prefix of entrapment proteins
+      @param[in] te_ratio T/E (see estimateTERatio())
+      @param[in] level Count PSMs or peptides
+      @param[in] class_meta_value If not empty, results are additionally reported per value of this hit meta value
              (hits without it are in class "NA")
-      @param target_peptides If given (see targetPeptides()), an entrapment-only hit whose unmodified sequence, with I
+      @param[in] target_peptides If given (see targetPeptides()), an entrapment-only hit whose unmodified sequence, with I
              replaced by L, is one of these counts as target
-      @param pairs If given (see pairPeptides()) and @p level is PEPTIDE, the paired counts are computed. The paired
+      @param[in] pairs If given (see pairPeptides()) and @p level is PEPTIDE, the paired counts are computed. The paired
              target of an entrapment peptide is the target peptide entry of @p pep_ids (all classes). An entrapment
              peptide without a pair counts as if its target ranked below it.
-      @param score_meta_value If not empty, a hit meta value (higher is better) that ranks discoveries with equal
+      @param[in] score_meta_value If not empty, a hit meta value (higher is better) that ranks discoveries with equal
              q-values for the paired comparison; without it, or at equal scores, an entrapment peptide ranks level with
              its target, which counts against the FDP
-      @param decoy_string Decoy string of the database, passed to classify()
-      @param decoy_is_prefix Whether @p decoy_string is a prefix (else a suffix)
+      @param[in] decoy_string Decoy string of the database, passed to classify()
+      @param[in] decoy_is_prefix Whether @p decoy_string is a prefix (else a suffix)
       @return Results keyed by class; key "all" holds the overall result (a class named "all" is reported as "class:all")
     */
     static std::map<std::string, Result> evaluate(const PeptideIdentificationList& pep_ids,
@@ -264,15 +264,15 @@ namespace OpenMS
     /**
       @brief Evaluate a protein inference result at a q-value threshold
 
-      @param prot_id The protein identification run, with q-values (see hasProteinQValues())
-      @param q_threshold Accept proteins or groups with q <= this value
-      @param entrapment_prefix Accession prefix of entrapment proteins
-      @param te_ratio Ratio of target to entrapment proteins (see estimateProteinTERatio())
-      @param level Count protein hits or indistinguishable groups. Groups need group q-values (see
+      @param[in] prot_id The protein identification run, with q-values (see hasProteinQValues())
+      @param[in] q_threshold Accept proteins or groups with q <= this value
+      @param[in] entrapment_prefix Accession prefix of entrapment proteins
+      @param[in] te_ratio Ratio of target to entrapment proteins (see estimateProteinTERatio())
+      @param[in] level Count protein hits or indistinguishable groups. Groups need group q-values (see
              hasProteinGroupQValues()); a group whose members are all decoys is skipped.
-      @param decoy_string Decoy string of the database; proteins annotated as decoy (target_decoy) or whose accession
+      @param[in] decoy_string Decoy string of the database; proteins annotated as decoy (target_decoy) or whose accession
              carries it are skipped
-      @param decoy_is_prefix Whether @p decoy_string is a prefix (else a suffix)
+      @param[in] decoy_is_prefix Whether @p decoy_string is a prefix (else a suffix)
       @return The result (no paired counts)
       @throws Exception::MissingInformation if a hit has no q-value, or groups are requested but hasProteinGroupQValues()
               is false

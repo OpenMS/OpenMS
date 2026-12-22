@@ -871,7 +871,7 @@ protected:
      * @param[in] slot_bits  Active variable modification slots (0: unmodified)
      * @param[in] slots  The slots of the peptide (buildModSlots_()); only read if @p slot_bits is not 0
      * @param[in] n_slots  Number of @p slots
-     * @param mod_masses  Scratch buffer
+     * @param[out] mod_masses  Scratch buffer
      */
     template <typename FragmentSink>
     void generatePeptidoformFragments_(FragmentSink& fragments, FragmentSink& electron_fragments, const char* sequence,

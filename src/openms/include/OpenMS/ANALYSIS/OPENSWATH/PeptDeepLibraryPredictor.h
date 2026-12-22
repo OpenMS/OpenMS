@@ -80,7 +80,7 @@ namespace OpenMS
     /**
       @brief Predict one batch of precursor assays.
 
-      @param precursors Precursors with caller-assigned unique IDs.
+      @param[in] precursors Precursors with caller-assigned unique IDs.
       @return A LightTargetedExperiment containing one compound per precursor and four b/y
               fragment channels per cleavage position (two, b and y of charge 1, for a precursor of charge 1).
       @throws Exception::IllegalArgument for empty input, empty/duplicate IDs, non-positive
