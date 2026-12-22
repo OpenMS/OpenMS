@@ -182,9 +182,19 @@ public:
     void sortPeptideIdentifications();
     ///@}
 
-    /// state of peptide identifications attached to this feature. If one ID has multiple hits, the output depends on the top-hit only
+    /**
+      @brief State of the identifications attached to this feature. If one ID has multiple hits, the output depends on the top-hit only
+
+      @throw Exception::MissingInformation if the feature links several matches of identification data, which can only be
+      compared with their data: use getAnnotationState(const IdentificationData&) for features of a map with such data
+    */
     AnnotationState getAnnotationState() const;
-    /// Resolve stable match links against their owning dataset; rejects deleted links.
+    /**
+      @brief State of the identifications attached to this feature, with the identification data @p data of its map
+
+      Also handles features without links to @p data.
+      @throw Exception::MissingInformation if a link refers to a match that @p data does not have
+    */
     AnnotationState getAnnotationState(const IdentificationData& data) const;
 
     /// @name Functions for dealing with identifications in new format

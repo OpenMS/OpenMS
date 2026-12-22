@@ -406,6 +406,30 @@ START_SECTION((AnnotationState getAnnotationState() const))
   TEST_EQUAL(tmp.getAnnotationState(), BaseFeature::AnnotationState::FEATURE_ID_MULTIPLE_DIVERGENT);
 END_SECTION
 
+START_SECTION((AnnotationState getAnnotationState(const IdentificationData& data) const))
+{
+  IdentificationData data;
+  auto& run = data.addRun("search", IdentificationData::MoleculeKind::COMPOUND);
+  const auto query = run.addIdentification(run.addSource({}), {});
+  IdentificationData::MatchData match;
+  match.encoding = IdentificationData::Encoding::DATABASE_ID;
+  BaseFeature feature;
+  TEST_TRUE(feature.getAnnotationState(data) == BaseFeature::AnnotationState::FEATURE_ID_NONE)
+  match.representation = "HMDB:1";
+  feature.addIDMatch({run.getUuid(), run.addMatch(query, match)});
+  TEST_TRUE(feature.getAnnotationState() == BaseFeature::AnnotationState::FEATURE_ID_SINGLE)
+  TEST_TRUE(feature.getAnnotationState(data) == BaseFeature::AnnotationState::FEATURE_ID_SINGLE)
+  match.charge = 2;
+  feature.addIDMatch({run.getUuid(), run.addMatch(query, match)});
+  TEST_TRUE(feature.getAnnotationState(data) == BaseFeature::AnnotationState::FEATURE_ID_MULTIPLE_SAME)
+  match.representation = "HMDB:2";
+  feature.addIDMatch({run.getUuid(), run.addMatch(query, match)});
+  TEST_TRUE(feature.getAnnotationState(data) == BaseFeature::AnnotationState::FEATURE_ID_MULTIPLE_DIVERGENT)
+  TEST_EXCEPTION(Exception::MissingInformation, feature.getAnnotationState()) // several matches need their data
+  TEST_EXCEPTION(Exception::MissingInformation, feature.getAnnotationState(IdentificationData()))
+}
+END_SECTION
+
 START_SECTION((sortPeptideIdentifications()))
     BaseFeature tmp;
     PeptideIdentificationList vec;

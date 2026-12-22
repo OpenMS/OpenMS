@@ -412,8 +412,9 @@ namespace OpenMS
     evidence.accession = entry.accession;
     evidence.start = static_cast<UInt32>(position.first);
     evidence.end = static_cast<UInt32>(end - 1);
-    evidence.before = position.first ? rna[position.first - 1]->getCode()[0] : '[';
-    evidence.after = end < rna.size() ? rna[end]->getCode()[0] : ']';
+    // Neighbors are single letters, like residues: a modified nucleotide (e.g. "m1A") counts as the one it derives from.
+    evidence.before = position.first ? rna[position.first - 1]->getOrigin() : '[';
+    evidence.after = end < rna.size() ? rna[end]->getOrigin() : ']';
     if (std::find(sequence_evidence.begin(), sequence_evidence.end(), evidence) == sequence_evidence.end())
       sequence_evidence.push_back(std::move(evidence));
   }

@@ -94,10 +94,22 @@ IdentificationDataInference::infer(const ID& data, const std::vector<Input>& inp
                                                                              : ProteinHit::TargetDecoyType::UNKNOWN;
         if (hit.getTargetDecoyType() != state) hit.setTargetDecoyType(state);
         const auto identity = run->qualify(sequence.database, sequence.accession);
-        const auto existing = protein_hits.find(identity);
-        if (existing != protein_hits.end() && existing->second != hit)
+        const auto [existing, added] = protein_hits.try_emplace(identity, hit);
+        if (added) continue;
+        // The entry of an earlier run is the same protein if it has the same sequence and target/decoy state, as far as both
+        // runs name them. The entries may differ in the rest (e.g. only one has a description): values of earlier runs win.
+        auto& known = existing->second;
+        if ((! known.getSequence().empty() && ! hit.getSequence().empty() && known.getSequence() != hit.getSequence())
+            || (known.getTargetDecoyType() != ProteinHit::TargetDecoyType::UNKNOWN && state != ProteinHit::TargetDecoyType::UNKNOWN
+                && known.getTargetDecoyType() != state))
           invalidInference("Conflicting protein definitions across inference input runs: " + sequence.accession);
-        protein_hits[identity] = std::move(hit);
+        if (known.getSequence().empty()) known.setSequence(hit.getSequence());
+        if (known.getTargetDecoyType() == ProteinHit::TargetDecoyType::UNKNOWN) known.setTargetDecoyType(state);
+        if (known.getDescription().empty()) known.setDescription(hit.getDescription());
+        std::vector<std::string> keys;
+        hit.getKeys(keys);
+        for (const auto& key : keys)
+          if (! known.metaValueExists(key)) known.setMetaValue(key, hit.getMetaValue(key));
       }
     }
     for (const auto& source : run->getSources())
