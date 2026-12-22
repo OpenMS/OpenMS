@@ -3,15 +3,18 @@
 // $Maintainer: Timo Sachsenberg $
 #include "IdentificationDataFileSupport.h"
 
+#include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/METADATA/MetaInfoRegistry.h>
 #include <OpenMS/SYSTEM/PathUtils.h>
 #include <algorithm>
 #include <array>
 #include <arrow/util/future.h>
 #include <bit>
+#include <chrono>
 #include <limits>
 #include <numeric>
 #include <set>
+#include <thread>
 
 namespace OpenMS::Internal::IdentificationDataIO
 {
@@ -22,6 +25,38 @@ Options::Options(const IdentificationDataFile::Options& options): Identification
 }
 [[noreturn]] void invalid(const std::string& message)
 { throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Invalid native identification data", message); }
+const std::set<std::string> BUNDLE_FILES {"manifest.json",  "queries.parquet",  "matches.parquet", "database_sequences.parquet",
+                                          "inputs.parquet", "proteins.parquet", "groups.parquet"};
+std::error_code renameWithRetry(const std::filesystem::path& from, const std::filesystem::path& to)
+{
+  std::error_code ec;
+  for (int attempt = 0; attempt < 5; ++attempt)
+  {
+    std::filesystem::rename(from, to, ec);
+    if (! ec) return ec;
+    std::this_thread::sleep_for(std::chrono::milliseconds(50 * (attempt + 1)));
+  }
+  return ec;
+}
+void discardPreviousBundle(const std::filesystem::path& previous, const std::filesystem::path& current, const std::set<std::string>& files)
+{
+  namespace fs = std::filesystem;
+  // Best effort without exceptions: the new bundle is already published.
+  std::error_code ec;
+  std::vector<fs::path> entries;
+  for (fs::directory_iterator it(previous, ec), end; ! ec && it != end; it.increment(ec))
+    entries.push_back(it->path());
+  for (const auto& entry : entries)
+  {
+    if (files.contains(from_path(entry.filename()))) fs::remove(entry, ec); // not recursive
+    else if (const auto kept = current / entry.filename(); ! fs::exists(fs::symlink_status(kept, ec)))
+      renameWithRetry(entry, kept);
+  }
+  fs::remove(previous, ec);
+  if (fs::exists(previous, ec))
+    OPENMS_LOG_WARN << "Kept the files in '" << from_path(previous) << "' that are not part of the replaced bundle '" << from_path(current) << "'"
+                    << std::endl;
+}
 void validateText(const std::string& input)
 {
   // Strict UTF-8: reject overlong encodings, surrogate code points and values above U+10FFFF.

@@ -2269,17 +2269,31 @@ START_SECTION([EXTRA] exportToParquet / importFromParquet - owning identificatio
   TEST_TRUE(File::exists(foreign + "/keep.txt"))
   File::removeDirRecursively(foreign);
 
+  // Replacing a bundle deletes only its own files; others that a user keeps beside them stay.
+  for (const char* name : {"/notes.txt", "/identifications/notes.txt"})
+    std::ofstream(dir + name) << "user data";
+  TEST_TRUE(File::makeDir(dir + "/plots"))
+  std::ofstream(dir + "/plots/plot.txt") << "plot";
+  TEST_TRUE(FeatureMapArrowIO::exportToParquet(fm, dir))
+  for (const char* name : {"/notes.txt", "/identifications/notes.txt", "/plots/plot.txt"})
+    TEST_TRUE(File::exists(dir + name))
+  FeatureMap replaced;
+  TEST_TRUE(FeatureMapArrowIO::importFromParquet(dir, replaced))
+  TEST_TRUE(replaced.getIdentificationData() == fm.getIdentificationData())
+
   // Maps without owning identification data write no native parts (3.6 bundle layout).
   FeatureMap plain;
   Feature only;
   only.setUniqueId(21);
   plain.push_back(only);
   std::string plain_dir;
-  NEW_TMP_FILE(plain_dir) plain_dir += ".featureparquet";
+  NEW_TMP_FILE(plain_dir)
+  const std::string plain_parent = plain_dir + "_dir";
+  plain_dir = plain_parent + "/run1/x.featureparquet"; // missing parent directories are created
   TEST_TRUE(FeatureMapArrowIO::exportToParquet(plain, plain_dir))
   TEST_FALSE(File::exists(plain_dir + "/identifications"))
   TEST_FALSE(File::exists(plain_dir + "/identification_links.parquet"))
-  File::removeDirRecursively(plain_dir);
+  File::removeDirRecursively(plain_parent);
   File::removeDirRecursively(dir);
 }
 END_SECTION

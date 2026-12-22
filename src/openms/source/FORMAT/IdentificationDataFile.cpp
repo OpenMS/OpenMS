@@ -43,6 +43,7 @@ namespace
   using IO::matchSchema;
   using IO::MatchView;
   using IO::projectedMatchColumns;
+  using IO::renameWithRetry;
   using IO::writeMatch;
   const std::string FORMAT = "OpenMS.IdentificationData";
 
@@ -61,19 +62,6 @@ namespace
     }
   }
 
-  /// Renames, retrying briefly: on Windows a scanner or indexer may still hold a handle.
-  std::error_code renameWithRetry(const fs::path& from, const fs::path& to)
-  {
-    std::error_code ec;
-    for (int attempt = 0; attempt < 5; ++attempt)
-    {
-      fs::rename(from, to, ec);
-      if (! ec) return ec;
-      std::this_thread::sleep_for(std::chrono::milliseconds(50 * (attempt + 1)));
-    }
-    return ec;
-  }
-
   // All outputs remain private until every table is closed and the manifest is written.
   class StagedDirectory
   {
@@ -89,7 +77,9 @@ namespace
         invalid(replace_ ? "Output destination exists and is not a native identification bundle" : "Output destination already exists");
       fs::path parent = target_.parent_path();
       if (parent.empty()) parent = ".";
-      if (! fs::is_directory(parent, ec)) fileError(parent, "Output parent directory does not exist");
+      fs::create_directories(parent, ec);
+      if (std::error_code status; ! fs::is_directory(parent, status))
+        fileError(parent, "Cannot create the output parent directory: " + (ec ? ec : status).message());
       // A previous interrupted process may leave a private staging directory.
       // Reserve a fresh name atomically without modifying another writer's data.
       for (Size attempt = 0; attempt < 100; ++attempt)
@@ -133,7 +123,7 @@ namespace
         fileError(target_, ec.message());
       }
       published_ = true;
-      fs::remove_all(previous, ec); // best effort; the new bundle is already published
+      IO::discardPreviousBundle(previous, target_, IO::BUNDLE_FILES);
     }
     fs::path path;
 
@@ -1112,6 +1102,7 @@ try
   io.output->close();
   writeManifest(staged.path, manifest);
   if (check) check();
+  io.input.reset(); // the input may be the bundle to replace, and Windows does not rename a directory with open files
   staged.publish();
 }
 catch (const Json::exception& error)

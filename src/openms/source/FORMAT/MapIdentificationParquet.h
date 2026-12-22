@@ -50,8 +50,9 @@ namespace OpenMS::Internal::MapIdentificationParquet
   /**
     Writes a map bundle through a temporary sibling directory and publishes it atomically.
 
-    The target may be absent, an empty directory or an existing bundle of the same kind (identified
-    by @p main_file), which is replaced; any other existing file or directory is rejected.
+    The target may be absent (missing parent directories are created), an empty directory or an existing bundle of
+    the same kind (identified by @p main_file), which is replaced; any other existing file or directory is rejected.
+    Files in the replaced directory that do not belong to the bundle are kept.
   */
   class StagedBundle
   {
