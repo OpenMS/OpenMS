@@ -32,6 +32,8 @@ namespace
   static_assert(std::is_nothrow_move_assignable_v<ID::Match>);
   [[noreturn]] void invalid(const std::string& message)
   { throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, message, "IdentificationData"); }
+  [[noreturn]] void incompatibleScores(const std::string& reason)
+  { throw Exception::IncompatibleScores(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, reason); }
   std::string describe(const ID::ScoreDefinition& definition)
   {
     std::string text = "'" + definition.name + "' (" + (definition.higher_better ? "higher" : "lower") + " is better, from "
@@ -76,13 +78,15 @@ namespace
         continue;
       }
       if (definitions != expected->getScoreDefinitions())
-        invalid("PSM score definitions differ between runs '" + expected->getIdentifier() + "' " + describe(expected->getScoreDefinitions())
+        incompatibleScores(
+                "PSM score definitions differ between runs '" + expected->getIdentifier() + "' " + describe(expected->getScoreDefinitions())
                 + " and '" + run->getIdentifier() + "' " + describe(definitions)
-                + ". Runs can only be combined with one ordered score schema, including the producing software and version. "
-                  "Normalize the scores first, e.g. rescore each search with PercolatorAdapter or IDPosteriorErrorProbability, "
-                  "or select a common score with IDScoreSwitcher");
+                + ". All runs of a dataset, a feature map or a consensus map need one ordered score schema, including the producing "
+                  "software and version. Normalize the scores of the search results first, e.g. rescore each search with "
+                  "PercolatorAdapter or IDPosteriorErrorProbability, or select a common score with IDScoreSwitcher. For maps, "
+                  "then assign the results with IDMapper to features that have no identifications yet");
       if (check_primary && primary->value != expected->getPrimaryScore()->value)
-        invalid("Primary PSM score selection differs between runs '" + expected->getIdentifier() + "' and '" + run->getIdentifier() + "'");
+        incompatibleScores("Primary PSM score selection differs between runs '" + expected->getIdentifier() + "' and '" + run->getIdentifier() + "'");
     }
     return expected;
   }

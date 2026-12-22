@@ -80,6 +80,20 @@ different engines or engine versions, normalize the scores first, for example:
 - compute posterior error probabilities with IDPosteriorErrorProbability, or
 - select a common score with IDScoreSwitcher.
 
+The contract also holds for the identification data of a feature or consensus map:
+
+- The tools above read search results, not maps. Normalize the scores first, then assign the results
+  with IDMapper to features that have no identifications yet.
+- A featureXML or consensusXML file whose identifications have different scores (or the same score from
+  two versions of a tool) cannot be loaded. Repeat the assignment as above to get a map that can.
+- The feature linkers compare the scores of all maps before they start.
+- AccurateMassSearch needs features without other identifications. A map can be searched more than once
+  (e.g. for both ion modes) with `-algorithm:id_format legacy` for every search. With `ID`, a run has
+  more scores than a featureXML file can declare, so a stored result cannot be searched again.
+
+Violations throw `Exception::IncompatibleScores` (an `Exception::InvalidValue`), and tools exit with
+`INCOMPATIBLE_INPUT_DATA`.
+
 A derived score belongs to the tool that computed it, not to the search engine.
 IDPosteriorErrorProbability and FalseDiscoveryRate record themselves with
 `ProteinIdentification::setScoreSoftware()` (search parameters `ScoreSoftware:<score type>`),

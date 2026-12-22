@@ -47,6 +47,10 @@ using namespace std;
 Accurate mass search against a database (usually HMDB).
 For details see @ref OpenMS::AccurateMassSearchEngine "AccurateMassSearchEngine".
 
+All identifications of a map need the same scores. Therefore, use features without other identifications as input, e.g. those from
+before peptide identifications were mapped to them. To search a map more than once, e.g. for both ion modes, use @p -algorithm:id_format
+@p legacy for every search.
+
 @note Currently mzIdentML (mzid) is not directly supported as an input/output format of this tool. Convert mzid files to/from idXML using @ref TOPP_IDFileConverter if necessary.
 
 <B>The command line parameters of this tool are:</B>

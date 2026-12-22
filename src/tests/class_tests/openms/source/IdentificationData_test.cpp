@@ -100,12 +100,12 @@ START_SECTION((dataset ordered score schema and atomic switching))
   TEST_TRUE(data.getPrimaryScoreDefinition() == raw)
   TEST_TRUE(data.getScoreDefinitions() == a.getScoreDefinitions())
   incompatible.setPrimaryScore(incompatible.addScore(score("raw", false)));
-  TEST_EXCEPTION(Exception::InvalidValue, data.addRun(incompatible))
+  TEST_EXCEPTION(Exception::IncompatibleScores, data.addRun(incompatible))
   TEST_EQUAL(data.getRuns().size(), 3)
   ID mixed(data);
   mixed.getRun("B").setScore(bm, bp, 0.2);
   mixed.getRun("B").setPrimaryScore(bp);
-  TEST_EXCEPTION(Exception::InvalidValue, mixed.validate())
+  TEST_EXCEPTION(Exception::IncompatibleScores, mixed.validate())
   TEST_EXCEPTION(Exception::InvalidValue, data.setPrimaryScore(pep))
   TEST_TRUE(data.getRun("A").getPrimaryScore() == ar)
   TEST_TRUE(data.getRun("B").getPrimaryScore() == br)

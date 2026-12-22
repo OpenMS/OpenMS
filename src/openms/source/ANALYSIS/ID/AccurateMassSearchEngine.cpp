@@ -536,6 +536,30 @@ namespace OpenMS
     is_initialized_ = true;
   }
 
+  namespace
+  {
+    /// Adds the run of a search to the identifications of a map, which may have earlier results, e.g. of the other ion mode:
+    /// merging gives the new run a name of its own (a numbered identifier).
+    IdentificationData::Run& addSearch(IdentificationData& data, IdentificationData::Run&& run)
+    {
+      const std::string uuid = run.getUuid();
+      IdentificationData search;
+      search.addRun(std::move(run));
+      try
+      {
+        data.merge(search);
+      }
+      catch (const Exception::IncompatibleScores& e)
+      {
+        throw Exception::IncompatibleScores(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                            "The map has identifications with other scores than this accurate mass search. Search the "
+                                            "features without these identifications. To search a map more than once, use the value "
+                                            "'legacy' of the parameter 'id_format' for every search. " + e.getReason());
+      }
+      return *data.findRunByUuid(uuid);
+    }
+  }
+
   void AccurateMassSearchEngine::run(FeatureMap& fmap, MzTabM& mztabm_out) const
   {
     if (!is_initialized_)
@@ -580,12 +604,7 @@ namespace OpenMS
     database.path = database_name_;
     database.version = database_version_;
     candidate_run.addDatabase(database);
-    // The map may have earlier results, e.g. of the other ion mode: merging gives the new run a name of its own.
-    const std::string run_uuid = candidate_run.getUuid();
-    IdentificationData search;
-    search.addRun(std::move(candidate_run));
-    id.merge(search);
-    auto& run = *id.findRunByUuid(run_uuid);
+    auto& run = addSearch(id, std::move(candidate_run));
 
     // map for storing overall results
     QueryResultsTable overall_results;
@@ -744,6 +763,7 @@ namespace OpenMS
     IdentificationData::ScoreDefinition abs_ppm;
     abs_ppm.name = "MassErrorAbsPPMScore";
     abs_ppm.higher_better = false;
+    abs_ppm.software = software; // as read from a file, so that a map with results can be searched again
     run.setPrimaryScore(run.addScore(abs_ppm));
     IdentificationData::RunSettings settings;
     settings.software = software;
@@ -752,12 +772,7 @@ namespace OpenMS
     // the run has no protein scores; its legacy protein run has no score type
     IdentificationDataAdapter::setLegacyProteinScoreType(run, "", true);
     run.addSource(IdentificationData::SourceFile()); // the spectra are not known
-    // added by merging, so that another search of the same map gets a run of its own (with a numbered identifier)
-    const std::string uuid = run.getUuid();
-    IdentificationData search;
-    search.addRun(std::move(run));
-    data.merge(search);
-    return *data.findRunByUuid(uuid);
+    return addSearch(data, std::move(run));
   }
 
   void AccurateMassSearchEngine::annotate_(IdentificationData::Run& run, const std::vector<AccurateMassSearchResult>& amr, BaseFeature& f) const

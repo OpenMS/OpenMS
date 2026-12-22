@@ -5140,11 +5140,19 @@ add_test("TOPP_AccurateMassSearch_6_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/Accurat
 add_test("TOPP_AccurateMassSearch_6_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/AccurateMassSearch_6_output.tmp.featureXML -in2 ${DATA_DIR_TOPP}/AccurateMassSearch_6_output.featureXML -whitelist "IdentificationRun id=\"PI_0\" date=" "database_location")
 set_tests_properties("TOPP_AccurateMassSearch_6_out1" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_6")
 set_tests_properties("TOPP_AccurateMassSearch_6_out2" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_6")
-# OPEN: a map with identifications of another score schema (here from an earlier search) cannot be searched, because all runs of
-# a map need the same scores. The test checks that this is an error and not a loss of identifications. When maps may hold runs
-# with different scores, compare the featureXML output with AccurateMassSearch_7_output.featureXML (both searches) instead.
+# All identifications of a map need the same scores: a map with others (here from an earlier search in legacy format) is rejected,
+# with a message that names the way to search a map more than once, ...
 add_test("TOPP_AccurateMassSearch_7" ${TOPP_BIN_PATH}/AccurateMassSearch -test -in ${DATA_DIR_TOPP}/AccurateMassSearch_2_output.featureXML -out ${TESTS_TEMP_DIR}/AccurateMassSearch_7_output.tmp.mzTab -out_annotation ${TESTS_TEMP_DIR}/AccurateMassSearch_7_output.tmp.featureXML -db:mapping ${DATA_DIR_TOPP}/AMS_test_Mapping.tsv -db:struct ${DATA_DIR_TOPP}/AMS_test_Struct.tsv -positive_adducts ${DATA_DIR_TOPP}/AMS_PositiveAdducts.tsv -negative_adducts ${DATA_DIR_TOPP}/AMS_NegativeAdducts.tsv -algorithm:id_format ID)
-set_tests_properties("TOPP_AccurateMassSearch_7" PROPERTIES PASS_REGULAR_EXPRESSION "PSM score definitions differ between runs")
+set_tests_properties("TOPP_AccurateMassSearch_7" PROPERTIES PASS_REGULAR_EXPRESSION "Incompatible scores.*To search a map more than once, use the value 'legacy'")
+# ... which keeps the results of both searches
+add_test("TOPP_AccurateMassSearch_8" ${TOPP_BIN_PATH}/AccurateMassSearch -test -in ${DATA_DIR_TOPP}/AccurateMassSearch_2_output.featureXML -out ${TESTS_TEMP_DIR}/AccurateMassSearch_8_output.tmp.mzTab -out_annotation ${TESTS_TEMP_DIR}/AccurateMassSearch_8_output.tmp.featureXML -db:mapping ${DATA_DIR_TOPP}/AMS_test_Mapping.tsv -db:struct ${DATA_DIR_TOPP}/AMS_test_Struct.tsv -positive_adducts ${DATA_DIR_TOPP}/AMS_PositiveAdducts.tsv -negative_adducts ${DATA_DIR_TOPP}/AMS_NegativeAdducts.tsv -algorithm:id_format legacy)
+add_test("TOPP_AccurateMassSearch_8_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/AccurateMassSearch_8_output.tmp.featureXML -in2 ${DATA_DIR_TOPP}/AccurateMassSearch_8_output.featureXML -whitelist "IdentificationRun id=\"PI_" "database_location")
+set_tests_properties("TOPP_AccurateMassSearch_8_out1" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_8")
+# a file with different scores is not loaded (the message names it), and maps with different scores are not linked
+add_test("TOPP_FeatureXML_different_scores" ${TOPP_BIN_PATH}/FileInfo -test -in ${DATA_DIR_TOPP}/AccurateMassSearch_different_scores.featureXML)
+set_tests_properties("TOPP_FeatureXML_different_scores" PROPERTIES PASS_REGULAR_EXPRESSION "Incompatible scores.*AccurateMassSearch_different_scores[.]featureXML' has identifications with different scores")
+add_test("TOPP_FeatureLinkerUnlabeledQT_different_scores" ${TOPP_BIN_PATH}/FeatureLinkerUnlabeledQT -test -in ${DATA_DIR_TOPP}/AccurateMassSearch_2_output.featureXML ${DATA_DIR_TOPP}/AccurateMassSearch_6_output.featureXML -out ${TESTS_TEMP_DIR}/FeatureLinkerUnlabeledQT_different_scores.tmp.consensusXML)
+set_tests_properties("TOPP_FeatureLinkerUnlabeledQT_different_scores" PROPERTIES PASS_REGULAR_EXPRESSION "The identifications of '[^']*AccurateMassSearch_6_output[.]featureXML' have other scores")
 
 # Tools on a map bundle with native identification data (from TOPP_AccurateMassSearch_5; TOPP_AccurateMassSearch_6 has the
 # same identifications in a featureXML file): exporters convert the identifications

@@ -57,7 +57,15 @@ namespace OpenMS
     handler.setLogType(getLogType());
     parse_(filename, &handler);
     // the identifications of the file as identification data
-    IdentificationDataConverter::importMapIdentifications(feature_map, handler.getIdentifications());
+    try
+    {
+      IdentificationDataConverter::importMapIdentifications(feature_map, handler.getIdentifications());
+    }
+    catch (const Exception::IncompatibleScores& e) // name the file
+    {
+      throw Exception::IncompatibleScores(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                          "'" + filename + "' has identifications with different scores. " + e.getReason());
+    }
 
     // !!! Hack: set feature FWHM from meta info entries as
     // long as featureXML doesn't support a width entry.

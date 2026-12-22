@@ -56,6 +56,16 @@ START_SECTION(const char* what() const )
   // ???
 END_SECTION
 
+START_SECTION([EXTRA] IncompatibleScores)
+{
+  const Exception::IncompatibleScores e("file.cpp", 7, "f()", "The scores differ.");
+  TEST_EQUAL(e.getReason(), "The scores differ.")
+  TEST_EQUAL(std::string(e.what()), "the value 'IdentificationData' was used but is not valid; The scores differ.")
+  const Exception::InvalidValue& invalid = e; // for code that does not tell it apart
+  TEST_EQUAL(invalid.getLine(), 7)
+}
+END_SECTION
+
 START_SECTION(int getLine() const )
   // ???
 END_SECTION

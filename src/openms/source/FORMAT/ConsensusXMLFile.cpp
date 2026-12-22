@@ -101,7 +101,15 @@ namespace OpenMS
     handler.setLogType(getLogType());
     parse_(filename, &handler);
     // the identifications of the file as identification data
-    IdentificationDataConverter::importMapIdentifications(consensus_map, handler.getIdentifications());
+    try
+    {
+      IdentificationDataConverter::importMapIdentifications(consensus_map, handler.getIdentifications());
+    }
+    catch (const Exception::IncompatibleScores& e) // name the file
+    {
+      throw Exception::IncompatibleScores(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                          "'" + filename + "' has identifications with different scores. " + e.getReason());
+    }
 
     if (!consensus_map.isMapConsistent(&getGlobalLogWarn())) // a warning is printed to LOG_WARN during isMapConsistent()
     {

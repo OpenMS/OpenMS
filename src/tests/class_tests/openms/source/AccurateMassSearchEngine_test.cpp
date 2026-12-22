@@ -480,8 +480,39 @@ START_SECTION([EXTRA] void run(FeatureMap&, MzTabM&) const - repeated searches o
   IdentificationData::ScoreDefinition score;
   score.name = "other score";
   run.setPrimaryScore(run.addScore(score));
-  TEST_EXCEPTION(Exception::BaseException, ams_feat_test.run(fm, mztabm))
+  TEST_EXCEPTION(Exception::IncompatibleScores, ams_feat_test.run(fm, mztabm))
   TEST_EQUAL(fm.getIdentificationData().getRuns().size(), 1)
+}
+END_SECTION
+
+START_SECTION([EXTRA] void run(FeatureMap&, MzTab&) const - repeated searches of one map that was stored between them)
+{
+  FeatureMap fm;
+  FeatureXMLFile().load(OPENMS_GET_TEST_DATA_PATH("AccurateMassSearchEngine_input1.featureXML"), fm);
+  MzTab mztab;
+  ams_feat_test.run(fm, mztab);
+  const auto definitions = fm.getIdentificationData().getScoreDefinitions();
+  const Size links = fm[0].getIDMatches().size();
+  TEST_TRUE(links > 0)
+  std::string stored;
+  NEW_TMP_FILE(stored);
+  FeatureXMLFile().store(stored, fm);
+  FeatureMap loaded;
+  FeatureXMLFile().load(stored, loaded);
+  TEST_TRUE(loaded.getIdentificationData().getScoreDefinitions() == definitions) // the same scores, from the same software
+  ams_feat_test.run(loaded, mztab);
+  const auto& runs = loaded.getIdentificationData().getRuns();
+  ABORT_IF(runs.size() != 2)
+  TEST_EQUAL(runs[0].getNumberOfMatches(), runs[1].getNumberOfMatches())
+  TEST_EQUAL(loaded[0].getIDMatches().size(), 2 * links)
+
+  // the output with id_format "ID" has more scores: the error says how to search the map again
+  MzTabM mztabm;
+  std::string reason;
+  try { ams_feat_test.run(loaded, mztabm); }
+  catch (const Exception::IncompatibleScores& e) { reason = e.getReason(); }
+  TEST_TRUE(StringUtils::hasSubstring(reason, "'legacy' of the parameter 'id_format'"))
+  TEST_EQUAL(loaded.getIdentificationData().getRuns().size(), 2)
 }
 END_SECTION
 

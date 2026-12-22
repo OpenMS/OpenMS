@@ -190,6 +190,17 @@ namespace OpenMS
     {
     }
 
+    IncompatibleScores::IncompatibleScores(const char* file, int line, const char* function, const std::string& reason) noexcept :
+      InvalidValue(file, line, function, reason, "IdentificationData"),
+      reason_(reason)
+    {
+    }
+
+    const std::string& IncompatibleScores::getReason() const noexcept
+    {
+      return reason_;
+    }
+
     InvalidParameter::InvalidParameter(const char* file, int line, const char* function, const std::string& message) noexcept :
       BaseException(file, line, function, "InvalidParameter", message)
     {

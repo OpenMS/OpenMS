@@ -527,6 +527,52 @@ START_SECTION([EXTRA] Quantities whose owner no longer matches the group are dis
 }
 END_SECTION
 
+START_SECTION([EXTRA] Identifications with different scores are rejected with the name of the file)
+{
+  // the searches of two engine versions, whose scores cannot be compared
+  std::string filename;
+  NEW_TMP_FILE(filename);
+  {
+    std::ofstream out(filename);
+    out << R"(<?xml version="1.0" encoding="ISO-8859-1"?>
+<consensusXML version="1.7">
+)";
+    for (const char* version : {"1", "2"})
+    {
+      out << "<IdentificationRun id=\"PI_" << version << "\" date=\"2020-01-0" << version
+          << "T00:00:00\" search_engine=\"Comet\" search_engine_version=\"" << version << R"(">
+  <SearchParameters db="x.fasta" db_version="" taxonomy="" mass_type="monoisotopic" charges="" enzyme="trypsin" missed_cleavages="0" precursor_peak_tolerance="5" precursor_peak_tolerance_ppm="true" peak_mass_tolerance="0" peak_mass_tolerance_ppm="false"/>
+  <ProteinIdentification score_type="" higher_score_better="true" significance_threshold="0"/>
+</IdentificationRun>
+)";
+    }
+    for (const char* version : {"1", "2"})
+    {
+      out << "<UnassignedPeptideIdentification identification_run_ref=\"PI_" << version << R"(" score_type="xcorr" higher_score_better="true" significance_threshold="0" MZ="500" RT="100">
+  <PeptideHit score="3" sequence="PEPTIDEK" charge="2"/>
+</UnassignedPeptideIdentification>
+)";
+    }
+    out << R"(<mapList count="1"><map id="0" name="a.mzML" label="" size="1"/></mapList>
+<consensusElementList>
+  <consensusElement id="e_1" quality="0">
+    <centroid rt="100" mz="500" it="1"/>
+    <groupedElementList><element map="0" id="2" rt="100" mz="500" it="1"/></groupedElementList>
+  </consensusElement>
+</consensusElementList>
+</consensusXML>
+)";
+  }
+  ConsensusMap map;
+  std::string reason;
+  try { ConsensusXMLFile().load(filename, map); }
+  catch (const Exception::IncompatibleScores& e) { reason = e.getReason(); }
+  TEST_TRUE(StringUtils::hasPrefix(reason, "'" + filename + "' has identifications with different scores."))
+  TEST_TRUE(StringUtils::hasSubstring(reason, "from Comet 1)"))
+  TEST_TRUE(StringUtils::hasSubstring(reason, "from Comet 2)"))
+}
+END_SECTION
+
 START_SECTION([EXTRA] Legacy all-zero sample abundances keep their length across a round-trip)
 {
   // Preserve the shape of old consensusXML annotations even though sample abundances no longer

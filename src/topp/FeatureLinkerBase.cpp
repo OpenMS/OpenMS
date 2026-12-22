@@ -118,6 +118,22 @@ protected:
     ConsensusMap out_map;
     StringList ms_run_locations;
 
+    // A consensus map has the same scores for all identifications. Compare them here, because grouping, which merges the
+    // identifications at its end, can take long.
+    std::vector<IdentificationData::ScoreDefinition> scores;
+    const auto has_other_scores = [&](const std::string& file, const IdentificationData& data)
+    {
+      const auto& map_scores = data.getScoreDefinitions();
+      if (scores.empty()) scores = map_scores;
+      if (map_scores.empty() || map_scores == scores) return false;
+      writeLogError_("Error: The identifications of '" + file + "' have other scores than those of the maps before it, but a consensus "
+                     "map has the same scores (also from the same version of a tool) for all identifications. Rescore the search "
+                     "results, e.g. with PercolatorAdapter or IDPosteriorErrorProbability, or select a common score with "
+                     "IDScoreSwitcher. Then assign them with IDMapper to features that have no identifications yet, and link these. "
+                     "Aborting!");
+      return true;
+    };
+
     if (file_type == FileTypes::FEATUREXML || file_type == FileTypes::FEATUREPARQUET)
     {
       OPENMS_LOG_INFO << "Linking " << ins.size() << " feature maps." << endl;
@@ -138,6 +154,7 @@ protected:
       {
         FeatureMap tmp;
         f.loadFeatures(ins[i], tmp, {FileTypes::FEATUREXML, FileTypes::FEATUREPARQUET});
+        if (has_other_scores(ins[i], tmp.getIdentificationData())) { return INCOMPATIBLE_INPUT_DATA; }
 
         StringList ms_runs;
         tmp.getPrimaryMSRunPath(ms_runs);
@@ -218,6 +235,7 @@ protected:
       for (Size i = 0; i < ins.size(); ++i)
       {
         f.loadConsensusFeatures(ins[i], maps[i], {FileTypes::CONSENSUSXML, FileTypes::CONSENSUSPARQUET});
+        if (has_other_scores(ins[i], maps[i].getIdentificationData())) { return INCOMPATIBLE_INPUT_DATA; }
         maps[i].updateRanges();
         // copy over information on the primary MS run
         StringList ms_runs;
