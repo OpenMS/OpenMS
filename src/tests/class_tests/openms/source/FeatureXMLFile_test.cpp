@@ -927,7 +927,7 @@ START_SECTION([EXTRA] load - the width is taken from FWHM without changing or re
   for (const Feature& numeric : {loaded[0], loaded[0].getSubordinates()[0]})
   {
     TEST_REAL_SIMILAR(numeric.getWidth(), 0.1)
-    TEST_TRUE(numeric.getMetaValue("FWHM") == DataValue(0.1)) // exact, not rounded to float
+    TEST_TRUE((double)numeric.getMetaValue("FWHM") == 0.1) // exact, not rounded to float (DataValue::operator== is tolerant)
   }
   for (const Feature& text : {loaded[1], loaded[1].getSubordinates()[0]})
   {

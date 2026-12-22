@@ -997,7 +997,7 @@ START_SECTION([EXTRA] load - the width is taken from FWHM without changing or re
   TEST_EQUAL(loaded.size(), 2)
   ABORT_IF(loaded.size() != 2)
   TEST_REAL_SIMILAR(loaded[0].getWidth(), 0.1)
-  TEST_TRUE(loaded[0].getMetaValue("FWHM") == DataValue(0.1)) // exact, not rounded to float
+  TEST_TRUE((double)loaded[0].getMetaValue("FWHM") == 0.1) // exact, not rounded to float (DataValue::operator== is tolerant)
   TEST_REAL_SIMILAR(loaded[1].getWidth(), 0.0)
   TEST_EQUAL(loaded[1].getMetaValue("FWHM"), "n/a")
 }
