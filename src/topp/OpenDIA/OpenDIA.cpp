@@ -1011,7 +1011,13 @@ protected:
       run_memory.kept_kb = 0.0;
       std::uintmax_t largest_spill = 0;
       for (const auto& spill : feature_spills) largest_spill = std::max(largest_spill, spill.bytes());
-      run_memory.transient_kb += static_cast<double>(largest_spill) / 1024.0;
+      // Cross-run holds the read-back old matrix and builds the merged matrix while the new matrix exists.
+      run_memory.transient_kb += 2.0 * static_cast<double>(largest_spill) / 1024.0;
+      {
+        std::ostringstream adjustment;
+        adjustment << std::fixed << std::setprecision(1) << 2.0 * largest_spill / 1e9;
+        logInfo_("Cross-run memory: + " + adjustment.str() + " GB per run for the feature matrices");
+      }
       const auto cross_failures = OpenDIA::RunPool::run(cross_sizes, pool, pooled(
         [&](std::size_t k)
         { return "Cross-run RT pass " + std::to_string(k + 1) + "/" + std::to_string(results.size()) + ": " +

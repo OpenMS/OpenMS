@@ -23,6 +23,7 @@ namespace OpenMS::OpenDIA
     FeatureSpill& operator=(const FeatureSpill&) = delete;
     ~FeatureSpill() { remove_(); }
 
+    /// Writes features when the directory has at least twice their size free. Keeps them in memory on failure.
     bool write(const std::string& dir, const std::string& name, std::vector<float>& features)
     {
       reason_.clear();
@@ -33,10 +34,10 @@ namespace OpenMS::OpenDIA
       const auto space = std::filesystem::space(to_path(dir), ec);
       if (ec) { reason_ = "directory unavailable"; return false; }
       if (space.available < 2 * bytes) { reason_ = "insufficient disk space"; return false; }
-      const auto directory = std::filesystem::path(to_path(dir)) / "opendia_feature_spill";
+      const auto directory = to_path(dir) / "opendia_feature_spill";
       std::filesystem::create_directories(directory, ec);
       if (ec) { reason_ = "cannot create spill directory"; return false; }
-      path_ = (directory / ("opendia_features_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "_" + name + ".bin")).string();
+      path_ = directory / ("opendia_features_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "_" + name + ".bin");
       std::ofstream out(path_, std::ios::binary | std::ios::trunc);
       out.write(reinterpret_cast<const char*>(features.data()), static_cast<std::streamsize>(bytes));
       out.close();
@@ -52,6 +53,7 @@ namespace OpenMS::OpenDIA
       return true;
     }
 
+    /// Reads the matrix back and removes its temporary file.
     void read(std::vector<float>& features)
     {
       if (path_.empty()) return;
@@ -59,13 +61,15 @@ namespace OpenMS::OpenDIA
       std::ifstream in(path_, std::ios::binary);
       in.read(reinterpret_cast<char*>(features.data()), static_cast<std::streamsize>(bytes_));
       if (!in || in.gcount() != static_cast<std::streamsize>(bytes_))
-        throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path_);
+        throw Exception::FileNotReadable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, from_path(path_));
       in.close();
       remove_();
     }
 
+    /// Returns the size of the last matrix, including one whose write was refused and stayed in memory.
     std::uintmax_t bytes() const { return bytes_; }
-    const std::string& path() const { return path_; }
+    std::string path() const { return from_path(path_); }
+    /// Returns the reason the last write kept the matrix in memory.
     const std::string& reason() const { return reason_; }
 
   private:
@@ -82,7 +86,7 @@ namespace OpenMS::OpenDIA
         std::filesystem::remove(path.parent_path(), dir_ec);
       }
     }
-    std::string path_;
+    std::filesystem::path path_;
     std::string reason_;
     std::size_t count_ = 0;
     std::uintmax_t bytes_ = 0;
