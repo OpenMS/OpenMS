@@ -231,7 +231,7 @@ START_SECTION(exportFeaturesToArrow - single feature with handles and metavalues
   auto mv_chunked = table->GetColumnByName("metavalues");
   TEST_NOT_EQUAL(mv_chunked, nullptr)
   auto mv_list = std::static_pointer_cast<arrow::ListArray>(mv_chunked->chunk(0));
-  TEST_EQUAL(mv_list->value_length(0), 3)
+  TEST_EQUAL(mv_list->value_length(0), 4) // my_int, my_float, my_string, FWHM
 }
 END_SECTION
 
@@ -1097,7 +1097,7 @@ START_SECTION([EXTRA] FWHM and width survive consensusXML -> consensusparquet ->
 }
 END_SECTION
 
-START_SECTION([EXTRA] exportToParquet - FWHM stays a meta value if the width column does not hold it)
+START_SECTION([EXTRA] exportToParquet - FWHM is kept as a meta value next to the width column)
 {
   // zero is stored as null, 0.1 is rounded to float, and the others have no width at all
   const std::vector<DataValue> values = {DataValue(0.0), DataValue(0.1), DataValue(7), DataValue("n/a")};

@@ -62,17 +62,6 @@ void appendMetaValues(
   }
 }
 
-const std::unordered_set<std::string>& metaValuesInWidthColumn(const BaseFeature& feature)
-{
-  static const std::unordered_set<std::string> fwhm_key = {"FWHM"};
-  static const std::unordered_set<std::string> no_key;
-  const double width = feature.getWidth();
-  const DataValue fwhm = feature.getMetaValue("FWHM");
-  // on import, setWidth() restores "FWHM" as double from the (non-null) width
-  const bool held = width != 0.0 && fwhm.valueType() == DataValue::DOUBLE_VALUE && static_cast<double>(fwhm) == width;
-  return held ? fwhm_key : no_key;
-}
-
 // ==================== JSON writing ====================
 
 /// Serialize a vector of DataProcessing to a JSON string.

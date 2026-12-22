@@ -257,10 +257,9 @@ std::shared_ptr<arrow::Table> FeatureMapArrowIO::exportFeaturesToArrow(
       }
     }
 
-    // === metavalues (not nullable; without FWHM if the 'width' column holds it) ===
+    // === metavalues (not nullable; FWHM is stored here as well: the 'width' column is float and null for 0) ===
     (void)metavalues_builder.Append();
-    Internal::ArrowFileIO::appendMetaValues(feature, mv_name_b, mv_value_b, mv_type_b, mv_struct_b,
-                                            Internal::ArrowFileIO::metaValuesInWidthColumn(feature));
+    Internal::ArrowFileIO::appendMetaValues(feature, mv_name_b, mv_value_b, mv_type_b, mv_struct_b, {});
 
     // Recurse into subordinates
     int64_t this_id = static_cast<int64_t>(feature.getUniqueId());

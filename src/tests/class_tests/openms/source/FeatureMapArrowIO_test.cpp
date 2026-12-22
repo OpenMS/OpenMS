@@ -209,7 +209,7 @@ START_SECTION(exportFeaturesToArrow - single feature with convex hulls and metav
 
   // Verify metavalues (list<struct{name, value, value_type}>)
   auto col_mv = std::static_pointer_cast<arrow::ListArray>(table->GetColumnByName("metavalues")->chunk(0));
-  TEST_EQUAL(col_mv->value_length(0), 3) // 3 metavalues (my_int, my_float, my_string; FWHM is excluded)
+  TEST_EQUAL(col_mv->value_length(0), 4) // 4 metavalues (my_int, my_float, my_string, FWHM)
 }
 END_SECTION
 
@@ -1784,7 +1784,7 @@ START_SECTION([EXTRA] FWHM and width of subordinates survive featureXML -> featu
 }
 END_SECTION
 
-START_SECTION([EXTRA] exportToParquet - FWHM stays a meta value if the width column does not hold it)
+START_SECTION([EXTRA] exportToParquet - FWHM is kept as a meta value next to the width column)
 {
   // zero is stored as null, 0.1 is rounded to float, and the others have no width at all
   const std::vector<DataValue> values = {DataValue(0.0), DataValue(0.1), DataValue(7), DataValue("n/a")};

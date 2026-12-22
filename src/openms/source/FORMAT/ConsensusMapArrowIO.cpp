@@ -206,10 +206,9 @@ std::shared_ptr<arrow::Table> ConsensusMapArrowIO::exportFeaturesToArrow(
       (void)handle_width_b->Append(handle.getWidth());
     }
 
-    // metavalues (without FWHM if the 'width' column holds it)
+    // metavalues (FWHM is stored here as well: the 'width' column is float and null for 0)
     (void)metavalues_builder.Append();
-    Internal::ArrowFileIO::appendMetaValues(cf, mv_name_b, mv_value_b, mv_type_b, mv_struct_b,
-                                            Internal::ArrowFileIO::metaValuesInWidthColumn(cf));
+    Internal::ArrowFileIO::appendMetaValues(cf, mv_name_b, mv_value_b, mv_type_b, mv_struct_b, {});
   }
 
   // Finalize arrays
