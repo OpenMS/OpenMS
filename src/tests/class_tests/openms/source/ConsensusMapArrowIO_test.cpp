@@ -31,6 +31,7 @@
 #include <fstream>
 #include <sstream>
 #include <OpenMS/DATASTRUCTURES/DateTime.h>
+#include <OpenMS/FORMAT/ConsensusXMLFile.h>
 #include <OpenMS/FORMAT/FileTypes.h>
 #include <OpenMS/METADATA/DataProcessing.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
@@ -1036,6 +1037,65 @@ START_SECTION(exportToParquet / importFromParquet - ConsensusMap-level list-type
 }
 END_SECTION
 
+
+START_SECTION([EXTRA] FWHM and width survive consensusXML -> consensusparquet -> consensusXML)
+{
+  ConsensusMap cmap;
+  cmap.setUniqueId(4711);
+  cmap.getColumnHeaders()[0].filename = "sample1.mzML";
+
+  ConsensusFeature with_width;
+  with_width.setRT(100.0);
+  with_width.setMZ(500.0);
+  with_width.setIntensity(1000.0f);
+  with_width.setUniqueId(1001);
+  with_width.setWidth(21.5f);
+  cmap.push_back(with_width);
+
+  ConsensusFeature without_width;
+  without_width.setRT(200.0);
+  without_width.setMZ(600.0);
+  without_width.setIntensity(2000.0f);
+  without_width.setUniqueId(1002);
+  cmap.push_back(without_width);
+
+  // the first feature has its width both as member and as meta value, the second one has neither
+  auto check = [](const ConsensusMap& map)
+  {
+    TEST_EQUAL(map.size(), 2)
+    if (map.size() != 2) { return; }
+    TEST_REAL_SIMILAR(map[0].getWidth(), 21.5)
+    TEST_TRUE(map[0].metaValueExists("FWHM"))
+    TEST_REAL_SIMILAR(double(map[0].getMetaValue("FWHM", 0.0)), 21.5)
+    TEST_REAL_SIMILAR(map[1].getWidth(), 0.0)
+    TEST_FALSE(map[1].metaValueExists("FWHM"))
+  };
+
+  // consensusXML has no width attribute: only the UserParam "FWHM" carries it
+  std::string xml_in;
+  NEW_TMP_FILE(xml_in)
+  ConsensusXMLFile().store(xml_in, cmap);
+  ConsensusMap from_xml;
+  ConsensusXMLFile().load(xml_in, from_xml);
+  check(from_xml);
+
+  // consensusparquet has a width column, which replaces the meta value
+  std::string parquet_dir;
+  NEW_TMP_FILE(parquet_dir)
+  parquet_dir += ".cmd";
+  TEST_TRUE(ConsensusMapArrowIO::exportToParquet(from_xml, parquet_dir))
+  ConsensusMap from_parquet;
+  TEST_TRUE(ConsensusMapArrowIO::importFromParquet(parquet_dir, from_parquet))
+  check(from_parquet);
+
+  std::string xml_out;
+  NEW_TMP_FILE(xml_out)
+  ConsensusXMLFile().store(xml_out, from_parquet);
+  ConsensusMap back;
+  ConsensusXMLFile().load(xml_out, back);
+  check(back);
+}
+END_SECTION
 
 START_SECTION(([EXTRA] a failed write leaves no partial .parquet behind))
 {
