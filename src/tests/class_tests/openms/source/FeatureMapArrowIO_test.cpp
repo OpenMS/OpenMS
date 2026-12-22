@@ -1784,6 +1784,40 @@ START_SECTION([EXTRA] FWHM and width of subordinates survive featureXML -> featu
 }
 END_SECTION
 
+START_SECTION([EXTRA] exportToParquet - FWHM stays a meta value if the width column does not hold it)
+{
+  // zero is stored as null, 0.1 is rounded to float, and the others have no width at all
+  const std::vector<DataValue> values = {DataValue(0.0), DataValue(0.1), DataValue(7), DataValue("n/a")};
+  FeatureMap map;
+  map.setUniqueId(4712);
+  for (const DataValue& value : values)
+  {
+    Feature f;
+    f.setUniqueId(map.size() + 1);
+    if (value.valueType() == DataValue::DOUBLE_VALUE) { f.setWidth(double(value)); }
+    f.setMetaValue("FWHM", value);
+    map.push_back(f);
+  }
+
+  std::string parquet_dir;
+  NEW_TMP_FILE(parquet_dir)
+  parquet_dir += ".fmd";
+  TEST_TRUE(FeatureMapArrowIO::exportToParquet(map, parquet_dir))
+  FeatureMap back;
+  TEST_TRUE(FeatureMapArrowIO::importFromParquet(parquet_dir, back))
+  TEST_EQUAL(back.size(), values.size())
+  ABORT_IF(back.size() != values.size())
+  for (Size i = 0; i < values.size(); ++i)
+  {
+    TEST_TRUE(back[i].metaValueExists("FWHM"))
+    const DataValue value = back[i].getMetaValue("FWHM");
+    TEST_EQUAL(value.valueType(), values[i].valueType())
+    TEST_EQUAL(value.toString(), values[i].toString()) // not operator==, which tolerates the rounding to float
+    TEST_REAL_SIMILAR(back[i].getWidth(), map[i].getWidth())
+  }
+}
+END_SECTION
+
 START_SECTION(([EXTRA] a failed write leaves no partial .parquet behind))
 {
   FeatureMap fmap;

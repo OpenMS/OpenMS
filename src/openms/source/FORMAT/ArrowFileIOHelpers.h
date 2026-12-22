@@ -53,6 +53,11 @@ namespace OpenMS
                             std::shared_ptr<arrow::StructBuilder>& struct_b,
                             const std::unordered_set<std::string>& excluded_keys);
 
+      /// Keys to exclude from the metavalues of @p feature because its nullable 'width' column holds them:
+      /// "FWHM" if the column gives back exactly this value, nothing otherwise (e.g. for 0, which is
+      /// stored as null, a value that is rounded to float, or text).
+      const std::unordered_set<std::string>& metaValuesInWidthColumn(const BaseFeature& feature);
+
       /// Serialize DataProcessing entries to a JSON array.
       std::string serializeDataProcessing(const std::vector<DataProcessing>& dps);
 
