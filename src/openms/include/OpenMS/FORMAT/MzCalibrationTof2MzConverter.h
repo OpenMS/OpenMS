@@ -98,6 +98,7 @@ namespace OpenMS
     static FrameModel makeFrameModel(const Calibration& cal, double frame_t1, double frame_t2);
 
     /// @param[in] frame_models  Model for each frame, indexed by frame_id (1-based; index 0 unused). Must not be empty.
+    /// @param[in] description   Description returned by description(); empty means a default string is used.
     explicit MzCalibrationTof2MzConverter(std::vector<FrameModel> frame_models, std::string description = "");
 
     void convert(uint32_t frame_id, double* mzs, const double* tofs, uint32_t size) override;

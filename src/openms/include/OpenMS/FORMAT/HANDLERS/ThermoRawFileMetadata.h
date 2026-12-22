@@ -134,9 +134,9 @@ public:
 
   /**
     @brief Selected ion m/z of a precursor (ThermoRawFileParser rule).
-    @param target isolation window target m/z of the reaction
-    @param mono "Monoisotopic M/Z:" trailer value as returned by number()
-    @param width isolation width (0 if unknown)
+    @param[in] target isolation window target m/z of the reaction
+    @param[in] mono "Monoisotopic M/Z:" trailer value as returned by number()
+    @param[in] width isolation width (0 if unknown)
     @return the monoisotopic m/z when it is set and plausibly inside the isolation window
             (narrow windows accept -3.0 / +2.5 Th around the target), otherwise the target
   */
