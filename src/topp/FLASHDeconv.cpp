@@ -12,6 +12,7 @@
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHDeconvAlgorithm.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHHugePages.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHQuantAlgorithm.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/APPLICATIONS/TOPPBase.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/FORMAT/FLASHDeconvFeatureFile.h>
@@ -306,10 +307,10 @@ protected:
       opt.setMSLevels(ms_levels);
     }
 
-    FLASHHelperClasses::loadExperiment(in_file, map, opt, log_type_, getStringOption_("raw_spectra") == "profile");
+    TopDownHelperClasses::loadExperiment(in_file, map, opt, log_type_, getStringOption_("raw_spectra") == "profile");
 
     std::vector<DeconvolvedSpectrum> deconvolved_spectra;
-    std::vector<FLASHHelperClasses::MassFeature> deconvolved_features;
+    std::vector<TopDownHelperClasses::MassFeature> deconvolved_features;
     std::map<int, double> scan_rt_map;
 
     // -quant: the MS1 spectra as loaded (FLASHDeconv removes low peaks from map in place)

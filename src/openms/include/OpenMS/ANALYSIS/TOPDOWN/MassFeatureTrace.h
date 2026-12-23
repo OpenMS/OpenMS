@@ -10,6 +10,7 @@
 
 #include <OpenMS/ANALYSIS/TOPDOWN/DeconvolvedSpectrum.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHHelperClasses.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/PeakGroup.h>
 #include <OpenMS/DATASTRUCTURES/DefaultParamHandler.h>
 #include <OpenMS/FEATUREFINDER/MassTraceDetection.h>
@@ -59,14 +60,14 @@ namespace OpenMS
        @param[in,out] next_feature_index the index the first feature gets; afterwards one past the index of the last feature. The caller
        owns the counter (FLASHDeconvAlgorithm: one per run, starting at 1), so that runs in one process do not share their numbering
        */
-    std::vector<FLASHHelperClasses::MassFeature> findFeaturesAndUpdateQscore2D(const PrecalculatedAveragine& averagine, std::vector<DeconvolvedSpectrum>& deconvolved_spectra, int ms_level,
+    std::vector<TopDownHelperClasses::MassFeature> findFeaturesAndUpdateQscore2D(const PrecalculatedAveragine& averagine, std::vector<DeconvolvedSpectrum>& deconvolved_spectra, int ms_level,
                                                                                      bool is_decoy, uint& next_feature_index);
 
     /// The features of one tracing before they are numbered: per feature, the peak groups it labels (index of the spectrum in the traced
     /// vector, index of the peak group in the spectrum) and its 2D Qscore
     struct TracedFeatures
     {
-      std::vector<FLASHHelperClasses::MassFeature> features;
+      std::vector<TopDownHelperClasses::MassFeature> features;
       std::vector<std::vector<std::pair<Size, Size>>> peak_groups;
       std::vector<double> qscores;
     };
@@ -83,7 +84,7 @@ namespace OpenMS
        @param[in,out] next_feature_index the index the first feature gets; afterwards one past the index of the last feature
        @param[in] spectrum_indices if not empty, the index in @p deconvolved_spectra of each traced spectrum
        */
-    static std::vector<FLASHHelperClasses::MassFeature> numberFeatures(TracedFeatures& traced, std::vector<DeconvolvedSpectrum>& deconvolved_spectra,
+    static std::vector<TopDownHelperClasses::MassFeature> numberFeatures(TracedFeatures& traced, std::vector<DeconvolvedSpectrum>& deconvolved_spectra,
                                                                        uint& next_feature_index, const std::vector<Size>& spectrum_indices = {});
 
   protected:

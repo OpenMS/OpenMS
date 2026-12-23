@@ -24,6 +24,7 @@
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/FORMAT/FileTypes.h>
 #include <OpenMS/FORMAT/MzMLFile.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/MATH/MathFunctions.h>
 #include <OpenMS/METADATA/SpectrumLookup.h>
 #include <OpenMS/SYSTEM/File.h>
@@ -297,7 +298,7 @@ protected:
         const ResidueModification* mod = nullptr;
         try
         {
-          mod = FLASHHelperClasses::resolveModification(name); // a name or a Unimod accession, with its residue
+          mod = TopDownHelperClasses::resolveModification(name); // a name or a Unimod accession, with its residue
         }
         catch (const Exception::BaseException& e)
         {
@@ -333,7 +334,7 @@ protected:
       try
       {
         bool protein_n_term = false;
-        FLASHHelperClasses::resolveVariableModification(name, protein_n_term);
+        TopDownHelperClasses::resolveVariableModification(name, protein_n_term);
       }
       catch (const Exception::BaseException& e)
       {
@@ -360,7 +361,7 @@ protected:
     const bool thermo_profile = getStringOption_("raw_spectra") == "profile";
     const std::string annotation_spectra = getStringOption_("raw_annotation_spectra");
     const bool annotation_profile = annotation_spectra == "same" ? thermo_profile : annotation_spectra == "profile";
-    FLASHHelperClasses::loadExperiment(in_file, map, mzml.getOptions(), log_type_, thermo_profile);
+    TopDownHelperClasses::loadExperiment(in_file, map, mzml.getOptions(), log_type_, thermo_profile);
 
     // A raw mzML (no spectrum with FLASHDeconv's deconvolved masses) is deconvolved here, as FLASHDeconv does before writing its
     // deconvolved mzML (FLASHDeconvSpectrumFile::toDeconvolvedMap, uncharged masses), and its MSn spectra are kept for the raw-spectrum
@@ -387,7 +388,7 @@ protected:
       const bool reread = annotation_profile != thermo_profile && FileHandler::getTypeByFileName(in_file) == FileTypes::RAW;
       if (reread)
       {
-        FLASHHelperClasses::loadExperiment(in_file, annotation_map, mzml.getOptions(), log_type_, annotation_profile);
+        TopDownHelperClasses::loadExperiment(in_file, annotation_map, mzml.getOptions(), log_type_, annotation_profile);
         OPENMS_LOG_INFO << "Raw annotation spectra: -in read again as " << (annotation_profile ? "profile" : "centroid") << endl;
       }
       const MSExperiment& raw_source = reread ? annotation_map : map;
@@ -412,7 +413,7 @@ protected:
       fd_param.setValue("precursor_FDR", precursor_fdr);
       fd.setParameters(fd_param);
       std::vector<DeconvolvedSpectrum> deconvolved_spectra;
-      std::vector<FLASHHelperClasses::MassFeature> deconvolved_features;
+      std::vector<TopDownHelperClasses::MassFeature> deconvolved_features;
       fd.run(map, deconvolved_spectra, deconvolved_features);
       MSExperiment deconvolved_map;
       FLASHDeconvSpectrumFile::toDeconvolvedMap(map, deconvolved_spectra, 0, fd.getTolerances(), deconvolved_map);

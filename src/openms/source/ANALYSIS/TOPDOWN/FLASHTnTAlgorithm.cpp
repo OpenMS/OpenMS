@@ -15,6 +15,7 @@
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHTnTAlgorithm.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHTnTCandidateRanker.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/MassLadderAlgorithm.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/SYSTEM/File.h>
 #include <boost/math/special_functions/gamma.hpp>
 #include <algorithm>
@@ -1437,8 +1438,8 @@ void FLASHTnTAlgorithm::run(const MSExperiment& map, const std::vector<FASTAFile
   {
     const auto& given = ion_type_restorer.given;
     std::string summary;
-    const auto ion_types = FLASHHelperClasses::resolveIonTypes(given, param_.getValue("fragmentation").toString(),
-                                                              FLASHHelperClasses::countFragmentation(map), false, summary);
+    const auto ion_types = TopDownHelperClasses::resolveIonTypes(given, param_.getValue("fragmentation").toString(),
+                                                              TopDownHelperClasses::countFragmentation(map), false, summary);
     OPENMS_LOG_INFO << "Searching " << summary << std::endl;
     ion_types_from_fragmentation_.clear();
     if (ion_types != given)
@@ -1598,7 +1599,7 @@ void FLASHTnTAlgorithm::run(const MSExperiment& map, const std::vector<FASTAFile
     bool searched = false; // dspec, all_masses and tags are set
     DeconvolvedSpectrum dspec;
     std::vector<PeakGroup> all_masses;
-    std::vector<FLASHHelperClasses::Tag> tags;
+    std::vector<TopDownHelperClasses::Tag> tags;
     std::exception_ptr error;
   };
   std::vector<TaggedSpectrum> tagged(map.size());
@@ -2096,7 +2097,7 @@ void FLASHTnTAlgorithm::run(const MSExperiment& map, const std::vector<FASTAFile
     gapped_tagger.buildIndex(protein_seqs, entry_fixed);
     OPENMS_LOG_INFO << "Gapped tag index: " << gapped_tagger.getIndexBytes() / (1024 * 1024) << " MB" << std::endl;
   }
-  std::vector<std::vector<FLASHHelperClasses::Tag>> spec_gapped_tags(dspecs.size());
+  std::vector<std::vector<TopDownHelperClasses::Tag>> spec_gapped_tags(dspecs.size());
   const double t_gapped = lap();
 
   // Mass ladders (MassLadderAlgorithm): terminal ladders from the residue sums of every protein from its termini, and precursor-anchored
@@ -2373,7 +2374,7 @@ void FLASHTnTAlgorithm::run(const MSExperiment& map, const std::vector<FASTAFile
   // A mass-ladder candidate as a protein hit; its ladders become tags (@p gtags) spanning them, with the lowest mass as flanking mass. The
   // tag indices of the hit are -(local index + 1), made global with the gapped tags when appended to tags_.
   auto ladderCandidateHit = [&](const DeconvolvedSpectrum& dspec, const MassLadderAlgorithm::Candidate& cand,
-                                std::vector<FLASHHelperClasses::Tag>& gtags) {
+                                std::vector<TopDownHelperClasses::Tag>& gtags) {
     const auto& pseq = protein_seqs[cand.protein];
     std::vector<int> indices, positions;
     int matched = 0;
@@ -2416,7 +2417,7 @@ void FLASHTnTAlgorithm::run(const MSExperiment& map, const std::vector<FASTAFile
   auto searchCandidates = [&](const DeconvolvedSpectrum& dspec, const std::vector<Size>* tag_indices_of_scan, const std::set<Size>& excluded,
                               bool with_precursor_ladders, int stage, std::vector<ProteinHit>& hits_out, std::vector<ProteinHit>& ladder_out,
                               std::vector<ProteinHit>& pl_out, std::vector<ProteinHit>& decoy_pl_out,
-                              std::vector<FLASHHelperClasses::Tag>& gtags, Size& pl_windows, std::string& note,
+                              std::vector<TopDownHelperClasses::Tag>& gtags, Size& pl_windows, std::string& note,
                               const std::vector<MassLadderAlgorithm::Candidate>* sliding) {
     const bool sequence_stage = stage == 0 || stage == 1, ladder_stage = stage == 0 || stage == 1;
     with_precursor_ladders &= ladder_stage;
@@ -3079,7 +3080,7 @@ void FLASHTnTAlgorithm::run(const MSExperiment& map, const std::vector<FASTAFile
   };
   const std::set<Size> no_exclusion;
   // gapped and ladder tags of a spectrum join tags_; returns the index of the first, from which the tag indices of its candidates become global
-  auto appendSpectrumTags = [&](std::vector<FLASHHelperClasses::Tag>& gtags) {
+  auto appendSpectrumTags = [&](std::vector<TopDownHelperClasses::Tag>& gtags) {
     const int tag_base = (int)tags_.size();
     for (auto& t : gtags)
     {
@@ -3214,7 +3215,7 @@ void FLASHTnTAlgorithm::run(const MSExperiment& map, const std::vector<FASTAFile
     for (int d : spectra)
     {
       tag_bases[d] = appendSpectrumTags(spec_gapped_tags[d]);
-      std::vector<FLASHHelperClasses::Tag>().swap(spec_gapped_tags[d]);
+      std::vector<TopDownHelperClasses::Tag>().swap(spec_gapped_tags[d]);
     }
     auto placeCandidates = [&](const std::vector<std::vector<ProteinHit>>& from, std::vector<ProteinHit>& to, std::vector<std::pair<Size, Size>>& ranges) {
       Size position = to.size();
@@ -4877,7 +4878,7 @@ void FLASHTnTAlgorithm::run(const MSExperiment& map, const std::vector<FASTAFile
         std::vector<std::string> new_seqs;
         Size tag_count = 0, new_tag_count = 0;
         // the tagging of the residual spectra in parallel (each spectrum its own tagger and slot), the tags then taken in spectrum order
-        std::vector<std::vector<FLASHHelperClasses::Tag>> found_of(dspecs.size());
+        std::vector<std::vector<TopDownHelperClasses::Tag>> found_of(dspecs.size());
 #pragma omp parallel for schedule(dynamic)
         for (int k = 0; k < (int)searched.size(); k++)
         {
@@ -4918,13 +4919,13 @@ void FLASHTnTAlgorithm::run(const MSExperiment& map, const std::vector<FASTAFile
             }
             residual_tags[d].push_back(index);
           }
-          std::vector<FLASHHelperClasses::Tag>().swap(found);
+          std::vector<TopDownHelperClasses::Tag>().swap(found);
         }
         if (! new_seqs.empty()) searchTagSequences(new_seqs);
 
         // candidates of the residual spectra (spectra in parallel, each writing its own slots), appended in spectrum order
         std::vector<std::vector<ProteinHit>> r_hits(dspecs.size()), r_ladder_hits(dspecs.size()), r_pl_hits(dspecs.size()), r_decoy_pl_hits(dspecs.size());
-        std::vector<std::vector<FLASHHelperClasses::Tag>> r_gapped_tags(dspecs.size());
+        std::vector<std::vector<TopDownHelperClasses::Tag>> r_gapped_tags(dspecs.size());
         std::vector<Size> r_windows(dspecs.size(), 0);
         std::vector<std::vector<MassLadderAlgorithm::Candidate>> r_sliding;
         if (native_rule) searchSlidingSpectra(residual, searched, &excluded, r_sliding);
@@ -5247,7 +5248,7 @@ void FLASHTnTAlgorithm::run(const MSExperiment& map, const std::vector<FASTAFile
         }
       }
       std::vector<std::vector<ProteinHit>> t_hits(dspecs.size()), t_ladder_hits(dspecs.size()), t_prsms(dspecs.size());
-      std::vector<std::vector<FLASHHelperClasses::Tag>> t_gapped_tags(dspecs.size());
+      std::vector<std::vector<TopDownHelperClasses::Tag>> t_gapped_tags(dspecs.size());
 #ifdef _OPENMP
       const bool target_over_spectra = (int)searched.size() >= omp_get_max_threads();
 #else
@@ -7195,7 +7196,7 @@ void FLASHTnTAlgorithm::keepBestPerSpectrum_(std::vector<ProteinHit>& hits, cons
   hits.swap(kept);
 }
 
-void FLASHTnTAlgorithm::getProteoformHitsMatchedBy(const FLASHHelperClasses::Tag& tag, std::vector<ProteinHit>& hits) const
+void FLASHTnTAlgorithm::getProteoformHitsMatchedBy(const TopDownHelperClasses::Tag& tag, std::vector<ProteinHit>& hits) const
 {
   int index = tag.getIndex();
 
@@ -7217,7 +7218,7 @@ void FLASHTnTAlgorithm::releaseResults()
   releaseRawSpectra_();
 }
 
-void FLASHTnTAlgorithm::getTags(std::vector<FLASHHelperClasses::Tag>& tags) const
+void FLASHTnTAlgorithm::getTags(std::vector<TopDownHelperClasses::Tag>& tags) const
 {
   for (const auto& tag : tags_)
   {
