@@ -656,7 +656,7 @@ public:
       Second, all data processing entries are searched for a centroiding step.
       If that is unsuccessful as well and @p query_data is true, the data is fed into PeakTypeEstimator().
 
-      @param [query_data] If SpectrumSettings and DataProcessing information are not sufficient, should the data be queried? (potentially expensive)
+      @param[in] query_data If SpectrumSettings and DataProcessing information are not sufficient, should the data be queried? (potentially expensive)
       @return The spectrum type (centroided, profile or unknown)
     */
     SpectrumSettings::SpectrumType getType(const bool query_data) const;
