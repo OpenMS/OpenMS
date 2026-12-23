@@ -49,6 +49,10 @@ else()
   add_test(NAME OpenDIAWorkflow_test COMMAND OpenDIAWorkflow_test ${CMAKE_CURRENT_BINARY_DIR})
 endif()
 
+add_executable(OpenDIAFeatureSpill_test FeatureSpill_test.cpp)
+target_link_libraries(OpenDIAFeatureSpill_test PRIVATE OpenDIA_impl)
+add_test(NAME OpenDIAFeatureSpill_test COMMAND OpenDIAFeatureSpill_test)
+
 add_executable(OpenDIASearch_test Search_test.cpp)
 target_link_libraries(OpenDIASearch_test PRIVATE OpenDIA_impl)
 add_test(NAME OpenDIASearch_test COMMAND OpenDIASearch_test)

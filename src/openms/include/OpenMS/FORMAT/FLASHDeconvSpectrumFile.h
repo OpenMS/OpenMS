@@ -24,10 +24,12 @@ namespace OpenMS
   public:
     /**
             @brief write the header in the tsv output file (spectrum level)
+
+            The columns are listed at writeDeconvolvedMasses().
             @param[out] os output stream to the output file
             @param[in] ms_level ms level of the spectrum
-            @param[out] detail if set true, detailed information of the mass (e.g., peak list for the mass) is written
-            @param[out] report_decoy if set true, decoy and qvalue information will be written.
+            @param[in] detail if set true, detailed information of the mass (e.g., peak list for the mass) is written
+            @param[in] report_decoy if set true, decoy and qvalue information will be written.
             @param[in] write_abundance if set true (FLASHDeconv -quant), the MS1 header ends with the columns Abundance and AbundanceTraceCount.
        */
     static void writeDeconvolvedMassesHeader(std::ostream& os,
@@ -39,25 +41,32 @@ namespace OpenMS
           @brief write the deconvolved masses in the output file (spectrum level)
           @param[in,out] dspec deconvolved spectrum to write (the row index of each mass is stored in its peak group)
           @param[out] os output stream to the output file
-          @param[out] file_name the output file name that the deconvolved masses will be written.
+          @param[in] file_name name of the input spectrum file, written in the column FileName
           @param[in] avg averagine information to calculate monoisotopic and average mass difference within this function. In PeakGroup (peaks of DeconvolvedSpectrum) only monoisotopic mass is recorded. To write both monoisotopic and average masses, their mass difference should be calculated using this averagine information.
           @param[in] decoy_avg averagine for noise decoy
           @param[in] tol mass tolerance
-          @param[out] write_detail if this is set, more detailed information on each mass will be written in the output file.
-          @param[out] report_decoy if set true, decoy and qvalue information will be written.
-          @param[out] noise_decoy_weight noise decoy weight of the spectrum's MS level: how often each noise decoy mass is written on average (deterministic)
+          @param[in] write_detail if this is set, more detailed information on each mass will be written in the output file.
+          @param[in] report_decoy if set true, decoy and qvalue information will be written.
+          @param[in] noise_decoy_weight noise decoy weight of the spectrum's MS level: how often each noise decoy mass is written on average (deterministic)
           @param[in] abundances (FLASHDeconv -quant) per mass of @p dspec (by its position): the abundance and the number of raw mass traces it is
           summed over, appended to each MS1 row (nan and 0 for a decoy). Without it, the rows are written as before.
-          Default MS1 headers are:
-            FileName, ScanNum, TargetDecoyType, RetentionTime, MassCountInSpec, AverageMass, MonoisotopicMass,
-            SumIntensity, MinCharge, MaxCharge,
-            PeakCount, IsotopeCosine, ChargeScore, MassSNR, ChargeSNR, RepresentativeCharge, RepresentativeMzStart, RepresentativeMzEnd, setQscore, PerChargeIntensity, PerIsotopeIntensity
 
-      Default MS2 headers include MS1 headers plus:
-        PrecursorScanNum, PrecursorMz, PrecursorIntensity, PrecursorCharge, PrecursorSNR, PrecursorMonoisotopicMass, PrecursorQscore
+      The columns (see writeDeconvolvedMassesHeader()) are, for MS1:
+        Index, FileName, ScanNum, FeatureIndex, [TargetDecoyType], RetentionTime, MassCountInSpec, AverageMass, MonoisotopicMass,
+        SumIntensity, MinCharge, MaxCharge, PeakCount, IsotopeCosine, ChargeCosine, ChargeScore, MassSNR, ChargeSNR, AveragePPMError,
+        RepresentativeCharge, RepresentativeMzStart, RepresentativeMzEnd, Qscore, Qscore2D, [Qvalue]
 
-      Detailed MS1 and MS2 headers include all corresponding headers above plus:
-        PeakMZs, PeakIntensities, PeakCharges, PeakMasses, PeakIsotopeIndices, PeakPPMErrors
+      For MS2 and higher, the columns PrecursorScanNum, PrecursorFeatureIndex, PrecursorMz, PrecursorPeakIntensity, PrecursorCharge,
+      PrecursorSNR, PrecursorMonoisotopicMass, PrecursorQscore, PrecursorQscore2D, DeconvolvedPrecursorPeakMzWithinIsolationWindow,
+      DeconvolvedPrecursorPeakIntensityWithinIsolationWindow, PrecursorMassIntensityWithinIsolationWindow, MassCountWithinIsolationWindow,
+      MassesWithinIsolationWindow, MassIntensityRatiosWithinIsolationWindow, TotalPeakIntensityWithinIsolationWindow and
+      [PrecursorQvalue, DecoyPrecursorMass, DecoyPrecursorWeight] follow PeakCount (and the peak columns of @p write_detail).
+
+      With @p write_detail, PeakCount is followed by PeakMZs, PeakIntensities, PeakCharges, PeakMasses, PeakIsotopeIndices, PeakPPMErrors,
+      NoisePeakMZs, NoisePeakIntensities, NoisePeakCharges, NoisePeakMasses, NoisePeakIsotopeIndices and NoisePeakPPMErrors, and the
+      columns PerChargeIntensity and PerIsotopeIntensity are added after Qscore2D (and Qvalue).
+
+      Columns in brackets are written only with @p report_decoy. With @p abundances, Abundance and AbundanceTraceCount end the MS1 rows.
     */
     static void writeDeconvolvedMasses(DeconvolvedSpectrum& dspec,
                                        std::ostream& os,
