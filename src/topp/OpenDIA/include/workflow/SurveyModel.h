@@ -57,5 +57,5 @@ namespace OpenMS::OpenDIA::SurveyModel
   */
   std::vector<double> learnedSurvey(const AnalysisLibrary& lib, const std::vector<std::size_t>& pair_of, std::size_t pairs,
                                     const std::vector<std::uint32_t>& precursor, const std::vector<float>& x, const std::vector<float>& s1,
-                                    const std::function<void(const std::string&)>& say);
+                                    const std::function<void(const std::string&)>& say, std::vector<double>* row_score = nullptr);
 }

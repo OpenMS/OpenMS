@@ -159,8 +159,7 @@ namespace OpenMS::OpenDIA
     /// Calibrate on the spectrum-search panel from the start (the library panel is the fallback, once), if the search
     /// pool has more pairs than the panel takes.
     bool panel_search_first = false;
-    /// Candidate peaks per precursor (best co-elution first). 0 = automatic: AUTO_INITIAL_PEAKS in the survey and the
-    /// first pass, then adaptiveMaxPeaks() of the first pass for the later passes.
+    /// Candidate peaks per precursor. 0 = automatic: AUTO_INITIAL_PEAKS in the survey and SURVEY_REFINE_PEAKS after RT refinement.
     std::size_t max_peaks = 0;
     double search_valley_fraction = 0.5;        ///< XicPickerOptions::valley_fraction of the candidate search.
     /// Multiplies the calibrated 1/K0 half width used by the search, the grid, the trace tensor and the interference
@@ -234,9 +233,15 @@ namespace OpenMS::OpenDIA
   /// q-value (run q including the transferred-subset q) at which the cross-run RT pass accepts a transferred target.
   /// Fixed, so the peptide and protein statistics (quantify) do not depend on the reporting cuts (ReportingOptions).
   inline constexpr double TRANSFER_Q = 0.01;
+  /// Run survey: pair winners up to this q are the claimants of the claim competition in the RT-refined pass. The RT
+  /// refinement trains only on the winners at q <= 0.01. A survey finds fewer IDs than a full pass: at 100-250 pg the
+  /// claimants at q <= 0.01 alone lost 2.6% of the precursors (PXD046357, PXD049412).
+  inline constexpr double SURVEY_CLAIM_Q = 0.2;
 
-  /// Candidate peaks per precursor of the survey and the first pass with RunOptions::max_peaks = 0.
+  /// Candidate peaks per precursor of the survey with RunOptions::max_peaks = 0.
   inline constexpr std::size_t AUTO_INITIAL_PEAKS = 10;
+  /// Candidate peaks of the RT-refined pass with RunOptions::max_peaks = 0.
+  inline constexpr std::size_t SURVEY_REFINE_PEAKS = 28;
 
   /**
     @brief Candidate peaks per precursor for the passes after the first (RunOptions::max_peaks = 0).
@@ -370,14 +375,18 @@ namespace OpenMS::OpenDIA
     /// (precursor ID, run RT).
     std::vector<std::pair<std::string, double>> calibrate_(const std::string& path, RunResult& result, const Log& say,
                                                            std::chrono::steady_clock::time_point t_run);
+    /// Stages 1 and 2 of the survey with the open spectrum cache and the calibration of @p calibrated. @p all_pairs:
+    /// stage 1 searches every target-decoy pair of the library (run stage); else AnalysisLibrary::search_pairs.
+    Survey surveySearch_(const std::string& path, const RunResult& calibrated, const Log& say, bool all_pairs);
     /// The library side of precursor @p pi for the calibration; false without fragments.
     bool describe_(std::uint32_t pi, CalibrationPrecursor& out) const;
     /// The finished spectrum-centric search (PanelSearch) of the run over the library's search pairs (both members
     /// calibrate), with all b and y ions of each sequence. With @p sample, over an even sample of
     /// CalibrationOptions::search_pool of them.
     /// With @p cal: the calibrated search of the survey (survey()), with the library fragments.
+    /// With @p pool: search these pairs instead of AnalysisLibrary::search_pairs (or calibration_pairs).
     PanelSearch panelSearch_(const std::string& path, const CalibrationOptions& options, const Log& say, bool sample = false,
-                             const CalibrationRT* cal = nullptr);
+                             const CalibrationRT* cal = nullptr, const PanelSearch::Pairs* pool = nullptr);
     /// Step 2: deliver each library precursor's candidates when its RT window closes. @p max_peaks: candidate peaks
     /// per precursor (0: RunOptions::max_peaks, else AUTO_INITIAL_PEAKS).
     void search_(const std::string& path, const CalibrationRT& cal, const std::vector<double>& rt_correction,
@@ -396,7 +405,7 @@ namespace OpenMS::OpenDIA
                          const std::vector<std::pair<std::string, double>>& anchors, const std::vector<double>& rt_correction,
                          double rt_tolerance_s, const Log& say, std::chrono::steady_clock::time_point t_run,
                          const std::vector<double>* claim_rank = nullptr, std::string_view pass = "initial",
-                         const std::vector<double>& rt_window = {});
+                         const std::vector<double>& rt_window = {}, const std::vector<char>* population = nullptr);
     /// Claim competition input from @p result's windows (two values per precursor, see run()).
     std::vector<double> claimRanks_(const RunResult& result, const Log& say) const;
     /// Optional peak-map export (RunOptions::peakmaps_path) of the final @p result, while the cache is open.
@@ -404,6 +413,8 @@ namespace OpenMS::OpenDIA
     /// Steps on the final @p result of a run, while the cache is open: the inference of peptidoforms
     /// (RunOptions::ipf.enabled, one more replay), then exportMaps_.
     void finishRun_(const std::string& path, RunResult& result, const Log& say);
+    /// Takes the larger thread budget of the run pool (RunPool::threadBudget) before @p stage, if any.
+    void rebalanceThreads_(const std::string& stage, const Log& say);
     /// Fit the ridge RT correction on @p train (library precursor indices, targets @p y in seconds, CV folds @p folds).
     /// Returns the per-precursor correction and the narrowed RT tolerance, or an empty correction when there are fewer
     /// than rt_refine_min_ids training rows.

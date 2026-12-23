@@ -24,7 +24,7 @@ get the runs in input order.
   Before each run starts, the available memory must hold one more peak, else the run waits.
 - `-parallel_runs <n>`: at most `n` runs at the same time, without the measurement.
 - The spectrum cache uses one cache for each concurrent run. Make sure that the cache directory has room for the selected number of runs.
-  A complete cache stays for a later stage that reads the same run again (FASTA survey to run stage, first pass to
+  A complete cache stays for a later stage that reads the same run again (FASTA survey to run stage, run stage to
   cross-run pass), but only while the disk has room for one more cache per concurrent run.
 - `-memory_limit <GB>`: the memory for the whole process. Default 0: the smallest of the cgroup memory limit of the job
   (also on a cgroup above the task), SLURM's memory request and the free system memory. A container can hide the job
@@ -54,22 +54,30 @@ Per run:
    The search, grid and interference use 0.6 × the calibrated 1/K0 half width (`-extraction:im_tolerance_scale`, with
    +4.3 % IDs at 1 % true FDP on the r ≈ 7 HeLa entrapment, calibration unchanged). `-extraction:im_tolerance_scale 1` restores
    the calibrated width.
-2. **Candidate search** with the calibrated library: native-scan XIC peak picking, up to 10 peaks per precursor in the first
-   pass. The later passes keep a count from the co-elution ranks of the first-pass IDs (`-extraction:max_peaks 0`,
-   default; a fixed count otherwise). A
+2. **Run survey** with the calibrated library and the spectrum cache of the run (about 1-3 s): a spectrum-centric search
+   of every target-decoy pair, then a fragment and MS1 search around the best spectrum of each pair. A survey model
+   trained on this run only scores the pairs (pooled pair q-values). The log line `Run survey:` gives the counts.
+   - **RT refine**: a ridge RT correction on sequence composition is fitted from the survey pair winners at a fixed
+     q ≤ 0.01. `-report:q` does not change this cut. The full search uses the corrected RTs and a narrower RT window.
+     With fewer than `-calibration:rt_refine_min_ids` winners, or with `-calibration:no_rt_refine`, it uses the
+     calibration RT map.
+   - The survey pair winners at q ≤ 0.2 are the claimants of the claim competition (see below).
+3. **Candidate search** (the only full search of the run before the cross-run pass): native-scan XIC peak picking, up
+   to 28 peaks per precursor (`-extraction:max_peaks 0`, default; a fixed count otherwise). A
    fragment's value in a scan is the sum of the points inside its m/z and 1/K0 window (on diaPASEF, one fragment is
    many points of a frame), as in the extraction grid and the calibration.
-3. **Population**: every candidate of each target-decoy pair whose best candidate has at least 3 supporting fragments.
-4. **One more pass over the spectra** collects the scoring evidence: 6-fragment traces (each fragment within ±10 ppm,
+4. **Population**: every candidate of each target-decoy pair whose best candidate has at least 3 supporting fragments.
+5. **One more pass over the spectra** collects the scoring evidence: 6-fragment traces (each fragment within ±10 ppm,
    `-scoring:trace_tolerance_ppm`) and apex b/y ions (a match counts above the median peak intensity of the spectrum), and the 12-fragment grid of every window. A grid is held only while its
    window is open.
-5. **51 scorer features**:
+6. **55 scorer features**:
    - search 6 (with the co-elution rank of the peak and the peaks in the window), boundary 5, b/y ions 2, 12-fragment evidence 6, fragment deficit 3, shared-signal interference 4;
    - evidence block 12 (core fragment and MS1 mass error, MS1 co-elution, isotope and area, MS2 area, ion-mobility
      centroid, co-elution and share);
    - matched filter 9 (`mt_`; per-fragment robust z, leave-one-out correlation, cosine, dominance, LLR);
-   - charge-state siblings 4 (`s_n`, `s_co`, `s_best`, `s_best_d`, from the first scoring pass; see step 6).
-6. **Scoring**:
+   - charge-state siblings 4 (`s_n`, `s_co`, `s_best`, `s_best_d`, from the first scoring round; see step 7);
+   - claim competition 4 (`cc_*`).
+7. **Scoring**:
    - `OpenDIA::CrossFitScorer`, three folds by peptide family. Seeds are the calibration anchors' windows and decoy
      windows. The scorer is a small network with a decoy-whitened readout and two self-training rounds (the first also keeps
      the seed positives; more rounds follow while the positives grow by more than the q share), then one window
@@ -90,18 +98,15 @@ Per run:
      The per-fold q-value has a floor: every q of a fold is at least 1 / T, with T the fold's target pair winners.
      Thus a fold needs at least 100 target winners before its own targets can reach q ≤ 0.01. Each fold has its own
      floor. A warning is logged for each fold that has target winners but none at q ≤ 0.01.
-7. **RT refine**: a ridge RT correction on sequence composition is fitted from the run's own target IDs at a fixed
-   q ≤ 0.01. `-report:q` does not change this cut. Then steps 2-6 run again with corrected RTs and a narrower RT
-   window (`-calibration:no_rt_refine` skips it, about half the wall time). The second pass adds four claim-competition
-   features (`cc_*`).
 
-**Claim competition.** The second pass lets a strong first-pass result claim shared fragment signal from a weaker
-candidate. A precursor can claim only if its first-pass pair winner has q ≤ 0.01. Targets and decoys follow the same
-rule. The fixed cut q = 0.01 only selects the claimants. It does not depend on `-report:q`. A claimant ranks by its
-first-pass score. It can claim from a window only if its rank is higher than the rank of the window's own precursor.
+**Claim competition.** The full search lets a strong survey result claim shared fragment signal from a weaker
+candidate. A precursor can claim only if it is the survey pair winner at q ≤ 0.2. Targets and decoys follow the same
+rule. The fixed cut q = 0.2 only selects the claimants. It does not depend on `-report:q`. A survey finds fewer IDs
+than a full search: at 100-250 pg (PXD046357, PXD049412) claimants at q ≤ 0.01 alone lost 2.6 % of the precursors.
+A claimant ranks by its survey score. It can claim from a window only if its rank is higher than the rank of the window's own precursor.
 A precursor that is not a claimant has no rank, so every claimant ranks above it. Precursors of one peptide family share
 `family_seed` (the unmodified target sequence). This includes the decoy of a target, its charge states and its modified
-forms. A precursor cannot claim from a window of its own family. The rule uses no label other than the first-pass
+forms. A precursor cannot claim from a window of its own family. The rule uses no label other than the survey
 q-value. It does not use the target or decoy status. Thus targets and decoys compete with the same chance, and the
 paired target-decoy competition stays valid.
 
@@ -295,7 +300,7 @@ peak-map extraction overhead. XIPM is separate from QPX for now, with candidate 
 - Search: 30-40 s.
 - Evidence pass: 5-6 min. It holds about 90,000 open 12-fragment grids and the 6-fragment trace tensor of 1.6 M windows.
 - Scorer: 1-2 min.
-- Calibration adds 1-2 passes; the RT refine second pass repeats search, evidence and scoring.
+- Calibration adds 1-2 passes; the run survey takes 1-3 s from the spectrum cache.
 
 ## Interference features
 

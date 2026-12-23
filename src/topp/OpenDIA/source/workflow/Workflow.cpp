@@ -8,6 +8,8 @@
 
 #include <workflow/Workflow.h>
 #include <workflow/CrossRunRT.h>
+#include <workflow/RunPool.h>
+#include <workflow/SurveyModel.h>
 
 #include <extraction/FragmentGrid.h>
 #include <extraction/ParallelSort.h>
@@ -28,6 +30,7 @@
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/FORMAT/OPTIONS/PeakFileOptions.h>
 #include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/SysInfo.h>
 
 #include <algorithm>
@@ -909,11 +912,11 @@ namespace OpenMS::OpenDIA
   }
 
   PanelSearch RunAnalysis::panelSearch_(const std::string& path, const CalibrationOptions& options, const Log& say, bool sample,
-                                        const CalibrationRT* cal)
+                                        const CalibrationRT* cal, const PanelSearch::Pairs* pool_override)
   {
     const auto t0 = std::chrono::steady_clock::now();
     const auto& lib = library_;
-    const auto& pool = lib.search_pairs.empty() ? lib.calibration_pairs : lib.search_pairs;
+    const auto& pool = pool_override != nullptr ? *pool_override : (lib.search_pairs.empty() ? lib.calibration_pairs : lib.search_pairs);
     PanelSearch::Pairs eligible;
     const auto eligible_member = [&](std::uint32_t pi)
     {
@@ -1196,15 +1199,17 @@ namespace OpenMS::OpenDIA
       result.log.push_back(line + memoryNote());
       if (log_) log_(result.log.back());
     };
-    const auto t_run = std::chrono::steady_clock::now();
-    struct CacheScope
-    {
-      RunAnalysis& analysis;
-      const std::string& path;
-      ~CacheScope() { analysis.closeCache_(path); }
-    } cache_scope{*this, path};
+    struct CacheScope { RunAnalysis& analysis; const std::string& path; ~CacheScope() { analysis.closeCache_(path); } } cache_scope{*this, path};
     openCache_(path, say);
-    calibrate_(path, result, say, t_run);
+    calibrate_(path, result, say, std::chrono::steady_clock::now());
+    auto surveyed = surveySearch_(path, result, say, false);
+    surveyed.calibration_json = std::move(result.calibration_json);
+    surveyed.log = std::move(result.log);
+    return surveyed;
+  }
+
+  RunAnalysis::Survey RunAnalysis::surveySearch_(const std::string& path, const RunResult& result, const Log& say, bool all_pairs)
+  {
     Survey survey;
     const std::size_t np = library_.precursors.size();
     SearchPeak none;
@@ -1215,7 +1220,23 @@ namespace OpenMS::OpenDIA
     {
       // Stage 1: the calibrated spectrum search. The best spectrum of a precursor gives its apex.
       const CalibrationRT& cal = result.calibration;
-      const PanelSearch search = panelSearch_(path, options_.calibration, say, false, &cal);
+      // The FASTA survey library sets search_pairs to every pair. In the run stage, the survey searches every
+      // target-decoy pair of the library (search_pairs or calibration_pairs can hold fewer).
+      PanelSearch::Pairs every_pair;
+      if (all_pairs)
+      {
+        constexpr auto none_pi = std::numeric_limits<std::uint32_t>::max();
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> members(library_.pairs, {none_pi, none_pi});
+        for (std::uint32_t i = 0; i < np; ++i)
+        {
+          const auto& p = library_.precursors[i];
+          if (p.pair >= members.size()) continue;
+          (p.decoy ? members[p.pair].second : members[p.pair].first) = i;
+        }
+        for (const auto& m : members)
+          if (m.first != none_pi && m.second != none_pi) every_pair.push_back(m);
+      }
+      const PanelSearch search = panelSearch_(path, options_.calibration, say, false, &cal, every_pair.empty() ? nullptr : &every_pair);
       for (std::size_t k = 0; k < search.pairs().size(); ++k)
         for (std::size_t side = 0; side < 2; ++side)
         {
@@ -1274,8 +1295,6 @@ namespace OpenMS::OpenDIA
       };
       search_(path, result.calibration, {}, options_.survey_stage2_window_s, say, keep_nearest, "survey2", &apex, true);
     }
-    survey.calibration_json = std::move(result.calibration_json);
-    survey.log = std::move(result.log);
     return survey;
   }
 
@@ -1288,10 +1307,7 @@ namespace OpenMS::OpenDIA
       result.log.push_back(line + memoryNote());
       if (log_) log_(result.log.back());
     };
-    auto& lib = library_;
     const auto t_run = std::chrono::steady_clock::now();
-    // Run-local spectrum cache (RunOptions::spectrum_cache_dir): written during the first read, replayed by the later
-    // passes, removed when the run ends (also on an exception).
     struct CacheScope
     {
       RunAnalysis& analysis;
@@ -1300,77 +1316,103 @@ namespace OpenMS::OpenDIA
     } cache_scope{*this, path};
     openCache_(path, say);
     const auto anchors = calibrate_(path, result, say, t_run);
-    const CalibrationRT& cal = result.calibration;
-
-    // Steps 2-6.
     result.anchors = anchors;
-    searchAndScore_(path, result, anchors, {}, cal.tolerance_s, say, t_run, nullptr, "initial");
-    result.rt_correction.clear();
-    result.rt_tolerance_s = cal.tolerance_s;
-    // Candidate peaks of the later passes from the co-elution ranks of the first pass's q <= 0.01 target winners
-    // (adaptiveMaxPeaks), at most the 90th percentile of the peaks their RT windows held.
-    std::vector<std::uint32_t> best(lib.precursors.size(), UINT32_MAX);
-    for (std::uint32_t i = 0; i < result.windows.size(); ++i)
+    const auto survey_start = std::chrono::steady_clock::now();
+    const auto survey = surveySearch_(path, result, say, true);
+    const double survey_seconds = seconds(survey_start);
+    const auto& lib = library_;
+    std::vector<std::size_t> pair_of(lib.precursors.size());
+    std::size_t pairs = 0;
+    for (std::size_t i = 0; i < lib.precursors.size(); ++i)
     {
-      const auto& w = result.windows[i];
-      auto& b = best[w.precursor];
-      if (b == UINT32_MAX || w.score > result.windows[b].score) b = i;
+      pair_of[i] = lib.precursors[i].pair;
+      pairs = std::max(pairs, pair_of[i] + 1);
     }
+    std::vector<double> pair_mass(pairs, 0.0);
+    for (std::size_t i = 0; i < lib.precursors.size(); ++i)
+      if (!lib.precursors[i].decoy) pair_mass[pair_of[i]] = (lib.precursors[i].mz - 1.007276) * lib.precursors[i].charge;
+    std::vector<std::uint32_t> precursor;
+    std::vector<float> x, s1;
+    std::vector<double> apex;
+    for (std::size_t i = 0; i < lib.precursors.size(); ++i)
+    {
+      const auto* second = survey.secondPeak(i);
+      if (!second || survey.best[i].precursor == UINT32_MAX) continue;
+      const auto features = SurveyModel::stage2Features(lib, static_cast<std::uint32_t>(i), survey.best[i], *second,
+                                                        survey.rt_tolerance_s, pair_mass[pair_of[i]]);
+      precursor.push_back(static_cast<std::uint32_t>(i));
+      x.insert(x.end(), features.begin(), features.end());
+      s1.push_back(static_cast<float>(survey.best[i].coelution));
+      apex.push_back(second->rt_apex);
+    }
+    std::vector<double> row_score;
+    const auto stat = SurveyModel::learnedSurvey(lib, pair_of, pairs, precursor, x, s1, say, &row_score);
+    std::vector<double> target(pairs, 0.0), decoy(pairs, 0.0);
+    std::vector<std::size_t> target_row(pairs, SIZE_MAX), decoy_row(pairs, SIZE_MAX);
+    for (std::size_t r = 0; r < precursor.size(); ++r)
+    {
+      const auto pi = precursor[r];
+      auto& values = lib.precursors[pi].decoy ? decoy : target;
+      auto& rows = lib.precursors[pi].decoy ? decoy_row : target_row;
+      if (row_score[r] >= values[pair_of[pi]]) values[pair_of[pi]] = row_score[r], rows[pair_of[pi]] = r;
+    }
+    const auto q = SurveyModel::pairQ(target, decoy);
     std::vector<std::size_t> train;
     std::vector<double> y;
     std::vector<std::uint32_t> folds;
-    for (std::uint32_t pi = 0; pi < lib.precursors.size(); ++pi)
+    std::vector<double> claim_rank(2 * lib.precursors.size(), std::numeric_limits<double>::quiet_NaN());
+    std::size_t target_hits = 0, decoy_hits = 0;
+    const std::size_t stage1_precursors = std::count_if(survey.best.begin(), survey.best.end(), [](const auto& peak) { return peak.precursor != UINT32_MAX; });
+    for (std::size_t k = 0; k < pairs; ++k)
     {
-      const auto& p = lib.precursors[pi];
-      if (p.decoy || !p.has_library_rt || best[pi] == UINT32_MAX || !(result.windows[best[pi]].q_value <= 0.01)) continue;
-      train.push_back(pi);
-      y.push_back(result.windows[best[pi]].peak.rt_apex - cal.map(p.library_rt));
-      folds.push_back(p.rt_fold);
-    }
-    if (options_.max_peaks == 0)
-    {
-      std::vector<std::size_t> counts(AUTO_INITIAL_PEAKS, 0), found;
-      for (const auto pi : train)
+      const auto tr = target_row[k], dr = decoy_row[k];
+      const bool target_wins = tr != SIZE_MAX && (dr == SIZE_MAX || target[k] > decoy[k]);
+      const auto row = target_wins ? tr : dr;
+      if (row == SIZE_MAX || q[k] > SURVEY_CLAIM_Q) continue;
+      const auto pi = precursor[row];
+      claim_rank[2 * pi] = row_score[row];
+      claim_rank[2 * pi + 1] = apex[row];
+      if (q[k] > 0.01) continue;
+      if (!lib.precursors[pi].decoy && lib.precursors[pi].has_library_rt && std::isfinite(lib.precursors[pi].library_rt))
       {
-        const auto& peak = result.windows[best[pi]].peak;
-        const auto rank = static_cast<std::size_t>(peak.peak_rank);
-        if (rank < counts.size()) ++counts[rank];
-        found.push_back(static_cast<std::size_t>(peak.peaks_in_window));
+        train.push_back(pi);
+        y.push_back(apex[row] - result.calibration.map(lib.precursors[pi].library_rt));
+        folds.push_back(lib.precursors[pi].rt_fold);
       }
-      std::size_t cap = AUTO_INITIAL_PEAKS;
-      if (!found.empty())
-      {
-        const auto p90 = found.begin() + static_cast<std::ptrdiff_t>(found.size() * 9 / 10);
-        std::nth_element(found.begin(), p90, found.end());
-        cap = *p90;
-      }
-      result.max_peaks = adaptiveMaxPeaks(counts, AUTO_INITIAL_PEAKS, 0.01, cap);
-      say("Candidate peaks: automatic, " + std::to_string(AUTO_INITIAL_PEAKS) + " in the first pass, " + std::to_string(result.max_peaks) +
-          " after it (" + std::to_string(train.size()) + " first-pass IDs, at most " + std::to_string(cap) + ")");
+      (lib.precursors[pi].decoy ? decoy_hits : target_hits) += 1;
     }
-    if (!options_.rt_refine)
-    {
-      finishRun_(path, result, say);
-      return result;
-    }
-    // Per-run ridge RT correction from the first pass's own q <= 0.01 target IDs, then a
-    // second search, extraction and scoring pass with corrected RTs and a narrower RT window.
-    const auto refined = refineRT_(train, y, folds, cal.tolerance_s, "RT refine", say);
+    say("Run survey: stage1_precursors=" + std::to_string(stage1_precursors) + " stage2_rows=" + std::to_string(precursor.size()) +
+        " stage2_pairs=" + std::to_string(pairs) + " hits_target=" + std::to_string(target_hits) + " hits_decoy=" + std::to_string(decoy_hits) +
+        " training_ids=" + std::to_string(train.size()) + " survey_seconds=" + std::to_string(survey_seconds));
+    // One full search. The survey hits give the RT refinement (if there are sufficient hits) and the claim competition.
+    std::pair<std::vector<double>, double> refined{{}, result.calibration.tolerance_s};
+    if (options_.rt_refine && train.size() >= options_.rt_refine_min_ids)
+      refined = refineRT_(train, y, folds, result.calibration.tolerance_s, "RT refine (run survey)", say);
     if (refined.first.empty())
     {
-      finishRun_(path, result, say);
-      return result;
+      refined.second = result.calibration.tolerance_s;
+      say("RT refinement is not available. Search with the calibration RT map.");
     }
-    // Release the first pass before the second.
-    const std::vector<double> claim_rank = claimRanks_(result, say);
-    std::vector<RunWindow>().swap(result.windows);
-    std::vector<float>().swap(result.features);
-    result.feature_names.clear();
-    searchAndScore_(path, result, anchors, refined.first, refined.second, say, t_run, &claim_rank, "rt_refined");
+    result.max_peaks = options_.max_peaks == 0 ? SURVEY_REFINE_PEAKS : options_.max_peaks;
+    say("Candidate peaks: " + std::to_string(result.max_peaks));
     result.rt_correction = refined.first;
     result.rt_tolerance_s = refined.second;
+    searchAndScore_(path, result, anchors, refined.first, refined.second, say, t_run, &claim_rank, refined.first.empty() ? "calibrated" : "rt_refined");
     finishRun_(path, result, say);
     return result;
+  }
+
+  void RunAnalysis::rebalanceThreads_(const std::string& stage, const Log& say)
+  {
+    // A run left alone at the end takes every thread from its next stage on (the results do not depend on the threads).
+    const int budget = RunPool::threadBudget(options_.threads);
+    if (budget <= options_.threads) return;
+    options_.threads = budget;
+    SysInfo::setOmpThreadsOfThisThread(budget);
+#ifdef _OPENMP
+    if (!SysInfo::ompThreadCountIsGlobal()) omp_set_num_threads(budget);
+#endif
+    say("Threads: " + std::to_string(budget) + " from the " + stage + " (no run waiting)");
   }
 
   void RunAnalysis::finishRun_(const std::string& path, RunResult& result, const Log& say)
@@ -1509,6 +1551,26 @@ namespace OpenMS::OpenDIA
       return false;
     }
     const std::vector<double> claim_rank = claimRanks_(result, say);
+    // Population of the cross-run pass: the transferred pairs, the anchors (scorer seeds) and every pair confident in
+    // the earlier pass.
+    std::vector<char> population = take;
+    {
+      const auto add_pair = [&](std::uint32_t pi)
+      {
+        population[pi] = 1;
+        const auto partner = lib.precursors[pi].decoy_partner;
+        if (partner < population.size()) population[partner] = 1;
+      };
+      for (const auto& [id, rt] : result.anchors)
+      {
+        const auto it = lib.index.find(id);
+        if (it != lib.index.end()) add_pair(it->second);
+      }
+      for (const auto& w : result.windows)
+        if (w.q_value <= 0.01 && !lib.precursors[w.precursor].decoy) add_pair(w.precursor);
+      say("Cross-run population: precursors=" +
+          std::to_string(std::count(population.begin(), population.end(), char(1))) + " of " + std::to_string(population.size()));
+    }
     std::vector<RunWindow> old_windows = std::move(result.windows);
     std::vector<float> old_features = std::move(result.features);
     std::vector<std::string> old_names = std::move(result.feature_names);
@@ -1517,7 +1579,8 @@ namespace OpenMS::OpenDIA
     result.feature_names.clear();
     try
     {
-      searchAndScore_(path, result, result.anchors, correction, result.rt_tolerance_s, say, t_run, &claim_rank, "cross_run", window);
+      searchAndScore_(path, result, result.anchors, correction, result.rt_tolerance_s, say, t_run, &claim_rank, "cross_run", window,
+                      population.empty() ? nullptr : &population);
     }
     catch (const RunDataError& e)
     {
@@ -1620,10 +1683,12 @@ namespace OpenMS::OpenDIA
   void RunAnalysis::searchAndScore_(const std::string& path, RunResult& result,
                                     const std::vector<std::pair<std::string, double>>& anchors, const std::vector<double>& rt_correction,
                                     double rt_tolerance_s, const Log& say, std::chrono::steady_clock::time_point t_run,
-                                    const std::vector<double>* claim_rank, std::string_view pass, const std::vector<double>& rt_window)
+                                    const std::vector<double>* claim_rank, std::string_view pass, const std::vector<double>& rt_window,
+                                    const std::vector<char>* population)
   {
     auto& lib = library_;
     const CalibrationRT& cal = result.calibration;
+    rebalanceThreads_("pass " + std::string(pass), say);
 
     // 2. Search with the calibrated library (RTs shifted by the per-precursor correction when given).
     {
@@ -1636,6 +1701,8 @@ namespace OpenMS::OpenDIA
       std::vector<std::uint32_t> pair_support(lib.pairs, 0);
       const auto collect = [&](std::uint32_t pi, std::span<const SearchCandidate> peaks)
       {
+        // A restricted population (cross-run pass) drops the other precursors before extraction and scoring.
+        if (population != nullptr && !(*population)[pi]) return;
         auto& support = pair_support[lib.precursors[pi].pair];
         for (const auto& c : peaks)
         {
@@ -2196,6 +2263,7 @@ namespace OpenMS::OpenDIA
     std::vector<float>().swap(mf_block);
 
     // 6. Scorer.
+    rebalanceThreads_("scoring of pass " + std::string(pass), say);
     const auto t_score = std::chrono::steady_clock::now();
     CrossFitScorer::Input input;
     input.dimension = d;

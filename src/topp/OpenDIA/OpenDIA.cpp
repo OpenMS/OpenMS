@@ -77,21 +77,24 @@ namespace
         best survey evidence) to
         estimate the retention-time mapping, fragment and precursor m/z offsets and tolerances, ion-mobility mapping when available,
         and peak-boundary limits. The fitted values are written to a per-run calibration Parquet sidecar.</li>
+    <li><b>Survey the run.</b> A calibrated spectrum-centric search of every target-decoy pair of the library, then a
+        fragment and MS1 search around the best spectrum of each pair, scored by a survey model trained on this run
+        only. The pair winners at a fixed q <= 0.01 (independent of @p -report:q) train a sequence-composition RT
+        correction and a narrower RT window. Use @p -calibration:no_rt_refine to keep the calibration RT map. The pair
+        winners at q <= 0.2 are the claimants of the claim competition. The survey uses the spectrum cache of the run.</li>
     <li><b>Search candidate peaks.</b> The calibrated library is searched in the DIA data. Native-scan chromatograms
         are used to find candidate peaks, retaining the strongest candidate windows for each precursor and its decoy.
-        Candidate selection is performed using the calibrated RT, m/z and mobility coordinates.</li>
+        Candidate selection is performed using the calibrated m/z and mobility coordinates and the refined RT. This is
+        the only full search of the run before the cross-run pass.</li>
     <li><b>Collect scoring evidence.</b> A second spectrum pass extracts fragment traces, apex b/y-ion evidence,
         fragment-grid evidence, precursor evidence and shared-signal interference features for each candidate window.</li>
     <li><b>Score and estimate q-values.</b> A cross-fitted scorer is trained from calibration and decoy evidence,
         followed by sibling and hard-negative rescoring. The final precursor winner is selected within each target-decoy
         pair, and pooled paired target-decoy competition provides run-level q-values.</li>
-    <li><b>Refine retention time.</b> When enough target IDs pass a fixed q <= 0.01 (independent of @p -report:q), a
-        sequence-composition RT
-        correction is fitted from the run's own results. Search, evidence extraction and scoring are then repeated with
-        corrected RTs and a narrower RT window. Use @p -calibration:no_rt_refine to skip this optional second pass.</li>
     <li><b>Align runs (two or more runs).</b> After every run is analysed, run-to-run RT maps are fitted on the
         precursors confident (run q <= 0.01) in both runs. A precursor (target or decoy) confident in another run is
-        searched again in this run around its mapped apex RT, in a window sized from the runs and the number of runs
+        searched again in this run around its mapped apex RT, together with the pairs confident in this run and the
+        calibration anchors, in a window sized from the runs and the number of runs
         that identified it. A pair member without a mapped apex of its own is searched in its partner's window. Search,
         evidence extraction and scoring are then repeated for each run that has a fitted map and precursors to transfer;
         the other runs keep their result, as does a run whose new search cannot be scored. A
@@ -299,7 +302,7 @@ protected:
                           "panel if it fails)", false, true);
     setValidStrings_("calibration:panel", {"library", "search"});
     registerIntOption_("extraction:max_peaks", "<n>", 0, "Advanced: candidate peaks kept per precursor by the search, best fragment co-elution first "
-                       "(0: 10 in the first pass, then from the co-elution ranks of its identifications)", false, true);
+                       "(0: 10 in the run survey, 28 in the full search)", false, true);
     setMinInt_("extraction:max_peaks", 0);
     registerDoubleOption_("extraction:valley_fraction", "<fraction>", 0.5, "Advanced: in the search, two maxima stay separate candidate peaks only if the valley "
                           "between them is at most this fraction of the lower one (1 keeps every smoothed maximum)", false, true);
@@ -321,7 +324,7 @@ protected:
     registerIntOption_("scoring:trace_tensor_gb", "<GiB>", 64, "Advanced: hard cap on the 6-fragment trace tensor in GiB (about 6.1 KiB per candidate window with ion mobility); "
                        "raise it for very large libraries, memory permitting", false, true);
     setMinInt_("scoring:trace_tensor_gb", 1);
-    registerFlag_("calibration:no_rt_refine", "Advanced: skip the per-run RT refinement: by default a ridge RT correction on sequence composition is fitted from the run's own target IDs at a fixed q <= 0.01 (independent of -report:q) after a first pass, then search, extraction and scoring run again with corrected RTs and a narrower RT window (about 1.8-1.9x wall time)", true);
+    registerFlag_("calibration:no_rt_refine", "Advanced: skip the per-run RT refinement: by default a ridge RT correction on sequence composition is fitted from the run survey's target IDs at a fixed q <= 0.01 (independent of -report:q), and the full search uses the corrected RTs and a narrower RT window. With this flag the full search uses the calibration RT map", true);
     registerFlag_("calibration:no_cross_run_rt", "Advanced: skip the cross-run RT pass: by default, with two or more runs, each run can be "
                   "searched, extracted and scored once more after all runs. A precursor (target or decoy) confident (run q <= 0.01) in "
                   "another run is searched around its apex RT there, mapped to this run by run-to-run RT maps, in a narrow window "

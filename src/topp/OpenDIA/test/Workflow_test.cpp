@@ -705,6 +705,35 @@ void runPoolTests()
     require(order == std::vector<std::size_t>{0, 1, 2}, "RunPool keeps input order without OpenMP synchronization");
   }
   {
+    // Two runs at the same time (2 threads each of 4). Outside a run the budget is the given number. While a run waits
+    // or both run, a run keeps its share; once run 0 ended and none waits, run 1 may take all 4 threads.
+    require(RunPool::threadBudget(3) == 3, "RunPool::threadBudget outside a pool keeps the threads");
+    RunPool::Options two = one;
+    two.parallel_runs = 2;
+    two.openmp_synchronization = true;
+    std::atomic<bool> first_done{false};
+    std::atomic<bool> both_started{false};
+    std::atomic<int> started{0};
+    int shared_budget = 0, lone_budget = 0;
+    RunPool::run({1, 1}, two, [&](std::size_t r, int t, bool)
+    {
+      if (++started == 2) both_started = true;
+      while (!both_started) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      if (r == 0)
+      {
+        shared_budget = RunPool::threadBudget(t);
+        first_done = true;
+        return;
+      }
+      while (!first_done) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      // Run 0 counts as running until its worker leaves the analysis.
+      for (int i = 0; i < 2000 && RunPool::threadBudget(t) == t; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      lone_budget = RunPool::threadBudget(t);
+    });
+    require(shared_budget == 2, "RunPool::threadBudget keeps the share while runs share the threads");
+    require(lone_budget == 4, "RunPool::threadBudget gives a lone last run every thread");
+  }
+  {
     constexpr std::size_t GB = 1024 * 1024;
     std::atomic<int> running{0}, most{0};
     std::atomic<std::size_t> memory{4 * GB};
