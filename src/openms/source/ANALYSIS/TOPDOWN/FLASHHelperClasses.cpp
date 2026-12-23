@@ -33,7 +33,8 @@ namespace OpenMS
   FLASHHelperClasses::PrecalculatedAveragine::PrecalculatedAveragine(const double min_mass, const double max_mass, const double delta, CoarseIsotopePatternGenerator& generator,
                                                                      const bool use_RNA_averagine, const double decoy_iso_distance) :
       mass_interval_(delta),
-      min_mass_(min_mass)
+      min_mass_(min_mass),
+      max_mass_(max_mass)
   {
     // the mass grid
     std::vector<double> masses;

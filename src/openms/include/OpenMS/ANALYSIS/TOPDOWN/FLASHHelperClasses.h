@@ -88,6 +88,8 @@ namespace OpenMS
       double mass_interval_;
       /// Lower bound of the cached mass range (the @c min_mass passed to the constructor).
       double min_mass_;
+      /// Upper bound of the cached mass range (the @c max_mass passed to the constructor); 0 for an empty cache.
+      double max_mass_ = 0;
       /// Convert @p mass to a bin index. Clamps to @c [0, isotopes_.size()-1] for out-of-range inputs (no throw).
       Size massToIndex_(double mass) const;
 
@@ -98,6 +100,12 @@ namespace OpenMS
       const IsotopeDistribution& getReference_(double mass) const
       {
         return isotopes_[massToIndex_(mass)];
+      }
+
+      /// true if the cache is not empty and was calculated up to at least @p mass, i.e. a lookup of @p mass is not clamped to a lighter bin
+      bool coversMass_(double mass) const
+      {
+        return ! isotopes_.empty() && mass <= max_mass_;
       }
 
     public:

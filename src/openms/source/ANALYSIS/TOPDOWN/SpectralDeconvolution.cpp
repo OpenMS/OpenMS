@@ -228,6 +228,15 @@ namespace OpenMS
 
   void SpectralDeconvolution::performSpectrumDeconvolution(const MSSpectrum& spec, const int scan_number, const PeakGroup& precursor_peak_group)
   {
+    // Lookups beyond the averagine are clamped to its last bin, which gives false masses without any error; an empty one cannot be read.
+    // Checked here and not when it is set, as max_mass may change afterwards.
+    if (! activeAveragine_().coversMass_(max_mass_))
+    {
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+        "The averagine does not cover the parameter max_mass (" + StringUtils::toStr(max_mass_)
+        + " Da). Call calculateAveragine() after setting the parameters, or setAveragine() with one calculated up to max_mass.");
+    }
+
     // Every bitsets_.impl access is reached through this function, so this is the only place a
     // moved-from instance needs its bitsets recreated. Keep it that way.
     if (!bitsets_.impl) bitsets_.impl = std::make_unique<Bitsets::Impl>();
@@ -382,12 +391,12 @@ namespace OpenMS
   {
     CoarseIsotopePatternGenerator generator(300);
 
-    auto iso = use_RNA_averagine ? generator.estimateFromRNAWeight(current_max_mass_) : generator.estimateFromPeptideWeight(current_max_mass_);
+    auto iso = use_RNA_averagine ? generator.estimateFromRNAWeight(max_mass_) : generator.estimateFromPeptideWeight(max_mass_);
     iso.trimRight(0.0001 * iso.getMostAbundant().getIntensity());
     auto max_isotope = std::max(200, (int)iso.size());
 
     generator.setMaxIsotope(max_isotope);
-    avg_ = FLASHHelperClasses::PrecalculatedAveragine(50, current_max_mass_, 25, generator, use_RNA_averagine,
+    avg_ = FLASHHelperClasses::PrecalculatedAveragine(50, max_mass_, 25, generator, use_RNA_averagine,
                                                       target_decoy_type_ == PeakGroup::noise_decoy ? Constants::ISOTOPE_MASSDIFF_55K_U * noise_iso_delta_ : -1);
     avg_.setMaxIsotopeIndex((int)(max_isotope - 1));
     shared_avg_.reset();

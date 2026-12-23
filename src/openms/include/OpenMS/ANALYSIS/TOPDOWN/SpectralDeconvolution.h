@@ -62,6 +62,7 @@ namespace OpenMS
       @param[in] spec the original spectrum
       @param[in] scan_number scan number from input spectrum.
       @param[in] precursor_peak_group precursor peak group
+      @throws Exception::InvalidParameter if the averagine was not calculated or set, or does not reach up to the parameter max_mass
     */
     void performSpectrumDeconvolution(const MSSpectrum& spec, int scan_number, const PeakGroup& precursor_peak_group);
 
@@ -71,7 +72,7 @@ namespace OpenMS
     /// get calculated averagine. Call after calculateAveragine is called.
     const PrecalculatedAveragine& getAveragine();
 
-    /// set calculated averagine
+    /// set calculated averagine. It has to reach up to the parameter max_mass, which performSpectrumDeconvolution checks.
     void setAveragine(const PrecalculatedAveragine& avg);
 
     /** @brief set targeted or excluded masses for targeted deconvolution. Masses are targeted or excluded in all ms levels.

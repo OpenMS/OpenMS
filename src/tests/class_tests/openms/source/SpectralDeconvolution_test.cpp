@@ -115,6 +115,51 @@ START_SECTION(DeconvolvedSpectrum& getDeconvolvedSpectrum())
 }
 END_SECTION
 
+START_SECTION([EXTRA] performSpectrumDeconvolution needs an averagine up to max_mass)
+{
+  const auto deconvolve = [&](SpectralDeconvolution& algo) { algo.performSpectrumDeconvolution(input[3], 4, PeakGroup()); };
+  const auto with_max_mass = [&](double max_mass) {
+    SpectralDeconvolution algo;
+    Param param = fd_param;
+    param.setValue("max_mass", max_mass);
+    algo.setParameters(param);
+    return algo;
+  };
+
+  // never calculated
+  SpectralDeconvolution algo = with_max_mass(50000.);
+  TEST_EXCEPTION(Exception::InvalidParameter, deconvolve(algo))
+
+  // too short; the parameter may also follow the averagine
+  SpectralDeconvolution light = with_max_mass(10000.);
+  light.calculateAveragine(false);
+  algo.setAveragine(light.getAveragine());
+  TEST_EXCEPTION(Exception::InvalidParameter, deconvolve(algo))
+  Param param = algo.getParameters();
+  param.setValue("max_mass", 10000.);
+  algo.setParameters(param);
+  deconvolve(algo);
+  TEST_FALSE(algo.getDeconvolvedSpectrum().empty())
+  param.setValue("max_mass", 10001.);
+  algo.setParameters(param);
+  TEST_EXCEPTION(Exception::InvalidParameter, deconvolve(algo))
+
+  // one that reaches further is fine
+  algo.setAveragine(fd_algo.getAveragine());
+  deconvolve(algo);
+  TEST_FALSE(algo.getDeconvolvedSpectrum().empty())
+
+  // calculateAveragine covers max_mass, also after an MSn spectrum whose precursor is lighter
+  PeakGroup precursor(1, 2, true);
+  precursor.push_back(FLASHHelperClasses::LogMzPeak());
+  precursor.setMonoisotopicMass(1000.);
+  algo.performSpectrumDeconvolution(input[5], 6, precursor);
+  algo.calculateAveragine(false);
+  deconvolve(algo);
+  TEST_FALSE(algo.getDeconvolvedSpectrum().empty())
+}
+END_SECTION
+
 START_SECTION((DeconvolvedSpectrum& performSpectrumDeconvolution(const MSSpectrum &spec, const std::vector< DeconvolvedSpectrum > &survey_scans, const int scan_number, const bool write_detail, const std::map< int, std::vector< std::vector< double >>> &precursor_map_for_FLASHIda)))
 {
   fd_algo.performSpectrumDeconvolution(input[3], 4, PeakGroup());
