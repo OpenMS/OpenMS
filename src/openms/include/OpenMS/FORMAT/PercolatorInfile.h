@@ -73,7 +73,7 @@ namespace OpenMS
       * 
       * @param[in] score_name The name of the primary score to be used for ranking peptide hits.
       * 
-      * @param[out] extra_scores A list of additional score names that should be extracted and stored in each `PeptideHit`.
+      * @param[in] extra_scores A list of additional score names that should be extracted and stored in each `PeptideHit`.
       * 
       * @param[out] filenames Will be populated with the unique raw file names extracted from the input data.
       * 

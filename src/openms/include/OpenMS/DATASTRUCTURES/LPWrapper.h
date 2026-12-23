@@ -396,7 +396,7 @@ public:
     /**
       @brief Write LP formulation to a file.
 
-      @param[out] filename output filename; HiGHS determines the format from the extension (e.g. '.mps', '.lp')
+      @param[in] filename output filename; HiGHS determines the format from the extension (e.g. '.mps', '.lp')
       @param[in] format Ignored; kept for backwards compatibility.
      */
     void writeProblem(const std::string& filename, const WriteFormat format) const;

@@ -83,7 +83,7 @@ namespace OpenMS
     /**
       @brief Stores QC data in mzQC file with JSON format
       @param[in] input_file mzML input file name
-      @param[out] output_file mzQC output file name
+      @param[in] output_file mzQC output file name
       @param[in] exp MSExperiment to extract QC data from, prior sortSpectra() and updateRanges() required
       @param[in] contact_name name of the person creating the mzQC file
       @param[in] contact_address contact address (mail/e-mail or phone) of the person creating the mzQC file

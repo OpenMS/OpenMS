@@ -164,7 +164,7 @@ namespace OpenMS
     /**
      * @brief Computes an initial QT clustering of the points in the hash grid
      * 
-     * @param[in,out] grid the grid is used to find new features for clusters that have to be updated
+     * @param[in] grid the grid is used to find new features for clusters that have to be updated
      * @param[in,out] cluster_heads the heap where the QTClusters are inserted
      * @param[in] cluster_data vector where the BulkData objects of the clusters are stored
      * @param[out] handles vector where handles of the inserted clusters are stored
@@ -205,7 +205,7 @@ namespace OpenMS
      * 3. invalidate clusters whose center has been used by the current best
      * 
      * @param[in] element_mapping the element mapping is used to update clusters and updated itself
-     * @param[in,out] grid the grid is used to find new features for clusters that have to be updated
+     * @param[in] grid the grid is used to find new features for clusters that have to be updated
      * @param[in] cluster_heads the heap is updated for changing clusters and popped in the end
      * @param[in] elements the features that now have to be removed from other clusters than the current best
      * @param[in] handles used to access clusters if we know their id from the element mapping
@@ -234,7 +234,7 @@ namespace OpenMS
     /**
      * @brief Adds elements to the cluster based on the elements hashed in the grid
      * 
-     * @param[in,out] grid the grid is used to find neighboring features the cluster
+     * @param[in] grid the grid is used to find neighboring features the cluster
      * @param[in] cluster cluster to which the new elements are added
      */ 
     void addClusterElements_(const Grid& grid, QTCluster& cluster);

@@ -719,7 +719,7 @@ namespace OpenMS
     /**
        @brief Extracts all unique peptide sequences from a list of peptide IDs
 
-       @param[in,out] peptides Input
+       @param[in] peptides Input
        @param[out] sequences Output
        @param[in] ignore_mods Extract sequences without modifications?
     */
@@ -819,7 +819,7 @@ namespace OpenMS
        @brief Update protein groups after protein hits were filtered
 
        @param[in] groups Input/output protein groups
-       @param[in,out] hits Available protein hits (all others are removed from the groups)
+       @param[in] hits Available protein hits (all others are removed from the groups)
 
        @return Returns whether the groups are still valid (which is the case if only whole groups, if any, were removed).
     */
@@ -828,7 +828,7 @@ namespace OpenMS
     /**
        @brief Update protein hits after protein groups were filtered
 
-       @param[in,out] groups Available protein groups with protein accessions to keep
+       @param[in] groups Available protein groups with protein accessions to keep
        @param[in] hits Input/output hits (all others are removed from the groups)
     */
     static void removeUngroupedProteins(const std::vector<ProteinIdentification::ProteinGroup>& groups, std::vector<ProteinHit>& hits);

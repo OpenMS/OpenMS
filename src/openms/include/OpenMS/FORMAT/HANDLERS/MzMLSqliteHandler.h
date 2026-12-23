@@ -81,7 +81,7 @@ public:
       /**
           @brief Read an set of spectra (potentially restricted to a subset)
 
-          @param[in] exp The result
+          @param[out] exp The result
           @param[in] indices A list of indices restricting the resulting spectra only to those specified here
           @param[in] meta_only Only read the meta data
       */
@@ -91,7 +91,7 @@ public:
           @brief Read an set of chromatograms (potentially restricted to a subset)
 
           @param[out] exp The result
-          @param[out] indices A list of indices restricting the resulting chromatograms only to those specified here
+          @param[in] indices A list of indices restricting the resulting chromatograms only to those specified here
           @param[in] meta_only Only read the meta data
       */
       void readChromatograms(std::vector<MSChromatogram> & exp, const std::vector<int> & indices, bool meta_only = false) const;
@@ -137,8 +137,8 @@ public:
           @brief Get spectral indices around a specific retention time
 
           @param[in] RT The retention time
-          @param[out] deltaRT Tolerance window around RT (if less or equal than zero, only the first spectrum *after* RT is returned)
-          @param[out] indices Spectra to consider (if empty, all spectra are considered)
+          @param[in] deltaRT Tolerance window around RT (if less or equal than zero, only the first spectrum *after* RT is returned)
+          @param[in] indices Spectra to consider (if empty, all spectra are considered)
           @return The indices of the spectra within RT +/- deltaRT
       */
       std::vector<size_t> getSpectraIndicesbyRT(double RT, double deltaRT, const std::vector<int> & indices) const;
@@ -174,7 +174,7 @@ public:
       /**
           @brief Write an experiment to disk
 
-          @param[out] exp The data to write
+          @param[in] exp The data to write
       */
       void writeExperiment(const MSExperiment & exp);
 
@@ -208,7 +208,7 @@ public:
 
           @note This is a low level function, do not call this function unless you know what you are doing!
 
-          @param[out] exp The result data structure
+          @param[in] exp The result data structure
           @param[in] write_full_meta Add full meta information into sql tables
       */
       void writeRunLevelInformation(const MSExperiment& exp, bool write_full_meta);

@@ -50,7 +50,7 @@ namespace OpenMS
     /**
       @brief Append a value to an Arrow builder, throwing on failure.
 
-      @param[in,out] status  Arrow status returned by the append call
+      @param[in] status  Arrow status returned by the append call
       @param[in] column      Column name (used in error messages)
 
       @throws Exception::InvalidValue if the status is not OK

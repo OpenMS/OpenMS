@@ -76,7 +76,7 @@ namespace OpenMS
     void setAveragine(const PrecalculatedAveragine& avg);
 
     /** @brief set targeted or excluded masses for targeted deconvolution. Masses are targeted or excluded in all ms levels.
-     *  @param[out] masses target masses to set
+     *  @param[in] masses target masses to set
         @param[in] exclude if set, masses are excluded.
      */
     void setTargetMasses(const std::vector<double>& masses, bool exclude = false);
@@ -100,7 +100,7 @@ namespace OpenMS
      * @param[in] a_start non zero start index of a
      * @param[in] a_end non zero end index of a (exclusive)
      * @param[in] b vector b
-     * @param[out] offset element index offset between a and b
+     * @param[in] offset element index offset between a and b
      * @param[in] min_iso_len minimum isotope size. If isotope size is less than this, return 0
      */
     static float getCosine(const std::vector<float>& a, int a_start, int a_end, const IsotopeDistribution& b, int offset, int min_iso_len);
@@ -109,7 +109,7 @@ namespace OpenMS
     /** @brief Examine intensity distribution over isotope indices. Also determines the most plausible isotope index or, monoisotopic mono_mass
         @param[in] mono_mass monoisotopic mass
         @param[in] per_isotope_intensities vector of intensities associated with each isotope - aggregated through charges
-        @param[in] offset output offset between input monoisotopic mono_mass and determined monoisotopic mono_mass
+        @param[out] offset output offset between input monoisotopic mono_mass and determined monoisotopic mono_mass
         @param[in] avg precalculated averagine
         @param[in] iso_int_shift isotope shift in per_isotope_intensities.
         @param[in] window_width isotope offset value range. If -1, set automatically.
@@ -122,8 +122,8 @@ namespace OpenMS
 
     /**
      *  set target dummy type for the SpectralDeconvolution run. All masses from the target SpectralDeconvolution run will have the target_decoy_type_.
-     * @param[out] target_decoy_type  This target_decoy_type_ specifies if a PeakGroup is a target (0), charge dummy (1), noise dummy (2), or isotope dummy (3)
-     * @param[out] target_dspec_for_decoy_calcualtion target masses from normal deconvolution
+     * @param[in] target_decoy_type  This target_decoy_type_ specifies if a PeakGroup is a target (0), charge dummy (1), noise dummy (2), or isotope dummy (3)
+     * @param[in] target_dspec_for_decoy_calcualtion target masses from normal deconvolution
      */
     void setTargetDecoyType(PeakGroup::TargetDecoyType target_decoy_type, const DeconvolvedSpectrum& target_dspec_for_decoy_calcualtion);
 
