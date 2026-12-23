@@ -115,7 +115,7 @@ START_SECTION(DeconvolvedSpectrum& getDeconvolvedSpectrum())
 }
 END_SECTION
 
-START_SECTION([EXTRA] performSpectrumDeconvolution needs an averagine up to max_mass)
+START_SECTION([EXTRA] performSpectrumDeconvolution needs an averagine from 50 Da to max_mass)
 {
   const auto deconvolve = [&](SpectralDeconvolution& algo) { algo.performSpectrumDeconvolution(input[3], 4, PeakGroup()); };
   const auto with_max_mass = [&](double max_mass) {
@@ -142,6 +142,11 @@ START_SECTION([EXTRA] performSpectrumDeconvolution needs an averagine up to max_
   TEST_FALSE(algo.getDeconvolvedSpectrum().empty())
   param.setValue("max_mass", 10001.);
   algo.setParameters(param);
+  TEST_EXCEPTION(Exception::InvalidParameter, deconvolve(algo))
+
+  // starts above 50 Da
+  CoarseIsotopePatternGenerator generator(300);
+  algo.setAveragine(FLASHHelperClasses::PrecalculatedAveragine(5000., 20000., 25., generator, false));
   TEST_EXCEPTION(Exception::InvalidParameter, deconvolve(algo))
 
   // one that reaches further is fine

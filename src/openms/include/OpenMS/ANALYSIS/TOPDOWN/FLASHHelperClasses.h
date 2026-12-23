@@ -102,10 +102,10 @@ namespace OpenMS
         return isotopes_[massToIndex_(mass)];
       }
 
-      /// true if the cache is not empty and was calculated up to at least @p mass, i.e. a lookup of @p mass is not clamped to a lighter bin
-      bool coversMass_(double mass) const
+      /// true if the cache is not empty and covers @p min_mass to @p max_mass, i.e. no lookup in that range is clamped to the first or last bin
+      bool coversMasses_(double min_mass, double max_mass) const
       {
-        return ! isotopes_.empty() && mass <= max_mass_;
+        return ! isotopes_.empty() && min_mass_ <= min_mass && max_mass <= max_mass_;
       }
 
     public:

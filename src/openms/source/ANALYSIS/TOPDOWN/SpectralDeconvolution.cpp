@@ -71,6 +71,7 @@ namespace OpenMS
   inline const std::vector<int> harmonic_charges_ {2, 3, 5, 7, 11};
   /// high and low charges are differently deconvolved. This value determines the (inclusive) threshold for low charge.
   inline const int low_charge_ = 10; // 10 inclusive
+  inline const double averagine_min_mass = 50; // Da, where the averagine has to start; the mass bins and the MSn mass range start there, too
   inline const double tol_div_factor = 2.5; // use narrow tolerance for deconvolution and at the end use the input tolerance to filter out overlapping masses.
 
   /// whether one of the @p n values at @p p equals @p value; four at a time, as the 16-bit lanes of 64-bit words (w has a zero lane iff
@@ -228,13 +229,13 @@ namespace OpenMS
 
   void SpectralDeconvolution::performSpectrumDeconvolution(const MSSpectrum& spec, const int scan_number, const PeakGroup& precursor_peak_group)
   {
-    // Lookups beyond the averagine are clamped to its last bin, which gives false masses without any error; an empty one cannot be read.
+    // Lookups outside the averagine are clamped to its first or last bin, which gives false masses without any error; an empty one cannot be read.
     // Checked here and not when it is set, as max_mass may change afterwards.
-    if (! activeAveragine_().coversMass_(max_mass_))
+    if (! activeAveragine_().coversMasses_(averagine_min_mass, max_mass_))
     {
       throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        "The averagine does not cover the parameter max_mass (" + StringUtils::toStr(max_mass_)
-        + " Da). Call calculateAveragine() after setting the parameters, or setAveragine() with one calculated up to max_mass.");
+        "The averagine does not cover " + StringUtils::toStr(averagine_min_mass) + " Da to the parameter max_mass (" + StringUtils::toStr(max_mass_)
+        + " Da). Call calculateAveragine() after setting the parameters, or setAveragine() with one that covers this range.");
     }
 
     // Every bitsets_.impl access is reached through this function, so this is the only place a
@@ -396,7 +397,7 @@ namespace OpenMS
     auto max_isotope = std::max(200, (int)iso.size());
 
     generator.setMaxIsotope(max_isotope);
-    avg_ = FLASHHelperClasses::PrecalculatedAveragine(50, max_mass_, 25, generator, use_RNA_averagine,
+    avg_ = FLASHHelperClasses::PrecalculatedAveragine(averagine_min_mass, max_mass_, 25, generator, use_RNA_averagine,
                                                       target_decoy_type_ == PeakGroup::noise_decoy ? Constants::ISOTOPE_MASSDIFF_55K_U * noise_iso_delta_ : -1);
     avg_.setMaxIsotopeIndex((int)(max_isotope - 1));
     shared_avg_.reset();
