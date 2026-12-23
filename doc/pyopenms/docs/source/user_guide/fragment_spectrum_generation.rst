@@ -178,6 +178,59 @@ individual fragment ion peaks as well as neutral losses adding an additional
 :math:`102` peaks (neutral losses easily recognizable by their :math:`10-fold` lower intensity
 in the simulated spectrum).
 
+Satellite Ions (d, v and w)
+***************************
+
+Electron-based (ETD, ECD, EThcD, EAD), high-energy CID and UVPD fragmentation also produce satellite ions, which
+lose (part of) the side chain of the residue at the cleavage site: d = a + H - loss,
+v = y - complete side chain and w = z+1 - loss. The w and d ions tell leucine from
+isoleucine, which have the same mass. They are off by default, also in
+``generateSpectrum()`` for every activation method, and are enabled with the parameters
+``add_d_ions``, ``add_v_ions`` and ``add_w_ions`` (intensities ``d_intensity``,
+``v_intensity`` and ``w_intensity``):
+
+.. code-block:: python
+    :linenos:
+
+    p3 = oms.Param()
+    p3.setValue("add_b_ions", "false")
+    p3.setValue("add_y_ions", "false")
+    p3.setValue("add_d_ions", "true")
+    p3.setValue("add_w_ions", "true")
+    p3.setValue("add_metainfo", "true")
+    tsg.setParameters(p3)
+    spec3 = oms.MSSpectrum()
+    tsg.getSpectrum(spec3, oms.AASequence.fromString("LIK"), 1, 1)
+    print(sorted(spec3.getStringDataArrays()[0]))
+
+.. code-block:: output
+
+    ['da2+', 'db2+', 'w1+', 'wa2+', 'wb2+']
+
+A residue without such a loss (e.g. Gly, Ala or Pro for d and w) or with a modification
+gives no peak, and, as for a1, the d1 ion needs ``add_first_prefix_ion``. Isoleucine and
+threonine lose either of two groups and therefore give two d and two w ions, named with
+the mzPAF subtype: as in mzPAF 1.0.1, ``a`` is the heavier ion (loss of CH3) and ``b``
+the lighter one (Ile: loss of C2H5, Thr: loss of OH). No neutral losses are added to
+satellite ions.
+
+:py:class:`~.MzPAF` computes the m/z of a single satellite ion. For Ile and Thr, a d or w
+annotation without the subtype is ambiguous and gives ``None``:
+
+.. code-block:: python
+    :linenos:
+
+    seq = oms.AASequence.fromString("GLITAK")
+    for text in ["wa3", "wb3", "w3"]:
+        mz = oms.MzPAF.calculateTheoreticalMZ(oms.MzPAF.parse(text), seq)
+        print(text, None if mz is None else round(mz, 4))
+
+.. code-block:: output
+
+    wa3 288.1554
+    wb3 286.1761
+    w3 None
+
 Predicted Fragment Intensities (PeptDeep)
 *****************************************
 

@@ -776,6 +776,43 @@ void runPoolTests()
     require(most == 1, "RunPool uses one run when sizing samples no peak");
   }
   {
+    // A measurement of an earlier call: with room for several peaks no run is measured alone (every run starts with
+    // others), and without room a run is measured alone as before.
+    constexpr std::size_t GB = 1024 * 1024;
+    for (const bool room : {true, false})
+    {
+      RunPool::Options automatic;
+      automatic.threads = 16;
+      automatic.cores = [] { return 16; };
+      automatic.openmp_synchronization = true;
+      automatic.process_memory_kb = [] { return std::size_t{4} * GB; };
+      automatic.available_memory_kb = [room](std::size_t& kb, std::string& source)
+      {
+        kb = (room ? 100 : 15) * GB;
+        source = "test";
+        return true;
+      };
+      RunPool::Options::Measurement measurement{10.0 * GB, 0.0, 8};
+      automatic.measurement = &measurement;
+      std::atomic<int> alone_runs{0};
+      std::vector<int> threads_of_run(3, 0);
+      RunPool::run({1, 2, 3}, automatic, [&](std::size_t r, int threads, bool alone)
+      {
+        alone_runs += alone;
+        threads_of_run[r] = threads;
+      });
+      if (room)
+      {
+        require(alone_runs == 0, "RunPool measures no run alone with an earlier measurement and room for two peaks");
+        require(threads_of_run == std::vector<int>{8, 8, 8}, "RunPool gives the measured thread share with an earlier measurement");
+      }
+      else
+      {
+        require(alone_runs >= 1, "RunPool measures a run alone when the earlier measurement leaves room for one peak only");
+      }
+    }
+  }
+  {
     // No sampled peak, but the measured run keeps memory, and the memory cannot hold the kept part of the other runs.
     // Only the calling thread (the measured run and its reads before and after) sees the kept memory, so the sampler
     // thread never sees a peak.

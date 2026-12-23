@@ -199,6 +199,49 @@ namespace OpenMS::OpenDIA
       }
       else
       {
+        // Sizes the pool from one run's memory: the kept memory of the remaining runs is set aside, and each run at the
+        // same time needs one transient peak. Returns the runs and the log line.
+        const auto size_by_memory = [&](double kept, std::size_t remaining, const std::string& measured)
+        {
+          std::string source;
+          const double free_kb = available_kb(source);
+          int by_memory = by_cores;
+          std::string memory_text;
+          if (free_kb < 0.0)
+          {
+            memory_text = "memory limit unknown, set -memory_limit";
+          }
+          else
+          {
+            const double room = free_kb - kept * static_cast<double>(remaining);
+            by_memory = static_cast<int>(std::clamp(room / transient_kb, 1.0, static_cast<double>(by_cores)));
+            memory_text = gigabytes(free_kb) + " available from " + source + ", kept per run " + gigabytes(kept) +
+                          ", transient per run " + gigabytes(transient_kb) + measured + ": " + std::to_string(by_memory) + " runs";
+            if (source == "free system memory")
+              memory_text += " (the machine's free memory: in a container or a job without a visible limit, set -memory_limit)";
+          }
+          const int runs_now = std::min({by_cores, by_memory, static_cast<int>(remaining)});
+          return std::make_pair(runs_now, "Parallel runs: " + std::to_string(runs_now) + " (cores " + std::to_string(cores) + " / " +
+                                              std::to_string(RunPool::THREADS_PER_RUN) + " threads per run: " +
+                                              std::to_string(by_cores) + " runs; " + memory_text + ")");
+        };
+        if (options.measurement != nullptr && options.measurement->transient_kb > 0.0 && options.measurement->threads == share)
+        {
+          // An earlier call measured a run with the same threads. If its peak lets several runs share the memory, none is
+          // measured alone: all start at once. Otherwise a run of this call is measured, as without the measurement.
+          transient_kb = options.measurement->transient_kb;
+          const auto [runs_now, line] = size_by_memory(options.measurement->kept_kb, runs, " (measured before)");
+          if (runs_now > 1)
+          {
+            parallel = runs_now;
+            measured_threads = share;
+            say(line);
+          }
+          else
+          {
+            transient_kb = 0.0;
+          }
+        }
         // Memory: the largest run alone, with the threads it would get with by_cores runs at the same time. A sampler
         // records the peak of the process. A run that fails with a RunDataError measures nothing: the next run is
         // measured.
@@ -238,8 +281,7 @@ namespace OpenMS::OpenDIA
           const double kept = std::max(0.0, process_kb() - before);
           const double sampled_peak = peak.load();
           transient_kb = sampled_peak > before ? sampled_peak - before : 0.0;
-          std::string source;
-          const double free_kb = available_kb(source);
+          if (options.measurement != nullptr && transient_kb > 0.0) *options.measurement = {transient_kb, kept, share};
           const std::size_t remaining = runs - next;
           if (remaining == 0) break;
           if (transient_kb <= 0.0)
@@ -250,24 +292,9 @@ namespace OpenMS::OpenDIA
             break;
           }
           measured_threads = share;
-          int by_memory = by_cores;
-          std::string memory_text;
-          if (free_kb < 0.0)
-          {
-            memory_text = "memory limit unknown, set -memory_limit";
-          }
-          else
-          {
-            const double room = free_kb - kept * static_cast<double>(remaining);
-            by_memory = static_cast<int>(std::clamp(room / transient_kb, 1.0, static_cast<double>(by_cores)));
-            memory_text = gigabytes(free_kb) + " available from " + source + ", kept per run " + gigabytes(kept) +
-                          ", transient per run " + gigabytes(transient_kb) + ": " + std::to_string(by_memory) + " runs";
-            if (source == "free system memory")
-              memory_text += " (the machine's free memory: in a container or a job without a visible limit, set -memory_limit)";
-          }
-          parallel = std::min({by_cores, by_memory, static_cast<int>(remaining)});
-          say("Parallel runs: " + std::to_string(parallel) + " (cores " + std::to_string(cores) + " / " +
-              std::to_string(RunPool::THREADS_PER_RUN) + " threads per run: " + std::to_string(by_cores) + " runs; " + memory_text + ")");
+          const auto [runs_now, line] = size_by_memory(kept, remaining, "");
+          parallel = runs_now;
+          say(line);
         }
         if (parallel == 0) parallel = by_cores; // every measured run failed: the cores decide
       }
