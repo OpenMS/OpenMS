@@ -253,6 +253,11 @@ namespace OpenMS
       {
         throw Exception::Precondition(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Decoy score distribution only contained NaN values.");
       }
+      if (sorted_targets.size() < 2)
+      {
+        // lfdr() estimates a density over the target p-values, which needs at least two of them.
+        throw Exception::Precondition(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Target score distribution needs at least two finite values to estimate the local FDR.");
+      }
 
       // OpenMS MultipleTesting expects compact target and decoy score vectors. The
       // target scores become the cutoff basis we later map result rows back onto.

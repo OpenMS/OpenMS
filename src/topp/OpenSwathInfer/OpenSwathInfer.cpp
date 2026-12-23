@@ -104,6 +104,11 @@ protected:
     config.lfdr_monotone = toBool_(getStringOption_("error_estimation:lfdr_monotone"));
     config.lfdr_transformation = getStringOption_("error_estimation:lfdr_transformation");
     config.lfdr_adj = getDoubleOption_("error_estimation:lfdr_adj");
+    if (!std::isfinite(config.lfdr_adj) || config.lfdr_adj <= 0.0)
+    {
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                        "error_estimation:lfdr_adj must be finite and positive.");
+    }
     config.lfdr_eps = getDoubleOption_("error_estimation:lfdr_eps");
     return config;
   }
@@ -341,7 +346,8 @@ protected:
     setValidStrings_("error_estimation:lfdr_monotone", {"true", "false"});
     registerStringOption_("error_estimation:lfdr_transformation", "<choice>", error_defaults.lfdr_transformation, "Transformation used by local FDR estimation.", false, true);
     setValidStrings_("error_estimation:lfdr_transformation", {"probit", "logit"});
-    registerDoubleOption_("error_estimation:lfdr_adj", "<num>", error_defaults.lfdr_adj, "Adjustment factor for local FDR estimation bandwidth.", false, true);
+    registerDoubleOption_("error_estimation:lfdr_adj", "<num>", error_defaults.lfdr_adj, "Positive adjustment factor for local FDR estimation bandwidth.", false, true);
+    setMinFloat_("error_estimation:lfdr_adj", std::numeric_limits<double>::min());
     registerDoubleOption_("error_estimation:lfdr_eps", "<num>", error_defaults.lfdr_eps, "Epsilon used to clip p-values before local FDR estimation.", false, true);
   }
 
@@ -350,11 +356,11 @@ protected:
     const std::string input_file = getStringOption_("in");
     const std::string output_file = getStringOption_("out");
     const std::vector<InferenceTask> tasks = getInferenceTasks_();
-    const std::string working_file = prepareWorkingOutput_(input_file, output_file);
-
-    OSWFile osw(working_file);
     const PeptidoformInferenceConfig peptidoform_config = getPeptidoformConfig_();
     const ErrorEstimationConfig error_config = getErrorConfig_();
+
+    const std::string working_file = prepareWorkingOutput_(input_file, output_file);
+    OSWFile osw(working_file);
     const bool has_run_specific_task = std::any_of(tasks.begin(), tasks.end(),
       [](const auto& task)
       {
