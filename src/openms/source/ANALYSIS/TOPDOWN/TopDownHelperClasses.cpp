@@ -23,7 +23,6 @@
 #include <map>
 #include <set>
 #include <exception>
-#include <typeinfo>
 #include <utility>
 
 namespace OpenMS

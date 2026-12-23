@@ -23,6 +23,20 @@ struct SharingDeconvolution : SpectralDeconvolution
   using SpectralDeconvolution::setSharedAveragine_;
 };
 
+/// Reads the private pools, to test that their memory is freed: access is not checked for the arguments of an explicit instantiation.
+template <auto intensities, auto positions, auto candidates>
+struct PoolReader
+{
+  /// allocated elements of three of the pools
+  friend std::vector<Size> poolCapacities(const SpectralDeconvolution& sd)
+  {
+    return {(sd.*intensities).capacity(), (sd.*positions).capacity(), (sd.*candidates).capacity()};
+  }
+};
+std::vector<Size> poolCapacities(const SpectralDeconvolution& sd);
+template struct PoolReader<&SpectralDeconvolution::mz_intensities_pool_, &SpectralDeconvolution::exact_mz_positions_pool_,
+                           &SpectralDeconvolution::candidate_pool_>;
+
 /// true if both spectra are not empty and hold the same masses (mono mass, intensity, charge and number of peaks)
 bool sameMasses(const DeconvolvedSpectrum& a, const DeconvolvedSpectrum& b)
 {
@@ -181,6 +195,14 @@ START_SECTION(([EXTRA] void setSharedAveragine_(std::shared_ptr<const Precalcula
   shared_algo.performSpectrumDeconvolution(input[3], 4, PeakGroup());
   own_algo.performSpectrumDeconvolution(input[3], 4, PeakGroup());
   TEST_TRUE(sameMasses(own_algo.getDeconvolvedSpectrum(), shared_algo.getDeconvolvedSpectrum()))
+
+  // setAveragine takes over the values it is given
+  SpectralDeconvolution::PrecalculatedAveragine marked = *shared;
+  marked.setMaxIsotopeIndex(123);
+  TEST_NOT_EQUAL(shared->getMaxIsotopeIndex(), 123)
+  shared_algo.setSharedAveragine_(shared);
+  shared_algo.setAveragine(marked);
+  TEST_EQUAL(shared_algo.getAveragine().getMaxIsotopeIndex(), 123)
 }
 END_SECTION
 
@@ -194,8 +216,10 @@ START_SECTION((void releasePools()))
     sd->performSpectrumDeconvolution(input[3], 4, PeakGroup());
   }
 
-  // the result survives
+  // the memory is freed, the result survives
+  for (Size capacity : poolCapacities(released)) { TEST_TRUE(capacity > 0) }
   released.releasePools();
+  for (Size capacity : poolCapacities(released)) { TEST_EQUAL(capacity, 0) }
   TEST_TRUE(sameMasses(kept.getDeconvolvedSpectrum(), released.getDeconvolvedSpectrum()))
 
   // deconvolving again gives the same as without releasing the pools
