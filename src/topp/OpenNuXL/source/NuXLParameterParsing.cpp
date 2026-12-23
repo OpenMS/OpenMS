@@ -282,7 +282,7 @@ NuXLParameterParsing::getFeasibleFragmentAdducts(const std::string &exp_pc_adduc
       // we are finished with nucleotides in string if first loss/gain is encountered
       if (*exp_pc_it == '+' || *exp_pc_it == '-') break;
 
-      // count occurence of nucleotide
+      // count occurrence of nucleotide
       if (!exp_pc_nucleotide_count.contains(*exp_pc_it))
       {
         exp_pc_nucleotide_count[*exp_pc_it] = 1;
