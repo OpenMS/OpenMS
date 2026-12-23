@@ -17,6 +17,23 @@
 using namespace OpenMS;
 using namespace std;
 
+/// makes the protected setter available, as FLASHDeconvAlgorithm does
+struct SharingDeconvolution : SpectralDeconvolution
+{
+  using SpectralDeconvolution::setSharedAveragine_;
+};
+
+/// true if both spectra are not empty and hold the same masses (mono mass, intensity, charge and number of peaks)
+bool sameMasses(const DeconvolvedSpectrum& a, const DeconvolvedSpectrum& b)
+{
+  if (a.empty() || a.size() != b.size()) { return false; }
+  for (Size i = 0; i < a.size(); ++i)
+  {
+    if (! (a[i] == b[i]) || a[i].getRepAbsCharge() != b[i].getRepAbsCharge() || a[i].size() != b[i].size()) { return false; }
+  }
+  return true;
+}
+
 START_TEST(SpectralDeconvolution, "$Id$")
 
 /////////////////////////////////////////////////////////////
@@ -133,37 +150,37 @@ START_SECTION((DeconvolvedSpectrum& performSpectrumDeconvolution(const MSSpectru
 }
 END_SECTION
 
-START_SECTION((void setSharedAveragine(std::shared_ptr<const PrecalculatedAveragine> avg)))
+START_SECTION(([EXTRA] void setSharedAveragine_(std::shared_ptr<const PrecalculatedAveragine> avg)))
 {
-  SpectralDeconvolution own_algo, shared_algo;
+  SpectralDeconvolution own_algo;
+  SharingDeconvolution shared_algo;
   own_algo.setParameters(fd_param);
   own_algo.calculateAveragine(false);
   shared_algo.setParameters(fd_param);
 
-  TEST_EXCEPTION(Exception::InvalidParameter, shared_algo.setSharedAveragine(nullptr))
+  TEST_EXCEPTION(Exception::InvalidParameter, shared_algo.setSharedAveragine_(nullptr))
 
   auto shared = std::make_shared<const SpectralDeconvolution::PrecalculatedAveragine>(own_algo.getAveragine());
-  shared_algo.setSharedAveragine(shared);
+  shared_algo.setSharedAveragine_(shared);
   TEST_TRUE(&shared_algo.getAveragine() == shared.get())
 
   // the same averagine, owned or shared, finds the same masses
   own_algo.performSpectrumDeconvolution(input[3], 4, PeakGroup());
   shared_algo.performSpectrumDeconvolution(input[3], 4, PeakGroup());
-  const DeconvolvedSpectrum& own_result = own_algo.getDeconvolvedSpectrum();
-  const DeconvolvedSpectrum& shared_result = shared_algo.getDeconvolvedSpectrum();
-  TEST_FALSE(own_result.empty())
-  TEST_EQUAL(shared_result.size(), own_result.size())
-  for (Size i = 0; i < std::min(own_result.size(), shared_result.size()); ++i)
-  {
-    TEST_TRUE(shared_result[i] == own_result[i]) // mono mass and intensity
-  }
+  TEST_TRUE(sameMasses(own_algo.getDeconvolvedSpectrum(), shared_algo.getDeconvolvedSpectrum()))
 
-  // calculateAveragine and setAveragine return to the own averagine
+  // calculateAveragine and setAveragine return to the own averagine, which is complete again
   shared_algo.calculateAveragine(false);
   TEST_FALSE(&shared_algo.getAveragine() == shared.get())
-  shared_algo.setSharedAveragine(shared);
+  shared_algo.performSpectrumDeconvolution(input[3], 4, PeakGroup());
+  own_algo.performSpectrumDeconvolution(input[3], 4, PeakGroup());
+  TEST_TRUE(sameMasses(own_algo.getDeconvolvedSpectrum(), shared_algo.getDeconvolvedSpectrum()))
+  shared_algo.setSharedAveragine_(shared);
   shared_algo.setAveragine(*shared);
   TEST_FALSE(&shared_algo.getAveragine() == shared.get())
+  shared_algo.performSpectrumDeconvolution(input[3], 4, PeakGroup());
+  own_algo.performSpectrumDeconvolution(input[3], 4, PeakGroup());
+  TEST_TRUE(sameMasses(own_algo.getDeconvolvedSpectrum(), shared_algo.getDeconvolvedSpectrum()))
 }
 END_SECTION
 
@@ -176,25 +193,15 @@ START_SECTION((void releasePools()))
     sd->calculateAveragine(false);
     sd->performSpectrumDeconvolution(input[3], 4, PeakGroup());
   }
-  TEST_FALSE(kept.getDeconvolvedSpectrum().empty())
 
-  // the result survives, and deconvolving again gives the same as without releasing the pools
+  // the result survives
   released.releasePools();
-  for (int run = 0; run < 2; ++run) // 0: the first result, 1: after deconvolving again
-  {
-    if (run == 1)
-    {
-      kept.performSpectrumDeconvolution(input[3], 4, PeakGroup());
-      released.performSpectrumDeconvolution(input[3], 4, PeakGroup());
-    }
-    const DeconvolvedSpectrum& expected = kept.getDeconvolvedSpectrum();
-    const DeconvolvedSpectrum& result = released.getDeconvolvedSpectrum();
-    TEST_EQUAL(result.size(), expected.size())
-    for (Size i = 0; i < std::min(expected.size(), result.size()); ++i)
-    {
-      TEST_TRUE(result[i] == expected[i])
-    }
-  }
+  TEST_TRUE(sameMasses(kept.getDeconvolvedSpectrum(), released.getDeconvolvedSpectrum()))
+
+  // deconvolving again gives the same as without releasing the pools
+  kept.performSpectrumDeconvolution(input[3], 4, PeakGroup());
+  released.performSpectrumDeconvolution(input[3], 4, PeakGroup());
+  TEST_TRUE(sameMasses(kept.getDeconvolvedSpectrum(), released.getDeconvolvedSpectrum()))
 }
 END_SECTION
 

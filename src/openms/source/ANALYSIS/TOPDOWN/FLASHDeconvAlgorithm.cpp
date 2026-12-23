@@ -38,6 +38,15 @@ namespace OpenMS
 inline const Size max_peak_count_for_centroid_ = 3e4;
 inline const Size max_peak_count_for_profile_ = 1e5;
 
+namespace
+{
+  /// a worker's instance, which can use the averagine of the instance of the same kind that it takes its parameters from
+  struct WorkerDeconvolution : SpectralDeconvolution
+  {
+    using SpectralDeconvolution::setSharedAveragine_;
+  };
+}
+
 FLASHDeconvAlgorithm::FLASHDeconvAlgorithm(): DefaultParamHandler("FLASHDeconvAlgorithm"), ProgressLogger()
 {
   // FLASHIda log file read somewhere. ida_log_file_ should be updated.
@@ -526,7 +535,7 @@ void FLASHDeconvAlgorithm::runSpectralDeconvolution_(MSExperiment& map, std::vec
   // spectra are deconvolved one after the other.
   struct SpectrumWorker
   {
-    SpectralDeconvolution sd, noise_decoy_sd, signal_decoy_sd;
+    WorkerDeconvolution sd, noise_decoy_sd, signal_decoy_sd;
   };
   std::vector<SpectrumWorker> workers;
 #ifdef _OPENMP
@@ -550,14 +559,14 @@ void FLASHDeconvAlgorithm::runSpectralDeconvolution_(MSExperiment& map, std::vec
       for (auto& worker : workers)
       {
         worker.sd.setParameters(sd_param);
-        worker.sd.setSharedAveragine(avg);
+        worker.sd.setSharedAveragine_(avg);
         if (! report_decoy_) continue;
         worker.noise_decoy_sd.setParameters(sd_noise_decoy_.getParameters());
         worker.noise_decoy_sd.setTargetDecoyType(PeakGroup::TargetDecoyType::noise_decoy, worker.sd.getDeconvolvedSpectrum());
-        worker.noise_decoy_sd.setSharedAveragine(noise_decoy_avg);
+        worker.noise_decoy_sd.setSharedAveragine_(noise_decoy_avg);
         worker.signal_decoy_sd.setParameters(sd_signal_decoy_.getParameters());
         worker.signal_decoy_sd.setTargetDecoyType(PeakGroup::TargetDecoyType::signal_decoy, worker.sd.getDeconvolvedSpectrum());
-        worker.signal_decoy_sd.setSharedAveragine(avg);
+        worker.signal_decoy_sd.setSharedAveragine_(avg);
       }
     }
   }
@@ -828,9 +837,9 @@ void FLASHDeconvAlgorithm::determineTolerance_(const MSExperiment& map, const Pa
     std::vector<std::exception_ptr> failures(positions.size());
 #pragma omp parallel
     {
-      SpectralDeconvolution sd;
+      WorkerDeconvolution sd;
       sd.setParameters(p);
-      sd.setSharedAveragine(shared_avg);
+      sd.setSharedAveragine_(shared_avg);
 #pragma omp for schedule(dynamic, 1)
       for (SignedSize k = 0; k < (SignedSize)positions.size(); k++)
       {
