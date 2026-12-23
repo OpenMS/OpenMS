@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <set>
 #include <stdexcept>
 
@@ -505,12 +506,14 @@ namespace
     owned_non_z2_decoy.compounds = owned_out.compounds;
     owned_non_z2_decoy.proteins = owned_out.proteins;
     size_t legacy_z2_doubly = 0, owned_z2_transitions = 0, owned_z2_doubly = 0, owned_z3_doubly = 0;
-    std::set<std::string> legacy_z2_had_doubly;
+    std::set<std::string> legacy_z2_decoys, legacy_z2_had_doubly;
+    std::map<std::string, size_t> owned_z2_counts;
     for (const auto& transition : legacy_out.transitions)
     {
       const int z = compoundCharge(legacy_out, transition.peptide_ref);
       if (transition.decoy && z == 2)
       {
+        legacy_z2_decoys.insert(transition.peptide_ref);
         if (transition.fragment_charge == 2)
         {
           ++legacy_z2_doubly;
@@ -528,6 +531,7 @@ namespace
       if (transition.decoy && z == 2)
       {
         ++owned_z2_transitions;
+        ++owned_z2_counts[transition.peptide_ref];
         owned_z2_doubly += transition.fragment_charge == 2;
         require(transition.fragment_charge == 1, "charge-2 decoys keep only charge 1 fragments");
       }
@@ -545,17 +549,24 @@ namespace
     require(owned_z2_transitions > 0, "charge-2 decoys have transitions");
     require(owned_z2_doubly == 0, "charge-2 decoys keep no charge 2 fragments");
     require(owned_z3_doubly > 0, "charge-3 decoys still keep charge 2 fragments");
+    require(!legacy_z2_decoys.empty(), "fixture has charge-2 decoy compounds");
+    require(owned_z2_counts.size() == legacy_z2_decoys.size(),
+            "charge-2 decoy compound count mismatch between legacy and owned outputs");
+    for (const auto& decoy_id : legacy_z2_decoys)
+    {
+      const auto it = owned_z2_counts.find(decoy_id);
+      const size_t count = it == owned_z2_counts.end() ? 0 : it->second;
+      require(count >= 1 && count <= fragment_count,
+              "charge-2 decoy kept transition count out of [1, fragment_count]");
+    }
     // Verify charge filtering runs before top-k truncation by checking that charge-2 decoys whose
     // legacy top-k included a 2+ fragment backfill to k with 1+ fragments when k=3.
     if (predict_ccs)
     {
       for (const auto& decoy_id : legacy_z2_had_doubly)
       {
-        size_t count = 0;
-        for (const auto& transition : owned_out.transitions)
-        {
-          count += transition.decoy && transition.peptide_ref == decoy_id;
-        }
+        const auto it = owned_z2_counts.find(decoy_id);
+        const size_t count = it == owned_z2_counts.end() ? 0 : it->second;
         require(count == fragment_count, "charge-2 decoy did not backfill to target fragment count");
       }
     }
