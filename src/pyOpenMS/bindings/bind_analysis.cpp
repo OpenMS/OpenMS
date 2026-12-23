@@ -642,8 +642,8 @@ Convert DeconvolvedSpectrum to MSSpectrum.
     // -----------------------------------------------------------------------
     nb::class_<OpenMS::FLASHHelperClasses>(m, "FLASHHelperClasses", 
         R"doc(
-Wrapper struct for all the structs needed by FLASHDeconv.
-Contains: PrecalculatedAveragine, MassFeature, IsobaricQuantities, LogMzPeak
+Wrapper struct for the structs that spectral deconvolution (SpectralDeconvolution) and its results are built from.
+In Python these are the separate classes PrecalAveragine, IsobaricQuantities and LogMzPeak.
 )doc")
         .def(nb::init<>())
         .def(nb::init<const OpenMS::FLASHHelperClasses &>())
