@@ -8,6 +8,7 @@
 
 #include <OpenMS/ANALYSIS/TOPDOWN/DeconvolvedSpectrum.h>
 #include <algorithm>
+#include <exception>
 
 #include <unordered_set>
 
@@ -272,12 +273,21 @@ namespace OpenMS
     auto filter_str = spec.getMetaValue("filter string").toString();
     Size pos = filter_str.find("cv=");
 
+    double cv = 1e5; // none: a spectrum without a CV does not keep that of the spectrum set before
     if (pos != std::string::npos)
     {
       Size end = filter_str.find(" ", pos);
       if (end == std::string::npos) end = filter_str.length() - 1;
-      cv_ = std::stod(filter_str.substr(pos + 3, end - pos));
+      try
+      {
+        cv = std::stod(filter_str.substr(pos + 3, end - pos));
+      }
+      catch (const std::exception&)
+      {
+        // "cv=" without a number: the CV is unknown, the spectrum is used all the same
+      }
     }
+    cv_ = cv;
     spec_ = spec;
   }
 

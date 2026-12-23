@@ -46,6 +46,7 @@
 #include <mzpeak/spectra.h>
 #include <mzpeak/spectrum.h>
 #include <mzpeak/util/decode_pool.h>
+#include <mzpeak/util/manager.h>
 #include <mzpeak/writer.h>
 
 #include <boost/json.hpp>
@@ -211,6 +212,12 @@ namespace OpenMS
   }
 
   void MzPeakFile::store(const std::string& /*filename*/, const PeakMap& /*exp*/) const
+  {
+    throw Exception::NotImplemented(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION);
+  }
+
+  void MzPeakFile::storeStreaming(const std::string&, const ExperimentalSettings&,
+                                 const std::function<const MSSpectrum*()>&) const
   {
     throw Exception::NotImplemented(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION);
   }
@@ -876,10 +883,13 @@ namespace OpenMS
       {
         std::weak_ptr<const MzPeak::Index> index;
         FileStamp stamp;
+        bool forward_only = false; ///< the row-group cache still uses the smaller forward-read budget
       };
       std::mutex mutex;
       std::map<std::filesystem::path, Entry> entries;
     };
+
+    enum class ArchiveAccess { Random, Forward };
 
     IndexCache& indexCache()
     {
@@ -950,12 +960,21 @@ namespace OpenMS
     /// Opens the archive, or shares the Index of a read of it that is still running (see IndexCache), with the
     /// library's errors as OpenMS exceptions. An archive file that changes while it is opened is not shared, and the
     /// read fails at its first checkUnchanged().
-    OpenArchive openIndex(const std::string& filename)
+    OpenArchive openIndex(const std::string& filename, ArchiveAccess access = ArchiveAccess::Random)
     {
       if (!File::exists(filename)) { throw Exception::FileNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename); }
       const std::filesystem::path key = cacheKey(filename);
       FileStamp stamp;
       const bool shared = !key.empty() && fileStamp(key, stamp);
+      const bool forward_only = access == ArchiveAccess::Forward;
+      const auto promote = [forward_only](IndexCache::Entry& entry, const MzPeak::Index& index)
+      {
+        if (entry.forward_only && !forward_only)
+        {
+          index.manager()->row_group_cache().set_budget(MzPeak::Util::RowGroupCache::kDefaultBudget);
+          entry.forward_only = false;
+        }
+      };
       IndexCache& cache = indexCache();
       if (shared)
       {
@@ -963,7 +982,11 @@ namespace OpenMS
         const auto it = cache.entries.find(key);
         if (it != cache.entries.end() && it->second.stamp == stamp)
         {
-          if (std::shared_ptr<const MzPeak::Index> index = it->second.index.lock()) { return {index, key, stamp}; }
+          if (std::shared_ptr<const MzPeak::Index> index = it->second.index.lock())
+          {
+            promote(it->second, *index);
+            return {index, key, stamp};
+          }
         }
       }
       // opened outside the lock (it reads the archive's index member), so that other archives open meanwhile; by its
@@ -980,6 +1003,14 @@ namespace OpenMS
       {
         throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, std::string("cannot open mzPeak run: ") + e.what());
       }
+      if (forward_only)
+      {
+        // transform() walks sorted spectrum indices in batches. Its readers
+        // keep the current groups alive and can still decode ahead. Retain
+        // less history until a concurrent non-forward reader needs the full budget.
+        constexpr std::size_t stream_budget = MzPeak::Util::RowGroupCache::kDefaultBudget / 2;
+        index->manager()->row_group_cache().set_budget(stream_budget);
+      }
       if (!shared) { return {index, {}, {}}; }
       FileStamp after;
       if (!fileStamp(key, after) || !(after == stamp)) { return {index, key, stamp}; } // (changed while being opened: not shared)
@@ -988,10 +1019,15 @@ namespace OpenMS
       if (entry.stamp == stamp)
       {
         // opened by another thread meanwhile: share the first one (this one closes again)
-        if (std::shared_ptr<const MzPeak::Index> other = entry.index.lock()) { return {other, key, stamp}; }
+        if (std::shared_ptr<const MzPeak::Index> other = entry.index.lock())
+        {
+          promote(entry, *other);
+          return {other, key, stamp};
+        }
       }
       entry.index = index;
       entry.stamp = stamp;
+      entry.forward_only = forward_only;
       std::erase_if(cache.entries, [](const auto& e) { return e.second.index.expired(); }); // (closed archives)
       return {index, key, stamp};
     }
@@ -1465,10 +1501,8 @@ namespace OpenMS
 
     /// The data file content (MS:1000524) terms of @p exp: the spectrum type of each scan mode of its spectra, "mass
     /// spectrum" for an unknown one and for a run without spectra (as MzMLHandler writes fileContent)
-    std::set<std::string> fileContent(const PeakMap& exp)
+    std::set<std::string> fileContent(const std::set<InstrumentSettings::ScanMode>& modes)
     {
-      std::set<InstrumentSettings::ScanMode> modes;
-      for (const MSSpectrum& s : exp) { modes.insert(s.getInstrumentSettings().getScanMode()); }
       std::set<std::string> content;
       for (const InstrumentSettings::ScanMode mode : modes)
       {
@@ -1484,7 +1518,7 @@ namespace OpenMS
     }
 
     /// The run-level metadata of the archive: run id, file content, source files, software
-    MzPeak::RunMetadata toRunMetadata(const PeakMap& exp)
+    MzPeak::RunMetadata toRunMetadata(const ExperimentalSettings& exp, const std::set<InstrumentSettings::ScanMode>& modes)
     {
       namespace json = boost::json;
       // a CV parameter without a value, named as in the PSI-MS CV
@@ -1538,7 +1572,7 @@ namespace OpenMS
         source_files.push_back(o);
       }
       json::array contents;
-      for (const std::string& accession : fileContent(exp)) { contents.push_back(cv_param(accession)); }
+      for (const std::string& accession : fileContent(modes)) { contents.push_back(cv_param(accession)); }
       json::object fd;
       fd["contents"] = contents;
       fd["source_files"] = source_files;
@@ -1595,7 +1629,7 @@ namespace OpenMS
   {
     ReleaseDecodeBuffers release; // (first: destroyed after the index and the reader)
     if (consumer == nullptr) { throw Exception::NullPointer(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION); }
-    const OpenArchive archive = openIndex(filename);
+    const OpenArchive archive = openIndex(filename, ArchiveAccess::Forward);
     const MzPeak::Index& index = *archive.index;
     // The run's settings are made on a thread of their own while the reader reads the metadata map (the first ones
     // of a process load the PSI-MS CV). An error of theirs comes first, as when they were made before the reader.
@@ -1686,30 +1720,26 @@ namespace OpenMS
 
   void MzPeakFile::store(const std::string& filename, const PeakMap& exp) const
   {
-    // What the writer cannot store yet: an ion mobility per peak would be lost silently, turning a frame into a flat
-    // spectrum of merged peaks, so it is refused; other data arrays and activation are lost with a warning.
-    Size with_im = 0, with_arrays = 0, with_activation = 0;
-    for (const MSSpectrum& s : exp)
+    Size i = 0;
+    startProgress(0, exp.size(), "Storing mzPeak file");
+    storeStreaming(filename, exp, [&]() -> const MSSpectrum*
     {
-      with_im += s.containsIMData();
-      with_arrays += !s.getFloatDataArrays().empty() || !s.getIntegerDataArrays().empty() || !s.getStringDataArrays().empty();
-      bool activation = false;
-      for (const Precursor& p : s.getPrecursors()) { activation = activation || !p.getActivationMethods().empty() || p.getActivationEnergy() != 0.0; }
-      with_activation += activation;
-    }
-    if (with_im > 0)
+      if (i == exp.size()) { return nullptr; }
+      if (i % PROGRESS_STEP == 0) { setProgress(i); }
+      return &exp[i++];
+    });
+    endProgress();
+    if (!exp.getChromatograms().empty())
     {
-      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename + ": " + std::to_string(with_im) +
-                                       " spectra have an ion mobility per peak, which the mzPeak writer cannot store yet");
+      OPENMS_LOG_WARN << "MzPeakFile: the " << exp.getChromatograms().size() << " chromatograms of the experiment were not written to '" << filename << "' (not supported by the writer yet)" << std::endl;
     }
-    if (with_arrays > 0)
-    {
-      OPENMS_LOG_WARN << "MzPeakFile: the data arrays of " << with_arrays << " spectra are not written to '" << filename << "' (not supported by the writer yet)" << std::endl;
-    }
-    if (with_activation > 0)
-    {
-      OPENMS_LOG_WARN << "MzPeakFile: the activation methods and energies of the precursors of " << with_activation << " spectra are not written to '" << filename << "' (not supported by the writer yet)" << std::endl;
-    }
+  }
+
+  void MzPeakFile::storeStreaming(const std::string& filename, const ExperimentalSettings& settings,
+                                 const std::function<const MSSpectrum*()>& next) const
+  {
+    Size with_arrays = 0, with_activation = 0;
+    std::set<InstrumentSettings::ScanMode> modes;
     // Written as a sibling first and moved over the destination when finished: an existing archive survives a failed
     // write (libzip would also add to an existing archive rather than replace it). A finished archive that could not
     // be moved stays beside the destination (named in the error), it is not removed; see replaceFile().
@@ -1719,15 +1749,27 @@ namespace OpenMS
     {
       {
         MzPeak::RunArchiveWriter writer(to_path(tmp));
-        writer.set_metadata(toRunMetadata(exp));
-        startProgress(0, exp.size(), "Storing mzPeak file");
-        for (Size i = 0; i < exp.size(); ++i)
+        while (const MSSpectrum* spectrum = next())
         {
-          writer.add(toSpectrumData(exp[i], i));
-          if (i % PROGRESS_STEP == 0) { setProgress(i); }
+          if (spectrum->containsIMData())
+          {
+            throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename +
+                                              ": a spectrum has an ion mobility per peak, which the mzPeak writer cannot store yet");
+          }
+          modes.insert(spectrum->getInstrumentSettings().getScanMode());
+          with_arrays += !spectrum->getFloatDataArrays().empty() || !spectrum->getIntegerDataArrays().empty() || !spectrum->getStringDataArrays().empty();
+          for (const Precursor& precursor : spectrum->getPrecursors())
+          {
+            if (!precursor.getActivationMethods().empty() || precursor.getActivationEnergy() != 0.0)
+            {
+              ++with_activation;
+              break;
+            }
+          }
+          writer.add(toSpectrumData(*spectrum, writer.size()));
         }
+        writer.set_metadata(toRunMetadata(settings, modes));
         writer.finish();
-        endProgress();
       }
       finished = true;
       replaceFile(tmp, filename);
@@ -1743,9 +1785,13 @@ namespace OpenMS
       if (!finished) { std::error_code ec; std::filesystem::remove(to_path(tmp), ec); }
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename + " (" + e.what() + (finished ? "; the finished archive is " + tmp : std::string()) + ")");
     }
-    if (!exp.getChromatograms().empty())
+    if (with_arrays > 0)
     {
-      OPENMS_LOG_WARN << "MzPeakFile: the " << exp.getChromatograms().size() << " chromatograms of the experiment were not written to '" << filename << "' (not supported by the writer yet)" << std::endl;
+      OPENMS_LOG_WARN << "MzPeakFile: the data arrays of " << with_arrays << " spectra are not written to '" << filename << "' (not supported by the writer yet)" << std::endl;
+    }
+    if (with_activation > 0)
+    {
+      OPENMS_LOG_WARN << "MzPeakFile: the activation methods and energies of the precursors of " << with_activation << " spectra are not written to '" << filename << "' (not supported by the writer yet)" << std::endl;
     }
   }
 

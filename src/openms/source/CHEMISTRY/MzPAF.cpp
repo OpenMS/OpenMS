@@ -7,6 +7,9 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/CHEMISTRY/MzPAF.h>
+#include "SatelliteIonHelpers.h"
+#include <OpenMS/METADATA/PeptideHit.h>
+#include <OpenMS/CHEMISTRY/TheoreticalSpectrumGenerator.h>
 #include <OpenMS/CHEMISTRY/Residue.h>
 #include <OpenMS/CONCEPT/Constants.h>
 
@@ -1094,27 +1097,33 @@ namespace OpenMS
         mass = sequence.getSuffix(pos).getMonoWeight(Residue::ZIon);
         break;
       case MzPAFIonSeries::D:
+      case MzPAFIonSeries::W:
       {
-        char subtype = ann.satellite_subtype.value_or('\0');
-        const Residue& res = sequence[pos - 1];
-        if (!res.hasSatelliteLoss(subtype)) { return std::nullopt; }
+        const bool prefix = ann.ion_series == MzPAFIonSeries::D;
+        const Residue& res = sequence[prefix ? pos - 1 : sequence.size() - pos];
+        const char subtype = ann.satellite_subtype.value_or('\0');
+        if (!res.hasSatelliteLoss(subtype) ||
+            !Internal::supportsSatelliteTerminus(sequence, prefix ? Residue::DIon : Residue::WIon, pos, subtype))
+        {
+          return std::nullopt;
+        }
+        // A bare d/w annotation does not select the default used by the single-mass
+        // Residue API. Preserve the annotation, but only assign a unique mass.
+        if (!ann.satellite_subtype && res.getSatelliteLossFormula('a') != res.getSatelliteLossFormula('b'))
+        {
+          return std::nullopt;
+        }
         static const double H_mass = EmpiricalFormula("H").getMonoWeight();
-        mass = sequence.getPrefix(pos).getMonoWeight(Residue::AIon) + H_mass - res.getSatelliteLossFormula(subtype).getMonoWeight();
+        mass = prefix ? sequence.getPrefix(pos).getMonoWeight(Residue::AIon) + H_mass
+                      : sequence.getSuffix(pos).getMonoWeight(Residue::Zp1Ion);
+        mass -= res.getSatelliteLossFormula(subtype).getMonoWeight();
         break;
       }
       case MzPAFIonSeries::V:
       {
         const Residue& res = sequence[sequence.size() - pos];
-        if (!res.hasVLoss()) { return std::nullopt; }
+        if (!res.hasVLoss() || !Internal::supportsSatelliteTerminus(sequence, Residue::VIon, pos)) { return std::nullopt; }
         mass = sequence.getSuffix(pos).getMonoWeight(Residue::YIon) - res.getVLossFormula().getMonoWeight();
-        break;
-      }
-      case MzPAFIonSeries::W:
-      {
-        char subtype = ann.satellite_subtype.value_or('\0');
-        const Residue& res = sequence[sequence.size() - pos];
-        if (!res.hasSatelliteLoss(subtype)) { return std::nullopt; }
-        mass = sequence.getSuffix(pos).getMonoWeight(Residue::Zp1Ion) - res.getSatelliteLossFormula(subtype).getMonoWeight();
         break;
       }
       default:

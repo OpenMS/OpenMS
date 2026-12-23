@@ -948,9 +948,24 @@ void FLASHDeconvAlgorithm::run(MSExperiment& map,
                                std::vector<DeconvolvedSpectrum>& deconvolved_spectra,
                                std::vector<FLASHHelperClasses::MassFeature>& deconvolved_features)
 {
+  // the precursors, decoy precursors and counters of an earlier run of this instance are not part of this one (native IDs can repeat)
+  native_id_precursor_peak_map_.clear();
+  native_id_precursor_peak_group_map_.clear();
+  native_id_window_candidates_.clear();
+  native_id_window_decoys_.clear();
+  native_id_window_decoy_qscores_.clear();
+  native_id_window_decoy_qscores1d_.clear();
+  native_id_decoy_precursor_qscore_map_.clear();
+  native_id_decoy_precursor_qscore1d_map_.clear();
+  native_id_decoy_precursor_mass_map_.clear();
+  native_id_decoy_precursor_noise_map_.clear();
+  native_id_precursor_mass_intensity_map_.clear();
+  rescued_precursors_ = switched_precursors_ = 0;
+  spectra_with_several_window_masses_ = precursors_by_fragments_ = 0;
+  spectra_with_window_decoys_ = decoy_precursors_by_fragments_ = decoy_precursors_ = 0;
   min_level_features_.reset();
   min_level_trace_error_ = nullptr;
-  MassFeatureTrace::resetFeatureIndex(); // the feature indices of this run start at 1
+  next_feature_index_ = 1; // the feature indices of this run start at 1
 
   updateMSLevels_(map);
   filterLowPeaks_(map);
@@ -1168,12 +1183,14 @@ void FLASHDeconvAlgorithm::findPrecursorPeakGroupsForMSnSpectra_(const MSExperim
     // The raw intensity of a mass's isotope comb at charge c in the isolation window of a survey spectrum (the nearest raw peak within
     // 5 ppm of each isotope position), and whether one of its isotope positions is the isolation target peak (a raw peak within 10 ppm of
     // the target m/z): the window evidence of a candidate, read from the raw spectrum rather than from the deconvolved peak group.
-    auto raw_comb = [&](const MSSpectrum& raw, double m, int c) {
+    // The charge carrier is a proton gained (@p positive) or lost; in double precision (FLASHHelperClasses::getChargeMass gives a float).
+    auto raw_comb = [&](const MSSpectrum& raw, double m, int c, bool positive) {
       double w = 0;
       if (raw.empty() || c <= 0) return w;
+      const double charge_mass = positive ? Constants::PROTON_MASS_U : -Constants::PROTON_MASS_U;
       for (int k = 0; k < 80; k++)
       {
-        const double x = (m + k * Constants::ISOTOPE_MASSDIFF_55K_U) / c + Constants::PROTON_MASS_U;
+        const double x = (m + k * Constants::ISOTOPE_MASSDIFF_55K_U) / c + charge_mass;
         if (x < start_mz) continue;
         if (x > end_mz) break;
         const Size j = raw.findNearest(x);
@@ -1181,14 +1198,15 @@ void FLASHDeconvAlgorithm::findPrecursorPeakGroupsForMSnSpectra_(const MSExperim
       }
       return w;
     };
-    auto owns_target = [&](const MSSpectrum& raw, double m, int c) {
+    auto owns_target = [&](const MSSpectrum& raw, double m, int c, bool positive) {
       const double t = window_target_mz;
       if (raw.empty() || c <= 0 || t <= 0) return false;
       const Size j = raw.findNearest(t);
       if (std::abs(raw[j].getMZ() - t) > 10e-6 * t) return false;
-      const int k = (int)std::round(((t - Constants::PROTON_MASS_U) * c - m) / Constants::ISOTOPE_MASSDIFF_55K_U);
+      const double charge_mass = positive ? Constants::PROTON_MASS_U : -Constants::PROTON_MASS_U;
+      const int k = (int)std::round(((t - charge_mass) * c - m) / Constants::ISOTOPE_MASSDIFF_55K_U);
       if (k < 0) return false;
-      const double x = (m + k * Constants::ISOTOPE_MASSDIFF_55K_U) / c + Constants::PROTON_MASS_U;
+      const double x = (m + k * Constants::ISOTOPE_MASSDIFF_55K_U) / c + charge_mass;
       return std::abs(x - t) <= 10e-6 * t;
     };
 
@@ -1321,12 +1339,12 @@ void FLASHDeconvAlgorithm::findPrecursorPeakGroupsForMSnSpectra_(const MSExperim
       {
         const double m0 = best_pg->getMonoMass();
         const int c0 = int(round(m0 / start_mz));
-        const double w0 = raw_comb(precursor_raw_spec, m0, c0);
+        const double w0 = raw_comb(precursor_raw_spec, m0, c0, best_pg->isPositive());
         const std::tuple<const PeakGroup*, const FLASHHelperClasses::LogMzPeak*, int>* top = nullptr;
         double top_w = 0;
         for (const auto& wm : window_masses)
         {
-          const double w = raw_comb(precursor_raw_spec, std::get<0>(wm)->getMonoMass(), std::get<2>(wm));
+          const double w = raw_comb(precursor_raw_spec, std::get<0>(wm)->getMonoMass(), std::get<2>(wm), std::get<0>(wm)->isPositive());
           if (w > top_w)
           {
             top_w = w;
@@ -1337,7 +1355,9 @@ void FLASHDeconvAlgorithm::findPrecursorPeakGroupsForMSnSpectra_(const MSExperim
         {
           const double m1 = std::get<0>(*top)->getMonoMass();
           const double d = std::abs(m1 - m0);
-          if ((d >= 13.5 && d <= 18.5) || (owns_target(precursor_raw_spec, m1, std::get<2>(*top)) && ! owns_target(precursor_raw_spec, m0, c0)))
+          if ((d >= 13.5 && d <= 18.5)
+              || (owns_target(precursor_raw_spec, m1, std::get<2>(*top), std::get<0>(*top)->isPositive())
+                  && ! owns_target(precursor_raw_spec, m0, c0, best_pg->isPositive())))
           {
             best_pg = std::get<0>(*top);
             best_peak = std::get<1>(*top);
@@ -1531,11 +1551,13 @@ std::vector<FLASHHelperClasses::MassFeature> FLASHDeconvAlgorithm::traceMinLevel
   auto mass_tracer = MassFeatureTrace();
   mass_tracer.setParameters(featureTraceParam_()); // maybe go to set param
   // Find features for MS1 or the minimum MS level in the dataset.
-  auto deconvolved_features = mass_tracer.findFeaturesAndUpdateQscore2D(sd_.getAveragine(), deconvolved_spectra, (int)current_min_ms_level_, false);
+  auto deconvolved_features =
+    mass_tracer.findFeaturesAndUpdateQscore2D(sd_.getAveragine(), deconvolved_spectra, (int)current_min_ms_level_, false, next_feature_index_);
 
   if (report_decoy_)
   {
-    const auto& decoy_deconvolved_features = mass_tracer.findFeaturesAndUpdateQscore2D(sd_.getAveragine(), deconvolved_spectra, (int)current_min_ms_level_, true);
+    const auto& decoy_deconvolved_features =
+      mass_tracer.findFeaturesAndUpdateQscore2D(sd_.getAveragine(), deconvolved_spectra, (int)current_min_ms_level_, true, next_feature_index_);
     deconvolved_features.insert(deconvolved_features.end(), decoy_deconvolved_features.begin(), decoy_deconvolved_features.end());
   }
   return deconvolved_features;
@@ -1641,11 +1663,11 @@ void FLASHDeconvAlgorithm::runFeatureFinding_(std::vector<DeconvolvedSpectrum>& 
     for (Size g = 0; g < groups.size(); g++)
     {
       if (errors[g]) std::rethrow_exception(errors[g]);
-      auto df = MassFeatureTrace::numberFeatures(traced[g], deconvolved_spectra, groups[g].second);
+      auto df = MassFeatureTrace::numberFeatures(traced[g], deconvolved_spectra, next_feature_index_, groups[g].second);
       deconvolved_features.insert(deconvolved_features.end(), std::make_move_iterator(df.begin()), std::make_move_iterator(df.end()));
       if (report_decoy_)
       {
-        auto df_decoy = MassFeatureTrace::numberFeatures(traced_decoy[g], deconvolved_spectra, groups[g].second);
+        auto df_decoy = MassFeatureTrace::numberFeatures(traced_decoy[g], deconvolved_spectra, next_feature_index_, groups[g].second);
         deconvolved_features.insert(deconvolved_features.end(), std::make_move_iterator(df_decoy.begin()), std::make_move_iterator(df_decoy.end()));
       }
     }

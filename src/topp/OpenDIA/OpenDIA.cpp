@@ -10,6 +10,7 @@
 #include <workflow/CrossRunRT.h>
 #include <workflow/RunPool.h>
 #include <workflow/RunLog.h>
+#include <workflow/FeatureSpill.h>
 #include <scoring/Scorer.h>
 #include <workflow/FastaWorkflow.h>
 #include <library/openswath/OpenSwathFormats.h>
@@ -37,6 +38,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iomanip>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -53,6 +55,7 @@ using namespace OpenMS;
 namespace
 {
   namespace Preparation = OpenMS::OpenDIA::Preparation;
+
 }
 
 /**
@@ -124,6 +127,8 @@ namespace
   table. The long `precursors` report has one row per run winner of a precursor. Each run has a `<run>.calibration.parquet` sidecar.
   With @p -ipf:enable, the `peptidoforms` and `peptidoform_matrix` reports are written as well. `failed_runs.tsv` has one
   line per run that was skipped (only the header when every run was analysed).
+  With cross-run RT enabled, temporary feature matrices use an `opendia_feature_spill/` subdirectory under
+  @p -extraction:spectrum_cache_dir or @p -out_dir. Allow about one matrix size per run in free disk space.
   The QPX Parquet views preserve final-scored candidate features, scores, q-values, quantities and provenance. Windows
   that the final scorer did not keep are omitted from the canonical feature view but remain in the linked diagnostic
   candidate views. The high-level reports apply @p -report:q, @p -report:peptide_q and @p -report:protein_q, while the
@@ -330,7 +335,8 @@ protected:
                   "directory (outputs are identical either way; the cache needs about 12 bytes per peak of free disk space)", true);
     registerStringOption_("extraction:spectrum_cache_dir", "<dir>", "", "Advanced: parent directory of the temporary spectrum cache (default: out_dir); "
                           "a fast local disk is best. The cache is removed after each run, unless a later stage reads the same run again "
-                          "(FASTA survey to run stage, first pass to cross-run pass) and the disk has room to keep it", false, true);
+                          "(FASTA survey to run stage, first pass to cross-run pass) and the disk has room to keep it. Cross-run feature "
+                          "matrices also use an opendia_feature_spill subdirectory and need about one matrix size per run in free disk space", false, true);
     registerIntOption_("extraction:groups", "<n>", 0, "Advanced: with the spectrum cache, extract features in this many precursor m/z groups, "
                        "each replaying only the spectra that can isolate its precursors (outputs are identical; fewer windows are held at "
                        "once). 0 = auto (16)", false, true);
@@ -770,6 +776,10 @@ protected:
     // alone logs directly. A run beside others logs one line when it starts, and its whole block when it ends.
     std::vector<std::optional<OpenDIA::RunResult>> slots(run_count);
     std::vector<double> slot_seconds(run_count, 0.0);
+    // Feature matrices of the runs that wait for the cross-run pass (by input index).
+    std::vector<OpenDIA::FeatureSpill> feature_spills(run_count);
+    const std::string spill_dir = options.spectrum_cache_dir.empty() ? out_dir : options.spectrum_cache_dir;
+    const std::string feature_spill_dir = spill_dir + "/opendia_feature_spill";
     const bool peakmaps_out = getFlag_("report:peakmaps_out");
     const bool features_out = getFlag_("report:features_out");
     options.peakmaps_q = getDoubleOption_("report:peakmaps_q");
@@ -811,6 +821,11 @@ protected:
     pool.threads = options.threads;
     pool.parallel_runs = getIntOption_("parallel_runs");
     pool.memory_limit_gb = getDoubleOption_("memory_limit");
+    // The memory of one run, measured in the first passes: the cross-run pass sizes its pool from it when its peak lets
+    // several runs share the memory, so none of its runs is measured alone (on the benchmark sets its peak is below that
+    // of the first passes).
+    OpenDIA::RunPool::Options::Measurement run_memory;
+    pool.measurement = &run_memory;
     using Say = std::function<void(const std::string&)>;
     // Per-run outputs of a final result: optional features and the candidate evidence.
     const auto writeRun = [&](const std::string& name, OpenDIA::RunResult& result, double seconds, int threads, const Say& say)
@@ -931,6 +946,19 @@ protected:
         result.calibration_result = {};  // The rows are written: free them.
         // The cross-run RT pass replaces this result. A run without centres keeps it, so its features are kept until then.
         if (!cross_pass) writeRun(name, result, seconds, threads, say);
+        // Until then they wait on disk, so that the memory of this run (which the pool sets aside for every waiting run)
+        // does not hold them.
+        else
+        {
+          if (feature_spills[r].write(spill_dir, name, result.features))
+          {
+            std::ostringstream size;
+            size << std::fixed << std::setprecision(1) << feature_spills[r].bytes() / 1e9;
+            say("Feature matrix: " + size.str() + " GB written to " + feature_spills[r].path());
+          }
+          else
+            say("Feature matrix: kept in memory (" + feature_spills[r].reason() + ")");
+        }
         slots[r] = std::move(result);
         slot_seconds[r] = seconds;
         return seconds;
@@ -981,6 +1009,17 @@ protected:
                std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - align_start).count()));
       std::vector<std::uint64_t> cross_sizes;
       for (const std::size_t r : analyzed_index) cross_sizes.push_back(sizes[r]);
+      // A cross-run result replaces the earlier result of its run: it keeps no memory beyond what is already held.
+      run_memory.kept_kb = 0.0;
+      std::uintmax_t largest_spill = 0;
+      for (const auto& spill : feature_spills) largest_spill = std::max(largest_spill, spill.bytes());
+      // Cross-run holds the read-back old matrix and builds the merged matrix while the new matrix exists.
+      run_memory.transient_kb += 2.0 * static_cast<double>(largest_spill) / 1024.0;
+      {
+        std::ostringstream adjustment;
+        adjustment << std::fixed << std::setprecision(1) << 2.0 * largest_spill / 1e9;
+        logInfo_("Cross-run memory: + " + adjustment.str() + " GB per run for the feature matrices");
+      }
       const auto cross_failures = OpenDIA::RunPool::run(cross_sizes, pool, pooled(
         [&](std::size_t k)
         { return "Cross-run RT pass " + std::to_string(k + 1) + "/" + std::to_string(results.size()) + ": " +
@@ -1012,6 +1051,7 @@ protected:
           run_options.peakmaps_path = peakmaps_out ? out_dir + "/" + name + ".xipm" : "";
           run_options.peakmaps_run_id = analyzed_index[k];
           OpenDIA::RunAnalysis analysis(library, run_options, say);
+          feature_spills[analyzed_index[k]].read(results[k].features);
           if (!analysis.crossRunPass(analyzed[k], results[k], cross))
             say("Cross-run RT pass " + std::to_string(k + 1) + ": skipped, the earlier result is kept");
           const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
@@ -1121,6 +1161,8 @@ protected:
       writeLogWarn_("WARNING: " + std::to_string(failures.size()) + " of " + std::to_string(inputs.size()) +
                     " runs failed and are not in the reports (failed_runs.tsv): " + names);
     }
+    std::error_code feature_spill_ec;
+    std::filesystem::remove(to_path(feature_spill_dir), feature_spill_ec);
     return EXECUTION_OK;
   }
 
