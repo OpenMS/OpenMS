@@ -92,8 +92,7 @@ namespace OpenMS
         return isotopes_[massToIndex_(mass)];
       }
 
-      /// true if the cache is not empty and was calculated for at least @p min_mass to @p max_mass. A lookup in that range is off by
-      /// less than one bin: the last bin is the last multiple of the bin size up to the upper bound.
+      /// true if the cache is not empty and was calculated for at least @p min_mass to @p max_mass.
       bool coversMasses_(double min_mass, double max_mass) const
       {
         return ! isotopes_.empty() && min_mass_ <= min_mass && max_mass <= max_mass_;
