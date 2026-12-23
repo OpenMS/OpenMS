@@ -340,7 +340,6 @@ namespace OpenMS::OpenDIA
     // 2. Survey of every run (K > 0).
     std::vector<double> statistic;
     std::vector<std::uint64_t> tie;
-    struct SurveyHit { std::size_t run; std::uint64_t id; bool decoy; double apex; double score; double q; };
     std::string survey_key;
     if (options.prefilter_pairs > 0 || options.survey_only)
     {
@@ -408,8 +407,6 @@ namespace OpenMS::OpenDIA
         for (std::size_t i = 0; i < lib.precursors.size(); ++i)
           if (!lib.precursors[i].decoy) pair_mass[pair_of[i]] = (lib.precursors[i].mz - 1.007276) * lib.precursors[i].charge;
         std::vector<std::uint32_t> learn_precursor;
-        std::vector<std::size_t> learn_run;
-        std::vector<double> learn_apex;
         std::vector<float> learn_x, learn_s1;
         std::ofstream features;
         if (options.survey_features)
@@ -443,8 +440,6 @@ namespace OpenMS::OpenDIA
             {
               const auto x = SurveyModel::stage2Features(lib, static_cast<std::uint32_t>(i), c, *second, s.rt_tolerance_s, pair_mass[pair_of[i]]);
               learn_precursor.push_back(static_cast<std::uint32_t>(i));
-              learn_run.push_back(r);
-              learn_apex.push_back(second->rt_apex);
               learn_x.insert(learn_x.end(), x.begin(), x.end());
               learn_s1.push_back(static_cast<float>(c.coelution));
             }
@@ -516,43 +511,9 @@ namespace OpenMS::OpenDIA
           skipped_runs.emplace_back(runs[r], reason);
         }
         // The statistic of a precursor is its learned probability (0 without a stage-2 peak in any run).
-        std::vector<double> learned_rows;
-        const std::vector<double> learned = SurveyModel::learnedSurvey(lib, pair_of, pairs, learn_precursor, learn_x, learn_s1, say, &learned_rows);
+        const std::vector<double> learned = SurveyModel::learnedSurvey(lib, pair_of, pairs, learn_precursor, learn_x, learn_s1, say);
         for (std::size_t i = 0; i < lib.precursors.size(); ++i)
           (lib.precursors[i].decoy ? best_decoy : best_target)[pair_of[i]] = learned[i];
-        if (learned_rows.size() == learn_precursor.size())
-        {
-          const std::size_t nr = runs.size();
-          std::vector<std::vector<double>> target(nr, std::vector<double>(pairs, 0.0)), decoy = target;
-          std::vector<std::vector<std::size_t>> target_row(nr, std::vector<std::size_t>(pairs, SIZE_MAX)), decoy_row = target_row;
-          for (std::size_t row = 0; row < learn_precursor.size(); ++row)
-          {
-            const std::size_t r = learn_run[row], k = pair_of[learn_precursor[row]];
-            auto& values = lib.precursors[learn_precursor[row]].decoy ? decoy : target;
-            auto& rows = lib.precursors[learn_precursor[row]].decoy ? decoy_row : target_row;
-            if (learned_rows[row] >= values[r][k]) values[r][k] = learned_rows[row], rows[r][k] = row;
-          }
-          for (std::size_t r = 0; r < nr; ++r)
-          {
-            const auto q = SurveyModel::pairQ(target[r], decoy[r]);
-            std::size_t nt = 0, nd = 0;
-            for (std::size_t k = 0; k < pairs; ++k)
-            {
-              const bool target_wins = target[r][k] > decoy[r][k];
-              if (target_row[r][k] != SIZE_MAX && q[k] <= 0.01)
-              {
-                const auto row = target_row[r][k];
-                ++nt;
-              }
-              if (!target_wins && decoy_row[r][k] != SIZE_MAX && q[k] <= 0.01)
-              {
-                const auto row = decoy_row[r][k];
-                ++nd;
-              }
-            }
-            say("FASTA survey hits: run " + from_path(to_path(runs[r]).filename()) + " targets=" + std::to_string(nt) + " decoys=" + std::to_string(nd) + " at q <= 0.01");
-          }
-        }
         std::vector<std::string> traml(pairs);
         for (std::size_t i = 0; i < lib.precursors.size(); ++i)
           if (!lib.precursors[i].decoy) traml[pair_of[i]] = lib.precursors[i].sequence + "/" + std::to_string(lib.precursors[i].charge);

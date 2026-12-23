@@ -27,6 +27,7 @@
 #include <iostream>
 #include <limits>
 #include <numeric>
+#include <set>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -369,6 +370,25 @@ void searchLibraryTests()
   StreamSearch by_library(library, options);
   const auto b = searchRows(by_library, [&](std::uint32_t p) { return std::string(lib.precursors[by_library.precursorKey(p)].id); });
   require(!a.empty() && a == b, "SearchLibrary from makeSearchLibrary and the former query list give other candidates");
+
+  // population: only the selected precursors get a query (library keys), with the same candidates as in the full search.
+  {
+    std::vector<char> population(lib.precursors.size(), 0);
+    std::set<std::string> selected;
+    for (std::size_t pi = 0; pi < lib.precursors.size(); pi += 2) population[pi] = 1, selected.insert(std::string(lib.precursors[pi].id));
+    const SearchLibrary part = makeSearchLibrary(lib, cal, {}, nullptr, 0, {}, &population);
+    bool keys = !part.precursors.empty();
+    for (const auto& p : part.precursors) keys = keys && population[p.key] == 1;
+    require(keys, "makeSearchLibrary population: only selected precursors, library keys");
+    StreamSearch by_part(part, options);
+    const auto c = searchRows(by_part, [&](std::uint32_t p) { return std::string(lib.precursors[by_part.precursorKey(p)].id); });
+    std::remove_const_t<decltype(c)> expected;
+    for (const auto& row : b)
+      if (selected.count(std::get<0>(row))) expected.push_back(row);
+    require(!c.empty() && c == expected, "makeSearchLibrary population: same candidates as the full search for the selected precursors");
+    const std::vector<char> none(lib.precursors.size(), 0);
+    require(makeSearchLibrary(lib, cal, {}, nullptr, 0, {}, &none).precursors.empty(), "makeSearchLibrary population: empty selection");
+  }
 
   // fixed_rt keeps library order and skips NaN.
   std::vector<double> fixed(lib.precursors.size(), std::nan(""));

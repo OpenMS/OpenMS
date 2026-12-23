@@ -226,9 +226,11 @@ namespace OpenMS::OpenDIA
   /// that is by the leading fragment of each precursor. Fragments: product m/z, then (without @p fixed_rt) transition
   /// ID, then library order.
   /// @p rt_window: per precursor RT window half width in seconds (empty or 0: SearchOptions::rt_window_seconds).
+  /// @p population: if given, only the precursors with a nonzero entry get a query. The keys stay the library indices.
   SearchLibrary makeSearchLibrary(const AnalysisLibrary& lib, const CalibrationRT& cal, const std::vector<double>& rt_correction,
                                   const std::vector<double>* fixed_rt = nullptr,
-                                  int threads = 0, const std::vector<double>& rt_window = {});
+                                  int threads = 0, const std::vector<double>& rt_window = {},
+                                  const std::vector<char>* population = nullptr);
 
   /// q-value (run q including the transferred-subset q) at which the cross-run RT pass accepts a transferred target.
   /// Fixed, so the peptide and protein statistics (quantify) do not depend on the reporting cuts (ReportingOptions).
@@ -392,7 +394,8 @@ namespace OpenMS::OpenDIA
     void search_(const std::string& path, const CalibrationRT& cal, const std::vector<double>& rt_correction,
                  double rt_tolerance_s, const Log& say, const StreamSearch::CandidateSink& consume,
                  std::string_view pass = "initial", const std::vector<double>* fixed_rt = nullptr,
-                 bool ms1 = false, const std::vector<double>& rt_window = {}, std::size_t max_peaks = 0);
+                 bool ms1 = false, const std::vector<double>& rt_window = {}, std::size_t max_peaks = 0,
+                 const std::vector<char>* population = nullptr);
     /// Opens the run-local spectrum cache when RunOptions::spectrum_cache_dir is set: the cache of @p path kept by an
     /// earlier stage (RunOptions::cache_store), else a new one.
     void openCache_(const std::string& path, const Log& say);
@@ -424,6 +427,9 @@ namespace OpenMS::OpenDIA
 
     const AnalysisLibrary& library_;
     RunOptions options_;
+    /// Threads of the run when the run pool admitted it (0: rebalanceThreads_ did not change them). The run pool sized
+    /// its memory for this share, so the extraction keeps the number of parallel groups of this share.
+    int admitted_threads_ = 0;
     Log log_;
     std::unique_ptr<SpectrumCache> cache_; ///< Only during run().
   };

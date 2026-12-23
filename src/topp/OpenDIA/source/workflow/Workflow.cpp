@@ -184,7 +184,7 @@ namespace OpenMS::OpenDIA
 
   SearchLibrary makeSearchLibrary(const AnalysisLibrary& lib, const CalibrationRT& cal, const std::vector<double>& rt_correction,
                                 const std::vector<double>* fixed_rt, int threads,
-                                const std::vector<double>& rt_window)
+                                const std::vector<double>& rt_window, const std::vector<char>* population)
   {
     const std::size_t np = lib.precursors.size();
     const double factor = 1.0 + cal.ms2_offset_ppm * 1e-6;
@@ -210,6 +210,7 @@ namespace OpenMS::OpenDIA
     for (std::ptrdiff_t i = 0; i < signed_np; ++i)
     {
       const std::size_t pi = static_cast<std::size_t>(i);
+      if (population != nullptr && !(*population)[pi]) continue;  // No query: counts[pi] stays 0.
       const auto& p = lib.precursors[pi];
       double rt = p.library_rt, im = p.library_im;
       if (std::isfinite(rt)) rt = cal.map(rt);
@@ -1149,7 +1150,7 @@ namespace OpenMS::OpenDIA
   void RunAnalysis::search_(const std::string& path, const CalibrationRT& cal, const std::vector<double>& rt_correction,
                             double rt_tolerance_s, const Log& say, const StreamSearch::CandidateSink& consume,
                             std::string_view pass, const std::vector<double>* fixed_rt, bool ms1,
-                            const std::vector<double>& rt_window, std::size_t max_peaks)
+                            const std::vector<double>& rt_window, std::size_t max_peaks, const std::vector<char>* population)
   {
     auto& lib = library_;
     const auto t_search = std::chrono::steady_clock::now();
@@ -1171,9 +1172,14 @@ namespace OpenMS::OpenDIA
       // Only the second survey stage uses per-fragment, mobility and MS1 evidence.
       so.fragment_evidence = ms1;
       const auto t_q = std::chrono::steady_clock::now();
-      SearchLibrary search_library = makeSearchLibrary(lib, cal, rt_correction, fixed_rt, options_.threads, rt_window);
+      SearchLibrary search_library = makeSearchLibrary(lib, cal, rt_correction, fixed_rt, options_.threads, rt_window, population);
       const double queries_s = seconds(t_q);
       const std::size_t query_count = search_library.fragment_mz.size();
+      if (query_count == 0)
+      {
+        say("Search: pass=" + std::string(pass) + " candidates=0 (no precursor to search)");
+        return;
+      }
       const auto t_c = std::chrono::steady_clock::now();
       StreamSearch search(std::move(search_library), so, [&](std::uint32_t pi, std::span<const SearchCandidate> peaks)
       {
@@ -1407,6 +1413,7 @@ namespace OpenMS::OpenDIA
     // A run left alone at the end takes every thread from its next stage on (the results do not depend on the threads).
     const int budget = RunPool::threadBudget(options_.threads);
     if (budget <= options_.threads) return;
+    if (admitted_threads_ == 0) admitted_threads_ = options_.threads;
     options_.threads = budget;
     SysInfo::setOmpThreadsOfThisThread(budget);
 #ifdef _OPENMP
@@ -1710,7 +1717,8 @@ namespace OpenMS::OpenDIA
           candidates.push_back({pi, c});
         }
       };
-      search_(path, cal, rt_correction, rt_tolerance_s, say, collect, pass, nullptr, false, rt_window, result.max_peaks);
+      // A restricted population (cross-run pass) is applied to the queries, so the search reads only these precursors.
+      search_(path, cal, rt_correction, rt_tolerance_s, say, collect, pass, nullptr, false, rt_window, result.max_peaks, population);
 
       // 3. Population: keep every peak of a supported pair, including its original row number.
       const auto supported = [&](const IndexedPeak& c)
@@ -1904,7 +1912,10 @@ namespace OpenMS::OpenDIA
     std::size_t parallel = 1;
     if (partition)
     {
-      parallel = options_.extraction_parallel == 0 ? static_cast<std::size_t>(std::max(1, threads / 2)) : options_.extraction_parallel;
+      // The automatic group count comes from the admitted thread share. More threads after rebalanceThreads_ go to the
+      // groups, not to more groups: each group holds its own collectors, and the run pool measured the admitted share.
+      const int admitted = admitted_threads_ > 0 ? admitted_threads_ : threads;
+      parallel = options_.extraction_parallel == 0 ? static_cast<std::size_t>(std::max(1, admitted / 2)) : options_.extraction_parallel;
       parallel = std::clamp<std::size_t>(parallel, 1, group_count);
     }
     const int group_threads = std::max(1, threads / static_cast<int>(parallel));
