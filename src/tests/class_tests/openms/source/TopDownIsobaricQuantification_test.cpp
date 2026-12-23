@@ -16,6 +16,7 @@
 #include <OpenMS/ANALYSIS/QUANTITATION/TMTSixPlexQuantitationMethod.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/DeconvolvedSpectrum.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/PeakGroup.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/ML/NNLS/NonNegativeLeastSquaresSolver.h>
 
@@ -169,10 +170,10 @@ START_SECTION(~TopDownIsobaricQuantification())
 }
 END_SECTION
 
-START_SECTION(void quantify(const MSExperiment& exp, std::vector<DeconvolvedSpectrum>& deconvolved_spectra, const std::vector<FLASHHelperClasses::MassFeature>& mass_features))
+START_SECTION(void quantify(const MSExperiment& exp, std::vector<DeconvolvedSpectrum>& deconvolved_spectra, const std::vector<TopDownHelperClasses::MassFeature>& mass_features))
 {
   const MSExperiment exp = experiment();
-  const std::vector<FLASHHelperClasses::MassFeature> no_features;
+  const std::vector<TopDownHelperClasses::MassFeature> no_features;
 
   // type "none": nothing is quantified
   {

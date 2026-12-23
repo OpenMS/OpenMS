@@ -33,6 +33,7 @@
 #include <OpenMS/FORMAT/FLASHDeconvFeatureFile.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/DeconvolvedSpectrum.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHHelperClasses.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/PeakGroup.h>
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
@@ -53,9 +54,9 @@ using namespace std;
 // Helper function to create a test MassFeature
 /////////////////////////////////////////////////////////////
 
-FLASHHelperClasses::MassFeature createTestMassFeature(uint index, double mass, int ms_level = 1)
+TopDownHelperClasses::MassFeature createTestMassFeature(uint index, double mass, int ms_level = 1)
 {
-  FLASHHelperClasses::MassFeature mf;
+  TopDownHelperClasses::MassFeature mf;
   mf.index = index;
   mf.avg_mass = mass + 1.0;  // average mass slightly higher than mono
   mf.iso_offset = 0;
@@ -143,7 +144,7 @@ namespace
     return lines;
   }
 
-  FLASHHelperClasses::MassFeature makeFeature(uint index, uint ms_level, double mono_mass, int rep_charge, double rt_start)
+  TopDownHelperClasses::MassFeature makeFeature(uint index, uint ms_level, double mono_mass, int rep_charge, double rt_start)
   {
     std::vector<Peak2D> peaks;
     for (int i = 0; i < 3; ++i)
@@ -157,7 +158,7 @@ namespace
     MassTrace mt(peaks);
     mt.updateWeightedMeanMZ();
 
-    FLASHHelperClasses::MassFeature f;
+    TopDownHelperClasses::MassFeature f;
     f.index = index;
     f.ms_level = ms_level;
     f.is_decoy = false;
@@ -285,12 +286,12 @@ END_SECTION
 // Test writeFeatures with synthesized data
 /////////////////////////////////////////////////////////////
 
-START_SECTION(static void writeFeatures(const std::vector<FLASHHelperClasses::MassFeature>& mass_features, const std::string& file_name, std::ostream& os, bool report_decoy = false))
+START_SECTION(static void writeFeatures(const std::vector<TopDownHelperClasses::MassFeature>& mass_features, const std::string& file_name, std::ostream& os, bool report_decoy = false))
 {
   // Test with empty features vector
   {
     ostringstream oss;
-    std::vector<FLASHHelperClasses::MassFeature> empty_features;
+    std::vector<TopDownHelperClasses::MassFeature> empty_features;
     FLASHDeconvFeatureFile::writeFeatures(empty_features, "test.mzML", oss, false);
     TEST_EQUAL(oss.str().empty(), true)
   }
@@ -298,7 +299,7 @@ START_SECTION(static void writeFeatures(const std::vector<FLASHHelperClasses::Ma
   // Test with synthesized features
   {
     ostringstream oss;
-    std::vector<FLASHHelperClasses::MassFeature> features;
+    std::vector<TopDownHelperClasses::MassFeature> features;
     features.push_back(createTestMassFeature(1, 10000.0));
     features.push_back(createTestMassFeature(2, 15000.0));
 
@@ -318,7 +319,7 @@ START_SECTION(static void writeFeatures(const std::vector<FLASHHelperClasses::Ma
   // Test with decoy reporting
   {
     ostringstream oss;
-    std::vector<FLASHHelperClasses::MassFeature> features;
+    std::vector<TopDownHelperClasses::MassFeature> features;
     auto mf = createTestMassFeature(1, 10000.0);
     mf.is_decoy = true;
     features.push_back(mf);
@@ -336,13 +337,13 @@ END_SECTION
 // Test writeTopFDFeatures
 /////////////////////////////////////////////////////////////
 
-START_SECTION(static void writeTopFDFeatures(std::vector<DeconvolvedSpectrum>& deconvolved_spectra, const std::vector<FLASHHelperClasses::MassFeature>& mass_features, const std::map<int, double>& scan_rt_map, const std::string& file_name, std::ostream& os, uint ms_level))
+START_SECTION(static void writeTopFDFeatures(std::vector<DeconvolvedSpectrum>& deconvolved_spectra, const std::vector<TopDownHelperClasses::MassFeature>& mass_features, const std::map<int, double>& scan_rt_map, const std::string& file_name, std::ostream& os, uint ms_level))
 {
   // Test with empty inputs
   {
     ostringstream oss;
     std::vector<DeconvolvedSpectrum> empty_spectra;
-    std::vector<FLASHHelperClasses::MassFeature> empty_features;
+    std::vector<TopDownHelperClasses::MassFeature> empty_features;
     std::map<int, double> empty_rt_map;
 
     FLASHDeconvFeatureFile::writeTopFDFeatures(empty_spectra, empty_features, empty_rt_map, "test.mzML", oss, 1);
@@ -353,7 +354,7 @@ START_SECTION(static void writeTopFDFeatures(std::vector<DeconvolvedSpectrum>& d
   {
     ostringstream oss;
     std::vector<DeconvolvedSpectrum> spectra;
-    std::vector<FLASHHelperClasses::MassFeature> features;
+    std::vector<TopDownHelperClasses::MassFeature> features;
     std::map<int, double> scan_rt_map;
 
     // Create test features
@@ -380,7 +381,7 @@ END_SECTION
 
 /// ---- fixture -------------------------------------------------------------------------------
 // f3 is the trap: an MSn feature occupying index 3, which the old minting scheme would collide with.
-std::vector<FLASHHelperClasses::MassFeature> mass_features;
+std::vector<TopDownHelperClasses::MassFeature> mass_features;
 mass_features.push_back(makeFeature(1, 1, 5000.0, 5, 100.0));  // traced MS1 target
 mass_features.push_back(makeFeature(2, 1, 6000.0, 7, 200.0));  // traced MS1 target
 mass_features.push_back(makeFeature(3, 2, 9999.0, 9, 3000.0)); // MSn feature -- never in _ms1.feature

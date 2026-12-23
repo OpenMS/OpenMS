@@ -9,6 +9,7 @@
 
 #include <OpenMS/ANALYSIS/TOPDOWN/DeconvolvedSpectrum.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHHelperClasses.h>
+#include <OpenMS/DATASTRUCTURES/Param.h>
 #include <OpenMS/config.h>
 #include <iomanip>
 

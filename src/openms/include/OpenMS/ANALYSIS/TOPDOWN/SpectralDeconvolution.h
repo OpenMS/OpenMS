@@ -127,11 +127,27 @@ namespace OpenMS
      */
     void setTargetDecoyType(PeakGroup::TargetDecoyType target_decoy_type, const DeconvolvedSpectrum& target_dspec_for_decoy_calcualtion);
 
+    /// frees the pooled per-spectrum arrays; the decoy instances of an FDR run call it after each spectrum, so a worker keeps one set
+    /// of pools instead of three
+    void releasePools();
+
     /// minimum isotopologue count in a peak group
     const static int min_iso_size = 2;
 
   protected:
     void updateMembers_() override;
+
+    /**
+      @brief Use @p avg, an immutable averagine shared by several instances (e.g. the spectrum workers of FLASHDeconvAlgorithm), instead of
+      the own one. calculateAveragine and setAveragine return to the own averagine.
+
+      Protected, because only null is checked and an unsuitable averagine gives wrong masses without an error: @p avg has to come from
+      calculateAveragine of an instance with at least the max_mass of this one, the same kind of averagine (peptide or RNA) and, for a noise
+      decoy, also a noise decoy (its isotope distance differs). A derived class makes it available with a using declaration.
+      @param[in] avg the shared averagine (not null; not modified while shared)
+      @throws Exception::InvalidParameter if @p avg is null
+    */
+    void setSharedAveragine_(std::shared_ptr<const PrecalculatedAveragine> avg);
 
     /// Neutral apex-mass intervals used to restrict candidate construction.
     using MassRanges = std::vector<std::pair<double, double>>;
@@ -162,21 +178,6 @@ namespace OpenMS
       const DeconvolvedSpectrum* evidence, const std::vector<Size>& valid) const;
 
   private:
-    /// FLASHDeconvAlgorithm attaches one immutable averagine to its per-thread spectrum workers (setSharedAveragine_)
-    friend class FLASHDeconvAlgorithm;
-
-    /**
-      @brief Use @p avg, an immutable averagine shared by several instances (the spectrum workers of FLASHDeconvAlgorithm), instead of the
-      own one. calculateAveragine and setAveragine return to the own averagine.
-      @param[in] avg the shared averagine (not null; not modified while shared)
-      @throws Exception::InvalidParameter if @p avg is null
-    */
-    void setSharedAveragine_(std::shared_ptr<const PrecalculatedAveragine> avg);
-
-    /// frees the pooled per-spectrum arrays; the decoy instances of an FDR run call it after each spectrum, so a worker keeps one set
-    /// of pools instead of three
-    void releasePools();
-
     /// the averagine in use: the shared one if set, otherwise the own one
     const PrecalculatedAveragine& activeAveragine_() const noexcept
     {
