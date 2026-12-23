@@ -543,7 +543,7 @@ public:
       @brief organize into a map by combining features and subordinates with the same `identifier`
 
       @param[in] fmap_input input features map
-      @param[in] fmap_output output features map
+      @param[out] fmap_output output features map
     */
     void mergeFeatures(const OpenMS::FeatureMap& fmap_input, OpenMS::FeatureMap& fmap_output) const;
 

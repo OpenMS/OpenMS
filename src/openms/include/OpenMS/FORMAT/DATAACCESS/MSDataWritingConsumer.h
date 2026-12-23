@@ -71,7 +71,7 @@ namespace OpenMS
       /**
         @brief Constructor
 
-        @param[out] filename Filename for the output mzML
+        @param[in] filename Filename for the output mzML
 
         @exception Exception::UnableToCreateFile if @p filename ends in a compression suffix
         (.gz, .bz2 or .zip): the consumer writes uncompressed mzML only. Use MzMLFile::store()

@@ -67,7 +67,7 @@ namespace OpenMS
         Deletes the output file if it exists, then creates an SQLite database in its place.
         Opens the database and configures it for fast writing.
 
-        @param[out] filename Path to the .oms output file (SQLite database)
+        @param[in] filename Path to the .oms output file (SQLite database)
         @param[in] log_type Type of logging to use
 
         @throw Exception::FailedAPICall Database cannot be opened

@@ -37,8 +37,8 @@ namespace OpenMS
             @param[in] max_tag_length the maximal sequence tag length.
             @param[in] min_charge minimal fragment charge considered for each sequence tag.
             @param[in] max_charge maximal fragment charge considered for each sequence tag.
-            @param[in,out] fixed_mods a list of modification names. The modified residues replace the unmodified versions.
-            @param[in,out] var_mods a list of modification names. The modified residues are added as additional entries to the list of residues.
+            @param[in] fixed_mods a list of modification names. The modified residues replace the unmodified versions.
+            @param[in] var_mods a list of modification names. The modified residues are added as additional entries to the list of residues.
             @param[in] tol_is_ppm if set to true, the tolerance is interpreted as ppm, otherwise as absolute value. Defaults to true.
           */
       Tagger(size_t min_tag_length, double tolerance, size_t max_tag_length = 65535, size_t min_charge = 1, size_t max_charge = 1, const StringList& fixed_mods = StringList(), const StringList& var_mods = StringList(), bool tol_is_ppm = true);

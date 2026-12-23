@@ -129,7 +129,7 @@ public:
 
       @param[in] filename_in Filename of input mzML file to transform
       @param[in] consumer Consumer class to operate on the input filename (implementing a transformation)
-      @param[in] map Map to store the resulting spectra and chromatograms
+      @param[out] map Map to store the resulting spectra and chromatograms
       @param[in] skip_full_count Whether to skip computing the correct number of spectra and chromatograms in the input file
       @param[in] skip_first_pass Skip first file parsing pass, which hands only meta-data (number of spectra/chroms and experimental settings) to the consumer
     */

@@ -126,7 +126,7 @@ namespace MSNumpress {
 	 * @param[in] data		pointer to array of double to be encoded (need memorycont. repr.)
 	 * @param[in] dataSize	number of doubles from *data to encode
 	 * @param[out] result		pointer to where resulting bytes should be stored
-	 * @param[out] fixedPoint	the scaling factor used for getting the fixed point repr. 
+	 * @param[in] fixedPoint	the scaling factor used for getting the fixed point repr. 
 	 * 				This is stored in the binary and automatically extracted
 	 * 				on decoding.
 	 * @return		the number of encoded bytes
@@ -142,7 +142,7 @@ namespace MSNumpress {
 	 *
 	 * @param[in] data		vector of doubles to be encoded
 	 * @param[out] result		vector of resulting bytes (will be resized to the number of bytes)
-   * @param[out] fixedPoint	the scaling factor used for getting the fixed point repr. This is stored in the binary and automatically extracted on decoding.
+   * @param[in] fixedPoint	the scaling factor used for getting the fixed point repr. This is stored in the binary and automatically extracted on decoding.
 	 */
 	void encodeLinear(
 		const std::vector<double> &data, 
@@ -301,7 +301,7 @@ namespace MSNumpress {
 	 * @param[in] data		pointer to array of double to be encoded (need memorycont. repr.)
 	 * @param[in] dataSize	number of doubles from *data to encode
 	 * @param[out] result		pointer to were resulting bytes should be stored
-   * @param[out] fixedPoint	the scaling factor used for getting the fixed point repr. This is stored in the binary and automatically extracted on decoding.
+   * @param[in] fixedPoint	the scaling factor used for getting the fixed point repr. This is stored in the binary and automatically extracted on decoding.
 	 * @return		the number of encoded bytes
 	 */
 	size_t encodeSlof(

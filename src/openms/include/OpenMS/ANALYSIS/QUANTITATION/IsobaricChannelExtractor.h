@@ -74,7 +74,7 @@ public:
       @brief Extracts the isobaric channels from the tandem MS data and stores intensity values in a consensus map.
 
       @param[in] ms_exp_data Raw data to search for isobaric quantitation channels.
-      @param[in] consensus_map Output map containing the identified channels and the corresponding intensities.
+      @param[out] consensus_map Output map containing the identified channels and the corresponding intensities.
     */
     void extractChannels(const PeakMap& ms_exp_data, ConsensusMap& consensus_map);
 

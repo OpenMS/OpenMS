@@ -69,7 +69,7 @@ public:
 
       @param[in] features FeatureMap to flag or filter
       @param[in] filter_criteria MRMFeatureQC class defining QC parameters
-      @param[out] transitions transitions from a TargetedExperiment
+      @param[in] transitions transitions from a TargetedExperiment
 
     */
     void FilterFeatureMap(FeatureMap& features, const MRMFeatureQC& filter_criteria,
@@ -84,7 +84,7 @@ public:
       @param[in] features FeatureMap to flag or filter
       @param[in] filter_criteria MRMFeatureQC class defining QC parameters defining the acceptable limits of the PercentRSD
         where PercentRSD = (value std dev)/(value mean)*100Percent
-      @param[out] filter_values MRMFeatureQC class filled with bounds representing the PercentRSD found in e.g., pooled QC samples or replicate Unknown samples
+      @param[in] filter_values MRMFeatureQC class filled with bounds representing the PercentRSD found in e.g., pooled QC samples or replicate Unknown samples
 
     */
     void FilterFeatureMapPercRSD(FeatureMap& features, const MRMFeatureQC& filter_criteria, const MRMFeatureQC& filter_values);
@@ -99,7 +99,7 @@ public:
       @param[in] features FeatureMap to flag or filter
       @param[in] filter_criteria MRMFeatureQC class defining QC parameters defining the acceptable limits of PercentBackgroundInterference
         where PercentBackgroundInterference = (value Sample)/(value Blank)*100Percent
-      @param[out] filter_values MRMFeatureQC class filled with bounds representing the average values found in e.g., pooled QC samples or replicate Unknown samples
+      @param[in] filter_values MRMFeatureQC class filled with bounds representing the average values found in e.g., pooled QC samples or replicate Unknown samples
 
     */
     void FilterFeatureMapBackgroundInterference(FeatureMap& features, const MRMFeatureQC& filter_criteria, const MRMFeatureQC& filter_values);
@@ -258,7 +258,7 @@ public:
       @brief Count the number of heavy/light labels and quantifying/detecting/identifying transitions
 
       @param[in] component_group Component group with subordinates
-      @param[out] transitions Transitions from a TargetedExperiment
+      @param[in] transitions Transitions from a TargetedExperiment
 
       @return Map of labels/transition types and their corresponding number.
     */

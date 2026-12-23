@@ -128,7 +128,7 @@ public:
      * coordinates (transitions for MS2 extraction, peptide m/z for MS1
      * extraction). The output will be sorted by m/z.
      *
-     * @param[in] output_chromatograms An empty vector which will be initialized correctly
+     * @param[out] output_chromatograms An empty vector which will be initialized correctly
      * @param[out] coordinates An empty vector which will be filled with the
      *   appropriate extraction coordinates in m/z and rt and sorted by m/z (to
      *   be used as input to extractChromatograms)

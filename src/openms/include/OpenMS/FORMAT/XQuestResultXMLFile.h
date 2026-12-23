@@ -38,8 +38,8 @@ public:
     /**
       @brief Load the content of the xquest.xml file into the provided data structures.
       @param[in] filename Filename of the file which is to be loaded.
-      @param[in] pep_ids Where the spectra with identifications of the input file will be loaded to.
-      @param[in] prot_ids Where the protein identification of the input file will be loaded to.
+      @param[out] pep_ids Where the spectra with identifications of the input file will be loaded to.
+      @param[out] prot_ids Where the protein identification of the input file will be loaded to.
      */
     void load(const std::string & filename,
               PeptideIdentificationList & pep_ids,
@@ -75,11 +75,11 @@ public:
 
      /**
       * @brief Writes spec.xml output containing matching peaks between heavy and light spectra after comparing and filtering
-       @param[out] out_file Path and filename for the output file
+       @param[in] out_file Path and filename for the output file
        @param[in] base_name The base_name should be the name of the input spectra file without the file ending. Used as part of an identifier string for the spectra.
        @param[in] preprocessed_pair_spectra The preprocessed spectra after comparing and filtering
        @param[in] spectrum_pairs Indices of spectrum pairs in the input map
-       @param[out] all_top_csms CrossLinkSpectrumMatches, from which the IDs were generated. Only spectra with matches are written out.
+       @param[in] all_top_csms CrossLinkSpectrumMatches, from which the IDs were generated. Only spectra with matches are written out.
        @param[in] spectra The spectra, that were searched as a PeakMap. The indices in spectrum_pairs correspond to spectra in this map.
        @param[in] test_mode Skip base64 encoding in test mode
       */
@@ -91,9 +91,9 @@ public:
 
      /**
        @brief Writes spec.xml output containing spectra for visualization. This version of the function is meant to be used for label-free linkers.
-       @param[out] out_file Path and filename for the output file
+       @param[in] out_file Path and filename for the output file
        @param[in] base_name The base_name should be the name of the input spectra file without the file ending. Used as part of an identifier string for the spectra.
-       @param[out] all_top_csms CrossLinkSpectrumMatches, from which the IDs were generated. Only spectra with matches are written out.
+       @param[in] all_top_csms CrossLinkSpectrumMatches, from which the IDs were generated. Only spectra with matches are written out.
        @param[in] spectra The spectra, that were searched as a PeakMap.
        @param[in] test_mode Skip base64 encoding in test mode
       */

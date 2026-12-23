@@ -55,7 +55,7 @@ namespace OpenMS
        @brief Generates spectra in multiple charge states for an oligonucleotide sequence
 
        @param[out] spectra Output spectra
-       @param[out] oligo Target oligonucleotide sequence
+       @param[in] oligo Target oligonucleotide sequence
        @param[in] charges Set of charge states to generate
        @param[in] base_charge Minimum charge for peaks in each spectrum
 

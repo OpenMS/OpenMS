@@ -39,7 +39,7 @@ namespace OpenMS
 
         Opens the output file and writes the header.
 
-        @param[out] filename The output file name to which data is written
+        @param[in] filename The output file name to which data is written
         @param[in] clearData Whether to clear the spectral and chromatogram data
         after writing (only keep meta-data)
 

@@ -40,7 +40,7 @@ namespace OpenMS
        Digestion logic is implemented by overloaded function @p digest .
 
        @param[in] protein Sequence to digest
-       @param[in] output Digestion products (peptides)
+       @param[out] output Digestion products (peptides)
        @param[in] min_length Minimal length of reported products
        @param[in] max_length Maximal length of reported products (0 = no restriction)
        @return Number of discarded digestion products (which are not matching length restrictions)
@@ -58,7 +58,7 @@ namespace OpenMS
        Others raise an exception
 
        @param[in] protein Sequence to digest
-       @param[in] output Digestion products (start and past-the-end indices of peptides)
+       @param[out] output Digestion products (start and past-the-end indices of peptides)
        @param[in] min_length Minimal length of reported products
        @param[in] max_length Maximal length of reported products (0 = no restriction)
        @return Number of discarded digestion products (which are not matching length restrictions)

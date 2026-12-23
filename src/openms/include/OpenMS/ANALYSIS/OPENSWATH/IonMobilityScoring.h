@@ -71,7 +71,7 @@ namespace OpenMS
       @param[in] spectra Sequence of segments of the DIA MS2 spectrum found at (and around) the peak apex
       @param[in] transitions The transitions used for scoring
       @param[out] scores The output scores
-      @param[out] drift_target Ion Mobility extraction target
+      @param[in] drift_target Ion Mobility extraction target
       @param[in] im_range Ion Mobility extraction range
       @param[in] dia_extraction_window_ m/z extraction width
       @param[in] dia_extraction_ppm_ Whether m/z extraction width is in ppm
@@ -103,7 +103,7 @@ namespace OpenMS
       @param[in] transitions The transitions used for scoring
       @param[out] scores The output scores
       @param[in] im_range Ion Mobility extraction range
-      @param[out] drift_target Ion Mobility extraction target
+      @param[in] drift_target Ion Mobility extraction target
       @param[in] dia_extraction_window_ m/z extraction width
       @param[in] dia_extraction_ppm_ Whether m/z extraction width is in ppm
       @param[in] drift_extra Extra extraction to use for drift time (in percent)
@@ -158,7 +158,7 @@ namespace OpenMS
       @param[in] transitions The transitions used for scoring
       @param[in] transition_group_detection The detection transition group
       @param[out] scores The output scores
-      @param[out] drift_target Ion Mobility extraction target
+      @param[in] drift_target Ion Mobility extraction target
       @param[in] im_range Ion Mobility extraction range
       @param[in] dia_extract_window_ m/z extraction width
       @param[in] dia_extraction_ppm_ Whether m/z extraction width is in ppm

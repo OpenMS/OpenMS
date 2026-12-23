@@ -44,7 +44,7 @@ public:
 
     /** stores the experiment data in a PepNovo input file that can be used as input for PepNovo shell execution
 
-        @param[out] filename the file which the input file is stored into
+        @param[in] filename the file which the input file is stored into
         @throw Exception::UnableToCreateFile is thrown if the given file could not be created
     */
     void store(const std::string & filename);

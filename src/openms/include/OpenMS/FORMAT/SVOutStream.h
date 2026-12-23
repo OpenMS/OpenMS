@@ -35,7 +35,7 @@ public:
     /**
       @brief Constructor
 
-      @param[out] file_out Output filename; will be overwritten if exists
+      @param[in] file_out Output filename; will be overwritten if exists
       @param[in] sep Separator string (typically comma, semicolon, or tab)
       @param[in] replacement If @p quoting is @p NONE, used to replace occurrences of @p sep within strings before writing them
       @param[in] quoting Quoting method for strings (see @p String::quote)

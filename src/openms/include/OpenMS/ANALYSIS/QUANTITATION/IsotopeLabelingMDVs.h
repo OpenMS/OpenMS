@@ -60,7 +60,7 @@ namespace OpenMS
       @param[out] corrected_feature Feature with corrected values for each component.
       @param[in]  correction_matrix  Square matrix holding correction factors derived either experimentally or theoretically which describe how spectral peaks of
       naturally abundant 13C contribute to spectral peaks that overlap (or convolve) the spectral peaks of the corrected MDV of the derivatization agent.
-      @param[out]  correction_matrix_agent name of the derivatization agent, the internally stored correction matrix if the name of the agent is supplied,
+      @param[in]  correction_matrix_agent name of the derivatization agent, the internally stored correction matrix if the name of the agent is supplied,
       only "TBDMS" is supported for now.
     */
     void isotopicCorrection(
@@ -80,7 +80,7 @@ namespace OpenMS
       @param[out] corrected_fm FeatureMap with corrected values for each component.
       @param[in]  correction_matrix Square matrix holding correction factors derived either experimentally or theoretically which describe how spectral peaks of
       naturally abundant 13C contribute to spectral peaks that overlap (or convolve) the spectral peaks of the corrected MDV of the derivatization agent.
-      @param[out]  correction_matrix_agent name of the derivatization agent, the internally stored correction matrix if the name of the agent is supplied,
+      @param[in]  correction_matrix_agent name of the derivatization agent, the internally stored correction matrix if the name of the agent is supplied,
       only "TBDMS" is supported for now.
     */
     void isotopicCorrections(

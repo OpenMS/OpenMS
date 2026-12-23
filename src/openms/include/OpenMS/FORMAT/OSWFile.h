@@ -71,8 +71,8 @@ namespace OpenMS
 
       Internally uses the proteins ID to search for cross referencing peptides and transitions in the OSW file.
 
-      @param[in] swath_result OSWData obtained from the readMinimal() method
-      @param[out] index Index into swath_result.getProteins()[index]. Make sure the index is within the vector's size.
+      @param[in,out] swath_result OSWData obtained from the readMinimal() method
+      @param[in] index Index into swath_result.getProteins()[index]. Make sure the index is within the vector's size.
       @throws Exception::InvalidValue if the protein at @p index does not have any peptides present in the OSW file
     */
     void readProtein(OSWData& swath_result, const Size index);

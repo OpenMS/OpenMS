@@ -137,9 +137,9 @@ namespace OpenMS
      * "decoy", are left out: their delta masses are those of wrong matches; hits without the annotation count as
      * targets). Delta masses within 0.05 Da of zero are left out (unmodified).
      * 
-     * @param[in,out] peptide_ids List of peptide identifications containing delta mass information
+     * @param[in] peptide_ids List of peptide identifications containing delta mass information
      * @param[in] use_smoothing Whether to apply smoothing to the delta mass histogram
-     * @param[out] debug Enable debug output
+     * @param[in] debug Enable debug output
      * @return Pair containing delta mass histogram and charge state counts
      */
     std::pair<DeltaMassHistogram, DeltaMassToChargeCount> 
@@ -182,7 +182,7 @@ namespace OpenMS
     /**
      * @brief Complete analysis workflow: analyze patterns and map to modifications
      *
-     * @param[in] peptide_ids List of peptide identifications (modified in-place)
+     * @param[in,out] peptide_ids List of peptide identifications (modified in-place)
      * @param[in] precursor_mass_tolerance Mass tolerance for mapping
      * @param[in] precursor_mass_tolerance_unit_ppm Whether tolerance is in ppm (true) or Da (false)
      * @param[in] use_smoothing Whether to apply smoothing to delta mass histogram

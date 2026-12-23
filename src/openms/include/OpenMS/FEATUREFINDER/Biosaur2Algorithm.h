@@ -349,7 +349,7 @@ private:
     For TOF instruments, applies a specialized filtering step to reduce noise by considering
     local intensity distributions.
 
-    @param[in] exp MS experiment to be filtered (modified in place)
+    @param[in,out] exp MS experiment to be filtered (modified in place)
   */
   void processTOF_(MSExperiment& exp) const;
 
@@ -367,7 +367,7 @@ private:
     for ion mobility-enabled instruments.
  
     @param[in,out] exp MS experiment to be centroided (modified in place)
-    @param[out] mz_step m/z binning width for clustering
+    @param[in] mz_step m/z binning width for clustering
     @param[in] pasef_tolerance Ion mobility accuracy (in IM units) used to cluster peaks in the IM dimension
   */
   void centroidPASEFData_(MSExperiment& exp, double mz_step, double pasef_tolerance) const;
@@ -378,7 +378,7 @@ private:
     Scans through the experiment and groups peaks with similar m/z values across consecutive scans
     into hills. Optionally collects mass differences for subsequent calibration.
  
-    @param[in,out] exp Input MS experiment
+    @param[in] exp Input MS experiment
     @param[in] htol_ppm Mass tolerance in ppm for linking peaks into hills
     @param[in] min_intensity Minimum intensity threshold for peaks
     @param[in] min_mz Minimum m/z value to consider
@@ -443,7 +443,7 @@ private:
     Identifies local minima in the intensity profile and splits hills where the valley factor
     criterion is satisfied, effectively separating features that were initially grouped together.
 
-    @param[in,out] hills Input hills to be split
+    @param[in] hills Input hills to be split
     @param[in] hvf Hill valley factor threshold (ratio of valley to neighboring peaks)
     @param[in] min_length Minimum length required for split segments to be retained
     @return Hills after splitting, with valley-separated segments as independent hills
@@ -471,8 +471,8 @@ private:
 
     @param[in] hills Input hills
     @param[in] use_im Whether ion mobility is used for gating
-    @param[in] hills_mz_fast Output map from m/z bin to hills overlapping that bin
-    @param[in] hill_im_bins Output ion-mobility bin per hill (0 if IM is not used or not available)
+    @param[out] hills_mz_fast Output map from m/z bin to hills overlapping that bin
+    @param[out] hill_im_bins Output ion-mobility bin per hill (0 if IM is not used or not available)
     @return m/z step size used for binning (0 if no binning is possible)
   */
   double buildFastMzLookup_(const std::vector<Hill>& hills,
@@ -493,9 +493,9 @@ private:
     @param[in] max_charge Maximum charge state to consider
     @param[in] ivf Isotope valley factor controlling truncation at valleys
     @param[in] mz_step m/z step size returned by @ref buildFastMzLookup_
-    @param[out] hills_mz_fast Fast m/z lookup map
+    @param[in] hills_mz_fast Fast m/z lookup map
     @param[in] hill_idx_to_index Lookup from hill index to position in @p hills
-    @param[out] hill_im_bins Ion-mobility bins per hill
+    @param[in] hill_im_bins Ion-mobility bins per hill
     @param[in] use_im Whether to use ion-mobility gating
     @return Vector of initial isotope pattern candidates
   */
@@ -546,7 +546,7 @@ private:
     Applies mass error windows based on the refined calibration and recomputes the
     isotope-intensity cosine correlation, truncating patterns as necessary.
 
-    @param[in,out] candidates Input pattern candidates
+    @param[in] candidates Input pattern candidates
     @param[in] hills All hills
     @param[in] hill_idx_to_index Lookup from hill index to position in @p hills
     @param[in] isotope_calib_map_ready Per-isotope calibration parameters
@@ -586,7 +586,7 @@ private:
     mass differences and charge states. Evaluates isotope candidates using cosine correlation
     and mass accuracy, then assembles complete peptide features.
  
-    @param[in] hills Input hills (will be modified to mark used hills)
+    @param[in,out] hills Input hills (will be modified to mark used hills)
     @param[in] itol_ppm Mass tolerance in ppm for isotope matching
     @param[in] min_charge Minimum charge state to consider
     @param[in] max_charge Maximum charge state to consider
