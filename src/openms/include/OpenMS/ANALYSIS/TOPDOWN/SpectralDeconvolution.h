@@ -62,6 +62,7 @@ namespace OpenMS
       @param[in] spec the original spectrum
       @param[in] scan_number scan number from input spectrum.
       @param[in] precursor_peak_group precursor peak group
+      @throws Exception::InvalidParameter if the averagine was not calculated or set, or does not cover 50 Da to the parameter max_mass
     */
     void performSpectrumDeconvolution(const MSSpectrum& spec, int scan_number, const PeakGroup& precursor_peak_group);
 
@@ -71,7 +72,7 @@ namespace OpenMS
     /// get calculated averagine. Call after calculateAveragine is called.
     const PrecalculatedAveragine& getAveragine();
 
-    /// set calculated averagine
+    /// set calculated averagine. It has to cover 50 Da to the parameter max_mass, which performSpectrumDeconvolution checks.
     void setAveragine(const PrecalculatedAveragine& avg);
 
     /** @brief set targeted or excluded masses for targeted deconvolution. Masses are targeted or excluded in all ms levels.
@@ -140,9 +141,9 @@ namespace OpenMS
       @brief Use @p avg, an immutable averagine shared by several instances (e.g. the spectrum workers of FLASHDeconvAlgorithm), instead of
       the own one. calculateAveragine and setAveragine return to the own averagine.
 
-      Protected, because only null is checked and an unsuitable averagine gives wrong masses without an error: @p avg has to come from
-      calculateAveragine of an instance with at least the max_mass of this one, the same kind of averagine (peptide or RNA) and, for a noise
-      decoy, also a noise decoy (its isotope distance differs). A derived class makes it available with a using declaration.
+      Protected, because an averagine of the wrong kind gives wrong masses without an error: @p avg has to come from calculateAveragine of an
+      instance with the same kind of averagine (peptide or RNA) and, for a noise decoy, also a noise decoy (its isotope distance differs).
+      Only its mass range is checked, by performSpectrumDeconvolution. A derived class makes it available with a using declaration.
       @param[in] avg the shared averagine (not null; not modified while shared)
       @throws Exception::InvalidParameter if @p avg is null
     */
