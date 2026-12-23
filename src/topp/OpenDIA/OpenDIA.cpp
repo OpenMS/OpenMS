@@ -343,7 +343,8 @@ protected:
     setMinInt_("extraction:parallel", 0);
     registerStringOption_("library:decoys", "<mode>", "library",
                           "library: use the library's decoys. predict: replace them by pseudo-reversed decoys predicted like the "
-                          "targets (own RT, ion mobility and fragment intensities, PeptDeep), written to "
+                          "targets (own RT, ion mobility and fragment intensities, PeptDeep; fragment-charge cap per precursor charge "
+                          "derived from the library's target transitions), written to "
                           "<decoy_cache>/<lib stem>.predicted_decoys.<key hash>.pqp. Needs a WITH_ONNX build; for predicted libraries", false);
     setValidStrings_("library:decoys", {"library", "predict"});
     registerStringOption_("library:decoy_model_dir", "<dir>", "",

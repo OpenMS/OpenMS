@@ -204,6 +204,43 @@ namespace OpenMS::OpenDIA::Preparation
       return best;
     }
 
+    std::map<int, int> libraryFragmentChargeCaps(const Assays& targets, const TargetFragments& by_compound)
+    {
+      // Derive the fragment-charge cap per precursor charge from annotated detecting target transitions.
+      // Allow charge c when at least 1% of that precursor charge's annotated target transitions have charge >= c,
+      // preventing a single stray 2+ transition from changing a 1+-only library.
+      std::map<int, std::map<int, Size>> counts_by_z;
+      for (const auto& compound : targets.compounds)
+      {
+        if (!compound.isPeptide()) continue;
+        const auto it = by_compound.find(compound.id);
+        if (it == by_compound.end()) continue;
+        auto& counts = counts_by_z[compound.charge];
+        for (const auto* transition : it->second)
+        {
+          if (transition->fragment_charge > 0) ++counts[transition->fragment_charge];
+        }
+      }
+      std::map<int, int> caps;
+      for (const auto& [z, counts] : counts_by_z)
+      {
+        Size total = 0;
+        for (const auto& [fc, n] : counts) total += n;
+        if (total == 0) continue;
+        Size at_least = 0;
+        for (auto it = counts.rbegin(); it != counts.rend(); ++it)
+        {
+          at_least += it->second;
+          if (at_least * 100 >= total)
+          {
+            caps[z] = it->first;
+            break;
+          }
+        }
+      }
+      return caps;
+    }
+
     void predictDecoyAssays(const Assays& targets, Assays& decoys, const PredictionOptions& options)
     {
       TargetFragments by_compound;
@@ -264,6 +301,7 @@ namespace OpenMS::OpenDIA::Preparation
       if (map_im && !im_line)
         OPENMS_LOG_WARN << "Decoy prediction: too few targets with ion mobility to map predicted 1/K0; decoys keep their target's." << std::endl;
 
+      const auto library_fragment_charge = libraryFragmentChargeCaps(targets, by_compound);
       std::map<std::string, Compound*> decoy_of;
       for (auto& compound : decoys.compounds) decoy_of[compound.id] = &compound;
       std::vector<Transition> transitions;
@@ -293,12 +331,18 @@ namespace OpenMS::OpenDIA::Preparation
           const auto target_it = by_compound.find(compound.id.substr(6)); // DECOY_
           if (target_it == by_compound.end()) continue;
           const Size k = target_it->second.size();
+          // Match the library's target fragment-charge cap for this precursor charge before top-k selection;
+          // fall back to OpenDIA's FASTA rule (max(1, min(2, z - 1))) when target charges are unannotated.
+          const auto cap_it = library_fragment_charge.find(decoy->charge);
+          const int max_fragment_charge = (cap_it != library_fragment_charge.end() && cap_it->second > 0)
+            ? cap_it->second
+            : std::max(1, std::min(2, decoy->charge - 1));
           std::vector<Transition*> candidates;
           for (auto* transition : fragments[compound.id])
           {
             if (transition->library_intensity > 0.0 &&
                 (transition->fragment_type == "b" || transition->fragment_type == "y") &&
-                transition->fragment_charge >= 1 && transition->fragment_charge <= 4 &&
+                transition->fragment_charge >= 1 && transition->fragment_charge <= max_fragment_charge &&
                 transition->product_mz >= product_lo && transition->product_mz <= product_hi)
               candidates.push_back(transition);
           }

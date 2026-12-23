@@ -33,7 +33,6 @@ else()
   set(_opendia_test_sqlite SQLite::SQLite3)
 endif()
 target_link_libraries(OpenDIAAnnotations_test PRIVATE ${_opendia_test_sqlite})
-target_link_libraries(OpenDIAPreparation_test PRIVATE ${_opendia_test_sqlite})
 
 # In-tree builds set WITH_ONNX. A standalone build against an installed OpenMS reads OpenMS_WITH_ONNX from its package.
 if(WITH_ONNX OR OpenMS_WITH_ONNX)
