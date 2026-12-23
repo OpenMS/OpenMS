@@ -59,9 +59,9 @@ public:
     Decoy or MS level 1 spectra are removed by this process.
     Overlapping PeakGroups in merged spectra are also removed.
 
-    @param map spectra deconvolved by FLASHDeconv.
-    @param fasta_entry fasta entry to searched against: the database entries (with @p db, its entries' letters in the same order)
-    @param db the database of the entries (ProteoformDatabase::loadPEFF: several entries per protein, fixed modifications); nullptr: the
+    @param[in] map spectra deconvolved by FLASHDeconv.
+    @param[in] fasta_entry fasta entry to searched against: the database entries (with @p db, its entries' letters in the same order)
+    @param[in] db the database of the entries (ProteoformDatabase::loadPEFF: several entries per protein, fixed modifications); nullptr: the
     entries are the proteins (ProteoformDatabase::fromFASTA)
 
   */

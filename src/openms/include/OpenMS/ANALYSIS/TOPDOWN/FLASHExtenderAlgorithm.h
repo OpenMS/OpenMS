@@ -56,15 +56,15 @@ public:
 
   /**
    * The main run function to perform extension algorithm. Take the candidate protein hits and perform extension for each protein with the tags.
-   * @param hits the candidate protein hits
-   * @param dspec the deconvolved spectrum
-   * @param spec_vec
-   * @param vec_pro per protein, its rounded prefix residue sums, in the iteration order of an unordered_set built by inserting them
+   * @param[in] hits the candidate protein hits
+   * @param[in] dspec the deconvolved spectrum
+   * @param[in] spec_vec
+   * @param[in] vec_pro per protein, its rounded prefix residue sums, in the iteration order of an unordered_set built by inserting them
    * (getBestMassShift_ breaks ties by that order)
-   * @param rev_vec_pro the same for the suffix residue sums
-   * @param tags the sequence tags from FLASHTaggerAlgorithm
-   * @param ppm mass ppm tolerance
-   * @param multiple_hits_per_spec should multiple proteins be considered per spectrum or only the best protein should be considered?
+   * @param[in] rev_vec_pro the same for the suffix residue sums
+   * @param[in] tags the sequence tags from FLASHTaggerAlgorithm
+   * @param[in] ppm mass ppm tolerance
+   * @param[in] multiple_hits_per_spec should multiple proteins be considered per spectrum or only the best protein should be considered?
    */
   void run(std::vector<ProteinHit>& hits,
            const DeconvolvedSpectrum& dspec, const std::vector<int>& spec_vec, const std::vector<std::vector<int>>& vec_pro,
@@ -442,9 +442,9 @@ private:
 
   /***
    * calculate precursor mass with fragment mass pairs
-   * @param hit protein hit
-   * @param best_path_map best path(s) per mode (key: mode value: paths)
-   * @param hi protein hit information
+   * @param[in] hit protein hit
+   * @param[in] best_path_map best path(s) per mode (key: mode value: paths)
+   * @param[in,out] hi protein hit information
    */
   /// true if more complementary fragment pairs (prefix + suffix mass = @p precursor_mass, for the ion types in use) are found in
   /// @p sorted_masses than at any of 200 masses moved by up to +-300 Da (chance in this spectrum)
@@ -456,9 +456,9 @@ private:
 
   /**
    * update HitInformation
-   * @param dspec deconvolved spectrum
-   * @param hi the HitInformation to be updated
-   * @param max_mass maximum mass to consider
+   * @param[in] dspec deconvolved spectrum
+   * @param[in,out] hi the HitInformation to be updated
+   * @param[in] max_mass maximum mass to consider
    */
   void updateHitInformation_(const DeconvolvedSpectrum& dspec, HitInformation& hi,
                    double max_mass);
@@ -492,12 +492,12 @@ private:
 
   /**
    * get the vertex number from the values describing the position on the multidimensional graph for extension algorithm
-   * @param node_index the index representing a deconvolved mass
-   * @param pro_index the index respresnting a fragment mass
-   * @param score the score of the node
-   * @param num_blind_mod the number of blind modifications
-   * @param num_var_mod the number of variable modifications
-   * @param pro_mass_size the size of protein fragment masses
+   * @param[in] node_index the index representing a deconvolved mass
+   * @param[in] pro_index the index respresnting a fragment mass
+   * @param[in] score the score of the node
+   * @param[in] num_blind_mod the number of blind modifications
+   * @param[in] num_var_mod the number of variable modifications
+   * @param[in] pro_mass_size the size of protein fragment masses
    * @return
    */
   Size getVertex_(int node_index, int pro_index, int score, int num_blind_mod, int num_var_mod, Size pro_mass_size) const;
@@ -511,11 +511,11 @@ private:
 
   /**
    * construct DAG on which the extension algorithm run.
-   * @param sinks The sinks of the DAG
-   * @param hi HitInformation
-   * @param tag_edges edges corresponding to the matching tags
-   * @param max_mod_cntr_for_last_mode maximum number of modifications for the last mode (mode == 2)
-   * @param use_tags to use tags or not.
+   * @param[out] sinks The sinks of the DAG
+   * @param[in,out] hi HitInformation
+   * @param[in] tag_edges edges corresponding to the matching tags
+   * @param[in] max_mod_cntr_for_last_mode maximum number of modifications for the last mode (mode == 2)
+   * @param[in] use_tags to use tags or not.
    */
   void constructDAG_(std::set<Size>& sinks,
                      HitInformation& hi,
@@ -524,16 +524,16 @@ private:
                      bool use_tags);
   /**
    * a recursive function to find subpaths along vertices representing tag end points.
-   * @param visited_tag_edges already visited tag edges
-   * @param hi HitInformation
-   * @param sinks the sinks of the DAG
-   * @param vertex the current vertex
-   * @param truncation_mass the proteoform truncation mass
-   * @param cumulative_shift the summed mass shift of the modifications so far
-   * @param node_max_score_map the  maximum score achieving vertex of the node
-   * @param tag_edges edges corresponding to the matching tags
-   * @param max_mod_cntr_for_last_mode maximum number of modifications for the last mode (mode == 2)
-   * @param use_tags to use tags or not.
+   * @param[in,out] visited_tag_edges already visited tag edges
+   * @param[in,out] hi HitInformation
+   * @param[in,out] sinks the sinks of the DAG
+   * @param[in] vertex the current vertex
+   * @param[in] truncation_mass the proteoform truncation mass
+   * @param[in] cumulative_shift the summed mass shift of the modifications so far
+   * @param[in,out] node_max_score_map the  maximum score achieving vertex of the node
+   * @param[in] tag_edges edges corresponding to the matching tags
+   * @param[in] max_mod_cntr_for_last_mode maximum number of modifications for the last mode (mode == 2)
+   * @param[in] use_tags to use tags or not.
    */
   void findPathsAlongTagEndPoints(std::set<Size>& visited_tag_edges,
                            HitInformation& hi,
@@ -548,16 +548,16 @@ private:
 
   /**
    * a recursive function to find subpaths between tag end points. It runs within findPathsAlongTagEndPoints(..).
-   * @param sinks the sinks of the DAG
-   * @param hi HitInformation
-   * @param start_vertex the starting vertex (representing a tag end point)
-   * @param end_node_index the node of the end vertex (representing a tag end point)
-   * @param end_pro_index the protein position of the end vertex
-   * @param diagonal_counter how many diagonal subpaths (representing non modified a.a. masses) are present so for?
-   * @param truncation_mass the proteoform truncation mass
-   * @param cumulative_mod_mass the summed mass shift of the modifications so far
-   * @param node_max_score_map the  maximum score achieving vertex of the node
-   * @param max_blind_mod_cntr_for_last_mode maximum number of modifications for the last mode (mode == 2)
+   * @param[in,out] sinks the sinks of the DAG
+   * @param[in,out] hi HitInformation
+   * @param[in] start_vertex the starting vertex (representing a tag end point)
+   * @param[in] end_node_index the node of the end vertex (representing a tag end point)
+   * @param[in] end_pro_index the protein position of the end vertex
+   * @param[in] diagonal_counter how many diagonal subpaths (representing non modified a.a. masses) are present so for?
+   * @param[in] truncation_mass the proteoform truncation mass
+   * @param[in] cumulative_mod_mass the summed mass shift of the modifications so far
+   * @param[in,out] node_max_score_map the  maximum score achieving vertex of the node
+   * @param[in] max_blind_mod_cntr_for_last_mode maximum number of modifications for the last mode (mode == 2)
    */
   void findSubPathsBetweenTagEndPoints(std::map<Size, std::set<std::pair<double, double>>>& sinks,
                           HitInformation& hi,
