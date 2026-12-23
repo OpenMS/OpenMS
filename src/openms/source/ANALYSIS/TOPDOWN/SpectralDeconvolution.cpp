@@ -2165,7 +2165,7 @@ namespace OpenMS
     shared_avg_.reset();
   }
 
-  void SpectralDeconvolution::setSharedAveragine(std::shared_ptr<const PrecalculatedAveragine> avg)
+  void SpectralDeconvolution::setSharedAveragine_(std::shared_ptr<const PrecalculatedAveragine> avg)
   {
     if (! avg) { throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "The shared averagine must not be null"); }
     shared_avg_ = std::move(avg);
