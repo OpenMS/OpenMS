@@ -204,11 +204,11 @@ namespace OpenMS
      * - Delta mass statistics (histogram of mass shifts)
      * - PTM statistics (mapped modifications with residue localization)
      *
-     * @param peptide_ids List of peptide identifications (modified in-place with PTM annotations)
-     * @param precursor_mass_tolerance Mass tolerance for mapping delta masses to known modifications
-     * @param precursor_mass_tolerance_unit_ppm Whether tolerance is in ppm (true) or Da (false)
-     * @param use_smoothing Whether to apply Gaussian smoothing to delta mass histogram
-     * @param output_file Optional file path for writing CSV/TSV output tables
+     * @param[in,out] peptide_ids List of peptide identifications (modified in-place with PTM annotations)
+     * @param[in] precursor_mass_tolerance Mass tolerance for mapping delta masses to known modifications
+     * @param[in] precursor_mass_tolerance_unit_ppm Whether tolerance is in ppm (true) or Da (false)
+     * @param[in] use_smoothing Whether to apply Gaussian smoothing to delta mass histogram
+     * @param[in] output_file Optional file path for writing CSV/TSV output tables
      * @return OpenSearchAnalysisResult containing delta mass and PTM statistics tables
      */
     OpenSearchAnalysisResult
@@ -230,11 +230,11 @@ namespace OpenMS
      * DeltaMassStatistics::decoy_psms). The unique peptides of an entry are the distinct sequences of the hits whose
      * delta mass falls into its histogram bin, i.e. of the hits counted in its count.
      *
-     * @param histogram Delta mass histogram from analyzeDeltaMassPatterns()
-     * @param charge_histogram Charge state counts per delta mass
-     * @param peptide_ids Peptide identifications for computing the counts and unique peptide counts
-     * @param precursor_mass_tolerance Mass tolerance for mapping to known modifications (capped at 0.02 Da)
-     * @param precursor_mass_tolerance_unit_ppm Whether tolerance is in ppm
+     * @param[in] histogram Delta mass histogram from analyzeDeltaMassPatterns()
+     * @param[in] charge_histogram Charge state counts per delta mass
+     * @param[in] peptide_ids Peptide identifications for computing the counts and unique peptide counts
+     * @param[in] precursor_mass_tolerance Mass tolerance for mapping to known modifications (capped at 0.02 Da)
+     * @param[in] precursor_mass_tolerance_unit_ppm Whether tolerance is in ppm
      * @return DeltaMassStatistics table with all entries and summary statistics
      */
     DeltaMassStatistics
@@ -250,9 +250,9 @@ namespace OpenMS
      * Analyzes peptide identifications to generate a table of mapped PTMs
      * including residue-specific localization analysis.
      *
-     * @param peptide_ids Peptide identifications with PTM annotations
-     * @param precursor_mass_tolerance Mass tolerance for mapping
-     * @param precursor_mass_tolerance_unit_ppm Whether tolerance is in ppm
+     * @param[in] peptide_ids Peptide identifications with PTM annotations
+     * @param[in] precursor_mass_tolerance Mass tolerance for mapping
+     * @param[in] precursor_mass_tolerance_unit_ppm Whether tolerance is in ppm
      * @return PTMStatistics table with all mapped modifications
      */
     PTMStatistics
@@ -266,9 +266,9 @@ namespace OpenMS
      * For each delta mass, examines the peptide sequences to determine which
      * amino acids are most frequently present, helping to localize modifications.
      *
-     * @param peptide_ids Peptide identifications with DeltaMass meta values
-     * @param delta_mass Target delta mass to analyze
-     * @param tolerance Mass tolerance for matching
+     * @param[in] peptide_ids Peptide identifications with DeltaMass meta values
+     * @param[in] delta_mass Target delta mass to analyze
+     * @param[in] tolerance Mass tolerance for matching
      * @return Map from amino acid character to occurrence count
      */
     std::map<char, int>
@@ -279,8 +279,8 @@ namespace OpenMS
     /**
      * @brief Write delta mass statistics to a TSV file
      *
-     * @param stats Delta mass statistics to write
-     * @param output_file Output file path
+     * @param[in] stats Delta mass statistics to write
+     * @param[in] output_file Output file path
      */
     void writeDeltaMassStatistics(const DeltaMassStatistics& stats,
                                   const std::string& output_file) const;
@@ -288,8 +288,8 @@ namespace OpenMS
     /**
      * @brief Write PTM statistics to a TSV file
      *
-     * @param stats PTM statistics to write
-     * @param output_file Output file path
+     * @param[in] stats PTM statistics to write
+     * @param[in] output_file Output file path
      */
     void writePTMStatistics(const PTMStatistics& stats,
                             const std::string& output_file) const;

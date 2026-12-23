@@ -84,10 +84,10 @@ namespace Math
    * [a1, b1] === zoomIn(a2, b2, 2, al); // zoom out again (inverting)
    * \endcode
    *
-   * \param left Start of interval
-   * \param right End of interval
-   * \param factor Number between [0,1] to shrink, or >1 to extend the span (=right-left)
-   * \param align Where to position the smaller/shrunk interval (0 = left, 1 = right, 0.5=center etc)
+   * \param[in] left Start of interval
+   * \param[in] right End of interval
+   * \param[in] factor Number between [0,1] to shrink, or >1 to extend the span (=right-left)
+   * \param[in] align Where to position the smaller/shrunk interval (0 = left, 1 = right, 0.5=center etc)
    * \return [new_left, new_right] as pair
    */
   inline std::pair<double, double> zoomIn(const double left, const double right, const float factor, const float align)

@@ -57,9 +57,9 @@ namespace OpenMS
     /**
       @brief Re-quantify the feature handles of @p consensus
 
-      @param consensus The linked map; its handle intensities are replaced
-      @param feature_maps The feature maps that were linked, indexed by map index (features are looked up by unique id)
-      @param transformations RT transformations (run RT to consensus RT) per map; empty or shorter: slope 1 for the rest
+      @param[in,out] consensus The linked map; its handle intensities are replaced
+      @param[in] feature_maps The feature maps that were linked, indexed by map index (features are looked up by unique id)
+      @param[in] transformations RT transformations (run RT to consensus RT) per map; empty or shorter: slope 1 for the rest
     */
     static Stats apply(ConsensusMap& consensus,
                        const std::vector<FeatureMap>& feature_maps,

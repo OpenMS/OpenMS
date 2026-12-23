@@ -44,8 +44,8 @@ namespace OpenMS
     {
     public:
         /// @brief Constructor initializes the generic ONNX session safely across platforms.
-        /// @param model_path Path to the ONNX model file.
-        /// @param threads The model runs forEachBatch() runs at once (each on one thread); at least 1.
+        /// @param[in] model_path Path to the ONNX model file.
+        /// @param[in] threads The model runs forEachBatch() runs at once (each on one thread); at least 1.
         explicit ONNXPredictorBase(const std::string& model_path, int threads = 4);
 
         virtual ~ONNXPredictorBase();
