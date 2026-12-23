@@ -173,7 +173,7 @@ public:
 
   /**
    * @brief fill tags with the length of @p tag_length in @p tags
-   * @param[out] tags
+   * @param[in,out] tags matching tags are appended; existing contents are not cleared
    * @param[in] tag_length
    */
   void fillTags(std::vector<TopDownHelperClasses::Tag>& tags, int tag_length = 0) const;
@@ -184,8 +184,8 @@ public:
   /**
   * Fill matched protein sequence positions and corresponding flankiing masses
   * for the input protein sequence (matched by tags)
-  * @param[out] positions positions of the protein sequence matches
-  * @param[out] masses flanking masses of the protein sequence matches
+  * @param[in,out] positions positions of the protein sequence matches; appended, not cleared
+  * @param[in,out] masses flanking masses of the protein sequence matches; appended, not cleared
   * @param[in] flanking_mass_tol up to how large mass flanking mass is allowed?
   * @param[in] seq the input protein sequence
   * @param[in] tag the tags to be matched against sequence
