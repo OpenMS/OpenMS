@@ -49,7 +49,6 @@ extensions = [
   'sphinxcontrib.images',
   'sphinx_inline_tabs',
   'pathrole',
-  'hoverxref.extension',
   'sphinx_search.extension',
   'sphinx_design',
 ]
@@ -116,10 +115,6 @@ pygments_style = 'sas'
 
 pygments_dark_style = 'rrt'
 
-# Configure tooltips
-hoverxref_roles = ['term']
-
-hoverxref_role_types = {'term':'tooltip'}
 
 # Add any paths that contain custom static files (such as style sheets) here,
 # relative to this directory. They are copied after the builtin static files,

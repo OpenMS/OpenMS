@@ -18,17 +18,18 @@ jobs:
         with:
           python-version: '3.13'
 
-      - name: Install dependencies
+      - name: Build OpenMS documentation
         run: |
-          pip install -r doc/openms/requirements.txt
-          pip install -r doc/pyopenms/docs/requirements.txt
-          pip install blacken-docs
-          python doc/pyopenms/docs/install_pyopenms.py
+          python -m venv /tmp/openms-docs-venv
+          /tmp/openms-docs-venv/bin/pip install -r doc/openms/requirements.txt
+          (cd doc/openms && PATH="/tmp/openms-docs-venv/bin:$PATH" make html)
 
-      - name: Run sphinx build
+      - name: Build pyOpenMS documentation
         run: |
-          (cd doc/openms && make html)
-          (cd doc/pyopenms/docs && make html)
+          python -m venv /tmp/pyopenms-docs-venv
+          /tmp/pyopenms-docs-venv/bin/pip install -r doc/pyopenms/docs/requirements.txt blacken-docs
+          /tmp/pyopenms-docs-venv/bin/python doc/pyopenms/docs/install_pyopenms.py
+          (cd doc/pyopenms/docs && PATH="/tmp/pyopenms-docs-venv/bin:$PATH" make html)
 
       # Lint and formatting checks:
       # Keep `version` pinned. An unpinned action installs the latest ruff, and a
