@@ -140,7 +140,7 @@ namespace OpenMS
     };
 
     /// @brief Visits nodes in the boost graph (either ptrs to an ID Object or some lightweight surrogates)
-    /// and depending on their type gets the score (usually the posterior) plus if it is a decoy or a target.
+    /// and depending on their type gets the score plus if it is a decoy or a target.
     /// @throw Exception::MissingInformation if a hit's target/decoy status is unknown (the
     ///        "target_decoy" meta value is not set; run PeptideIndexer first). Previously a
     ///        missing value was silently misclassified as a decoy.
@@ -208,7 +208,7 @@ namespace OpenMS
     void applyFunctorOnCCsST(const std::function<void(Graph&)>& functor);
 
     /// Add intermediate nodes to the graph that represent indist. protein groups and peptides with the same parents
-    /// this will save computation time and oscillations later on.
+    /// This saves computation time later on.
     void clusterIndistProteinsAndPeptides();
 
     /// Annotate indistinguishable proteins by adding the groups to the underlying
@@ -249,23 +249,23 @@ namespace OpenMS
 
     /// @brief Searches for all upstream nodes from a (set of) start nodes that are lower
     ///    or equal than a given level. The ordering is the same as in the IDPointer variant typedef.
-    /// @param[in] q a queue of start nodes
+    /// @param[in,out] q a queue of start nodes
     /// @param[in] graph the graph to look in (q has to be part of it)
     /// @param[in] lvl the level to start reporting from
     /// @param[in] stop_at_first do you want to stop at the first node <= lvl or also report its
     ///    upstream "predecessors"
-    /// @param[in] result vector of reported nodes
+    /// @param[out] result vector of reported nodes
     void getUpstreamNodesNonRecursive(std::queue<vertex_t>& q, const Graph& graph, int lvl,
                                       bool stop_at_first, std::vector<vertex_t>& result);
 
     /// @brief Searches for all downstream nodes from a (set of) start nodes that are higher
     ///    or equal than a given level. The ordering is the same as in the IDPointer variant typedef.
-    /// @param[in] q a queue of start nodes
+    /// @param[in,out] q a queue of start nodes
     /// @param[in] graph the graph to look in (q has to be part of it)
     /// @param[in] lvl the level to start reporting from
     /// @param[in] stop_at_first do you want to stop at the first node >= lvl or also report its
-    ///    upstream "predecessors"
-    /// @param[in] result vector of reported nodes
+    ///    downstream "successors"
+    /// @param[out] result vector of reported nodes
     void getDownstreamNodesNonRecursive(std::queue<vertex_t>& q, const Graph& graph, int lvl,
                                         bool stop_at_first, std::vector<vertex_t>& result);
 
@@ -304,12 +304,10 @@ namespace OpenMS
     /// Initialize and store the graph
     /// IMPORTANT: Once the graph is built, editing members like (protein/peptide)_hits_ will invalidate it!
     /// @param[in] proteins ProteinIdentification object storing IDs and groups
-    /// @param[in] idedSpectra vector of ProteinIdentifications with links to the proteins and PSMs in its PeptideHits
+    /// @param[in] idedSpectra PeptideIdentifications whose PeptideHits (the PSMs) refer to the proteins
     /// @param[in] use_top_psms Nr of top PSMs used per spectrum (<= 0 means all)
     /// @param[in] best_psms_annotated Are the PSMs annotated with the "best_per_peptide" meta value. Otherwise all are
     ///  taken into account.
-    /// @todo we could include building the graph in important "main" functions like inferPosteriors
-    /// to make the methods safer, but it is also nice to be able to reuse the graph
     void buildGraph_(ProteinIdentification& proteins,
                     PeptideIdentificationList& idedSpectra,
                     Size use_top_psms,
