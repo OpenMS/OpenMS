@@ -61,12 +61,12 @@ public:
       The CSV at @p filename is read during construction (see class documentation for the
       expected columns) and the parsed rows are kept for subsequent @ref run calls.
 
-      @param filename     Full path to the batch CSV file.
-      @param base_dir     Base directory used to resolve the per-row @c dir_input, @c db_mapping,
+      @param[in] filename     Full path to the batch CSV file.
+      @param[in] base_dir     Base directory used to resolve the per-row @c dir_input, @c db_mapping,
                           @c db_struct, and adduct paths. Must end with a path separator.
-      @param output_dir   Output directory under which each row's @c dir_output is created.
+      @param[in] output_dir   Output directory under which each row's @c dir_output is created.
                           Must end with a path separator.
-      @param load_cached_ Forwarded to @ref FIAMSDataProcessor::run as its @c load_cached
+      @param[in] load_cached_ Forwarded to @ref FIAMSDataProcessor::run as its @c load_cached
                           flag; if @c true, cached intermediate results are reused.
     */
     FIAMSScheduler(

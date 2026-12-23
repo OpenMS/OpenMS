@@ -53,10 +53,10 @@ entrapment", Nat. Methods (2025). With N accepted discoveries, N_E of them entra
     target is accepted but does not rank above them (q-value, then @p -score_meta_value; a tie counts against the FDP).
 
 The levels "psm" (the top hit of each spectrum) and "peptide" (distinct unmodified sequences, I = L) are always
-reported. If the protein hits of a file carry q-values (for example from Epifany -protein_fdr true, or FalseDiscoveryRate
+reported. If the protein hits of a file carry q-values (for example from ProteinInference -protein_fdr true, or FalseDiscoveryRate
 -protein true), the level "protein" (protein hits) is reported for that file. The level "protein_group"
 (indistinguishable groups; a group is entrapment when all its non-decoy members are) is reported only if the groups
-carry q-values too, as recorded by the FDR calculation (Epifany or ProteinInference -protein_fdr true, or
+carry q-values too, as recorded by the FDR calculation (ProteinInference -protein_fdr true, or
 FalseDiscoveryRate -proteingroup true); an FDR on the protein hits alone keeps the old group scores. Their combined
 estimate uses the ratio of target to entrapment proteins, from @p -database or @p -protein_te_ratio. Shuffled
 entrapment proteins share no peptides with the targets, so these rows test protein-level FDR control but not the

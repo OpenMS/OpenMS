@@ -9,7 +9,6 @@
 #include <OpenMS/ANALYSIS/ID/AScore.h>
 #include <OpenMS/ANALYSIS/ID/AccurateMassSearchEngine.h>
 #include <OpenMS/ANALYSIS/ID/BasicProteinInferenceAlgorithm.h>
-#include <OpenMS/ANALYSIS/ID/BayesianProteinInferenceAlgorithm.h>
 #include <OpenMS/ANALYSIS/ID/FIAMSDataProcessor.h>
 #include <OpenMS/ANALYSIS/ID/FalseDiscoveryRate.h>
 #include <OpenMS/ANALYSIS/ID/IDDecoyProbability.h>
@@ -548,8 +547,6 @@ Calculates false discovery rates (FDR) from identifications
             self.apply(ids);
             return ids;
         }, "ids"_a)
-        .def("applyEvaluateProteinIDs", [](const OpenMS::FalseDiscoveryRate& self, const std::vector<OpenMS::ProteinIdentification>& ids, double pepCutoff, unsigned int fpCutoff, double diffWeight) { return self.applyEvaluateProteinIDs(ids, pepCutoff, fpCutoff, diffWeight); }, "ids"_a, "pepCutoff"_a = 1.0, "fpCutoff"_a = 50, "diffWeight"_a = 0.2)
-        .def("applyEvaluateProteinIDs", [](const OpenMS::FalseDiscoveryRate& self, const OpenMS::ProteinIdentification& ids, double pepCutoff, unsigned int fpCutoff, double diffWeight) { return self.applyEvaluateProteinIDs(ids, pepCutoff, fpCutoff, diffWeight); }, "ids"_a, "pepCutoff"_a = 1.0, "fpCutoff"_a = 50, "diffWeight"_a = 0.2)
         .def("applyPickedProteinFDR", [](OpenMS::FalseDiscoveryRate& self, OpenMS::ProteinIdentification& id, std::string decoy_string, bool prefix, bool groups_too) { return self.applyPickedProteinFDR(id, decoy_string, prefix, groups_too); }, "id"_a, "decoy_string"_a = "", "prefix"_a = true, "groups_too"_a = true)
         .def("applyBasic", [](OpenMS::FalseDiscoveryRate& self, OpenMS::PeptideIdentificationList& ids, bool higher_score_better, int charge, std::string identifier, bool only_best_per_pep) { self.applyBasic(ids, higher_score_better, charge, identifier, only_best_per_pep); }, "ids"_a, "higher_score_better"_a, "charge"_a = 0, "identifier"_a = "", "only_best_per_pep"_a = false, "Applies basic FDR calculation")
         .def("applyBasic", [](OpenMS::FalseDiscoveryRate& self, const std::vector<OpenMS::ProteinIdentification>& run_info, OpenMS::PeptideIdentificationList& ids) { self.applyBasic(run_info, ids); }, "run_info"_a, "ids"_a, "Applies basic FDR calculation using run info")
@@ -557,8 +554,6 @@ Calculates false discovery rates (FDR) from identifications
         .def("applyBasic", [](OpenMS::FalseDiscoveryRate& self, OpenMS::ProteinIdentification& id, bool groups_too) { self.applyBasic(id, groups_too); }, "id"_a, "groups_too"_a = true, "Applies basic FDR calculation on protein level")
         .def("applyBasicPeptideLevel", [](OpenMS::FalseDiscoveryRate& self, OpenMS::PeptideIdentificationList& ids) { self.applyBasicPeptideLevel(ids); }, "ids"_a, "Applies basic peptide-level FDR calculation")
         .def("applyBasicPeptideLevel", [](OpenMS::FalseDiscoveryRate& self, OpenMS::ConsensusMap& cmap, bool use_unassigned_peptides) { self.applyBasicPeptideLevel(cmap, use_unassigned_peptides); }, "cmap"_a, "use_unassigned_peptides"_a = true, "Applies basic peptide-level FDR calculation on ConsensusMap")
-        .def("applyEstimated", [](const OpenMS::FalseDiscoveryRate& self, std::vector<OpenMS::ProteinIdentification> ids) { self.applyEstimated(ids); return ids; }, "ids"_a, "Protein q-values from the posteriors (mean PEP of the accepted targets) on the first run, with groups; returns the runs")
-        .def("applyEstimated", [](const OpenMS::FalseDiscoveryRate& self, OpenMS::ProteinIdentification& id, bool groups_too) { self.applyEstimated(id, groups_too); }, "id"_a, "groups_too"_a = true, "Protein (and group) q-values from the posteriors (mean PEP of the accepted targets), in place; no decoys needed")
         .def("rocN", [](const OpenMS::FalseDiscoveryRate& self, const OpenMS::PeptideIdentificationList& ids, size_t fp_cutoff) { return self.rocN(ids, fp_cutoff); }, "ids"_a, "fp_cutoff"_a, "Calculates the ROC-N value (AUC) for peptide IDs")
         .def("rocN", [](const OpenMS::FalseDiscoveryRate& self, const OpenMS::PeptideIdentificationList& ids, size_t fp_cutoff, const std::string& identifier) { return self.rocN(ids, fp_cutoff, identifier); }, "ids"_a, "fp_cutoff"_a, "identifier"_a, "Calculates the ROC-N value for a specific identifier")
         ;
@@ -2422,151 +2417,6 @@ then pass the first=merged run.
         .value("SUM", OpenMS::BasicProteinInferenceAlgorithm::AggregationMethod::SUM)
         .value("BEST", OpenMS::BasicProteinInferenceAlgorithm::AggregationMethod::BEST)
         .export_values();
-
-    // -----------------------------------------------------------------------
-    // BayesianProteinInferenceAlgorithm
-    // -----------------------------------------------------------------------
-    auto bayesianproteininferencealgorithm_class = nb::class_<OpenMS::BayesianProteinInferenceAlgorithm, OpenMS::DefaultParamHandler>(m, "BayesianProteinInferenceAlgorithm", 
-        R"doc(
-Performs a Bayesian protein inference on Protein/Peptide identifications or ConsensusMap.
-
-- Filters for best n PSMs per spectrum.
-- Calculates and filters for best peptide per spectrum.
-- Builds a k-partite graph from the structures.
-- Finds and splits into connected components by DFS
-- Extends the graph by adding layers from indist. protein groups, peptides with the same parents and optionally
-  some additional layers (peptide sequence, charge, replicate -> extended model = experimental)
-- Builds a factor graph representation of a Bayesian network using the Evergreen library
-  See model param section. It is based on the Fido noisy-OR model with an option for
-  regularizing the number of proteins per peptide.
-- Performs loopy belief propagation on the graph and queries protein, protein group and/or peptide posteriors
-  See loopy_belief_propagation param section.
-- Learns best parameters via grid search if the parameters were not given in the param section.
-- Writes posteriors to peptides and/or proteins and adds indistinguishable protein groups to the underlying
-  data structures.
-- Can make use of OpenMP to parallelize over connected components.
-
-Usage:
-
-.. code-block:: python
-
-  from pyopenms import *
-  from urllib.request import urlretrieve
-  urlretrieve("https://raw.githubusercontent.com/OpenMS/OpenMS/develop/src/tests/class_tests/openms/data/BayesianProteinInference_test.idXML", "BayesianProteinInference_test.idXML")
-  proteins = []
-  peptides = []
-  idf = IdXMLFile()
-  idf.load("BayesianProteinInference_test.idXML", proteins, peptides)
-  bpia = BayesianProteinInferenceAlgorithm()
-  p = bpia.getParameters()
-  p.setValue("update_PSM_probabilities", "false")
-  bpia.setParameters(p)
-  bpia.inferPosteriorProbabilities(proteins, peptides)
-  #
-  print(len(peptides)) # 9
-  print(peptides[0].getHits()[0].getScore()) # 0.6
-  print(proteins[0].getHits()[0].getScore()) # 0.624641
-  print(proteins[0].getHits()[1].getScore()) # 0.648346
-)doc")
-        .def(nb::init<unsigned int>(), "debug_lvl"_a = 0)
-        .def("inferPosteriorProbabilities", [](OpenMS::BayesianProteinInferenceAlgorithm& self, std::vector<OpenMS::ProteinIdentification> proteinIDs, OpenMS::PeptideIdentificationList& peptideIDs, bool greedy_group_resolution, std::optional<OpenMS::ExperimentalDesign> exp_des) {
-            self.inferPosteriorProbabilities(proteinIDs, peptideIDs, greedy_group_resolution, exp_des);
-            return proteinIDs;
-        }, "proteinIDs"_a, "peptideIDs"_a, "greedy_group_resolution"_a, "exp_des"_a = nb::none(),
-            R"doc(
-Performs Bayesian protein inference on protein and peptide identifications
-
-Filters the input, builds the protein-peptide graph and writes the posterior
-probabilities into the protein hits and, optionally, the peptide hits as new scores.
-Indistinguishable protein groups with separate scores can be added, too. Input scores
-can be posterior or error probabilities. See the parameters of this algorithm for more
-settings. Only the first protein identification run is used, with all peptides.
-
-:param proteinIDs: Protein identifications
-:param peptideIDs: Peptide identifications, updated in place
-:param greedy_group_resolution: Keep only the best protein association of each "razor" peptide
-:param exp_des: Experimental design, to build an extended graph with replicate information (experimental)
-:returns: The protein identifications with posterior probabilities
-)doc")
-        .def("inferPosteriorProbabilities", [](OpenMS::BayesianProteinInferenceAlgorithm& self, OpenMS::ConsensusMap& cmap, bool greedy_group_resolution, std::optional<OpenMS::ExperimentalDesign> exp_des) { return self.inferPosteriorProbabilities(cmap, greedy_group_resolution, exp_des); }, "cmap"_a, "greedy_group_resolution"_a, "exp_des"_a = nb::none(), 
-            R"doc(
-Performs Bayesian protein inference on the identifications of a ConsensusMap
-
-Writes the posterior probabilities into the protein hits and, optionally, the peptide
-hits of the map as new scores. Indistinguishable protein groups with separate scores can
-be added, too. Input scores can be posterior or error probabilities.
-
-Requires a single merged protein identification run in the map
-(``len(cmap.getProteinIdentifications()) == 1``) with the peptide identifications
-referring to it. For inference across several runs or files, merge the runs first
-(ConsensusMapMergerAlgorithm.mergeAllIDRuns).
-
-:param cmap: Features with the input/output peptide and protein identifications
-:param greedy_group_resolution: Keep only the best protein association of each "razor" peptide
-:param exp_des: Experimental design, to build an extended graph with replicate information (experimental)
-)doc")
-        .def("setTheoreticalPeptides", &OpenMS::BayesianProteinInferenceAlgorithm::setTheoreticalPeptides, "peptides_by_accession"_a,
-            R"doc(
-Sets the theoretical peptides of proteins for modelling unobserved peptides
-
-A theoretical peptide of a protein that is not part of the sequence of one of the protein's
-PSMs used in the inference (I/L-insensitive) is unobserved. Each one multiplies the protein's
-weight of being present by (1 - pep_emission * detectability), its probability of not being
-observed in the noisy-OR model. Observed peptides that are theoretical peptides get the emission
-probability pep_emission * detectability, too. Proteins without an entry get no such term, so give
-all proteins (including decoys) theoretical peptides. An empty dict turns the model off.
-
-:param peptides_by_accession: Per protein accession, a list of (peptide sequence, detectability)
-)doc")
-        .def_static("computeTheoreticalPeptides", &OpenMS::BayesianProteinInferenceAlgorithm::computeTheoreticalPeptides,
-            "accessions_and_sequences"_a, "enzyme"_a, "min_length"_a, "max_length"_a, "detectability"_a,
-            "reference_runs"_a = std::vector<std::vector<std::string>>(), "pseudo_count"_a = 3.0,
-            R"doc(
-Computes theoretical peptides for setTheoreticalPeptides
-
-Digests each protein without missed cleavages and keeps the peptides with a length in
-[min_length, max_length] (with I replaced by L). Their detectability is ``detectability``, or it
-is learned from reference runs (the observed peptide sequences of other runs or samples): with the
-number m of reference runs in which another theoretical peptide of the protein was observed (one
-unique to it among the given proteins, if it has another one) and the
-number n of those in which the peptide was observed, too (as a cleavage product of an observed
-sequence), e = (n + pseudo_count * f) / (m + pseudo_count) is shrunk towards the pooled fraction
-f = sum(n) / sum(m), and the detectability (relative to pep_emission) is
-min(1, e * detectability / f).
-
-:param accessions_and_sequences: List of (accession, protein sequence)
-:param enzyme: Name of the enzyme, e.g. "Trypsin"
-:param min_length: Minimal peptide length
-:param max_length: Maximal peptide length
-:param detectability: Detectability (the typical value with reference runs)
-:param reference_runs: Per reference run, the observed peptide sequences
-:param pseudo_count: Weight of the pooled fraction in the estimate, in runs
-:returns: Per accession, a list of (peptide sequence, detectability)
-)doc")
-        .def("setIntensityCalibration", &OpenMS::BayesianProteinInferenceAlgorithm::setIntensityCalibration,
-            "reference_runs"_a, "enzyme"_a, "nr_bins"_a = 10,
-            R"doc(
-Scales the detectabilities of each protein by its abundance, from the MS1 intensities of its PSMs
-
-Learns from reference runs how the fraction of observed theoretical peptides of a present protein
-(at least two of its unique theoretical peptides observed, as cleavage products of a PSM's sequence)
-depends on the log10 of the highest precursor intensity A among its other observed peptides: the
-pairs (A, observed) are split into nr_bins bins of equal size; the observed fraction per bin, made
-non-decreasing by isotonic regression, gives f(A) (linearly interpolated, constant beyond the bins), with the pooled
-fraction f. In the inference, A of a protein is the highest log10 precursor intensity (meta value
-``BayesianProteinInferenceAlgorithm.PRECURSOR_INTENSITY`` of the PeptideIdentification) of its
-PSMs with a posterior probability of at least 0.5; proteins without one get the 10% quantile of the
-calibration's A. Its detectabilities d become min(1, d * f(A) / f). Call setTheoreticalPeptides
-first. An empty list (or one without a present protein) turns the scaling off.
-
-:param reference_runs: Per reference run, a list of (peptide sequence, precursor intensity; 0 if unknown)
-:param enzyme: Name of the enzyme of the theoretical peptides, e.g. "Trypsin"
-:param nr_bins: Number of bins of the calibration
-)doc")
-        .def_ro_static("PRECURSOR_INTENSITY", &OpenMS::BayesianProteinInferenceAlgorithm::PRECURSOR_INTENSITY,
-            "Meta value of a PeptideIdentification with the precursor intensity of its spectrum")
-        ;
-    def_ProgressLogger<OpenMS::BayesianProteinInferenceAlgorithm>(bayesianproteininferencealgorithm_class);
 
     // -----------------------------------------------------------------------
     // CachedMzMLHandler

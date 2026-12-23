@@ -91,62 +91,6 @@ public:
     */
     void apply(std::vector<ProteinIdentification>& ids) const;
 
-    /**
-    @brief Calculate protein q-values from the posterior probabilities of a protein inference, without decoys
-
-    The estimated FDR of accepting all targets with a score at least as good as s is the mean posterior error
-    probability (PEP) of these targets; it is a q-value already, as it never decreases with s. Equal scores are accepted
-    together; scores within 1e-9 of each other count as equal (posteriors that differ only by rounding). Proteins and
-    groups whose target/decoy annotation says decoy are left out of the mean; they get the q-value at their score (and
-    are removed unless @em add_decoy_proteins is set). Proteins without annotation count as targets. Proteins and groups
-    without a valid score (NaN or infinite) take no part in the estimate and get the q-value 1, also when no score is
-    valid at all. A run without proteins is left unchanged.
-    Unlike the target-decoy FDR, this needs no decoys, and is only as good as the calibration of the posteriors.
-
-    Writes the score type "q-value"; the old score is kept as meta value (old score type + "_score").
-
-    @param[in,out] id Protein identification run with posterior probabilities or posterior error probabilities
-    @param[in] groups_too Also calculate q-values for the indistinguishable protein groups (from their posteriors) and
-               record their score type (Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE)
-    @throws Exception::InvalidValue if the score type is neither a posterior probability nor a PEP
-    */
-    void applyEstimated(ProteinIdentification& id, bool groups_too = true) const;
-
-    /// Same as applyEstimated(ProteinIdentification&, bool) on the first run of @p ids (with groups)
-    void applyEstimated(std::vector<ProteinIdentification>& ids) const;
-
-    /**
-    @brief Calculate a linear combination of the area of the difference in estimated vs. empirical (TD) FDR
-     and the ROC-N value (AUC up to first N false positives).
-
-    @param[in] ids protein identifications, containing PEP scores annotated with target decoy. Only first run will be evaluated.
-    @param[in] pepCutoff up to which PEP should the differences between the two FDRs be calculated
-    @param[in] fpCutoff up to which nr. of false positives should the target-decoy AUC be evaluated
-    @param[in] diffWeight which weight should the difference get. The ROC-N value gets 1 - this weight.
-    */
-    double applyEvaluateProteinIDs(const std::vector<ProteinIdentification>& ids, double pepCutoff = 1.0, UInt fpCutoff = 50, double diffWeight = 0.2) const;
-    /**
-    @brief Calculate a linear combination of the area of the difference in estimated vs. empirical (TD) FDR
-     and the ROC-N value (AUC up to first N false positives).
-
-    @param[in] ids protein identifications, containing PEP scores annotated with target decoy.
-    @param[in] pepCutoff up to which PEP should the differences between the two FDRs be calculated
-    @param[in] fpCutoff up to which nr. of false positives should the target-decoy AUC be evaluated
-    @param[in] diffWeight which weight should the difference get. The ROC-N value gets 1 - this weight.
-    */
-    double applyEvaluateProteinIDs(const ProteinIdentification& ids, double pepCutoff = 1.0, UInt fpCutoff = 50, double diffWeight = 0.2) const;
-
-    /**
-    @brief Calculate a linear combination of the area of the difference in estimated vs. empirical (TD) FDR
-     and the ROC-N value (AUC up to first N false positives).
-
-    @param[in,out] score_to_tgt_dec_fraction_pairs extracted scores of protein(group) identifications, containing PEP scores annotated with target decoy fractions. Simple case target=1, decoy=0.
-    @param[in] pepCutoff up to which PEP should the differences between the two FDRs be calculated
-    @param[in] fpCutoff up to which nr. of false positives should the target-decoy AUC be evaluated
-    @param[in] diffWeight which weight should the difference get. The ROC-N value gets 1 - this weight.
-    */
-    double applyEvaluateProteinIDs(ScoreToTgtDecLabelPairs& score_to_tgt_dec_fraction_pairs, double pepCutoff = 1.0, UInt fpCutoff = 50, double diffWeight = 0.2) const;
-
     /// simpler reimplementation of the apply function above for PSMs. With charge and identifier info from @p run_info
     void applyBasic(const std::vector<ProteinIdentification> & run_info, PeptideIdentificationList & ids);
 
@@ -193,10 +137,6 @@ public:
     /// if fp_cutoff = 0, it will calculate the full AUC. Restricted to IDs from a specific ID run with @p identifier.
     double rocN(const ConsensusMap& ids, Size fp_cutoff, const std::string& identifier, bool include_unassigned_peptides = false) const;
 
-    //TODO the next two methods could potentially be merged for speed (they iterate over the same structure)
-    //But since they have different cutoff types and it is more generic, I leave it like this.
-    /// calculates the area of the difference between estimated and empirical FDR on the fly. Does not store results.
-    double diffEstimatedEmpirical(const ScoreToTgtDecLabelPairs& scores_labels, double pepCutoff = 1.0) const;
 
     /// calculates AUC of empirical FDR up to the first fpCutoff false positives on the fly. Does not store results.
     /// use e.g. fpCutoff = scores_labels.size() for complete AUC
@@ -255,13 +195,6 @@ private:
         std::vector<double>& decoy_scores,
         std::map<IdentificationData::IdentifiedMolecule, bool>& molecule_to_decoy,
         std::map<IdentificationData::ObservationMatchRef, double>& match_to_score) const;
-
-    /// calculates estimated q-values (mean PEP of the targets at least as good) for posterior probabilities
-    /// (@p higher_score_better) or PEPs, and fills a map from every score in @p scores_labels to its q-value.
-    /// Labels > 0 are targets. Non-finite (NaN, infinite) scores are skipped. Scores within 1e-9 of the best one of a block are ties.
-    void calculateEstimatedQVal_(std::map<double, double> &scores_to_FDR,
-                                 ScoreToTgtDecLabelPairs &scores_labels,
-                                 bool higher_score_better) const;
 
     /// calculates the FDR with a basic and faster algorithm
     /// Just goes through the sorted scores and counts the number of decoys and targets and annotates the FDR for

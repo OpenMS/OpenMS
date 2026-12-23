@@ -645,15 +645,11 @@ class TestControlledVocabularyMethods:
 
 
 class TestFalseDiscoveryRateMethods:
-    """FalseDiscoveryRate missing applyBasic, applyEstimated, rocN."""
+    """FalseDiscoveryRate missing applyBasic, rocN."""
 
     def test_apply_basic(self):
         fdr = pyopenms.FalseDiscoveryRate()
         assert hasattr(fdr, 'applyBasic')
-
-    def test_apply_estimated(self):
-        fdr = pyopenms.FalseDiscoveryRate()
-        assert hasattr(fdr, 'applyEstimated')
 
     def test_roc_n(self):
         fdr = pyopenms.FalseDiscoveryRate()

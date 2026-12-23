@@ -140,7 +140,7 @@ namespace OpenMS {
      * compared in normalizeInstrumentName() form (so case, spaces, '-', '_' and a leading "Orbitrap" do
      * not matter).
      *
-     * @param name Instrument name, e.g. "QE", "Lumos", "Orbitrap Astral" or "Q Exactive HF".
+     * @param[in] name Instrument name, e.g. "QE", "Lumos", "Orbitrap Astral" or "Q Exactive HF".
      * @return The class, e.g. "Lumos" for "Orbitrap Astral".
      * @throws Exception::IllegalArgument for a name that is neither; the message lists the classes. An
      *         unknown name is not quietly given peptdeep's catch-all slot (PEPTDEEP_UNKNOWN_INSTRUMENT_INDEX):
@@ -176,7 +176,7 @@ namespace OpenMS {
      * and returns the position of the class in ALPHAPEPTDEEP_INSTRUMENTS. Prefer this over writing index
      * literals: the order is peptdeep's, not ours.
      *
-     * @param name Instrument name, e.g. "QE", "timsTOF" or "Orbitrap Astral".
+     * @param[in] name Instrument name, e.g. "QE", "timsTOF" or "Orbitrap Astral".
      * @return Index in [0, ALPHAPEPTDEEP_INSTRUMENTS.size()).
      * @throws Exception::IllegalArgument for an unknown name (see resolveInstrument()).
      */
@@ -193,7 +193,7 @@ namespace OpenMS {
     /**
      * @brief Validates instrument indices for PeptDeep MS2 inference.
      *
-     * @param instrument_indices One index per peptide.
+     * @param[in] instrument_indices One index per peptide.
      * @throws Exception::IllegalArgument if an index is outside the one-hot the model encodes.
      */
     inline void validateInstrumentIndices(const std::vector<int64_t>& instrument_indices)
@@ -217,7 +217,7 @@ namespace OpenMS {
      * ord-offset encoding. Non-alphabetic characters map to 0, which serves as the
      * padding and unknown token in PeptDeep ONNX input tensors.
      *
-     * @param aa Amino acid character (case-insensitive)
+     * @param[in] aa Amino acid character (case-insensitive)
      * @return Token index: 1-26 for A-Z/a-z, 0 for padding/unknown
      */
     inline OpenMS::Int64 getAAIndex(char aa) {
@@ -229,7 +229,7 @@ namespace OpenMS {
     /**
      * @brief Validates a peptide sequence for PeptDeep inference.
      * Complex character validation and modification parsing is handled downstream by AASequence.
-     * @param peptide The raw peptide string to validate.
+     * @param[in] peptide The raw peptide string to validate.
      */
     inline void validatePeptide(const std::string& peptide) {
         if (peptide.empty()) {

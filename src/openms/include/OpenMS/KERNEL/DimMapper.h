@@ -133,7 +133,7 @@ namespace OpenMS
 
     /**
      * \brief Creates a short string representation with "UNIT: value", where value has a predefined precision (see valuePrecision())
-     * \param value The value of this Dim to format
+     * \param[in] value The value of this Dim to format
      * \return A formatted string, e.g. "RT: 45.32"
      */
     std::string formattedValue(const ValueType value) const;
@@ -942,7 +942,7 @@ namespace OpenMS
 
     /**
      * \brief Push the area into a sandbox (if its outside the sandbox). See UnitRange::pushInto()
-     * \param sandbox The sandbox which delimits the range of this area
+     * \param[in] sandbox The sandbox which delimits the range of this area
      */
     void pushInto(const RangeAllType& sandbox)
     {
