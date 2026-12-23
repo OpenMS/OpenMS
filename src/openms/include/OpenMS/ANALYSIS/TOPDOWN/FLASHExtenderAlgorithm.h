@@ -511,7 +511,7 @@ private:
 
   /**
    * construct DAG on which the extension algorithm run.
-   * @param[out] sinks The sinks of the DAG
+   * @param[in,out] sinks The sinks of the DAG; existing elements are kept and discovered sinks are inserted
    * @param[in,out] hi HitInformation
    * @param[in] tag_edges edges corresponding to the matching tags
    * @param[in] max_mod_cntr_for_last_mode maximum number of modifications for the last mode (mode == 2)
