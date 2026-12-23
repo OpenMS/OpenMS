@@ -248,7 +248,7 @@ FeatureIdLookups buildFeatureIdLookups(const ConsensusMap& cmap)
 ///
 /// Identifications that disagree on score type or orientation are a pipeline defect, not a
 /// case to recover from: scores of different types are not comparable, harmonizing them is an
-/// explicit step (IDScoreSwitcher / IDScoreSwitcherAlgorithm, which ProteomicsLFQ, Epifany and
+/// explicit step (IDScoreSwitcher / IDScoreSwitcherAlgorithm, which ProteomicsLFQ and
 /// FalseDiscoveryRate all run), and IDFilter::getBestHit throws outright on the same condition.
 /// This warns via @p inconsistent_scores and proceeds with the reference orientation rather
 /// than inventing a recovery, which would only turn a broken input into an arbitrary answer.

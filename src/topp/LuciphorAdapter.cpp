@@ -500,7 +500,7 @@ protected:
       {
         IDFilter::keepNBestHits(pep_ids, 1); // LuciPHOR2 only calculates the best hit
         
-        // Switch to PEP score type similar to BayesianProteinInferenceAlgorithm
+        // Switch to the PEP score type
         IDScoreSwitcherAlgorithm switcher;
         Size counter(0);
         try

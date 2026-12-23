@@ -301,8 +301,8 @@ namespace OpenMS
   getPathLabelToConditionMapping() and getConditionToPathLabelVector() return. For a factor-less
   section -- as built by fromConsensusMap() and fromIdentifications() -- they currently disagree:
   getSampleToConditionMapping() gives every sample its own condition, while the other three
-  collapse all samples into one. @ref TOPP_Epifany uses getConditionToPathLabelVector() to merge
-  ID runs per condition when a design is supplied; @ref TOPP_ProteomicsLFQ does not -- it merges
+  collapse all samples into one. ConsensusMapMergerAlgorithm uses getConditionToPathLabelVector() to
+  merge ID runs per condition; @ref TOPP_ProteomicsLFQ does not -- it merges
   every ID run study-wide regardless of condition.
 
   Condition numbers are the lexicographic rank of the factor-value tuple, so condition 0 is

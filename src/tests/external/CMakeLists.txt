@@ -80,7 +80,7 @@ foreach(_alias IN ITEMS OpenMS OpenSwathAlgo OpenMS_CLI)
   endif()
 endforeach()
 ## ... and the bundled third-party libraries exist under the OpenMS:: namespace only
-foreach(_leaked IN ITEMS IsoSpec Evergreen eol-bspline opentims_cpp openms_thermo_bridge)
+foreach(_leaked IN ITEMS IsoSpec eol-bspline opentims_cpp openms_thermo_bridge)
   if(TARGET ${_leaked})
     message(FATAL_ERROR "OpenMSConfig.cmake leaked the un-namespaced third-party target ${_leaked}")
   endif()

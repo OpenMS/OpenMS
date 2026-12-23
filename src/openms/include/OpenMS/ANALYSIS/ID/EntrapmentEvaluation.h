@@ -57,7 +57,7 @@ namespace OpenMS
     Results can be stratified by a meta value of the peptide hits (for example a modification class), which shows
     whether the nominal FDR holds within each class. A peptide takes the class of its best PSM.
 
-    Protein inference results (for example from Epifany with protein q-values) are evaluated with evaluateProteins(),
+    Protein inference results (for example from ProteinInference with protein q-values) are evaluated with evaluateProteins(),
     either per protein or per indistinguishable protein group. Groups need their own q-values (hasProteinGroupQValues()).
     A protein is entrapment if its accession carries the
     entrapment prefix; a group is entrapment if all its non-decoy members are. The combined estimate uses the ratio of
