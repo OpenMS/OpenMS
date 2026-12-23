@@ -11,6 +11,7 @@
 #include <cmath>
 #include <limits>
 #include <exception>
+#include <typeinfo>
 #include <utility>
 #ifdef _OPENMP
   #include <omp.h>
