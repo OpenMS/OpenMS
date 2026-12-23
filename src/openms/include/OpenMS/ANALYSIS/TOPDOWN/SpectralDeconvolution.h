@@ -141,9 +141,9 @@ namespace OpenMS
       @brief Use @p avg, an immutable averagine shared by several instances (e.g. the spectrum workers of FLASHDeconvAlgorithm), instead of
       the own one. calculateAveragine and setAveragine return to the own averagine.
 
-      Protected, because only null is checked and an unsuitable averagine gives wrong masses without an error: @p avg has to come from
-      calculateAveragine of an instance with at least the max_mass of this one, the same kind of averagine (peptide or RNA) and, for a noise
-      decoy, also a noise decoy (its isotope distance differs). A derived class makes it available with a using declaration.
+      Protected, because an averagine of the wrong kind gives wrong masses without an error: @p avg has to come from calculateAveragine of an
+      instance with the same kind of averagine (peptide or RNA) and, for a noise decoy, also a noise decoy (its isotope distance differs).
+      Only its mass range is checked, by performSpectrumDeconvolution. A derived class makes it available with a using declaration.
       @param[in] avg the shared averagine (not null; not modified while shared)
       @throws Exception::InvalidParameter if @p avg is null
     */
