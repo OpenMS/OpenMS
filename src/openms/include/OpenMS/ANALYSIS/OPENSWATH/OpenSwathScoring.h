@@ -205,7 +205,7 @@ namespace OpenMS
      * @param[in] diascoring DIA Scoring object to use for scoring
      * @param[in] compound The compound corresponding to the library transitions
      * @param[out] scores The object to store the result
-     * @param[in] mzerror_ppm m/z and mass error (in ppm) for all transitions
+     * @param[out] mzerror_ppm m/z and mass error (in ppm) for all transitions
      * @param[in] drift_target target drift value
      * @param[in] range_im drift time lower and upper bounds
      * @param[in] mobilogram_consumer Optional consumer to write out extracted ion mobilograms
@@ -260,7 +260,7 @@ namespace OpenMS
      * @param[in] range_im drift time lower and upper bounds
      * @param[in] diascoring DIA Scoring object to use for scoring
      * @param[out] scores The object to store the result
-     * @param[out] drift_target target drift value
+     * @param[in] drift_target target drift value
      * @param[in] mobilogram_consumer Optional consumer to write out extracted ion mobilograms
      * @param[in] feature_id Optional feature id of the retention time apex that the extract ion mobilogram corresponds to
      *

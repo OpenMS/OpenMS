@@ -59,7 +59,7 @@ namespace OpenMS
       classes (MzMLFile, MzDataFile, MzXMLFile) whose load() returns @c void and reports
       all failures via exceptions.
 
-      @param[out] filename Filename determines where the file is located
+      @param[in] filename Filename determines where the file is located
       @param[out] exp Object which will contain the data after the call
 
       @return Indicates whether parsing was successful (if it is false, the file exists but
@@ -74,7 +74,7 @@ namespace OpenMS
     /**
       @brief Store a file from an on-disc data-structure
 
-      @param[out] filename Filename determines where the file will be stored 
+      @param[in] filename Filename determines where the file will be stored 
       @param[out] exp MS data to be stored
     */
     void store(const std::string& filename, OnDiscPeakMap& exp);

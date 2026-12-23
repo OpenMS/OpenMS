@@ -43,7 +43,7 @@ namespace OpenMS
           @param[in] sirius_workspace_subdirs Vector of paths to SIRIUS subdirectories.
           @param[in] score_threshold Only use spectra over a certain score threshold (0-1)
           @param[in] use_exact_mass Option to use exact mass instead of peak mz in MSSpectrum.
-          @param[out] decoy_generation Extract decoy spectra from SIRIUS subdirectories. 
+          @param[in] decoy_generation Extract decoy spectra from SIRIUS subdirectories. 
           */
           static std::vector<SiriusTargetDecoySpectra> extractAndResolveSiriusAnnotations(const std::vector<std::string>& sirius_workspace_subdirs, double score_threshold,
                                                                                           bool use_exact_mass, bool decoy_generation);
@@ -76,7 +76,7 @@ namespace OpenMS
 
           @param[in] path_to_sirius_workspace Path to SIRIUS workspace.
           @param[in] max_rank Up to which rank to extract annotations maximally. Auto-stops at last candidate.
-          @param[out] decoy Extract annotations for decoys? Or else targets. Run twice if you want both
+          @param[in] decoy Extract annotations for decoys? Or else targets. Run twice if you want both
           @param[in] use_exact_mass Option to use exact mass instead of peak mz in MSSpectrum.
           */
           static std::vector<MSSpectrum> extractAnnotationsFromSiriusFile(const std::string& path_to_sirius_workspace, Size max_rank = 1, bool decoy = false, bool use_exact_mass = false);

@@ -117,8 +117,8 @@ namespace OpenMS
      * This method should be called after all desired runs have been inserted to obtain
      * the final merged result.
      * 
-     * @param[in] prots [out] The merged protein identification containing the union of all protein hits
-     * @param[in] peps [out] The merged peptide identifications containing all PSMs from the inserted runs
+     * @param[out] prots The merged protein identification containing the union of all protein hits
+     * @param[out] peps The merged peptide identifications containing all PSMs from the inserted runs
      * 
      * @note After calling this method, the internal state is reset, and the algorithm
      *       can be reused for a new merging operation.

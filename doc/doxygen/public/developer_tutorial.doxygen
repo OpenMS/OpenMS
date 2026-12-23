@@ -270,7 +270,6 @@ For the sake of completeness you will find a short list of the THIRDPARTY tools,
 
 Wrapper to third-party tools:
     - Search Engines (MSGFPLUS, Comet, ...)
-    - Protein Inference (Fido)
     - Spectral Library Search (SpectraST)
     - Metabolite Identification (Sirius)
     - Score calibration and FDR calculation (Percolator)

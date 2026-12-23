@@ -62,12 +62,12 @@ namespace OpenMS
     /**
       @brief Adds ion match annotation to the @p spec input spectrum
 
-      @param[in] spec A PeakSpectrum containing the peaks from which the @p pi identifications are made
-      @param[out] ph A spectrum identifications to be used for the annotation, looking up matches from a spectrum and the theoretical spectrum inferred from the identifications sequence
+      @param[in,out] spec A PeakSpectrum containing the peaks from which the @p pi identifications are made
+      @param[in] ph A spectrum identifications to be used for the annotation, looking up matches from a spectrum and the theoretical spectrum inferred from the identifications sequence
       @param[in] tg A TheoreticalSpectrumGenerator to infer the theoretical spectrum. Its own parameters define which ion types are referred
       @param[in] sa A SpectrumAlignment to match the theoretical spectrum with the measured. Its own parameters define the match tolerance
 
-      The matches are added as DataArrays to the spectrum (Names: IonName and IonMatchError). The parameters of the TheoreticalSpectrumGenerator define the comprehensiveness of the available matching. The parameters of SpectrumAlignment define the matching tolerance.
+      The matches are added as DataArrays to the spectrum (Names: IonNames and IonMatchError). The parameters of the TheoreticalSpectrumGenerator define the comprehensiveness of the available matching. The parameters of SpectrumAlignment define the matching tolerance.
       See the parameter section of this class for the available options.
     */
     void annotateMatches(PeakSpectrum &spec, const PeptideHit& ph, const TheoreticalSpectrumGenerator& tg, const SpectrumAlignment& sa) const;
@@ -75,8 +75,8 @@ namespace OpenMS
     /**
       @brief Adds ion match statistics to @p pi PeptideIdentifcation
 
-      @param[in] pi A spectrum identifications to be annotated, looking up matches from a spectrum and the theoretical spectrum inferred from the identifications sequence
-      @param[in] spec A PeakSpectrum containing the peaks from which the @p pi identifications are made
+      @param[in,out] pi A spectrum identifications to be annotated, looking up matches from a spectrum and the theoretical spectrum inferred from the identifications sequence
+      @param[in,out] spec A PeakSpectrum containing the peaks from which the @p pi identifications are made
       @param[in] tg A TheoreticalSpectrumGenerator to infer the theoretical spectrum. Its own parameters define which ion types are referred
       @param[in] sa A SpectrumAlignment to match the theoretical spectrum with the measured. Its own parameters define the match tolerance
 
@@ -88,7 +88,7 @@ namespace OpenMS
     /**
       @brief Adds peak annotations to the @p ph PeptideHit
 
-      @param[in] ph A PeptideHit whose PeakAnnotations vector will be filled with the ion matches
+      @param[in,out] ph A PeptideHit whose PeakAnnotations vector will be filled with the ion matches
       @param[in] spec A PeakSpectrum containing the peaks from which the @p ph identifications are made
       @param[in] tg A TheoreticalSpectrumGenerator to infer the theoretical spectrum. Its own parameters define which ion types are referred
       @param[in] sa A SpectrumAlignment to match the theoretical spectrum with the measured. Its own parameters define the match tolerance

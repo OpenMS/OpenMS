@@ -93,7 +93,7 @@ public:
       @brief Align feature maps, consensus maps, or peptide identifications.
 
       @param[in] data Vector of input data (FeatureMap, ConsensusMap, or @p PeptideIdentificationList) that should be aligned.
-      @param[in] transformations Vector of RT transformations that will be computed.
+      @param[out] transformations Vector of RT transformations that will be computed.
       @param[in] reference_index Index in @p data of the reference to align to, if any. If -1 and no reference was set with setReference(), parameter @p auto_reference determines the reference.
 
       @throw Exception::MissingInformation Not enough suitable RT data to perform alignment

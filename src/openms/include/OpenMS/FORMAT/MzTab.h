@@ -580,7 +580,7 @@ public:
 	 *
 	 * @param[in] consensus_map		data structure of the linked peptide features
 	 * @param[in] filename		input consensusXML file name
-   * @param[out] first_run_inference_only Is all protein inference information (groups and scores) stored in the first run?
+   * @param[in] first_run_inference_only Is all protein inference information (groups and scores) stored in the first run?
 	 * @param[in] export_unidentified_features		Should not identified peptide features be exported?
 	 * @param[in] export_unassigned_ids		Should unassigned identifications be exported?
 	 * @param[in] export_subfeatures		The position of the consensus feature will always be exported. Should the individual subfeatures be exported as well?

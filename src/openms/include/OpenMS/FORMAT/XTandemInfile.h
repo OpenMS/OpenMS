@@ -178,7 +178,7 @@ public:
       If @p ignore_member_parameters is true, only a very limited number of
       tags fed by member variables (i.e. in, out, database/taxonomy) is written.
       
-      @param[out] filename the name of the file which is written
+      @param[in] filename the name of the file which is written
       @param[in] ignore_member_parameters Do not write tags for class members
       @param[in] force_default_mods Force writing of mods covered by special parameters
       @throw UnableToCreateFile is thrown if the given file could not be created

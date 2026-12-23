@@ -178,7 +178,7 @@ namespace OpenMS
 
       /**
        * @brief Sets the peptide evidence for Alpha and Beta.
-       * @param[out] prot_string Protein string of the xquest file the peptide evidence should be populated from.
+       * @param[in] prot_string Protein string of the xquest file the peptide evidence should be populated from.
        * @param[in] pep_hit For which peptide hit the peptide evidence should be set.
        */
       void setPeptideEvidence_(const std::string & prot_string, PeptideHit & pep_hit);

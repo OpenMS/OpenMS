@@ -31,7 +31,7 @@ public:
       @brief Write XML file.
 
       @param[in] filename The filename where the param data structure should be stored.
-      @param[out] param The Param class that should be stored in the file.
+      @param[in] param The Param class that should be stored in the file.
 
       @exception Exception::UnableToCreateFile is thrown if the file could not be created
     */
@@ -41,14 +41,14 @@ public:
       @brief Write XML to output stream.
 
       @param[out] os_ptr The stream where the param class should be written to.
-      @param[out] param The Param class that should be written to the stream.
+      @param[in] param The Param class that should be written to the stream.
     */
     void writeXMLToStream(std::ostream* os_ptr, const Param& param) const;
 
     /**
       @brief Read XML file.
 
-      @param[out] filename The file from where to read the Param object.
+      @param[in] filename The file from where to read the Param object.
       @param[out] param The param object where the read data should be stored.
 
       @exception Exception::FileNotFound is thrown if the file could not be found
