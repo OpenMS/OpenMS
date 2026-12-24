@@ -5055,8 +5055,8 @@ namespace OpenMS
     };
 
     // The activation of the precursor with the PasefFrameMsMsInfo rows @p entries: their collision energy as the meta
-    // value "collision energy" in eV (MS:1000045 in mzML), as the Thermo reader sets it (left out if the rows have
-    // different ones), and the fragmentation mode of the run, if it records one (see readFragmentationMode())
+    // value "collision energy" in eV (MS:1000045 in mzML, left out if the rows have different ones), and the
+    // fragmentation mode of the run, if it records one (see readFragmentationMode())
     const auto setActivation = [&fragmentation_mode](Precursor& prec, const std::vector<const DDAPrecursorInfo*>& entries)
     {
       const double energy = entries.front()->collision_energy;

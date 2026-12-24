@@ -2360,6 +2360,9 @@ START_SECTION((Thermo metadata survives mzML serialization, sorting, and reloadi
   energy.setUnitType(DataValue::UnitType::UNIT_ONTOLOGY); energy.setUnit(266);
   precursor.setMetaValue("collision energy", energy);
   precursor.setMetaValue("supplemental collision energy", energy);
+  DataValue nce(30.0);
+  nce.setUnitType(DataValue::UnitType::UNIT_ONTOLOGY); nce.setUnit(187);
+  precursor.setMetaValue("normalized collision energy", nce);
   child.getPrecursors().push_back(precursor);
   original.addSpectrum(child);
 
@@ -2388,7 +2391,7 @@ START_SECTION((Thermo metadata survives mzML serialization, sorting, and reloadi
   MzMLFile file;
   string encoded;
   file.storeBuffer(encoded, original);
-  for (const string& accession : {"MS:1000529", "MS:1003379", "MS:1002678", "MS:1002680", "MS:1002743", "MS:1002744", "MS:1002745", "MS:1000516", "MS:1000617", "MS:1003019", "MS:1000821"})
+  for (const string& accession : {"MS:1000529", "MS:1003379", "MS:1002678", "MS:1002680", "MS:1000138", "MS:1002743", "MS:1002744", "MS:1002745", "MS:1000516", "MS:1000617", "MS:1003019", "MS:1000821"})
   {
     TEST_TRUE(StringUtils::hasSubstring(encoded, accession))
   }
@@ -2414,6 +2417,8 @@ START_SECTION((Thermo metadata survives mzML serialization, sorting, and reloadi
   TEST_EQUAL(loaded[1].getPrecursors()[0].getMetaValue("spectrum_ref"), parent.getNativeID())
   TEST_EQUAL(loaded[1].getPrecursors()[0].getMetaValue("peak intensity unit accession"), "MS:1000131")
   TEST_TRUE(loaded[1].getPrecursors()[0].metaValueExists("supplemental collision energy"))
+  TEST_REAL_SIMILAR(double(loaded[1].getPrecursors()[0].getMetaValue("normalized collision energy")), 30.0)
+  TEST_EQUAL(loaded[1].getPrecursors()[0].getMetaValue("normalized collision energy").getUnit(), 187)
   TEST_EQUAL(loaded[2].size(), 2)
   TEST_REAL_SIMILAR(loaded[2][0].getMZ(), 220)
   TEST_EQUAL(loaded[2].getMetaValue("mzml intensity array"), "absorption")
@@ -2429,6 +2434,7 @@ START_SECTION((Thermo metadata survives mzML serialization, sorting, and reloadi
   TEST_TRUE(StringUtils::hasSubstring(encoded_again, "MS:1002745"))
   TEST_TRUE(StringUtils::hasSubstring(encoded_again, "MS:1000617"))
   TEST_TRUE(StringUtils::hasSubstring(encoded_again, "MS:1002678"))
+  TEST_TRUE(StringUtils::hasSubstring(encoded_again, "MS:1000138"))
 
   MzMLFile filtered_file;
   filtered_file.getOptions().setMZRange(makeRange(500.0, 502.0));

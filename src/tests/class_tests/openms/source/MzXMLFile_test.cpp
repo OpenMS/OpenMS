@@ -16,6 +16,7 @@
 #include <OpenMS/FORMAT/FileTypes.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/KERNEL/StandardTypes.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <algorithm>
 #include <fstream>
@@ -584,6 +585,30 @@ START_SECTION((template<typename MapType> void store(const std::string& filename
     f.store(tmp_filename, e1);
   f.load(tmp_filename, e2);
   TEST_TRUE(e1 == e2);
+}
+END_SECTION
+
+START_SECTION(([EXTRA] collisionEnergy of a normalized collision energy))
+{
+  for (const char* energy : {"collision energy", "normalized collision energy"})
+  {
+    MSSpectrum spec;
+    spec.setMSLevel(2);
+    spec.setRT(1.0);
+    spec.setNativeID("scan=1");
+    Precursor precursor;
+    precursor.setMZ(500.0);
+    precursor.setMetaValue(energy, 30.0);
+    spec.setPrecursors({precursor});
+    PeakMap exp;
+    exp.addSpectrum(spec);
+    std::string filename;
+    NEW_TMP_FILE(filename)
+    MzXMLFile().store(filename, exp);
+    std::ifstream in(to_path(filename));
+    const std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    TEST_TRUE(content.find("collisionEnergy=\"30.0\"") != std::string::npos)
+  }
 }
 END_SECTION
 

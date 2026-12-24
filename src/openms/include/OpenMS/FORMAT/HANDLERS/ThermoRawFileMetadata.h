@@ -32,8 +32,15 @@ struct OPENMS_DLLAPI ThermoReaction
   std::optional<double> isolation_width;  ///< isolation window width (Th)
   std::optional<double> isolation_offset; ///< isolation window offset from the target (Th)
   std::string activation;                 ///< vendor activation type name, e.g. "HigherEnergyCollisionalDissociation"
-  std::optional<double> collision_energy; ///< vendor value; meaningful only if collision_energy_valid
+  std::optional<double> collision_energy; ///< vendor value; meaningful only if collision_energy_valid, see ThermoRawFileMetadata::activationValue() for its meaning
   bool collision_energy_valid = false;    ///< vendor flag for collision_energy
+};
+
+/// The meaning of the "collision energy" that RawFileReader reports for a reaction.
+struct OPENMS_DLLAPI ThermoActivationValue
+{
+  std::string name; ///< precursor meta value to store it as
+  int unit = -1;    ///< unit ontology (UO) number, or -1 if the unit is unknown
 };
 
 /// The per-scan metadata needed to reconstruct the precursor hierarchy.
@@ -131,6 +138,26 @@ public:
     e.g. "+ c NSI SRM ms2 549.272 [246.107-246.109, 529.776-529.778]" is an SRM scan.
   */
   static bool isSRM(const std::string& filter);
+
+  /**
+    @brief The meaning of the vendor's "collision energy" of @p reaction.
+
+    RawFileReader reports one number per reaction, without a unit. It is the setting of the instrument method, as in the
+    filter string (e.g. "hcd30.00", "etd53.99"), and its meaning depends on the activation type:
+    - HCD, CID and PQD: "normalized collision energy" in percent on ion trap and Orbitrap instruments, "collision energy"
+      in eV on quadrupole instruments
+    - ETD and negative ETD: "ETD reaction time" in ms. With calibrated parameters it is proportional to 1/z^2 of the
+      precursor charge z.
+    - UVPD: "UVPD activation time" in ms
+    - proton transfer (PTCR): "PTR reaction time" in ms
+    - others (e.g. ECD): "Thermo activation value" without a unit, as its meaning is not known
+
+    @note RawFileReader does not tell if a method sets an absolute instead of a normalized energy, so the energies of
+          such (rare) methods are taken as normalized, too.
+    @param[in] reaction the reaction
+    @param[in] analyzer vendor mass analyzer name of the scan, e.g. "MassAnalyzerFTMS"
+  */
+  static ThermoActivationValue activationValue(const ThermoReaction& reaction, const std::string& analyzer);
 
   /**
     @brief Selected ion m/z of a precursor (ThermoRawFileParser rule).

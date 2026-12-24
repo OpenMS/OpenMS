@@ -1006,11 +1006,15 @@ namespace OpenMS::Internal
           writeKeyValue(os, "totIonCurrent", spec.calculateTIC());
         }
 
-        if (ms_level == 2 &&
-            !spec.getPrecursors().empty() &&
-            spec.getPrecursors().front().metaValueExists("collision energy"))
+        if (ms_level == 2 && !spec.getPrecursors().empty())
         {
-          os << " collisionEnergy=\"" << spec.getPrecursors().front().getMetaValue("collision energy") << "\" ";
+          // mzXML has no unit for the energy, so a normalized collision energy is written if there is no other
+          for (const char* energy : {"collision energy", "normalized collision energy"})
+          {
+            if (!spec.getPrecursors().front().metaValueExists(energy)) { continue; }
+            os << " collisionEnergy=\"" << spec.getPrecursors().front().getMetaValue(energy) << "\" ";
+            break;
+          }
         }
         // end of "scan" attributes
         os << ">\n";

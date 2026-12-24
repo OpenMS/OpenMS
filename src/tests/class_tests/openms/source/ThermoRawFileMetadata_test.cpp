@@ -108,6 +108,37 @@ START_SECTION((static bool isSRM(const std::string& filter)))
 }
 END_SECTION
 
+START_SECTION((static ThermoActivationValue activationValue(const ThermoReaction& reaction, const std::string& analyzer)))
+{
+  auto test = [&](const char* type, const char* analyzer, const char* name, int unit)
+  {
+    ThermoReaction reaction;
+    reaction.activation = type;
+    const ThermoActivationValue value = ThermoRawFileMetadata::activationValue(reaction, analyzer);
+    TEST_EQUAL(value.name, name)
+    TEST_EQUAL(value.unit, unit)
+  };
+  for (const char* type : {"HigherEnergyCollisionalDissociation", "CollisionInducedDissociation", "PQD"})
+  {
+    for (const char* analyzer : {"MassAnalyzerFTMS", "MassAnalyzerITMS", "MassAnalyzerASTMS"})
+    {
+      test(type, analyzer, "normalized collision energy", 187); // percent
+    }
+    // quadrupole instruments use volts
+    test(type, "MassAnalyzerTQMS", "collision energy", 266); // electronvolt
+    test(type, "MassAnalyzerSQMS", "collision energy", 266);
+  }
+  test("ElectronTransferDissociation", "MassAnalyzerFTMS", "ETD reaction time", 28); // millisecond
+  test("NegativeElectronTransferDissociation", "MassAnalyzerFTMS", "ETD reaction time", 28);
+  test("UltraVioletPhotoDissociation", "MassAnalyzerFTMS", "UVPD activation time", 28);
+  test("ProtonTransferReaction", "MassAnalyzerFTMS", "PTR reaction time", 28);
+  test("NegativeProtonTransferReaction", "MassAnalyzerITMS", "PTR reaction time", 28);
+  // never an energy if the meaning is not known
+  test("ElectronCaptureDissociation", "MassAnalyzerFTMS", "Thermo activation value", -1);
+  test("", "MassAnalyzerTQMS", "Thermo activation value", -1);
+}
+END_SECTION
+
 START_SECTION([EXTRA] ThermoTrailerIndex learns and re-learns label positions)
 {
   ThermoTrailerIndex index;

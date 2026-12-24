@@ -22,6 +22,7 @@
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/SYSTEM/File.h>
 
+#include <limits>
 #include <cmath>
 
 ///////////////////////////
@@ -705,7 +706,7 @@ START_SECTION([EXTRA] the NCE of each run is recorded on the run)
     // which is what centres each run's scan grid; without it the grid centres on the
     // nce_fallback of 30.
     auto annotateRuns = [&](double nce, bool record_ce, double ce_a, double ce_b,
-                            std::vector<ProteinIdentification>& prot)
+                            std::vector<ProteinIdentification>& prot, bool etd_run = false)
     {
       PeptideIdentificationList peps;
       PeakMap exp;
@@ -723,9 +724,17 @@ START_SECTION([EXTRA] the NCE of each run is recorded on the run)
           spec.setMSLevel(2);
           spec.setNativeID(native_id);
           Precursor prec;
-          prec.setMetaValue("collision energy", run_a ? ce_a : ce_b);
+          // run_B records an NCE, as the Thermo RAW reader does; a "collision energy" in eV next to it is not used
+          if (!run_a) { prec.setMetaValue("normalized collision energy", ce_b); }
+          prec.setMetaValue("collision energy", run_a ? ce_a : 90.0);
           spec.setPrecursors({prec});
           exp.addSpectrum(spec);
+          if (etd_run && !run_a)
+          {
+            // the same native ID in another run, without an energy
+            spec.setPrecursors({Precursor()});
+            exp.addSpectrum(spec);
+          }
         }
       }
       prot.assign(3, ProteinIdentification());
@@ -785,6 +794,27 @@ START_SECTION([EXTRA] the NCE of each run is recorded on the run)
       TEST_EQUAL(used_b >= 32.0 && used_b <= 44.0, true)
       TEST_REAL_SIMILAR(std::fmod(used_a - 16.0, 2.0), 0.0)
       TEST_REAL_SIMILAR(std::fmod(used_b - 32.0, 2.0), 0.0)
+    }
+
+    // Native IDs of run_B occur both with and without an energy, so it is not known which spectrum its PSMs refer to:
+    // the energy of 38 is not used for it, and its grid centres on the remaining energies (run_A's 22).
+    {
+      std::vector<ProteinIdentification> prot;
+      annotateRuns(-1.0, true, 22.0, 38.0, prot, true);
+      const double used_b = prot[1].getMetaValue("peptdeep_nce");
+      TEST_EQUAL(used_b >= 16.0 && used_b <= 28.0, true)
+    }
+
+    // Values that cannot be an energy are ignored: the grid centres on the nce_fallback of 30.
+    for (double bad : {1e20, 0.0, -5.0, std::numeric_limits<double>::quiet_NaN()})
+    {
+      std::vector<ProteinIdentification> prot;
+      annotateRuns(-1.0, true, bad, bad, prot);
+      for (Size k = 0; k < 2; ++k)
+      {
+        const double used = prot[k].getMetaValue("peptdeep_nce");
+        TEST_EQUAL(used >= 24.0 && used <= 36.0, true)
+      }
     }
 
     // Run identifiers that match no ProteinIdentification: the features fall back to the
