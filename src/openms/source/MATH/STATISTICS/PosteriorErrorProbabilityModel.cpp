@@ -264,8 +264,8 @@ namespace OpenMS::Math
       /**
         @brief adds @p block to @p blocks (sorted from best to worst score) and merges blocks until their decoy fractions are non-decreasing
 
-        @param merge_equal also merge neighbours with equal decoy fractions (yields maximal blocks; does not change the fitted values)
-        @param jeffreys use the decoy fractions with a Jeffreys prior (one pseudo-count per block)
+        @param[in] merge_equal also merge neighbours with equal decoy fractions (yields maximal blocks; does not change the fitted values)
+        @param[in] jeffreys use the decoy fractions with a Jeffreys prior (one pseudo-count per block)
       */
       void addNonDecreasing(std::vector<PAVABlock>& blocks, PAVABlock block, bool merge_equal, bool jeffreys)
       {
@@ -308,7 +308,7 @@ namespace OpenMS::Math
       /**
         @brief non-parametric target-decoy estimate from groups of tied scores (best scores first, each a PAVABlock of one group)
 
-        @param swap_group if valid, one decoy of this group is counted as a target (label swap)
+        @param[in] swap_group if valid, one decoy of this group is counted as a target (label swap)
       */
       void fitIsotonicCurve(const std::vector<PAVABlock>& groups, Size swap_group, double decoy_ratio, IsotonicFit& fit)
       {

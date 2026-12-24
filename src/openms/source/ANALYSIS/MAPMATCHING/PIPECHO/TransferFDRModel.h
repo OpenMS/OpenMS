@@ -66,11 +66,11 @@ public:
   /**
    * Construct the PEP analysis over the given acceptors.
    *
-   * @param acceptors   The target and decoy acceptor transfers to score.
-   * @param min_decoys  FDR-estimability floor: the minimum number of decoy
+   * @param[in] acceptors   The target and decoy acceptor transfers to score.
+   * @param[in] min_decoys  FDR-estimability floor: the minimum number of decoy
    *                    transfers required before any transfer is kept (see
    *                    run()).
-   * @param max_training_points  Upper bound on the number of transfers the
+   * @param[in] max_training_points  Upper bound on the number of transfers the
    *                    SVM is trained on (0 = unlimited; Percolator's
    *                    'subset_max_train'). Only the model fit is subsampled;
    *                    every transfer is scored and enters the q-values.

@@ -451,8 +451,8 @@
 
         A normal member taking two arguments and returning an integer value.
         The parameter @p dummy_a is an integer.
-        @param dummy_a An integer argument.
-        @param dummy_s A constant character pointer.
+        @param[in] dummy_a An integer argument.
+        @param[in] dummy_s A constant character pointer.
         @see Test()
         @return The dummy results.
       */
