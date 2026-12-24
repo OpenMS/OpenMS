@@ -19,4 +19,5 @@ provided the build was compiled with TDL support enabled.
 
    Official binary releases include TDL support.
 
-For example: `PeakPickerHiRes -write_cwl PeakPickerHiRes.cwl`
+The option takes the output directory, not a file name. For example, `PeakPickerHiRes -write_cwl .` writes
+`PeakPickerHiRes.cwl` to the current directory.

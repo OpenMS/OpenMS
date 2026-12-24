@@ -144,6 +144,13 @@ public:
     /**
       @brief Stores a run as an mzPeak archive (ZIP) at @p filename
 
+      The spectra are written with storeStreaming(), see there for what the writer cannot store yet. The chromatograms
+      of @p exp are not written either (with a warning).
+
+      @param[in] filename The archive to write; an existing file is replaced
+      @param[in] exp The run to store
+
+      @exception Exception::IllegalArgument is thrown if a spectrum has an ion mobility per peak
       @exception Exception::UnableToCreateFile is thrown if the file could not be created
       @exception Exception::NotImplemented is thrown if OpenMS was built without mzPeak support
     */
@@ -157,7 +164,16 @@ public:
       comes from @p settings. The destination is replaced only after the archive has
       been sealed. The writer retains spectrum metadata and a bounded buffer of peaks.
       Per-peak ion mobility is rejected, as in store().
+      Data arrays of the spectra and the activation methods and energies of their precursors are not written; one
+      warning for each names the number of spectra concerned.
 
+      @param[in] filename The archive to write; an existing file is replaced
+      @param[in] settings The run metadata (e.g. source files and software)
+      @param[in] next Returns the next spectrum, or nullptr at the end. An exception it throws ends the writing, and an
+                      existing file at @p filename is kept.
+
+      @exception Exception::IllegalArgument is thrown if a spectrum has an ion mobility per peak
+      @exception Exception::UnableToCreateFile is thrown if the file could not be created
       @exception Exception::NotImplemented is thrown if OpenMS was built without mzPeak support
     */
     void storeStreaming(const std::string& filename, const ExperimentalSettings& settings,

@@ -988,7 +988,7 @@ Useful to update the matrix with user isotope correction values
 Translate an isotope correction matrix in -2,-1,+1,+2 form into 114,115,116,117 format
 
 Translates e.g. ItraqConstants::ISOTOPECORRECTIONS_EIGHTPLEX matrix into a 8x8 matrix which
-maps how channel (row) distributes its tags onto other channels (columns).
+maps how a channel (column) distributes its tags onto the channels (rows); each column sums to 1.
 
 :param itraq_type: Should be of values from enum ITRAQ_TYPES
 :param isotope_corrections: Isotope correction matrix in -2...+2 form

@@ -54,9 +54,9 @@ namespace OpenMS
     /**
        @brief Find mass features.
        @param[in] averagine precalculated averagine for cosine calculation
-       @param[in] deconvolved_spectra the spectra on which features are found
+       @param[in,out] deconvolved_spectra the spectra on which features are found; their peak groups get the feature index and 2D Qscore
        @param[in] ms_level ms level to process
-       @param[out] is_decoy if set, only process decoy spectra. otherwise only target spectra
+       @param[in] is_decoy if set, only process decoy spectra. otherwise only target spectra
        @param[in,out] next_feature_index the index the first feature gets; afterwards one past the index of the last feature. The caller
        owns the counter (FLASHDeconvAlgorithm: one per run, starting at 1), so that runs in one process do not share their numbering
        */
