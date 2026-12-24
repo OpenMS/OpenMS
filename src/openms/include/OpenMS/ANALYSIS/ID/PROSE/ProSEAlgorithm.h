@@ -698,9 +698,9 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      * - Writes TSV output files if output_base_name is provided
      * - Applies FDR:protein as search() does, after the modification analysis
      *
-     * @param in_spectra Input path to the spectra file (mzML or Bruker .d) containing MS/MS spectra
-     * @param in_db Input path to the protein sequence database in FASTA format
-     * @param output_base_name Optional base name for output files (TSV tables)
+     * @param[in] in_spectra Input path to the spectra file (mzML or Bruker .d) containing MS/MS spectra
+     * @param[in] in_db Input path to the protein sequence database in FASTA format
+     * @param[in] output_base_name Optional base name for output files (TSV tables)
      * @return SearchResult containing identifications and modification analysis
      *
      * Example usage:
@@ -1490,14 +1490,14 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      * precursor is dropped when its winner repeats a PSM of the spectrum (the peptide and charge of a hit of the
      * spectrum or of an earlier winner). The residual spectra are scored in batches and not kept.
      *
-     * @param spectra The searched spectra
-     * @param annotated_hits The hits of each spectrum of @p spectra
-     * @param fi The fragment index of the search
-     * @param db The searched database
-     * @param generators Theoretical spectrum generators of the search
-     * @param fragment_tol Fragment mass tolerance
-     * @param fragment_tol_ppm Whether @p fragment_tol is in ppm (else Da)
-     * @param open_search_mode Whether the search is an open search
+     * @param[in] spectra The searched spectra
+     * @param[in] annotated_hits The hits of each spectrum of @p spectra
+     * @param[in] fi The fragment index of the search
+     * @param[in] db The searched database
+     * @param[in] generators Theoretical spectrum generators of the search
+     * @param[in] fragment_tol Fragment mass tolerance
+     * @param[in] fragment_tol_ppm Whether @p fragment_tol is in ppm (else Da)
+     * @param[in] open_search_mode Whether the search is an open search
      * @param[out] psms The co-isolated PSMs, in spectrum order and, within a spectrum, in detection order
      * @param[out] hits The hits of each of @p psms (at most chimeric:top_hits and report:top_hits), the winner first
      * @param[out] pool_stats The candidate-pool statistics of each of @p psms

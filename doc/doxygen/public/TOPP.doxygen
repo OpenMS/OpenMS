@@ -116,7 +116,6 @@
 
   <b>Identification Processing</b>
   - @subpage TOPP_Digestor - Digests a protein database in-silico (optionally reporting only peptides with a specific motif).
-  - @subpage TOPP_Epifany - Bayesian protein inference based on PSM probabilities.
   - @subpage TOPP_EntrapmentEvaluator - Measures the false discovery proportion of identifications with an entrapment database.
   - @subpage TOPP_FalseDiscoveryRate - Estimates the false discovery rate on peptide and protein level using decoy searches.
   - @subpage TOPP_IDConflictResolver - Resolves ambiguous annotations of features with peptide identifications.
@@ -179,6 +178,8 @@
 
   <b>Top down</b>
   - @subpage TOPP_FLASHDeconv - Computes a feature deconvolution from Top down MS data.
+  - @subpage TOPP_FLASHTnT - Identifies proteoforms in Top down MS data from sequence tags matched against a protein database.
+  - @subpage TOPP_FLASHAnnotator - Annotates the proteoform-spectrum matches of FLASHTnT on the raw MS2 spectra.
 
   <b>Quality Control</b>
   - @subpage TOPP_QualityControl - A one-in-all QC tool to generate an augmented mzTab

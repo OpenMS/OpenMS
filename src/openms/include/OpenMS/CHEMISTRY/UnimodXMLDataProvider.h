@@ -24,7 +24,7 @@ namespace OpenMS
   class OPENMS_DLLAPI UnimodXMLDataProvider : public ModificationDataProvider
   {
   public:
-    /// @param filename Path to a Unimod XML file (resolved via File::find)
+    /// @param[in] filename Path to a Unimod XML file (resolved via File::find)
     explicit UnimodXMLDataProvider(const std::string& filename);
 
     std::vector<std::unique_ptr<ResidueModification>> loadModifications() override;

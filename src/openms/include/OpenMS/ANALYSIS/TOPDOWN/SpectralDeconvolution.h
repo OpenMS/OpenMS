@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/DeconvolvedSpectrum.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHHelperClasses.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/PeakGroup.h>
@@ -61,6 +62,7 @@ namespace OpenMS
       @param[in] spec the original spectrum
       @param[in] scan_number scan number from input spectrum.
       @param[in] precursor_peak_group precursor peak group
+      @throws Exception::InvalidParameter if the averagine was not calculated or set, or does not cover 50 Da to the parameter max_mass
     */
     void performSpectrumDeconvolution(const MSSpectrum& spec, int scan_number, const PeakGroup& precursor_peak_group);
 
@@ -70,7 +72,7 @@ namespace OpenMS
     /// get calculated averagine. Call after calculateAveragine is called.
     const PrecalculatedAveragine& getAveragine();
 
-    /// set calculated averagine
+    /// set calculated averagine. It has to cover 50 Da to the parameter max_mass, which performSpectrumDeconvolution checks.
     void setAveragine(const PrecalculatedAveragine& avg);
 
     /** @brief set targeted or excluded masses for targeted deconvolution. Masses are targeted or excluded in all ms levels.
@@ -125,11 +127,27 @@ namespace OpenMS
      */
     void setTargetDecoyType(PeakGroup::TargetDecoyType target_decoy_type, const DeconvolvedSpectrum& target_dspec_for_decoy_calcualtion);
 
+    /// frees the pooled per-spectrum arrays; the decoy instances of an FDR run call it after each spectrum, so a worker keeps one set
+    /// of pools instead of three
+    void releasePools();
+
     /// minimum isotopologue count in a peak group
     const static int min_iso_size = 2;
 
   protected:
     void updateMembers_() override;
+
+    /**
+      @brief Use @p avg, an immutable averagine shared by several instances (e.g. the spectrum workers of FLASHDeconvAlgorithm), instead of
+      the own one. calculateAveragine and setAveragine return to the own averagine.
+
+      Protected, because an averagine of the wrong kind gives wrong masses without an error: @p avg has to come from calculateAveragine of an
+      instance with the same kind of averagine (peptide or RNA) and, for a noise decoy, also a noise decoy (its isotope distance differs).
+      Only its mass range is checked, by performSpectrumDeconvolution. A derived class makes it available with a using declaration.
+      @param[in] avg the shared averagine (not null; not modified while shared)
+      @throws Exception::InvalidParameter if @p avg is null
+    */
+    void setSharedAveragine_(std::shared_ptr<const PrecalculatedAveragine> avg);
 
     /// Neutral apex-mass intervals used to restrict candidate construction.
     using MassRanges = std::vector<std::pair<double, double>>;
@@ -160,6 +178,12 @@ namespace OpenMS
       const DeconvolvedSpectrum* evidence, const std::vector<Size>& valid) const;
 
   private:
+    /// the averagine in use: the shared one if set, otherwise the own one
+    const PrecalculatedAveragine& activeAveragine_() const noexcept
+    {
+      return shared_avg_ ? *shared_avg_ : avg_;
+    }
+
     /// FLASHDeconv parameters
 
     /// allowed isotope error in deconvolved mass to calculate qvalue
@@ -200,6 +224,8 @@ namespace OpenMS
 
     /// precalculated averagine distributions for fast averagine generation
     FLASHHelperClasses::PrecalculatedAveragine avg_;
+    /// an immutable averagine shared with other instances (setSharedAveragine_); used instead of avg_ when set
+    std::shared_ptr<const PrecalculatedAveragine> shared_avg_;
 
     /// Value-semantic holder for the implementation's bitsets.
     struct OPENMS_DLLAPI Bitsets
@@ -235,6 +261,11 @@ namespace OpenMS
     std::vector<LogMzPeak> log_mz_peaks_;
     /// selected_peak_groups_ stores the deconvolved mass peak groups
     DeconvolvedSpectrum deconvolved_spectrum_;
+    /// log m/z of every peak of the original spectrum of deconvolved_spectrum_, computed once per spectrum (FLASHHelperClasses::getLogMz)
+    std::vector<double> original_log_mzs_;
+    /// nearest-peak lookup of the original spectrum of deconvolved_spectrum_, built once per spectrum (PeakGroup::recruitAllPeaksInSpectrum)
+    PeakGroup::NearestPeakIndex original_nearest_peaks_;
+
     /// This stores the "universal pattern"
     std::vector<double> universal_pattern_;
     /// This stores the patterns for harmonic reduction
@@ -252,15 +283,72 @@ namespace OpenMS
     /// current ms Level
     uint ms_level_;
 
-    /// isotope dalton distance
-    double iso_da_distance_;
+    /// isotope dalton distance (set per spectrum; initialised for setTargetMasses before the first deconvolution)
+    double iso_da_distance_ = Constants::ISOTOPE_MASSDIFF_55K_U;
 
     /// for precursor targetting.
     int target_precursor_charge_ = 0;
     double target_precursor_mz_ = 0;
+    /// mass of the isolated precursor ion (precursor_mass): gives the precursor charge of each MSn spectrum when precursor_charge is 0
+    double target_precursor_mass_ = 0;
 
     /// this is additional mass tolerance in Da to get more high signal-to-ratio peaks in this candidate peakgroup finding
     double max_mass_dalton_tolerance_ = .16;
+
+    /// a mass bin selected by filterMassBins_ and the range of the charge indices (charge - 1) it was selected for
+    struct MassBinChargeRange_
+    {
+      Size bin;
+      int min_charge_index;
+      int max_charge_index;
+    };
+
+    /// the state per mass bin of updateMassBins_, kept from spectrum to spectrum so that it is not allocated and filled for every spectrum
+    /// (see updateCandidateMassBins_); a copy starts empty
+    struct MassBinScratch_
+    {
+      /// the rest of the state of a mass bin in the consecutive-charge chain search, valid only where prev_charges holds a tag of the current spectrum
+      struct ChainState
+      {
+        float prev_intensity;
+        float prev_residual;
+        unsigned short support_peak_count;
+        short chain_offset;
+      };
+      /// charge index of the last peak per mass bin, as a tag: charge_tag_base + charge index in the current spectrum; lower values: none
+      std::vector<unsigned short> prev_charges;
+      std::vector<ChainState> chain_states;
+      /// the tag of charge index 0 in the next spectrum; 0: prev_charges must be reset first
+      int charge_tag_base = 0;
+      /// intensity per mass bin; all zero between spectra (when mass_intensities_clean)
+      std::vector<float> mass_intensities;
+      /// the mass bins of mass_intensities written in the current spectrum (to zero them again)
+      std::vector<Size> written_mass_bins;
+      bool mass_intensities_clean = true;
+
+      MassBinScratch_() = default;
+      MassBinScratch_(const MassBinScratch_&) {}
+      MassBinScratch_(MassBinScratch_&&) = default;
+      MassBinScratch_& operator=(const MassBinScratch_&) { return *this; }
+      MassBinScratch_& operator=(MassBinScratch_&&) = default;
+    };
+    MassBinScratch_ mass_bin_scratch_;
+
+    /// Pools for the per-spectrum arrays (sized by the m/z bins, several MB, or by the peaks; the mass-bin state is mass_bin_scratch_) and
+    /// the candidate peak group vector:
+    /// an instance reuses their capacity from spectrum to spectrum instead of allocating (and faulting in) fresh pages every time. Only
+    /// the capacity carries over; every use refills them first, so the values are those of freshly constructed vectors.
+    std::vector<float> mz_intensities_pool_;
+    std::vector<double> exact_mz_positions_pool_;
+    std::vector<Size> mz_bin_index_reverse_pool_;
+    std::vector<Size> peak_bin_numbers_pool_;
+    std::vector<PeakGroup> candidate_pool_;
+
+    /// whether getCandidatePeakGroups_ scores each candidate as soon as it is built and keeps only those that pass (set per spectrum by
+    /// generatePeakGroupsFromSpectrum_: inside a parallel region, where the scoring loop runs serially anyway)
+    bool fused_scoring_ = false;
+    /// detection limit of the current spectrum (the intensity of its weakest positive peak), set by generatePeakGroupsFromSpectrum_
+    float detection_limit_ = 0;
 
     /** @brief static function that converts bin to value
         @param[in] bin bin number
@@ -301,32 +389,39 @@ namespace OpenMS
 
     /** @brief Update binned_log_masses_. It select candidate mass bins using the universal pattern, eliminate possible harmonic masses. This function does not perform deisotoping
         @param[in] mz_intensities per mz bin intensity
-        @return a matrix containing charge ranges for all found masses
+        @return the selected mass bins in increasing order, each with its charge range
      */
-    Matrix<int> updateMassBins_(const std::vector<float>& mz_intensities);
+    std::vector<MassBinChargeRange_> updateMassBins_(const std::vector<float>& mz_intensities);
 
     /** @brief Subfunction of updateMassBins_.
-        @param[in,out] mass_intensities per mass bin intensity
-        @return a matrix containing charge ranges for all found masses
+        @param[in] mass_intensities per mass bin intensity
+        @param[in,out] chain_redirects (m/z bin x current max charge + charge index, mass bin) for the peaks updateCandidateMassBins_ added to the mass bin
+               of their consecutive-charge chain instead of their own (rounded) mass bin, sorted here
+        @return the selected mass bins in increasing order, each with its charge range
      */
-    Matrix<int> filterMassBins_(const std::vector<float>& mass_intensities);
+    std::vector<MassBinChargeRange_> filterMassBins_(const std::vector<float>& mass_intensities, std::vector<std::pair<Size, long>>& chain_redirects);
 
     /** @brief Subfunction of updateMassBins_. It select candidate masses and update binned_log_masses_ using the universal pattern, eliminate possible harmonic masses
-        @param[in] mass_intensities mass bin intensities which are updated in this function
+        The mass bin intensities go to mass_bin_scratch_.mass_intensities (the written bins to mass_bin_scratch_.written_mass_bins).
         @param[in] mz_intensities mz bin intensities
+        @param[out] chain_redirects output: (m/z bin x current max charge + charge index, mass bin) for the peaks added to the mass bin of their
+               consecutive-charge chain instead of their own (rounded) mass bin
      */
-    void updateCandidateMassBins_(std::vector<float>& mass_intensities, const std::vector<float>& mz_intensities);
+    void updateCandidateMassBins_(const std::vector<float>& mz_intensities, std::vector<std::pair<Size, long>>& chain_redirects);
 
-    /** @brief For selected masses in binned_log_masses_, select the peaks from the original spectrum. Also isotopic peaks are clustered in this function.
-        @param[in] per_mass_abs_charge_ranges charge range per mass
+    /** @brief For the selected mass bins, select the peaks from the original spectrum. Also isotopic peaks are clustered in this function.
+        @param[in] mass_bin_charge_ranges the selected mass bins in increasing order, each with its charge range (filterMassBins_)
      */
-    void getCandidatePeakGroups_(const Matrix<int>& per_mass_abs_charge_ranges);
+    void getCandidatePeakGroups_(const std::vector<MassBinChargeRange_>& mass_bin_charge_ranges);
 
     /// Make the universal pattern.
     void setFilters_();
 
     /// function for peak group scoring and filtering
     void scoreAndFilterPeakGroups_();
+
+    /// isotope/charge scoring of one candidate peak group (the first filter of scoreAndFilterPeakGroups_); true if it is kept
+    bool scorePeakGroup_(PeakGroup& peak_group);
 
     /// filter out charge error masses
     void removeChargeErrorPeakGroups_(DeconvolvedSpectrum& dspec, const PeakGroup::TargetDecoyType& target_decoy_type) const;
@@ -335,15 +430,6 @@ namespace OpenMS
     void removeExcludedMasses_(DeconvolvedSpectrum& dspec, std::vector<double> excluded_masses, double tol) const;
 
     void setTargetPrecursorCharge_();
-
-    /// prepare signal decoy exclusions for decoy runs
-    void prepareSignalDecoyExclusions_();
-
-    /// prepare noise decoy spectrum by filtering signal peaks
-    void prepareNoiseDecoySpectrum_(const MSSpectrum& spec);
-
-    /// register precursor information for MSn spectra (n > 1)
-    void registerPrecursorForMSn_(const PeakGroup& precursor_peak_group);
 
     bool isPeakGroupInExcludedMassForDecoyRuns_(const PeakGroup& peak_group, double tol, int offset = 0) const;
   };

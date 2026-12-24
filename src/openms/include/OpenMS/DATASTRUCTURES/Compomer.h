@@ -245,7 +245,7 @@ public:
 
       Computes sum of amount * singleMass for all adducts on the given side.
 
-      @param side Which side (LEFT or RIGHT)
+      @param[in] side Which side (LEFT or RIGHT)
       @return Total adduct mass contribution on that side
     */
     double getSideMass(const UInt side) const;

@@ -134,7 +134,6 @@ protected:
   Spectrum(uint64_t index,
            std::shared_ptr<Data::Signals>,
            std::vector<Data::ArrayIndex::Dimension>,
-           std::shared_ptr<Metadata::Table>,
            std::shared_ptr<const Util::IndexMap<SpectrumMetadata>> md_map,
            ImsCalibration ims = {},
            std::shared_ptr<const SpectrumMetadata> md_own = nullptr);
@@ -161,7 +160,6 @@ private:
   void decode_() const;
 
   uint64_t index_;
-  std::shared_ptr<Metadata::Table> md_table_;
   std::shared_ptr<const Util::IndexMap<SpectrumMetadata>> md_map_;
   /// This spectrum's own metadata, when its Spectra holds a Minimal map.
   std::shared_ptr<const SpectrumMetadata> md_own_;

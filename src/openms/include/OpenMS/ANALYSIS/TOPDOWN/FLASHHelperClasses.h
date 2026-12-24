@@ -15,26 +15,29 @@ using uint = unsigned int; // POSIX uint not available on MSVC; was provided tra
 #include <OpenMS/CHEMISTRY/ISOTOPEDISTRIBUTION/IsotopeDistribution.h>
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/CONCEPT/HashUtils.h>
-#include <OpenMS/FEATUREFINDER/MassTraceDetection.h>
+#include <OpenMS/CONCEPT/LogStream.h>
+#include <OpenMS/DATASTRUCTURES/StringUtils.h>
+#include <OpenMS/KERNEL/MSExperiment.h>
+#include <fstream>
 #include <functional>
+#include <limits>
 
 namespace OpenMS
 {
+  class PeakGroup;
+  class SpectralDeconvolution;
+
   /**
-   * @brief Wrapper struct for all the structs needed by the FLASHDeconv
-   * The following structures/classes are defined: PrecalculatedAveragine, MassFeature, IsobaricQuantities, LogMzPeak,
-   * Tag, and DAG for tagging.
+   * @brief Wrapper struct for the structs that spectral deconvolution (SpectralDeconvolution) and its results are built from
+   * The following structures/classes are defined: PrecalculatedAveragine, IsobaricQuantities and LogMzPeak.
    * i) PrecalculatedAveragine - to match observed isotopic envelope against theoretical one, theoretical envelope from
    * averagine model should be quickly calculated. To do so, precalculate averagines for different masses at the beginning of FLASHDeconv runs
-   * ii) MassFeature - the feature of the deconvolved masses (instead of m/zs for MS features).
-   * iii) IsobaricQuantities - the quantities from isobaric quantification (implemented within FLASHDeconv)
-   * iv) LogMzPeak - Log transformed peak from original peak. Contains information such as charge, isotope index, and
+   * ii) IsobaricQuantities - the quantities from isobaric quantification (implemented within FLASHDeconv)
+   * iii) LogMzPeak - Log transformed peak from original peak. Contains information such as charge, isotope index, and
    * uncharged mass.
-   * v) Tag - the sequence tag generated on deconvolved spectra in FLASHTaggerAlgorithm
-   * vi) DAG - the graph for sequence tagging in FLASHTaggerAlgorithm and for proteoform characterization in FLASHExtenderAlgorithm
+   * What only the top-down tools need (mass features, sequence tags, the tag graph, ProForma, reading the input) is in TopDownHelperClasses.
    * @see SpectralDeconvolution
    */
-
   struct OPENMS_DLLAPI FLASHHelperClasses
   {
     /**
@@ -75,8 +78,26 @@ namespace OpenMS
       double mass_interval_;
       /// Lower bound of the cached mass range (the @c min_mass passed to the constructor).
       double min_mass_;
+      /// Upper bound of the cached mass range (the @c max_mass passed to the constructor); 0 for an empty cache.
+      double max_mass_ = 0;
       /// Convert @p mass to a bin index. Clamps to @c [0, isotopes_.size()-1] for out-of-range inputs (no throw).
       Size massToIndex_(double mass) const;
+
+      friend class OpenMS::PeakGroup;
+      friend class OpenMS::SpectralDeconvolution;
+
+      /// borrow the cached distribution for read-only scoring (same bin as get(); valid while this model lives)
+      const IsotopeDistribution& getReference_(double mass) const
+      {
+        return isotopes_[massToIndex_(mass)];
+      }
+
+      /// true if the cache is not empty and was calculated for at least @p min_mass to @p max_mass. A lookup in that range is off by
+      /// less than one bin: the last bin is the last multiple of the bin size up to the upper bound.
+      bool coversMasses_(double min_mass, double max_mass) const
+      {
+        return ! isotopes_.empty() && min_mass_ <= min_mass && max_mass <= max_mass_;
+      }
 
     public:
       /// Default-construct an empty cache (no bins populated; the accessors are not safe until the parameterised ctor is used).
@@ -223,44 +244,6 @@ namespace OpenMS
       double getSNRMultiplicationFactor(double mass) const;
     };
 
-    /// Mass feature (Deconvolved masses in spectra are traced by Mass tracing to generate mass features - like LC-MS features).
-    struct OPENMS_DLLAPI MassFeature
-    {
-    public:
-      /// feature index;
-      uint index;
-      /// the trace calculated from the masses
-      MassTrace mt;
-      /// per charge and isotope intensities
-      std::vector<float> per_charge_intensity;
-      std::vector<float> per_isotope_intensity;
-      /// isotope offset between deconvolved masses and mass feature
-      int iso_offset;
-      /// representative scan number, min and max scan numbers, and representative charge
-      int scan_number, min_scan_number, max_scan_number, rep_charge;
-      /// average mass
-      double avg_mass;
-      /// minimum maximum charges, and number of charges
-      int min_charge, max_charge, charge_count;
-      double isotope_score, qscore;
-      double rep_mz;
-      bool is_decoy;
-      uint ms_level;
-      /// features are compared
-      bool operator<(const MassFeature& a) const
-      {
-        return avg_mass < a.avg_mass;
-      }
-      bool operator>(const MassFeature& a) const
-      {
-        return avg_mass > a.avg_mass;
-      }
-      bool operator==(const MassFeature& other) const
-      {
-        return avg_mass == other.avg_mass;
-      }
-    };
-
     /// Isobaric quantities.
     struct OPENMS_DLLAPI IsobaricQuantities
     {
@@ -306,6 +289,12 @@ namespace OpenMS
       */
       explicit LogMzPeak(const Peak1D& peak, bool positive);
 
+      /// constructor from Peak1D with its log m/z already computed (getLogMz(peak.getMZ(), positive))
+      LogMzPeak(const Peak1D& peak, bool positive, double log_mz) :
+          mz(peak.getMZ()), intensity(peak.getIntensity()), logMz(log_mz), abs_charge(0), is_positive(positive), isotopeIndex(0)
+      {
+      }
+
       /// copy constructor
       LogMzPeak(const LogMzPeak&) = default;
 
@@ -335,21 +324,52 @@ namespace OpenMS
     */
     static float getChargeMass(bool positive_ioniziation_mode);
   };
+
+  // Hot in every peak-group sort and mass computation: defined inline (same arithmetic as before).
+  inline float FLASHHelperClasses::getChargeMass(const bool positive_ioniziation_mode)
+  {
+    return (float)(positive_ioniziation_mode ? Constants::PROTON_MASS_U : -Constants::PROTON_MASS_U);
+  }
+
+  inline double FLASHHelperClasses::LogMzPeak::getUnchargedMass() const
+  {
+    if (abs_charge == 0)
+    {
+      return .0;
+    }
+    if (mass <= 0)
+    {
+      return (mz - getChargeMass(is_positive)) * (float)abs_charge;
+    }
+    return mass;
+  }
+
+  inline bool FLASHHelperClasses::LogMzPeak::operator<(const LogMzPeak& a) const
+  {
+    if (this->logMz == a.logMz)
+    {
+      return this->intensity < a.intensity;
+    }
+    return this->logMz < a.logMz;
+  }
+
+  inline bool FLASHHelperClasses::LogMzPeak::operator>(const LogMzPeak& a) const
+  {
+    if (this->logMz == a.logMz)
+    {
+      return this->intensity > a.intensity;
+    }
+    return this->logMz > a.logMz;
+  }
+
+  inline bool FLASHHelperClasses::LogMzPeak::operator==(const LogMzPeak& a) const
+  {
+    return this->logMz == a.logMz && this->intensity == a.intensity;
+  }
 } // namespace OpenMS
 
 namespace std
 {
-  /// @brief Hash specialization for FLASHHelperClasses::MassFeature
-  template<>
-  struct hash<OpenMS::FLASHHelperClasses::MassFeature>
-  {
-    std::size_t operator()(const OpenMS::FLASHHelperClasses::MassFeature& mf) const noexcept
-    {
-      // Hash based on avg_mass (the field used in operator==)
-      return OpenMS::hash_float(mf.avg_mass);
-    }
-  };
-
   /// @brief Hash specialization for FLASHHelperClasses::LogMzPeak
   template<>
   struct hash<OpenMS::FLASHHelperClasses::LogMzPeak>

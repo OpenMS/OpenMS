@@ -476,6 +476,10 @@ protected:
     const Residue& getResidue(Size index) const;
 
     /// returns the formula of the peptide
+    /// @note For d/w ions of Ile and Thr, the formula and mass methods use subtype 'a'
+    ///       (loss of CH3). A residue-specific terminal modification precludes a satellite
+    ///       loss from that same residue. Generic terminal groups, e.g. acetyl, are retained.
+    /// @throws Exception::InvalidValue for d/v/w ions with an unsupported or modified cleavage residue.
     EmpiricalFormula getFormula(Residue::ResidueType type = Residue::Full, Int charge = 0) const;
 
     /// returns the average weight of the peptide

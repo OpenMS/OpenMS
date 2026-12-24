@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <iterator> // std::size
 
 namespace OpenMS
@@ -148,6 +149,25 @@ namespace OpenMS
     return names[static_cast<size_t>(iso_method_)];
   }
 
+  bool IsobaricQuantitationMethod::impuritiesRelativeToMainPeak_() const
+  {
+    // TMT (Thermo) data sheets give the reporter ion isotopic distribution with the main peak at 100 %; iTRAQ (SCIEX)
+    // certificates give shares of all ions of a label, as does any other method (UNKNOWN: e.g. a custom subclass)
+    switch (iso_method_)
+    {
+      case MethodType::TMT_6PLEX:
+      case MethodType::TMT_10PLEX:
+      case MethodType::TMT_11PLEX:
+      case MethodType::TMT_16PLEX:
+      case MethodType::TMT_18PLEX:
+      case MethodType::TMT_32PLEX:
+      case MethodType::TMT_35PLEX:
+        return true;
+      default:
+        return false;
+    }
+  }
+
   Matrix<double> IsobaricQuantitationMethod::stringListToIsotopeCorrectionMatrix_(const StringList& stringlist) const
   {
     // check the string list
@@ -174,9 +194,10 @@ namespace OpenMS
         throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,std::string("Corrections for channel ID #") + contributing_channel + " must contain " + number_of_columns + " values, but has " + corrections.size() + "!",StringUtils::toStr(corrections.size()));
       }
 
-      // overwrite line in Matrix with custom values
+      // the impurities of the row (target channel, percentage), then their sum
       Size affected_channel_idx = 0;
-      double self_contribution = 100.0;
+      std::vector<std::pair<Int, double>> impurities;
+      double impurity_sum = 0.0;
       double correction;
       Int target_channel;
       for (auto& c : corrections)
@@ -194,21 +215,53 @@ namespace OpenMS
             throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,std::string("Correction entry #") + affected_channel_idx + " in channel ID " + contributing_channel + " must be one of na/NA/-1 or a floating point number representation!", c);
           }
 
-          if (correction < 0.0 || correction > 100.0)
+          if (!std::isfinite(correction) || correction < 0.0 || correction > 100.0) // also NaN ("nan" parses)
           {
             throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,std::string("Correction entry #") + affected_channel_idx + " in channel ID " + contributing_channel + " must be a percentage between 0 and 100!", c);
           }
           
-          if (target_channel >= 0 && Size(target_channel) < getNumberOfChannels())
-          {
-            channel_frequency(target_channel, contributing_channel) = correction / 100.0;
-          }
-          self_contribution -= correction; // count reduced self-contribution even if it does not affect another channel
+          // a target outside the method (e.g. the unmeasured partners of TMT 6-plex) still counts for the sum below
+          impurities.emplace_back(target_channel, correction);
+          impurity_sum += correction;
         }
         affected_channel_idx++;
       }
-      // set reduced self contribution
-      channel_frequency(contributing_channel, contributing_channel) = self_contribution / 100.0;
+
+      // The share of the label's ions in its own channel (the diagonal) and in the affected ones. TMT data sheets give the
+      // reporter ion isotopic distribution relative to the main peak (100 %): of 100 + sum ions, 100 are in the label's
+      // own channel. iTRAQ certificates give shares of all ions of the label (the row sums to 100 %).
+      double self_share;
+      double total;
+      if (impuritiesRelativeToMainPeak_())
+      {
+        // impurities as large as the main peak, by definition the label's largest, are an input error (e.g. a misplaced
+        // decimal point); below it every column is strictly diagonally dominant, so the matrix stays invertible
+        if (impurity_sum >= 100.0)
+        {
+          throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, std::string("The corrections for channel ") + getChannelInformation()[contributing_channel].name + " (ID #" + contributing_channel + ") sum to 100% or more of its main peak!", l);
+        }
+        total = 100.0 + impurity_sum;
+        self_share = 100.0 / total;
+      }
+      else
+      {
+        // the impurities leave no share for the channel itself (a negative diagonal); 1e-9: a sum of exactly 100 % that
+        // is not exact in floating point
+        if (impurity_sum > 100.0 + 1e-9)
+        {
+          throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, std::string("The corrections for channel ") + getChannelInformation()[contributing_channel].name + " (ID #" + contributing_channel + ") sum to more than 100%!", l);
+        }
+        total = 100.0;
+        self_share = std::max(0.0, 100.0 - impurity_sum) / 100.0;
+      }
+      for (const auto& [target, value] : impurities)
+      {
+        if (target >= 0 && Size(target) < getNumberOfChannels())
+        {
+          channel_frequency(target, contributing_channel) = value / total;
+        }
+      }
+      channel_frequency(contributing_channel, contributing_channel) = self_share;
       // increment channel index
       ++contributing_channel;
     }

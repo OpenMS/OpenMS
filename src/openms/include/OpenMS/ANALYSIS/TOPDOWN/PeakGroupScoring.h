@@ -31,8 +31,14 @@ namespace OpenMS
   public:
     typedef FLASHHelperClasses::LogMzPeak LogMzPeak;
 
-    /// get QScore for a peak group of specific abs_charge
+    /// get the number of features used for Qsocre
+    static int getQscoreFeatureCount();
+
+    /// get QScore for a peak group using representative charge
     static double getQscore(const PeakGroup* pg);
+
+    /// get QScores for all charges in a peak group
+    static std::unordered_map<int, float> getQscores(const PeakGroup* pg);
 
     /// Write Csv file for Qscore training.
     static void writeAttCsvForQscoreTraining(const DeconvolvedSpectrum& deconvolved_spectrum, std::fstream& f);
@@ -40,17 +46,12 @@ namespace OpenMS
     /// Write Csv file for Qscore training header.
     static void writeAttCsvForQscoreTrainingHeader(std::fstream& f);
 
-    /// get Deep learning based peak group score. Not implemented yet.
-    static double getDLscore(PeakGroup* pg, const MSSpectrum& spec, const FLASHHelperClasses::PrecalculatedAveragine& avg, double tol);
+    /// convert a peak group to a feature vector for setQscore calculation
+    static std::vector<double> toFeatureVector(const PeakGroup* pg);
 
   private:
-    /// convert a peak group to a feature vector for setQscore calculation
-    static std::vector<double> toFeatureVector_(const PeakGroup* pg);
     /// the weights for Qscore calculation
     static std::vector<double> weight_;
 
-    /// charge and isotope counts for DL scoring.
-    static const int charge_count_for_DL_scoring_ = 11;
-    static const int iso_count_for_DL_scoring_ = 13;
   };
 } // namespace OpenMS

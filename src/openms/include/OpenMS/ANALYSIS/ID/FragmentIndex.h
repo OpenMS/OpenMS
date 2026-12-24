@@ -618,10 +618,10 @@ namespace OpenMS
                             bool tolerance_ppm) const;
 
     /// Reconstruct a realized sub-peptide (the first @p realized_length residues of the mother) as an AASequence.
-    /// @param mother the mother Peptide entry
-    /// @param fasta_entries the FASTA entries used to build the index
-    /// @param realized_length the length of the realized sub-peptide (SpectrumMatch::realized_length_)
-    /// @param subset_bitmask active slots from buildModSlots_(seq_ptr, realized_length, ...)
+    /// @param[in] mother the mother Peptide entry
+    /// @param[in] fasta_entries the FASTA entries used to build the index
+    /// @param[in] realized_length the length of the realized sub-peptide (SpectrumMatch::realized_length_)
+    /// @param[in] subset_bitmask active slots from buildModSlots_(seq_ptr, realized_length, ...)
     ///        to apply as variable modifications (SpectrumMatch::subset_bitmask_). 0 = unmodified.
     /// @return AASequence representing the realized sub-peptide with any variable mods from subset_bitmask applied
     AASequence reconstructRealizedSubSequence(const Peptide& mother,
@@ -830,11 +830,11 @@ protected:
     /// mods. As in ModifiedPeptideGenerator, residues with a fixed modification get no variable residue slot
     /// (a residue-specific terminal modification still gets its terminal slot), and a terminus with a fixed
     /// terminal modification no terminal one.
-    /// @param sequence raw amino acid character array
-    /// @param seq_len length of the sequence
-    /// @param out_slots output array for modification slots (must have space for MAX_MOD_SLOTS entries)
-    /// @param is_protein_nterm true if this peptide starts at protein position 0
-    /// @param is_protein_cterm true if this peptide ends at the last protein residue
+    /// @param[in] sequence raw amino acid character array
+    /// @param[in] seq_len length of the sequence
+    /// @param[out] out_slots output array for modification slots (must have space for MAX_MOD_SLOTS entries)
+    /// @param[in] is_protein_nterm true if this peptide starts at protein position 0
+    /// @param[in] is_protein_cterm true if this peptide ends at the last protein residue
     size_t buildModSlots_(const char* sequence, size_t seq_len, ModSlot* out_slots,
                           bool is_protein_nterm = false, bool is_protein_cterm = false) const;
 
@@ -843,8 +843,8 @@ protected:
     /// Configuration-global; does not consider per-peptide residue inventory.
     /// Per-peptide applicability is enforced at query-time subset enumeration.
     ///
-    /// @param include_prot_nterm_mods include mods with PROTEIN_N_TERM specificity
-    /// @param include_prot_cterm_mods include mods with PROTEIN_C_TERM specificity
+    /// @param[in] include_prot_nterm_mods include mods with PROTEIN_N_TERM specificity
+    /// @param[in] include_prot_cterm_mods include mods with PROTEIN_C_TERM specificity
     /// @return sorted ascending distinct Σ values; always includes 0.0
     std::vector<double> computeSigmaDeltaSet_(bool include_prot_nterm_mods,
                                               bool include_prot_cterm_mods) const;
@@ -871,7 +871,7 @@ protected:
      * @param[in] slot_bits  Active variable modification slots (0: unmodified)
      * @param[in] slots  The slots of the peptide (buildModSlots_()); only read if @p slot_bits is not 0
      * @param[in] n_slots  Number of @p slots
-     * @param mod_masses  Scratch buffer
+     * @param[out] mod_masses  Scratch buffer
      */
     template <typename FragmentSink>
     void generatePeptidoformFragments_(FragmentSink& fragments, FragmentSink& electron_fragments, const char* sequence,
@@ -1051,6 +1051,11 @@ protected:
     };
     std::vector<SpanRepeat_> span_repeats_; ///< ordered by (kept_protein, kept_start, length, protein, start)
     size_t span_repeat_entries_{0}; ///< the entries the spans in span_repeats_ would have had (build() reports the peptides to searched_spectra as without span dedup)
+    /// peptide:deduplicate: generatePeptides() collapses the repeated spans with at least this many subsets of
+    /// modification slots. Collapsing a span costs about as much as generating one or two entries and removing them in
+    /// build(); a canonical proteome repeats 6 % of its spans, a redundant database most of them. With 4, the spans that
+    /// are not collapsed have at most 3 entries each. (Tests set it.)
+    size_t span_collapse_min_subsets_{4};
     /// Appends the spans that repeat the span {@p protein, @p start, @p length} (span_repeats_) to @p occurrences
     void appendSpanRepeats_(UInt32 protein, uint16_t start, uint16_t length, std::vector<std::pair<UInt32, UInt32>>& occurrences) const;
     std::vector<Fragment> fi_fragments_; ///< vector of all theoretical fragments (b- and y- ions); in peptide-mass mode the prefix entries, unless packed_entries_

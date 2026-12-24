@@ -10,6 +10,7 @@
 #include <workflow/CrossRunRT.h>
 #include <workflow/RunPool.h>
 #include <workflow/RunLog.h>
+#include <workflow/FeatureSpill.h>
 #include <scoring/Scorer.h>
 #include <workflow/FastaWorkflow.h>
 #include <library/openswath/OpenSwathFormats.h>
@@ -37,6 +38,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iomanip>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -53,6 +55,7 @@ using namespace OpenMS;
 namespace
 {
   namespace Preparation = OpenMS::OpenDIA::Preparation;
+
 }
 
 /**
@@ -123,9 +126,12 @@ namespace
   table. The long `precursors` report has one row per run winner of a precursor. Each run has a `<run>.calibration.parquet` sidecar.
   With @p -ipf:enable, the `peptidoforms` and `peptidoform_matrix` reports are written as well. `failed_runs.tsv` has one
   line per run that was skipped (only the header when every run was analysed).
-  The QPX Parquet views preserve candidate-level features, scores,
-  q-values, quantities and provenance. The high-level reports apply @p -report:q, @p -report:peptide_q and
-  @p -report:protein_q, while the underlying candidate evidence remains available for downstream inspection. Optional
+  With cross-run RT enabled, temporary feature matrices use an `opendia_feature_spill/` subdirectory under
+  @p -extraction:spectrum_cache_dir or @p -out_dir. Allow about one matrix size per run in free disk space.
+  The QPX Parquet views preserve final-scored candidate features, scores, q-values, quantities and provenance. Windows
+  that the final scorer did not keep are omitted from the canonical feature view but remain in the linked diagnostic
+  candidate views. The high-level reports apply @p -report:q, @p -report:peptide_q and @p -report:protein_q, while the
+  underlying candidate evidence remains available for downstream inspection. Optional
   @p -report:peakmaps_out writes measured peak maps to `<run>.xipm`, and @p -report:features_out writes
   `<run>.features.tsv` with every scored window and its scorer features.
 
@@ -165,8 +171,9 @@ protected:
     setValidFormats_("lib", {"pqp", "tsv", "parquet"});
     registerInputFile_("fasta", "<file>", "", "Instead of -lib: build one fixed library from this FASTA for all runs. "
                        "In silico digestion with one pseudo-reversed decoy per target peptidoform, PeptDeep RT (and CCS), a "
-                       "two-stage survey of every run (the top 6 predicted fragments of every pair, then all survey fragments and the MS1 "
-                       "isotopes around the best peak of the top 2 x -fasta_library:prefilter_pairs pairs) that keeps the "
+                       "two-stage survey of every run (a calibrated spectrum-centric search of every pair on its predicted fragments, then "
+                       "all survey fragments and the MS1 isotopes around the best spectrum of the top 2 x -fasta_library:prefilter_pairs "
+                       "pairs) that keeps the "
                        "-fasta_library:prefilter_pairs best target-decoy pairs (by the larger learned survey score of target and decoy, "
                        "so both are treated alike, pooled over charge siblings plus "
                        "0.5 x the protein's top-3 mean), then the -fasta_library:fragments best PeptDeep fragments for the kept pairs. Cached in -fasta_library:library_cache. Needs a "
@@ -218,7 +225,6 @@ protected:
                           "directory; 'none': no store", false, true);
     registerFlag_("fasta_library:survey_only", "Advanced: stop after the survey and write <fasta stem>.survey.<key hash>.tsv "
                   "(the log gives the full path)", true);
-    registerFlag_("fasta_library:survey_normalized", "Advanced: survey co-elution on fragments scaled to their own maximum", true);
     registerFlag_("fasta_library:survey_features", "Advanced: also write <fasta stem>.survey.features.<key hash>.tsv (best survey candidate per "
                   "precursor and run)", true);
     registerInputFile_("library:scoring_lib", "<file>", "", "Optional library (PQP or OpenDIA .parquet) with up to 12 scoring fragments per precursor "
@@ -247,7 +253,7 @@ protected:
     setMinFloat_("report:protein_q", 0.0);
     setMaxFloat_("report:protein_q", 1.0);
     registerStringOption_("report:inference_context", "<context>", "run-specific", "Peptide/protein reporting context, combined with their global q-value cuts; all contexts are exported", false);
-    setValidStrings_("report:inference_context", {"run-specific", "experiment-wide"});
+    setValidStrings_("report:inference_context", {"run-specific", "experiment-wide", "global"});
     registerStringOption_("report:output_format", "<format>", "tsv", "High-level tables and matrix format (canonical QPX is always Parquet)", false);
     setValidStrings_("report:output_format", {"tsv", "parquet", "both"});
     registerFlag_("report:peakmaps_out", "Also export measured MS1/MS2 peak maps as <run>.xipm (additional spectrum replay)");
@@ -287,8 +293,14 @@ protected:
     registerIntOption_("scoring:seed", "<n>", 0, "Scorer seed", false);
     setMinInt_("scoring:seed", 0);
     registerFlag_("calibration:im_array_as_vssc", "Interpret a spectrum ion-mobility array whose unit is not CCS as 1/K0");
-    registerIntOption_("extraction:max_peaks", "<n>", 5, "Advanced: candidate peaks kept per precursor by the search, best fragment co-elution first", false, true);
-    setMinInt_("extraction:max_peaks", 1);
+    registerStringOption_("calibration:panel", "<mode>", "library", "Advanced: first calibration panel: 'library' (target-decoy pairs "
+                          "at an even library RT stride; a spectrum search panel if it fails) or 'search' (the pairs with the best "
+                          "spectrum-centric fragment search scores of the run, when the search pool is larger than the panel; the library "
+                          "panel if it fails)", false, true);
+    setValidStrings_("calibration:panel", {"library", "search"});
+    registerIntOption_("extraction:max_peaks", "<n>", 0, "Advanced: candidate peaks kept per precursor by the search, best fragment co-elution first "
+                       "(0: 10 in the first pass, then from the co-elution ranks of its identifications)", false, true);
+    setMinInt_("extraction:max_peaks", 0);
     registerDoubleOption_("extraction:valley_fraction", "<fraction>", 0.5, "Advanced: in the search, two maxima stay separate candidate peaks only if the valley "
                           "between them is at most this fraction of the lower one (1 keeps every smoothed maximum)", false, true);
     setMinFloat_("extraction:valley_fraction", 0.0);
@@ -303,7 +315,7 @@ protected:
     registerIntOption_("scoring:gbm_rounds", "<n>", 5, "Advanced, experimental: hard-negative GBM rescore rounds (fixed, not "
                        "chosen by the target count; a degenerate round stops early)", false, true);
     setMinInt_("scoring:gbm_rounds", 1);
-    registerDoubleOption_("scoring:gbm_positive_q", "<q>", 0.01, "Advanced, experimental: GBM positives are target winners at this q (paired competition inside each fold; the q of a fold is at least 1 / its targets, so q 0.01 needs about 100 confident targets per fold)", false, true);
+    registerDoubleOption_("scoring:gbm_positive_q", "<q>", 0.01, "Advanced, experimental: GBM positives are target winners at this q (paired competition inside each fold; the q of a fold is at least 1 / its targets, so q 0.01 needs about 100 confident targets per fold). The seed positives of the sibling rescoring use the same q", false, true);
     setMinFloat_("scoring:gbm_positive_q", 0.0001);
     setMaxFloat_("scoring:gbm_positive_q", 1.0);
     registerIntOption_("scoring:trace_tensor_gb", "<GiB>", 64, "Advanced: hard cap on the 6-fragment trace tensor in GiB (about 6.1 KiB per candidate window with ion mobility); "
@@ -321,12 +333,13 @@ protected:
     registerFlag_("extraction:no_spectrum_cache", "Advanced: read the run file on every pass instead of caching its MS1/MS2 spectra once in a temporary "
                   "directory (outputs are identical either way; the cache needs about 12 bytes per peak of free disk space)", true);
     registerStringOption_("extraction:spectrum_cache_dir", "<dir>", "", "Advanced: parent directory of the temporary spectrum cache (default: out_dir); "
-                          "a fast local disk is best. The cache is removed after each run", false, true);
+                          "a fast local disk is best. The cache is removed after each run. Cross-run feature matrices also use an "
+                          "opendia_feature_spill subdirectory and need about one matrix size per run in free disk space", false, true);
     registerIntOption_("extraction:groups", "<n>", 0, "Advanced: with the spectrum cache, extract features in this many precursor m/z groups, "
                        "each replaying only the spectra that can isolate its precursors (outputs are identical; fewer windows are held at "
                        "once). 0 = auto (16)", false, true);
     setMinInt_("extraction:groups", 0);
-    registerIntOption_("extraction:parallel", "<n>", 0, "Advanced: extraction groups run concurrently, sharing -threads (0 = auto, threads / 4)", false, true);
+    registerIntOption_("extraction:parallel", "<n>", 0, "Advanced: extraction groups run concurrently, sharing -threads (0 = auto, threads / 2)", false, true);
     setMinInt_("extraction:parallel", 0);
     registerStringOption_("library:decoys", "<mode>", "library",
                           "library: use the library's decoys. predict: replace them by pseudo-reversed decoys predicted like the "
@@ -518,6 +531,7 @@ protected:
     options.threads = std::max(1, getIntOption_("threads"));
     options.seed = static_cast<std::uint64_t>(getIntOption_("scoring:seed"));
     options.im_array_as_vssc = getFlag_("calibration:im_array_as_vssc");
+    options.panel_search_first = getStringOption_("calibration:panel") == "search";
     options.max_peaks = static_cast<std::size_t>(getIntOption_("extraction:max_peaks"));
     options.search_valley_fraction = getDoubleOption_("extraction:valley_fraction");
     options.im_tolerance_scale = getDoubleOption_("extraction:im_tolerance_scale");
@@ -582,6 +596,12 @@ protected:
     {
       const std::string cache_dir = getStringOption_("extraction:spectrum_cache_dir");
       options.spectrum_cache_dir = cache_dir.empty() ? out_dir : cache_dir;
+      // A stage that reads a run again (run stage after the FASTA survey, cross-run pass) replays its kept cache. The
+      // disk keeps room for the caches of the runs at the same time.
+      const int parallel = getIntOption_("parallel_runs") > 0 ? getIntOption_("parallel_runs")
+                                                              : std::max(1, options.threads / OpenDIA::RunPool::THREADS_PER_RUN);
+      options.cache_store = std::make_shared<OpenDIA::SpectrumCacheStore>(
+        static_cast<std::size_t>(std::max<std::size_t>(1, std::min<std::size_t>(static_cast<std::size_t>(parallel), inputs.size()))));
     }
     options.extraction_groups = static_cast<std::size_t>(getIntOption_("extraction:groups"));
     options.extraction_parallel = static_cast<std::size_t>(getIntOption_("extraction:parallel"));
@@ -676,7 +696,6 @@ protected:
       {
         logInfo_("WARNING: -fasta_library:prefilter_pairs 0 runs no survey. -fasta_library:survey_features has no effect.");
       }
-      options.survey_normalized_coelution = getFlag_("fasta_library:survey_normalized");
       logInfo_("FASTA library: " + fasta + " instrument=" + p.instrument + " nce=" + std::to_string(p.nce) + " im=" +
                (p.predict_im ? "on" : "off") + " prefilter_pairs=" + std::to_string(fo.prefilter_pairs));
       const auto library_start = std::chrono::steady_clock::now();
@@ -755,6 +774,10 @@ protected:
     // alone logs directly. A run beside others logs one line when it starts, and its whole block when it ends.
     std::vector<std::optional<OpenDIA::RunResult>> slots(run_count);
     std::vector<double> slot_seconds(run_count, 0.0);
+    // Feature matrices of the runs that wait for the cross-run pass (by input index).
+    std::vector<OpenDIA::FeatureSpill> feature_spills(run_count);
+    const std::string spill_dir = options.spectrum_cache_dir.empty() ? out_dir : options.spectrum_cache_dir;
+    const std::string feature_spill_dir = spill_dir + "/opendia_feature_spill";
     const bool peakmaps_out = getFlag_("report:peakmaps_out");
     const bool features_out = getFlag_("report:features_out");
     options.peakmaps_q = getDoubleOption_("report:peakmaps_q");
@@ -796,6 +819,11 @@ protected:
     pool.threads = options.threads;
     pool.parallel_runs = getIntOption_("parallel_runs");
     pool.memory_limit_gb = getDoubleOption_("memory_limit");
+    // The memory of one run, measured in the first passes: the cross-run pass sizes its pool from it when its peak lets
+    // several runs share the memory, so none of its runs is measured alone (on the benchmark sets its peak is below that
+    // of the first passes).
+    OpenDIA::RunPool::Options::Measurement run_memory;
+    pool.measurement = &run_memory;
     using Say = std::function<void(const std::string&)>;
     // Per-run outputs of a final result: optional features and the candidate evidence.
     const auto writeRun = [&](const std::string& name, OpenDIA::RunResult& result, double seconds, int threads, const Say& say)
@@ -906,6 +934,7 @@ protected:
         // The final steps (IPF, peak maps) run on the final result: after the cross-run RT pass when there is one.
         run_options.ipf.enabled = options.ipf.enabled && !cross_pass;
         run_options.peakmaps_run_id = r;
+        run_options.keep_cache = cross_pass;
         const auto run_start = std::chrono::steady_clock::now();
         OpenDIA::RunAnalysis analysis(library, run_options, say);
         OpenDIA::RunResult result = analysis.run(inputs[r]);
@@ -915,6 +944,19 @@ protected:
         result.calibration_result = {};  // The rows are written: free them.
         // The cross-run RT pass replaces this result. A run without centres keeps it, so its features are kept until then.
         if (!cross_pass) writeRun(name, result, seconds, threads, say);
+        // Until then they wait on disk, so that the memory of this run (which the pool sets aside for every waiting run)
+        // does not hold them.
+        else
+        {
+          if (feature_spills[r].write(spill_dir, name, result.features))
+          {
+            std::ostringstream size;
+            size << std::fixed << std::setprecision(1) << feature_spills[r].bytes() / 1e9;
+            say("Feature matrix: " + size.str() + " GB written to " + feature_spills[r].path());
+          }
+          else
+            say("Feature matrix: kept in memory (" + feature_spills[r].reason() + ")");
+        }
         slots[r] = std::move(result);
         slot_seconds[r] = seconds;
         return seconds;
@@ -965,6 +1007,17 @@ protected:
                std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - align_start).count()));
       std::vector<std::uint64_t> cross_sizes;
       for (const std::size_t r : analyzed_index) cross_sizes.push_back(sizes[r]);
+      // A cross-run result replaces the earlier result of its run: it keeps no memory beyond what is already held.
+      run_memory.kept_kb = 0.0;
+      std::uintmax_t largest_spill = 0;
+      for (const auto& spill : feature_spills) largest_spill = std::max(largest_spill, spill.bytes());
+      // Cross-run holds the read-back old matrix and builds the merged matrix while the new matrix exists.
+      run_memory.transient_kb += 2.0 * static_cast<double>(largest_spill) / 1024.0;
+      {
+        std::ostringstream adjustment;
+        adjustment << std::fixed << std::setprecision(1) << 2.0 * largest_spill / 1e9;
+        logInfo_("Cross-run memory: + " + adjustment.str() + " GB per run for the feature matrices");
+      }
       const auto cross_failures = OpenDIA::RunPool::run(cross_sizes, pool, pooled(
         [&](std::size_t k)
         { return "Cross-run RT pass " + std::to_string(k + 1) + "/" + std::to_string(results.size()) + ": " +
@@ -996,6 +1049,7 @@ protected:
           run_options.peakmaps_path = peakmaps_out ? out_dir + "/" + name + ".xipm" : "";
           run_options.peakmaps_run_id = analyzed_index[k];
           OpenDIA::RunAnalysis analysis(library, run_options, say);
+          feature_spills[analyzed_index[k]].read(results[k].features);
           if (!analysis.crossRunPass(analyzed[k], results[k], cross))
             say("Cross-run RT pass " + std::to_string(k + 1) + ": skipped, the earlier result is kept");
           const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
@@ -1043,13 +1097,14 @@ protected:
     for (const auto& result : results)
       for (const auto& window : result.windows)
         if (competes(window)) competed[window.precursor] = true;
-    auto countRunPrecursors = [&](const OpenDIA::RunResult& result)
+    auto countRunPrecursors = [&](std::size_t run, const OpenDIA::RunResult& result)
     {
       std::vector<bool> seen(library.precursors.size(), false);
       std::size_t count = 0;
       for (const auto& window : result.windows)
       {
-        if (!competes(window) || seen[window.precursor] || window.q_value > q_cut) continue;
+        if (!competes(window) || seen[window.precursor] || quantification.runQ(run, window.precursor, window.q_value) > q_cut ||
+            (window.precursor >= global_q.size() || global_q[window.precursor] > q_cut)) continue;
         seen[window.precursor] = true;
         ++count;
       }
@@ -1084,7 +1139,7 @@ protected:
     for (std::size_t r = 0; r < results.size(); ++r)
     {
       run_total_seconds += run_seconds[r];
-      logInfo_("Run " + from_path(to_path(analyzed[r]).filename()) + " precursors=" + std::to_string(countRunPrecursors(results[r])) +
+      logInfo_("Run " + from_path(to_path(analyzed[r]).filename()) + " precursors=" + std::to_string(countRunPrecursors(r, results[r])) +
                " peptides=" + std::to_string(countEntities(quantification.peptides, r, reporting.peptide_fdr, false)) +
                " proteins=" + std::to_string(countEntities(quantification.protein_groups, r, reporting.protein_fdr, false)) +
                " seconds=" + std::to_string(run_seconds[r]));
@@ -1104,6 +1159,8 @@ protected:
       writeLogWarn_("WARNING: " + std::to_string(failures.size()) + " of " + std::to_string(inputs.size()) +
                     " runs failed and are not in the reports (failed_runs.tsv): " + names);
     }
+    std::error_code feature_spill_ec;
+    std::filesystem::remove(to_path(feature_spill_dir), feature_spill_ec);
     return EXECUTION_OK;
   }
 

@@ -38,6 +38,7 @@ FileHandler.h
 FileInfo.h
 FLASHDeconvFeatureFile.h
 FLASHDeconvSpectrumFile.h
+FLASHTnTFile.h
 GNPSMetaValueFile.h
 GNPSMGFFile.h
 GNPSQuantificationFile.h
@@ -66,6 +67,7 @@ MsInspectFile.h
 MzDataFile.h
 MzMLFile.h
 MzPeakFile.h
+OnDiscMzPeakExperiment.h
 MzQC.h
 MzQCFile.h
 MzTab.h

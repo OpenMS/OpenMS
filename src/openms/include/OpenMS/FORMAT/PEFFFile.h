@@ -260,9 +260,9 @@ namespace OpenMS
     /**
       @brief Get all variant sequences (each variant applied individually).
 
-      @param descriptions Output vector for variant descriptions
-      @param sequences Output vector for variant sequences
-      @param include_complex If true, also include complex variants (default: false)
+      @param[out] descriptions Output vector for variant descriptions
+      @param[out] sequences Output vector for variant sequences
+      @param[in] include_complex If true, also include complex variants (default: false)
     */
     void getVariantSequences(
       std::vector<std::string>& descriptions,
@@ -275,7 +275,7 @@ namespace OpenMS
       Applies the first processed region of the given type to extract
       the processed sequence segment.
 
-      @param region_accession PEFF CV accession for the region type (e.g., "PEFF:0001021" for signal peptide)
+      @param[in] region_accession PEFF CV accession for the region type (e.g., "PEFF:0001021" for signal peptide)
       @return Processed AASequence, or empty if region not found
     */
     AASequence getProcessedSequence(const std::string& region_accession = "PEFF:0001021") const;
@@ -286,14 +286,14 @@ namespace OpenMS
       This method performs enzymatic digestion on the reference sequence and then
       generates all combinations of simple variants and/or modifications within each peptide.
 
-      @param digestor The protease digestion object (must be configured with enzyme, missed cleavages, etc.)
-      @param descriptions Output vector for peptide descriptions (empty for reference peptides)
-      @param sequences Output vector for peptide sequences
-      @param min_length Minimum peptide length to include (default: 6)
-      @param max_length Maximum peptide length to include (default: 40, 0 = no limit)
-      @param include_reference If true, include reference peptides (default: true)
-      @param include_variants If true, generate variant combinations (default: true)
-      @param include_modifications If true, generate modification combinations (default: false)
+      @param[in] digestor The protease digestion object (must be configured with enzyme, missed cleavages, etc.)
+      @param[out] descriptions Output vector for peptide descriptions (empty for reference peptides)
+      @param[out] sequences Output vector for peptide sequences
+      @param[in] min_length Minimum peptide length to include (default: 6)
+      @param[in] max_length Maximum peptide length to include (default: 40, 0 = no limit)
+      @param[in] include_reference If true, include reference peptides (default: true)
+      @param[in] include_variants If true, generate variant combinations (default: true)
+      @param[in] include_modifications If true, generate modification combinations (default: false)
     */
     void digestWithVariants(
       const ProteaseDigestion& digestor,
@@ -310,18 +310,18 @@ namespace OpenMS
 
       Combines enzymatic digestion, PEFF variants/modifications, and sample handling mods.
 
-      @param digestor The protease digestion object (configured with enzyme, missed cleavages)
-      @param descriptions Output vector for peptide descriptions
-      @param sequences Output vector for peptide sequences
-      @param fixed_mods Fixed modifications (e.g., {"Carbamidomethyl (C)"})
-      @param variable_mods Variable modifications (e.g., {"Oxidation (M)"})
-      @param max_variable_mods_per_peptide Maximum variable mods per peptide (default: 2)
-      @param min_length Minimum peptide length (default: 6)
-      @param max_length Maximum peptide length (default: 40, 0 = no limit)
-      @param include_reference Include reference peptides (default: true)
-      @param include_peff_variants Enumerate PEFF variants (default: true)
-      @param include_peff_modifications Enumerate PEFF modifications (default: true)
-      @param max_peff_mods_per_proteoform Maximum number of annotated PEFF modifications applied
+      @param[in] digestor The protease digestion object (configured with enzyme, missed cleavages)
+      @param[out] descriptions Output vector for peptide descriptions
+      @param[out] sequences Output vector for peptide sequences
+      @param[in] fixed_mods Fixed modifications (e.g., {"Carbamidomethyl (C)"})
+      @param[in] variable_mods Variable modifications (e.g., {"Oxidation (M)"})
+      @param[in] max_variable_mods_per_peptide Maximum variable mods per peptide (default: 2)
+      @param[in] min_length Minimum peptide length (default: 6)
+      @param[in] max_length Maximum peptide length (default: 40, 0 = no limit)
+      @param[in] include_reference Include reference peptides (default: true)
+      @param[in] include_peff_variants Enumerate PEFF variants (default: true)
+      @param[in] include_peff_modifications Enumerate PEFF modifications (default: true)
+      @param[in] max_peff_mods_per_proteoform Maximum number of annotated PEFF modifications applied
              simultaneously per generated peptide/proteoform (0 = unlimited; default: 0).
              With @em n annotated PEFF mod sites in range, a value of @em k restricts the output
              to subsets of size <= @em k, i.e. sum_{j=0..k} C(n, j) combinations instead of 2^n.
@@ -348,10 +348,10 @@ namespace OpenMS
       for a given peptide, where n is the number of PEFF modifications within
       the peptide's range.
 
-      @param peptide The base peptide sequence
-      @param peff_mods PEFF modifications with positions relative to the peptide (0-based)
-      @param base_description Base description to prepend to modification descriptions
-      @param max_selected Maximum number of modifications applied simultaneously per combination
+      @param[in] peptide The base peptide sequence
+      @param[in] peff_mods PEFF modifications with positions relative to the peptide (0-based)
+      @param[in] base_description Base description to prepend to modification descriptions
+      @param[in] max_selected Maximum number of modifications applied simultaneously per combination
              (0 = unlimited). Combinations selecting more than @em max_selected mods are skipped,
              so the result holds subsets of size <= @em max_selected. The unmodified peptide
              (empty selection) is always retained.
@@ -465,9 +465,9 @@ namespace OpenMS
     /**
       @brief Loads a PEFF file and stores entries and headers.
 
-      @param filename The PEFF file to load
-      @param entries Output vector for PEFF entries
-      @param headers Output vector for database metadata (one per database in file)
+      @param[in] filename The PEFF file to load
+      @param[out] entries Output vector for PEFF entries
+      @param[out] headers Output vector for database metadata (one per database in file)
 
       @exception Exception::FileNotFound is thrown if the file does not exist.
       @exception Exception::ParseError is thrown if the file format is invalid.
@@ -479,9 +479,9 @@ namespace OpenMS
     /**
       @brief Stores entries to a PEFF file with the given header.
 
-      @param filename The output file path
-      @param entries The entries to store
-      @param header The database metadata header
+      @param[in] filename The output file path
+      @param[in] entries The entries to store
+      @param[in] header The database metadata header
 
       @exception Exception::UnableToCreateFile is thrown if the file cannot be created.
     */
@@ -495,9 +495,9 @@ namespace OpenMS
       Writes a single file description block followed by one sequence database
       description block per provided header, then all entries.
 
-      @param filename The output file path
-      @param entries The entries to store
-      @param headers The database metadata headers (one per database in file)
+      @param[in] filename The output file path
+      @param[in] entries The entries to store
+      @param[in] headers The database metadata headers (one per database in file)
 
       @exception Exception::UnableToCreateFile is thrown if the file cannot be created.
       @exception Exception::InvalidParameter is thrown if headers is empty.
@@ -509,7 +509,7 @@ namespace OpenMS
     /**
       @brief Prepares a PEFF file for streamed reading using readNext().
 
-      @param filename The PEFF file to read
+      @param[in] filename The PEFF file to read
 
       @exception Exception::FileNotFound is thrown if the file does not exist.
       @exception Exception::FileNotReadable is thrown if the file cannot be read.
@@ -519,7 +519,7 @@ namespace OpenMS
     /**
       @brief Reads the next PEFF entry from the file.
 
-      @param entry Output for the next entry
+      @param[out] entry Output for the next entry
       @return true if an entry was read, false if EOF was reached
 
       @exception Exception::ParseError is thrown if parsing fails.
@@ -539,8 +539,8 @@ namespace OpenMS
     /**
       @brief Prepares a PEFF file for streamed writing using writeNext().
 
-      @param filename The output file path
-      @param header The database metadata header
+      @param[in] filename The output file path
+      @param[in] header The database metadata header
 
       @exception Exception::UnableToCreateFile is thrown if the file cannot be created.
     */
@@ -552,8 +552,8 @@ namespace OpenMS
       Writes a single file description block followed by one database description block
       per header.
 
-      @param filename The output file path
-      @param headers The database metadata headers (one per database in file)
+      @param[in] filename The output file path
+      @param[in] headers The database metadata headers (one per database in file)
 
       @exception Exception::UnableToCreateFile is thrown if the file cannot be created.
       @exception Exception::InvalidParameter is thrown if headers is empty.
@@ -563,7 +563,7 @@ namespace OpenMS
     /**
       @brief Writes the next PEFF entry to the file.
 
-      @param entry The entry to write
+      @param[in] entry The entry to write
     */
     void writeNext(const PEFFEntry& entry);
 
@@ -573,7 +573,7 @@ namespace OpenMS
     /**
       @brief Checks if a file appears to be a PEFF file (by checking for # PEFF header).
 
-      @param filename The file to check
+      @param[in] filename The file to check
       @return true if the file starts with PEFF headers
     */
     static bool isPEFFFile(const std::string& filename);
@@ -581,7 +581,7 @@ namespace OpenMS
     /**
       @brief Converts a PEFF entry to ProForma notation.
 
-      @param entry The PEFF entry to convert
+      @param[in] entry The PEFF entry to convert
       @return ProForma string representation
     */
     static std::string toProForma(const PEFFEntry& entry);

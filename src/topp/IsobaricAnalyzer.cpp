@@ -70,7 +70,8 @@ Usually, Orbitraps deliver precision of about 0.0001 Th at this low mass range. 
 By default, the mass range is set to ~0.002 Th, which should be sufficient for all instruments (~15 ppm).
 The tool will throw an Exception if you set it below 0.0001 Th (~0.7ppm).
 The tool will also throw an Exception if you set @p reporter_mass_shift > 0.003 Th for TMT-10plex and TMT-11plex, since this could
-lead to ambiguities with neighbouring channels (which are ~0.006 Th apart in most cases).
+lead to ambiguities with neighbouring channels (which are ~0.006 Th apart in most cases), and for TMT-6plex with
+'reporter_resolution' resolved, whose unmeasured C/N partners are as close.
 
 For quality control purposes, the tool reports the median distance between the theoretical vs. observed reporter ion peaks in each channel.
 The search radius is fixed to 0.5 Th (regardless of the user defined search radius). This allows to track calibration issues.
@@ -109,6 +110,11 @@ Corresponding correction matrix:
 0.0/0.2/4.6/0.0,
 ...
 </pre>
+The TMT data sheets give the impurities relative to the main peak ("Monoisotopic", 100 %): of 105 ions of the 126 label
+above, 100 are counted in channel 126 and 5 in channel 127, so the correction takes 100/105 of them as the label's own
+share. The iTRAQ certificates give shares of all ions of a label instead (a row sums to 100 % with the main peak), and
+the main peak is 100 % minus the impurities. (Before OpenMS 3.7, the TMT impurities were also read as shares of all ions,
+which overestimated the cross-talk by up to about 1 % of a channel.)
 
 After the quantitation, you may want to annotate the consensus features with corresponding peptide identifications,
 obtained from an identification pipeline. Use @ref TOPP_IDMapper to perform the annotation, but make sure to set

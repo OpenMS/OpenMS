@@ -27,9 +27,9 @@ namespace OpenMS
     public:
         /**
          * @brief Constructor initializes the ONNX environment and loads the model
-         * @param model_path Absolute path to peptdeep_rt_dynamic.onnx
-         * @param threads The model runs (of at most @p batch_size peptides of one length each) that run at once, each on one thread (default 4).
-         * @param batch_size Maximum number of peptides to process in a single ONNX run (default 500).
+         * @param[in] model_path Absolute path to peptdeep_rt_dynamic.onnx
+         * @param[in] threads The model runs (of at most @p batch_size peptides of one length each) that run at once, each on one thread (default 4).
+         * @param[in] batch_size Maximum number of peptides to process in a single ONNX run (default 500).
          */
         explicit PeptDeepRTInference(const std::string& model_path, int threads = 4, size_t batch_size = 500);
 
@@ -40,7 +40,7 @@ namespace OpenMS
 
         /**
          * @brief Predicts Retention Times for a list of peptide sequences.
-         * @param peptides A vector of peptide strings. Supports OpenMS AASequence modification notation (e.g., "PEPTIDEK", "M(Oxidation)PEP").
+         * @param[in] peptides A vector of peptide strings. Supports OpenMS AASequence modification notation (e.g., "PEPTIDEK", "M(Oxidation)PEP").
          * @return A vector of predicted RT values corresponding to the input peptides. These are peptdeep's
          *         normalised retention times -- the fraction of the gradient at which a peptide elutes, about
          *         0 to 1 -- not seconds and not iRT (e.g. the iRT peptides LGGNEQVTR, iRT -24.9, and

@@ -15,7 +15,9 @@
 #include <cstdint>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -98,5 +100,30 @@ namespace OpenMS::OpenDIA
     std::vector<float> scratch_intensity_;
     std::uint64_t bytes_ = 0, peaks_ = 0;
     bool complete_ = false, discarded_ = false;
+  };
+
+  /**
+    @brief Complete spectrum caches kept between the stages of one job (FASTA survey, run, cross-run pass), so that a
+    later stage of a run replays its cache instead of reading the raw file again. One cache per run file.
+
+    A cache is kept only while its disk keeps free space for @p reserve more caches of its size (the caches that the
+    runs at the same time can write), otherwise it is removed. The kept caches are removed with the store.
+    Thread-safe.
+  */
+  class SpectrumCacheStore
+  {
+  public:
+    explicit SpectrumCacheStore(std::size_t reserve = 1) : reserve_(reserve) {}
+    /// The kept cache of @p run, or null. The store gives it up.
+    std::unique_ptr<SpectrumCache> take(const std::string& run);
+    /// Keep @p cache of @p run if it is complete and its disk has the free space (see the class). Returns true if kept;
+    /// otherwise the cache is removed.
+    bool put(const std::string& run, std::unique_ptr<SpectrumCache> cache);
+    std::size_t size() const;
+
+  private:
+    std::size_t reserve_;
+    mutable std::mutex mutex_;
+    std::map<std::string, std::unique_ptr<SpectrumCache>> caches_;
   };
 }

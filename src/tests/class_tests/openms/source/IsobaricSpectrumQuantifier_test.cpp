@@ -671,6 +671,17 @@ START_SECTION(std::vector<Result> quantifyAll(const MSExperiment& exp, Summary* 
     TEST_REAL_SIMILAR(no_precursor_results[0].quant_purity, -1.0)
     TEST_REAL_SIMILAR(no_precursor_results[0].id_purity, -1.0)
   }
+
+  // a method set to resolved TMT 6-plex after the parameters: the reporter mass shift is checked again before quantifying
+  TMTSixPlexQuantitationMethod later;
+  IsobaricSpectrumQuantifier q3(later);
+  Param p3 = q3.getParameters();
+  p3.setValue("reporter_mass_shift", 0.01); // accepted for nominal reporter ions
+  q3.setParameters(p3);
+  Param mp = later.getParameters();
+  mp.setValue("reporter_resolution", "resolved");
+  later.setParameters(mp);
+  TEST_EXCEPTION(Exception::InvalidParameter, q3.quantifyAll(exp))
 }
 END_SECTION
 
@@ -822,7 +833,8 @@ START_SECTION(([EXTRA] signal-to-noise ratios from the noise sampled by the inst
         TEST_REAL_SIMILAR(results[0].noise[i], noise)
         TEST_REAL_SIMILAR(results[0].sn[i], x[i] / noise)
       }
-      TEST_TRUE(results[0].uncorrected_sn[1] > 800.0) // the impurity of 126 in 127 is there before the correction
+      // the impurity of 126 in 127 is there before the correction: 8.6 of its 108.9 ions (main peak 100 %), S/N about 768
+      TEST_REAL_SIMILAR(results[0].uncorrected_sn[1], x[0] * 8.6 / 108.9 / (130.0 - (channels[1].center - 100.0)))
     }
     // all labels
     {

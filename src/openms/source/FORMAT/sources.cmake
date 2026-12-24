@@ -26,6 +26,7 @@ FASTAFile.cpp
 FeatureXMLFile.cpp
 FLASHDeconvFeatureFile.cpp
 FLASHDeconvSpectrumFile.cpp
+FLASHTnTFile.cpp
 FileHandler.cpp
 FileInfo.cpp
 FileTypes.cpp

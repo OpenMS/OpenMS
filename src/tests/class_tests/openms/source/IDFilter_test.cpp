@@ -8,6 +8,7 @@
 
 #include <OpenMS/METADATA/ID/IdentificationData.h>
 #include <cmath>
+#include <memory>
 #include <limits>
 #include <OpenMS/CONCEPT/ClassTest.h>
 #include <OpenMS/test_config.h>
@@ -1336,6 +1337,111 @@ START_SECTION((static void removeGroupScoreThreshold(ProteinIdentification& prot
   TEST_EQUAL(run.getMetaValue("other"), 1)
   IDFilter::removeGroupScoreThreshold(run); // nothing to remove
   TEST_EQUAL(run.metaValueExists(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD), false)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] FilterPeptideEvidences copies the filter for each peptide hit))
+{
+  // stateful filter: every call logs the call count of the filter object it is made on. A fresh copy for each
+  // hit sees 0 on the first call of each hit; one object shared across hits would see 2 at the start of the
+  // second hit. Only the first call per hit is checked, so further predicate copies inside copy_if don't matter.
+  struct LoggingFilter
+  {
+    int calls = 0;
+    std::shared_ptr<std::vector<int>> log = std::make_shared<std::vector<int>>();
+    bool operator()(const PeptideEvidence&) { log->push_back(calls++); return true; }
+  };
+  PeptideEvidence ev_a, ev_b;
+  ev_a.setProteinAccession("A");
+  ev_b.setProteinAccession("B");
+  PeptideHit hit;
+  hit.setPeptideEvidences({ev_a, ev_b});
+  PeptideIdentification pep;
+  pep.setHits({hit, hit});
+  PeptideIdentificationList peptides = {pep};
+
+  LoggingFilter filter;
+  IDFilter::FilterPeptideEvidences(filter, peptides);
+  TEST_EQUAL(filter.calls, 0) // the caller's object is not used
+  TEST_EQUAL(filter.log->size(), 4) // each evidence is tested exactly once
+  TEST_EQUAL((*filter.log)[0], 0) // first hit starts with fresh filter state
+  TEST_EQUAL((*filter.log)[2], 0) // second hit starts with fresh filter state again
+  TEST_EQUAL(peptides[0].getHits()[0].getPeptideEvidences().size(), 2)
+  TEST_EQUAL(peptides[0].getHits()[1].getPeptideEvidences().size(), 2)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] removeDuplicatePeptideHits leaves the input intact if comparing hits throws))
+{
+  PeptideHit valid;
+  valid.setSequence(AASequence::fromString("PEPTIDE"));
+  PeptideHit bad;
+  bad.setSequence(AASequence::fromString("ELVISLIVES"));
+  bad.setMetaValue(Constants::UserParam::RANK, "not a rank"); // makes PeptideHit::getRank() throw
+  PeptideIdentification pep;
+  pep.setHits({valid, bad, bad});
+  PeptideIdentificationList peptides = {pep};
+
+  TEST_EXCEPTION(Exception::ConversionError, IDFilter::removeDuplicatePeptideHits(peptides))
+  const vector<PeptideHit>& hits = peptides[0].getHits();
+  TEST_EQUAL(hits.size(), 3)
+  TEST_EQUAL(hits[0].getSequence().toString(), "PEPTIDE")
+  TEST_EQUAL(hits[1].getSequence().toString(), "ELVISLIVES")
+  TEST_EQUAL(hits[1].getMetaValue(Constants::UserParam::RANK).toString(), "not a rank")
+}
+END_SECTION
+
+START_SECTION(([EXTRA] HasMatchingAccession on peptide hits ignores empty accessions))
+{
+  PeptideEvidence ev_empty, ev_a, ev_b;
+  ev_a.setProteinAccession("A");
+  ev_b.setProteinAccession("B");
+  PeptideHit hit;
+  hit.setPeptideEvidences({ev_empty, ev_b});
+
+  set<std::string> with_empty = {"", "A"};
+  // the evidence with an empty accession must not match the empty string in the set:
+  TEST_EQUAL(IDFilter::HasMatchingAccession<PeptideHit>(with_empty)(hit), false)
+  set<std::string> with_b = {"B"};
+  TEST_EQUAL(IDFilter::HasMatchingAccession<PeptideHit>(with_b)(hit), true)
+  hit.setPeptideEvidences({ev_a});
+  TEST_EQUAL(IDFilter::HasMatchingAccession<PeptideHit>(with_empty)(hit), true)
+  hit.setPeptideEvidences({});
+  TEST_EQUAL(IDFilter::HasMatchingAccession<PeptideHit>(with_empty)(hit), false)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] keepBestPeptideHits keeps all tied best hits (lower score better)))
+{
+  PeptideIdentification pep;
+  pep.setHigherScoreBetter(false);
+  vector<PeptideHit> hits;
+  for (double score : {0.3, 0.1, 0.2, 0.1, 0.1})
+  {
+    PeptideHit hit;
+    hit.setScore(score);
+    hits.push_back(hit);
+  }
+  pep.setHits(hits);
+  PeptideIdentificationList peptides = {pep};
+  IDFilter::keepBestPeptideHits(peptides);
+  TEST_EQUAL(peptides[0].getHits().size(), 3)
+  for (const PeptideHit& hit : peptides[0].getHits())
+  {
+    TEST_REAL_SIMILAR(hit.getScore(), 0.1)
+  }
+  // all hits tied:
+  pep.setHits({hits[1], hits[3]});
+  peptides = {pep};
+  IDFilter::keepBestPeptideHits(peptides);
+  TEST_EQUAL(peptides[0].getHits().size(), 2)
+  // single hit is untouched; empty ID stays empty:
+  pep.setHits({hits[0]});
+  PeptideIdentification empty_pep;
+  peptides = {pep, empty_pep};
+  IDFilter::keepBestPeptideHits(peptides);
+  TEST_EQUAL(peptides[0].getHits().size(), 1)
+  TEST_EQUAL(peptides[1].getHits().size(), 0)
 }
 END_SECTION
 

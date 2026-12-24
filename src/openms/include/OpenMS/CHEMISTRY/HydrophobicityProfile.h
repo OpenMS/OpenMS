@@ -44,14 +44,14 @@ namespace OpenMS
 public:
 
     /// @brief Calculates the GRAVY score
-    /// @param seq The amino acid sequence for which to calculate the GRAVY score
+    /// @param[in] seq The amino acid sequence for which to calculate the GRAVY score
     /// @return The GRAVY score of a given peptide
     /// @throw Exception::InvalidValue Throws an exception if the sequence is empty or contains invalid symbols (sequence can only contain the standard 20 Amino acids)
     double computeGRAVY(const AASequence& seq) const;
     
     /// @brief Calculates hydrophobicity profile per residue
-    /// @param seq The amino acid sequence for which to calculate the profile
-    /// @param scale The scale to use for the calculation    
+    /// @param[in] seq The amino acid sequence for which to calculate the profile
+    /// @param[in] scale The scale to use for the calculation    
     /// @return A vector which contains the hydrophobicity value for each amino acid
     /// @throw Exception::InvalidValue Throws an exception if the sequence is empty or contains invalid symbols (sequence can only contain the standard 20 Amino acids) or when an unknown scale is used
     std::vector<double> computeProfile(
@@ -60,9 +60,9 @@ public:
     ) const;
     
     /// @brief Calculates windowed hydrophobicity profile
-    /// @param seq The Amino acid Sequence for which to calculate the profile
-    /// @param window_size The size of the sliding window for the calculation
-    /// @param scale The scale to use for the calculation
+    /// @param[in] seq The Amino acid Sequence for which to calculate the profile
+    /// @param[in] window_size The size of the sliding window for the calculation
+    /// @param[in] scale The scale to use for the calculation
     /// @return A vector which contains the average hydrophobicity for each window
     /// @throw Exception::InvalidValue Throws an exception if the sequence is empty or contains invalid symbols (sequence can only contain the standard 20 Amino acids) or when an unknown scale is used
     /// @throw Exception::InvalidSize Throws an exception when the window size is 0
@@ -74,9 +74,9 @@ public:
     ) const;
       
     /// @brief Calculates hydrophobic moments
-    /// @param seq The Amino acid sequence
-    /// @param window_size The size of the sliding window for the calculation
-    /// @param angle The angle to use: 100 for alpha-helices, 160 for beta-sheets, other angles can be used
+    /// @param[in] seq The Amino acid sequence
+    /// @param[in] window_size The size of the sliding window for the calculation
+    /// @param[in] angle The angle to use: 100 for alpha-helices, 160 for beta-sheets, other angles can be used
     /// @return A vector which contains the hydrophobic moment for each window
     /// @throw Exception::InvalidValue Throws an exception if the sequence is empty or contains invalid symbols (sequence can only contain the standard 20 Amino acids)
     /// @throw Exception::InvalidSize Throws an exception when the window size is 0

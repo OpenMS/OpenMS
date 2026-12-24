@@ -456,11 +456,16 @@ public:
     EmpiricalFormula getVLossFormula() const;
 
     /// true if the residue has a beta-gamma satellite loss (for d/w ions)
-    /// @param subtype '\0' for default, 'a' for subtype a, 'b' for subtype b
+    /// @param[in] subtype '\0' for default, 'a' for subtype a, 'b' for subtype b
     bool hasSatelliteLoss(char subtype = '\0') const;
 
     /// returns the radical side-chain loss: d = a + H - loss; w = z+1 - loss
-    /// @param subtype '\0' for default, 'a' for subtype a, 'b' for subtype b
+    /// @param[in] subtype '\0' for default, 'a' for subtype a, 'b' for subtype b.
+    ///        Only Ile and Thr have two different losses. In mzPAF 1.0.1, 'a' is the heavier ion
+    ///        (both lose CH3) and 'b' is the lighter one (Ile loses C2H5, Thr loses OH).
+    /// @note This single-loss API defaults to 'a'. Earlier OpenMS code reversed the Thr labels
+    ///       and defaulted to loss of OH. An omitted subtype in an imported mzPAF annotation
+    ///       remains unspecified. See MzPAF::calculateTheoreticalMZ().
     EmpiricalFormula getSatelliteLossFormula(char subtype = '\0') const;
     //@}
 
@@ -479,7 +484,7 @@ public:
 
     The sources for the hydrophobicity scales are here: @ref HydrophobicityProfile
 
-    @param scale which scale to use for the hydrophobicity value
+    @param[in] scale which scale to use for the hydrophobicity value
     @return hydrophobicity value of the residue
     @throw Exception::InvalidValue Throws an exception if the residue is not one of the 20 common amino acids or when an unknown scale is used
     */

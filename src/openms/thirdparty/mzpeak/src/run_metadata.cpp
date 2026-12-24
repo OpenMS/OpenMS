@@ -9,6 +9,7 @@ directory of this repository.
 #include "mzpeak/run_metadata.h"
 
 #include <cstdint>
+#include <format>
 #include <limits>
 
 #include "mzpeak/util/json_writer.h"
@@ -71,7 +72,10 @@ std::optional<std::string> value_to_string(const json::value& v)
   case json::kind::uint64:
     return std::to_string(v.as_uint64());
   case json::kind::double_:
-    return std::to_string(v.as_double());
+    // std::format, not std::to_string: the same characters as the latter's %f
+    // in the C locale, but independent of LC_NUMERIC (a decimal comma there
+    // made "2,500000", which a locale-independent parse does not take)
+    return std::format("{:f}", v.as_double());
   case json::kind::bool_:
     return v.as_bool() ? std::string("true") : std::string("false");
   default:

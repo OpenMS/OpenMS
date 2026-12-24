@@ -280,6 +280,33 @@ public:
     void setSkipChromatograms(bool skip);
     bool getSkipChromatograms() const;
 
+    /// Whether the sampled noise of the spectra is loaded (see setSampledNoise())
+    enum class SampledNoise
+    {
+      FORMAT_DEFAULT, ///< the reader's own default: MzMLFile loads it, FileHandler does not read it from Thermo .raw
+      LOAD,           ///< load it (FileHandler reads it from Thermo .raw, too)
+      SKIP            ///< do not load it
+    };
+
+    /**
+        @name Sampled noise of the spectra
+
+        Some spectra carry an independently sampled noise grid: the m/z, the noise amplitude and the baseline
+        (PSI-MS MS:1002743 to MS:1002745), e.g. Thermo Orbitrap scans. It is loaded as the spectrum meta values
+        "sampled noise m/z array", "sampled noise intensity array" and "sampled noise baseline array" (double lists),
+        which IsobaricSpectrumQuantifier uses for the reporter ion signal-to-noise.
+
+        The option is applied while reading: MzMLFile (and FileHandler for mzML) does not decode the noise arrays of
+        an mzML with SKIP, and FileHandler reads the noise from a Thermo .raw with LOAD (if OpenMS was built with Thermo
+        .raw support; ThermoRawFile::Options::noise_data). Other formats have no sampled noise and ignore the option.
+    */
+    //@{
+    ///sets whether the sampled noise of the spectra is loaded
+    void setSampledNoise(SampledNoise sampled_noise);
+    ///returns whether the sampled noise of the spectra is loaded
+    SampledNoise getSampledNoise() const;
+    //@}
+
 private:
     bool metadata_only_ = false;                ///< only load header information, no spectra lists / chromatograms
     bool force_maxquant_compatibility_ = false; ///< for mzXML-writing only: set a fixed vendor (Thermo Scientific), mass analyzer (FTMS)
@@ -313,6 +340,7 @@ private:
     Size maximal_data_pool_size_ = 100;
     bool precursor_mz_selected_ion_ = true;
     bool skip_chromatograms_ = false;
+    SampledNoise sampled_noise_ = SampledNoise::FORMAT_DEFAULT;
   };
 
 } // namespace OpenMS

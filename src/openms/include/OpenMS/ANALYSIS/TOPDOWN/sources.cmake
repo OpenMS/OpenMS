@@ -5,12 +5,24 @@ set(directory include/OpenMS/ANALYSIS/TOPDOWN)
 set(sources_list_h
         DeconvolvedSpectrum.h
         SpectralDeconvolution.h
+        FLASHAnnotatorAlgorithm.h
         FLASHDeconvAlgorithm.h
+        FLASHExtenderAlgorithm.h
+        FLASHGappedTaggerAlgorithm.h
         FLASHHelperClasses.h
+        FLASHHugePages.h
+        FLASHQuantAlgorithm.h
+        FLASHQuantHelper.h
+        FLASHTaggerAlgorithm.h
+        FLASHTnTAlgorithm.h
+        FLASHTnTCandidateRanker.h
         MassFeatureTrace.h
+        MassLadderAlgorithm.h
         PeakGroup.h
         PeakGroupScoring.h
+        ProteoformDatabase.h
         Qvalue.h
+        TopDownHelperClasses.h
         TopDownIsobaricQuantification.h
 )
 

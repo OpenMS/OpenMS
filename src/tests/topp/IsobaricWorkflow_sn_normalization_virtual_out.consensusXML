@@ -29,16 +29,16 @@
 			<UserParam type="stringList" name="spectra_data" value="[TMTTenPlexMethod_test.mzML]"/>
 			<UserParam type="string" name="protein_group_score_type" value="q-value"/>
 			<UserParam type="string" name="indistinguishable_proteins_0" value="0.5,PH_0"/>
-			<UserParam type="floatList" name="indistinguishable_proteins_0_file_channel_level_abundance" value="[41.178905487060547, 37.369537353515625, 40.786567687988281, 40.012077331542969, 28.49165153503418, 43.368972778320312, 61.374973297119141, 39.504810333251953, 51.217117309570312, 44.109508514404297]"/>
-			<UserParam type="floatList" name="indistinguishable_proteins_0_fraction_group_level_abundance" value="[41.178905487060547, 37.369537353515625, 40.786567687988281, 40.012077331542969, 28.49165153503418, 43.368972778320312, 61.374973297119141, 39.504810333251953, 51.217117309570312, 44.109508514404297]"/>
+			<UserParam type="floatList" name="indistinguishable_proteins_0_file_channel_level_abundance" value="[41.164619445800781, 37.357955932617188, 40.770393371582031, 39.988052368164062, 28.520345687866211, 43.348548889160156, 61.279518127441406, 39.493949890136719, 51.209197998046875, 44.083835601806641]"/>
+			<UserParam type="floatList" name="indistinguishable_proteins_0_fraction_group_level_abundance" value="[41.164619445800781, 37.357955932617188, 40.770393371582031, 39.988052368164062, 28.520345687866211, 43.348548889160156, 61.279518127441406, 39.493949890136719, 51.209197998046875, 44.083835601806641]"/>
 			<UserParam type="intList" name="indistinguishable_proteins_0_file_channel_level_channel" value="[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]"/>
 			<UserParam type="intList" name="indistinguishable_proteins_0_fraction_group_level_fraction_group" value="[1, 1, 1, 1, 1, 1, 1, 1, 1, 1]"/>
 			<UserParam type="intList" name="indistinguishable_proteins_0_fraction_group_level_label" value="[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]"/>
 			<UserParam type="stringList" name="indistinguishable_proteins_0_file_channel_level_filename" value="[TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test,TMTTenPlexMethod_noise_test]"/>
 			<UserParam type="stringList" name="indistinguishable_proteins_0_quantified_proteins" value="[PROTA]"/>
 			<UserParam type="string" name="indistinguishable_proteins_1" value="0.5,PH_1"/>
-			<UserParam type="floatList" name="indistinguishable_proteins_1_file_channel_level_abundance" value="[0.0, 6.740485668182373, 0.0, 6.247798442840576, 5.239887714385986, 0.0, 0.0, 5.63328218460083, 0.0, 0.0]"/>
-			<UserParam type="floatList" name="indistinguishable_proteins_1_fraction_group_level_abundance" value="[0.0, 6.740485668182373, 0.0, 6.247798442840576, 5.239887714385986, 0.0, 0.0, 5.63328218460083, 0.0, 0.0]"/>
+			<UserParam type="floatList" name="indistinguishable_proteins_1_file_channel_level_abundance" value="[0.0, 6.738053321838379, 0.0, 6.247658252716064, 5.22259521484375, 0.0, 0.0, 5.622666835784912, 0.0, 0.0]"/>
+			<UserParam type="floatList" name="indistinguishable_proteins_1_fraction_group_level_abundance" value="[0.0, 6.738053321838379, 0.0, 6.247658252716064, 5.22259521484375, 0.0, 0.0, 5.622666835784912, 0.0, 0.0]"/>
 			<UserParam type="intList" name="indistinguishable_proteins_1_file_channel_level_channel" value="[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]"/>
 			<UserParam type="intList" name="indistinguishable_proteins_1_fraction_group_level_fraction_group" value="[1, 1, 1, 1, 1, 1, 1, 1, 1, 1]"/>
 			<UserParam type="intList" name="indistinguishable_proteins_1_fraction_group_level_label" value="[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]"/>
@@ -150,18 +150,18 @@
 	</mapList>
 	<consensusElementList>
 		<consensusElement id="e_17749660155506638460" quality="0.0" charge="2">
-			<centroid rt="4881.494759999999587" mz="436.70350000000002" it="181.961349"/>
+			<centroid rt="4881.494759999999587" mz="436.70350000000002" it="181.882568"/>
 			<groupedElementList>
-				<element map="0" id="0" rt="4881.494759999999587" mz="126.127725999999996" it="17.503983"/>
-				<element map="1" id="1" rt="4881.494759999999587" mz="127.124761000000007" it="17.503983"/>
-				<element map="2" id="2" rt="4881.494759999999587" mz="127.131080999999995" it="18.450365"/>
-				<element map="3" id="3" rt="4881.494759999999587" mz="128.128116000000006" it="17.503983"/>
-				<element map="4" id="4" rt="4881.494759999999587" mz="128.134435999999994" it="17.503983"/>
-				<element map="5" id="5" rt="4881.494759999999587" mz="129.131471000000005" it="17.503983"/>
-				<element map="6" id="6" rt="4881.494759999999587" mz="129.137789999999995" it="17.503983"/>
-				<element map="7" id="7" rt="4881.494759999999587" mz="130.134825000000006" it="15.886855"/>
-				<element map="8" id="8" rt="4881.494759999999587" mz="130.141144999999995" it="17.503983"/>
-				<element map="9" id="9" rt="4881.494759999999587" mz="131.138180000000006" it="25.096247"/>
+				<element map="0" id="0" rt="4881.494759999999587" mz="126.127725999999996" it="17.498241"/>
+				<element map="1" id="1" rt="4881.494759999999587" mz="127.124761000000007" it="17.498241"/>
+				<element map="2" id="2" rt="4881.494759999999587" mz="127.131080999999995" it="18.440283"/>
+				<element map="3" id="3" rt="4881.494759999999587" mz="128.128116000000006" it="17.498241"/>
+				<element map="4" id="4" rt="4881.494759999999587" mz="128.134435999999994" it="17.498241"/>
+				<element map="5" id="5" rt="4881.494759999999587" mz="129.131471000000005" it="17.498241"/>
+				<element map="6" id="6" rt="4881.494759999999587" mz="129.137789999999995" it="17.498241"/>
+				<element map="7" id="7" rt="4881.494759999999587" mz="130.134825000000006" it="15.887402"/>
+				<element map="8" id="8" rt="4881.494759999999587" mz="130.141144999999995" it="17.498241"/>
+				<element map="9" id="9" rt="4881.494759999999587" mz="131.138180000000006" it="25.067167"/>
 			</groupedElementList>
 			<PeptideIdentification identification_run_ref="PI_0" score_type="q-value" higher_score_better="false" significance_threshold="0" MZ="436.7035" RT="4881.49476" spectrum_reference="controllerType=0 controllerNumber=1 scan=24221" >
 				<PeptideHit score="0.25" sequence="ELEFANTK" charge="2" aa_before="[" aa_after="I" start="0" end="7" protein_refs="PH_0">
@@ -176,18 +176,18 @@
 			<UserParam type="float" name="precursor_intensity" value="3.4732815625e05"/>
 		</consensusElement>
 		<consensusElement id="e_7804704400743266335" quality="0.0" charge="2">
-			<centroid rt="4880.568540000000212" mz="768.950003899738022" it="672.866821"/>
+			<centroid rt="4880.568540000000212" mz="768.950003899738022" it="672.550354"/>
 			<groupedElementList>
-				<element map="0" id="0" rt="4880.568540000000212" mz="126.127725999999996" it="64.853828"/>
-				<element map="1" id="1" rt="4880.568540000000212" mz="127.124761000000007" it="57.235096"/>
-				<element map="2" id="2" rt="4880.568540000000212" mz="127.131080999999995" it="63.122772"/>
-				<element map="3" id="3" rt="4880.568540000000212" mz="128.128116000000006" it="62.520168"/>
-				<element map="4" id="4" rt="4880.568540000000212" mz="128.134435999999994" it="39.479321"/>
-				<element map="5" id="5" rt="4880.568540000000212" mz="129.131471000000005" it="69.233963"/>
-				<element map="6" id="6" rt="4880.568540000000212" mz="129.137789999999995" it="105.245964"/>
-				<element map="7" id="7" rt="4880.568540000000212" mz="130.134825000000006" it="63.122768"/>
-				<element map="8" id="8" rt="4880.568540000000212" mz="130.141144999999995" it="84.930252"/>
-				<element map="9" id="9" rt="4880.568540000000212" mz="131.138180000000006" it="63.122768"/>
+				<element map="0" id="0" rt="4880.568540000000212" mz="126.127725999999996" it="64.831001"/>
+				<element map="1" id="1" rt="4880.568540000000212" mz="127.124761000000007" it="57.217667"/>
+				<element map="2" id="2" rt="4880.568540000000212" mz="127.131080999999995" it="63.100506"/>
+				<element map="3" id="3" rt="4880.568540000000212" mz="128.128116000000006" it="62.477867"/>
+				<element map="4" id="4" rt="4880.568540000000212" mz="128.134435999999994" it="39.54245"/>
+				<element map="5" id="5" rt="4880.568540000000212" mz="129.131471000000005" it="69.198853"/>
+				<element map="6" id="6" rt="4880.568540000000212" mz="129.137789999999995" it="105.060791"/>
+				<element map="7" id="7" rt="4880.568540000000212" mz="130.134825000000006" it="63.100502"/>
+				<element map="8" id="8" rt="4880.568540000000212" mz="130.141144999999995" it="84.920151"/>
+				<element map="9" id="9" rt="4880.568540000000212" mz="131.138180000000006" it="63.100502"/>
 			</groupedElementList>
 			<PeptideIdentification identification_run_ref="PI_0" score_type="q-value" higher_score_better="false" significance_threshold="0" MZ="768.950003899738" RT="4880.56854" spectrum_reference="controllerType=0 controllerNumber=1 scan=24217" >
 				<PeptideHit score="0.25" sequence="IMTELLERK" charge="2" aa_before="K" aa_after="M" start="8" end="16" protein_refs="PH_0">
@@ -202,16 +202,16 @@
 			<UserParam type="float" name="precursor_intensity" value="2.6571885e06"/>
 		</consensusElement>
 		<consensusElement id="e_15004869347769368353" quality="0.0" charge="2">
-			<centroid rt="4880.800140000000283" mz="544.812999999999988" it="23.861454"/>
+			<centroid rt="4880.800140000000283" mz="544.812999999999988" it="23.830975"/>
 			<groupedElementList>
 				<element map="0" id="0" rt="4880.800140000000283" mz="126.127725999999996" it="0.0"/>
-				<element map="1" id="1" rt="4880.800140000000283" mz="127.124761000000007" it="6.740486"/>
+				<element map="1" id="1" rt="4880.800140000000283" mz="127.124761000000007" it="6.738053"/>
 				<element map="2" id="2" rt="4880.800140000000283" mz="127.131080999999995" it="0.0"/>
-				<element map="3" id="3" rt="4880.800140000000283" mz="128.128116000000006" it="6.247798"/>
-				<element map="4" id="4" rt="4880.800140000000283" mz="128.134435999999994" it="5.239888"/>
+				<element map="3" id="3" rt="4880.800140000000283" mz="128.128116000000006" it="6.247658"/>
+				<element map="4" id="4" rt="4880.800140000000283" mz="128.134435999999994" it="5.222595"/>
 				<element map="5" id="5" rt="4880.800140000000283" mz="129.131471000000005" it="0.0"/>
 				<element map="6" id="6" rt="4880.800140000000283" mz="129.137789999999995" it="0.0"/>
-				<element map="7" id="7" rt="4880.800140000000283" mz="130.134825000000006" it="5.633282"/>
+				<element map="7" id="7" rt="4880.800140000000283" mz="130.134825000000006" it="5.622667"/>
 				<element map="8" id="8" rt="4880.800140000000283" mz="130.141144999999995" it="0.0"/>
 				<element map="9" id="9" rt="4880.800140000000283" mz="131.138180000000006" it="0.0"/>
 			</groupedElementList>

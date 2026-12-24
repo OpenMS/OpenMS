@@ -7,6 +7,8 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/ANALYSIS/TOPDOWN/DeconvolvedSpectrum.h>
+#include <algorithm>
+#include <exception>
 
 #include <unordered_set>
 
@@ -51,11 +53,17 @@ namespace OpenMS
     if (!precursor_peak_group_.empty())
     {
       val << ";precursorscan=" << precursor_scan_number_ << ";precursormass=" << std::to_string(precursor_peak_group_.getMonoMass())
-          << ";precursorQscore=" << std::to_string(precursor_peak_group_.getQscore2D())  << ";precursorSNR=" << std::to_string(precursor_peak_group_.getChargeSNR(precursor_peak_.getCharge())) ;
+          << ";precursorQscore=" << std::to_string(precursor_peak_group_.getQscore2D())  << ";precursorSNR=" << std::to_string(precursor_peak_group_.getChargeSNR(precursor_peak_.getCharge()))
+          << ";precursorQscore1D=" << std::to_string(precursor_peak_group_.getQscore());
     }
     else
     {
       val << ";precursorscan=0;precursormass=0;precursorQscore=0;precursorSNR=0";
+    }
+    if (decoy_precursor_mass_ > 0)
+    {
+      val << ";decoyprecursormass=" << std::to_string(decoy_precursor_mass_) << ";decoyprecursorweight=" << std::to_string(decoy_precursor_weight_)
+          << ";decoyprecursorQscore=" << std::to_string(decoy_precursor_qscore_) << ";decoyprecursorQscore1D=" << std::to_string(decoy_precursor_qscore1d_);
     }
 
     val << ";peaks=";
@@ -174,7 +182,11 @@ namespace OpenMS
     {
       return max_mass;
     }
-    return std::min(max_mass, precursor_peak_group_.getMonoMass());
+    // with the window bounds, the heaviest mass in the isolation window (see getCurrentMaxAbsCharge)
+    const double precursor_mass = precursor_peak_group_.useWindowBounds()
+                                    ? std::max(precursor_peak_group_.getMonoMass(), precursor_peak_group_.getWindowMaxMass())
+                                    : precursor_peak_group_.getMonoMass();
+    return std::min(max_mass, precursor_mass);
   }
 
   double DeconvolvedSpectrum::getCurrentMinMass(const double min_mass) const
@@ -192,13 +204,28 @@ namespace OpenMS
     {
       return max_abs_charge;
     }
-    return std::min(max_abs_charge, abs(precursor_peak_group_.getRepAbsCharge()));
+    // A fragment ion carries at most the charge of the isolated precursor ion: its mass over the isolation m/z (precursor_peak_). The
+    // charge state of the precursor mass with the best SNR in MS1 (the rep charge) is often lower: on Eclip_1480, 42% of the spectra
+    // whose proteoforms TopPIC found and FLASHTnT did not were isolated above that charge, and the fragments in between were never
+    // deconvolved.
+    const int iso_z = abs(precursor_peak_.getCharge());
+    int bound = iso_z > 0 ? iso_z : abs(precursor_peak_group_.getRepAbsCharge());
+    // with the window bounds (the pass that chooses the precursor among the masses of the isolation window by the fragments), any
+    // of those masses may be the fragmented one
+    if (precursor_peak_group_.useWindowBounds()) bound = std::max(bound, precursor_peak_group_.getWindowMaxCharge());
+    return std::min(max_abs_charge, bound);
   }
 
   const Precursor& DeconvolvedSpectrum::getPrecursor() const
   {
     return precursor_peak_;
   }
+
+  const Precursor& DeconvolvedSpectrum::getDeconvolvedPrecursor() const
+  {
+    return deconvolved_precursor_peak_;
+  }
+
 
   int DeconvolvedSpectrum::getScanNumber() const
   {
@@ -220,6 +247,17 @@ namespace OpenMS
     precursor_peak_ = precursor;
   }
 
+  void DeconvolvedSpectrum::setDeconvolvedPrecursor(const Precursor& precursor)
+  {
+    deconvolved_precursor_peak_ = precursor;
+  }
+
+  void DeconvolvedSpectrum::setPrecursorMassIntensityMap(const std::vector<std::tuple<double, double>>& map)
+  {
+    precursor_mass_intensity_map_ = map;
+  }
+
+
   void DeconvolvedSpectrum::setActivationMethod(const Precursor::ActivationMethod& method)
   {
     activation_method_ = method;
@@ -232,7 +270,30 @@ namespace OpenMS
 
   void DeconvolvedSpectrum::setOriginalSpectrum(const MSSpectrum& spec)
   {
+    auto filter_str = spec.getMetaValue("filter string").toString();
+    Size pos = filter_str.find("cv=");
+
+    double cv = 1e5; // none: a spectrum without a CV does not keep that of the spectrum set before
+    if (pos != std::string::npos)
+    {
+      Size end = filter_str.find(" ", pos);
+      if (end == std::string::npos) end = filter_str.length() - 1;
+      try
+      {
+        cv = std::stod(filter_str.substr(pos + 3, end - pos));
+      }
+      catch (const std::exception&)
+      {
+        // "cv=" without a number: the CV is unknown, the spectrum is used all the same
+      }
+    }
+    cv_ = cv;
     spec_ = spec;
+  }
+
+  double DeconvolvedSpectrum::getCV() const
+  {
+    return cv_;
   }
 
   void DeconvolvedSpectrum::setPrecursorScanNumber(const int scan_number)
@@ -273,6 +334,16 @@ namespace OpenMS
   void DeconvolvedSpectrum::push_back(const PeakGroup& pg)
   {
     peak_groups_.push_back(pg);
+  }
+
+  void DeconvolvedSpectrum::push_back(PeakGroup&& pg)
+  {
+    peak_groups_.push_back(std::move(pg));
+  }
+
+  void DeconvolvedSpectrum::swapPeakGroups(std::vector<PeakGroup>& x)
+  {
+    peak_groups_.swap(x);
   }
 
   void DeconvolvedSpectrum::emplace_back(const PeakGroup& pg)
@@ -321,7 +392,7 @@ namespace OpenMS
     return false;
   }
 
-  FLASHHelperClasses::IsobaricQuantities DeconvolvedSpectrum::getQuantities() const
+  const FLASHHelperClasses::IsobaricQuantities DeconvolvedSpectrum::getQuantities() const
   {
     return quantities_;
   }
@@ -331,10 +402,15 @@ namespace OpenMS
     quantities_ = quantities;
   }
 
-  void DeconvolvedSpectrum::setPeakGroups(std::vector<PeakGroup>& x)
+  void DeconvolvedSpectrum::setPeakGroups(const std::vector<PeakGroup>& x)
   {
     std::vector<PeakGroup>().swap(peak_groups_);
     peak_groups_ = x;
+  }
+
+  void DeconvolvedSpectrum::setPeakGroups(std::vector<PeakGroup>&& x)
+  {
+    peak_groups_ = std::move(x);
   }
 
   void DeconvolvedSpectrum::sort()
@@ -342,8 +418,24 @@ namespace OpenMS
     std::sort(peak_groups_.begin(), peak_groups_.end());
   }
 
-  void DeconvolvedSpectrum::sortByQscore()
+  void DeconvolvedSpectrum::sortByQscore2D()
   {
     std::sort(peak_groups_.begin(), peak_groups_.end(), [](const PeakGroup& p1, const PeakGroup& p2) { return p1.getQscore2D() > p2.getQscore2D(); });
   }
+
+  void DeconvolvedSpectrum::sortByQscore()
+  {
+    std::sort(peak_groups_.begin(), peak_groups_.end(), [](const PeakGroup& p1, const PeakGroup& p2) { return p1.getQscore() > p2.getQscore(); });
+  }
+
+  void DeconvolvedSpectrum::sortByQScoreAllCharges()
+  {
+    std::sort(peak_groups_.begin(), peak_groups_.end(), [](const PeakGroup& p1, const PeakGroup& p2) { return p1.getBestQScore() > p2.getBestQScore(); });
+  }
+
+  void DeconvolvedSpectrum::sortByIntensity()
+  {
+    std::sort(peak_groups_.begin(), peak_groups_.end(), [](const PeakGroup& p1, const PeakGroup& p2) { return p1.getMaxChargeIntensity() > p2.getMaxChargeIntensity(); });
+  }
+
 } // namespace OpenMS

@@ -49,6 +49,10 @@ else()
   add_test(NAME OpenDIAWorkflow_test COMMAND OpenDIAWorkflow_test ${CMAKE_CURRENT_BINARY_DIR})
 endif()
 
+add_executable(OpenDIAFeatureSpill_test FeatureSpill_test.cpp)
+target_link_libraries(OpenDIAFeatureSpill_test PRIVATE OpenDIA_impl)
+add_test(NAME OpenDIAFeatureSpill_test COMMAND OpenDIAFeatureSpill_test)
+
 add_executable(OpenDIASearch_test Search_test.cpp)
 target_link_libraries(OpenDIASearch_test PRIVATE OpenDIA_impl)
 add_test(NAME OpenDIASearch_test COMMAND OpenDIASearch_test)
@@ -96,6 +100,10 @@ add_test(NAME OpenDIATraces_test COMMAND OpenDIATraces_test ${CMAKE_CURRENT_BINA
 add_executable(OpenDIACalibration_test Calibration_test.cpp)
 target_link_libraries(OpenDIACalibration_test PRIVATE OpenDIA_impl)
 add_test(NAME OpenDIACalibration_test COMMAND OpenDIACalibration_test)
+
+add_executable(OpenDIAPanelSearch_test PanelSearch_test.cpp)
+target_link_libraries(OpenDIAPanelSearch_test PRIVATE OpenDIA_impl)
+add_test(NAME OpenDIAPanelSearch_test COMMAND OpenDIAPanelSearch_test)
 
 add_executable(OpenDIAPeakFeatures_test PeakFeatures_test.cpp)
 target_link_libraries(OpenDIAPeakFeatures_test PRIVATE OpenDIA_impl)

@@ -73,6 +73,28 @@ void unmap_block(void* p, int64_t bytes)
 #endif
 }
 
+#if defined(MZPEAK_HUGE_PAGES) && defined(MREMAP_MAYMOVE)
+#define MZPEAK_REMAP 1
+/// A block of its own mapping, @p p of @p old_bytes, as one of @p new_bytes:
+/// shrunk in place, or grown by letting the kernel move its pages where it
+/// likes (the page tables move; nothing is copied, and the moved mapping
+/// keeps its huge-page advice).  Where the kernel picks a place that is not
+/// 2 MB-congruent with the old one (kernels before about 6.7, or sizes that
+/// are not a multiple of 2 MB), the huge pages already written are split to
+/// 4 KB pages, which costs speed, not correctness; the grown tail still
+/// faults in huge pages.  Null when the kernel refuses; the block is then
+/// unchanged.  No fixed destination: with MREMAP_FIXED the kernel unmaps
+/// the destination first, so a late failure (ENOMEM from RLIMIT_DATA, strict
+/// overcommit or a memcg limit) would leave a hole another thread may map
+/// before this one could clean it up.
+uint8_t* remap_block(uint8_t* p, int64_t old_bytes, int64_t new_bytes)
+{
+  void* q = mremap(p, static_cast<size_t>(old_bytes), static_cast<size_t>(new_bytes),
+                   new_bytes <= old_bytes ? 0 : MREMAP_MAYMOVE);
+  return q == MAP_FAILED ? nullptr : static_cast<uint8_t*>(q);
+}
+#endif
+
 int class_index(int64_t block)
 {
   // block_size() values are 2^(e-1) + j * 2^(e-3), j in 1..4.
@@ -268,6 +290,26 @@ void DecodePool::ReleaseUnused()
 }
 
 /******************************************************************************/
+#ifdef MZPEAK_REMAP
+bool DecodePool::remap_(uint8_t** ptr, int64_t from, int64_t to)
+{
+  uint8_t* moved = remap_block(*ptr, from, to);
+  if (!moved) return false;
+  *ptr = moved;
+  Node* doomed = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    roll_epoch_();
+    live_ += to - from;
+    peak_ = std::max(peak_, live_);
+    doomed = trim_();
+  }
+  unmap_(doomed);
+  return true;
+}
+#endif
+
+/******************************************************************************/
 arrow::Status DecodePool::Allocate(int64_t size, int64_t alignment, uint8_t** out)
 {
   if (size < 0) return arrow::Status::Invalid("negative malloc size");
@@ -297,7 +339,17 @@ arrow::Status DecodePool::Reallocate(int64_t old_size,
   } else if (was_block && is_block && block_size(old_size) == block_size(new_size)) {
     // Same class: the block already has the room.  A grow-then-shrink-to-fit
     // column buffer (Parquet reserves double, then trims) mostly stays here.
-  } else {
+  }
+#ifdef MZPEAK_REMAP
+  else if (was_block && is_block && block_size(old_size) >= kHugePage &&
+           block_size(new_size) >= kHugePage &&
+           remap_(ptr, block_size(old_size), block_size(new_size))) {
+    // Both own mappings: the kernel moved the pages.  A string column that
+    // doubles its way up to hundreds of MB copied each step before (1.1 GB
+    // per read of a scans table with 284 MB of parameter strings).
+  }
+#endif
+  else {
     // Another class: move, so a block's size always follows from the size
     // Arrow passes back.  That keeps the pool free of any per-block lookup,
     // and a big block never lingers behind a small array.

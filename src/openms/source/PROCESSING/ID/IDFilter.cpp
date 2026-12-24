@@ -23,20 +23,35 @@ namespace OpenMS
 {
   namespace // anonymous namespace for internal helpers
   {
-    /// Collect protein accessions referenced by peptide hits, grouped by run identifier
-    std::map<std::string, std::unordered_set<std::string>> collectReferencedAccessions(const PeptideIdentificationList& peptides)
+    using RunToAccessions = std::map<std::string, std::unordered_set<std::string>>;
+
+    /// Add the protein accessions referenced by the hits of @p pep to the set of its run
+    void addReferencedAccessions(const PeptideIdentification& pep, RunToAccessions& run_to_accessions)
     {
-      std::map<std::string, std::unordered_set<std::string>> run_to_accessions;
+      const std::string& run_id = pep.getIdentifier();
+      for (const PeptideHit& hit : pep.getHits())
+      {
+        const set<std::string>& current_accessions = hit.extractProteinAccessionsSet();
+        run_to_accessions[run_id].insert(current_accessions.begin(), current_accessions.end());
+      }
+    }
+
+    /// Collect protein accessions referenced by peptide hits, grouped by run identifier
+    RunToAccessions collectReferencedAccessions(const PeptideIdentificationList& peptides)
+    {
+      RunToAccessions run_to_accessions;
       for (const PeptideIdentification& pep : peptides)
       {
-        const std::string& run_id = pep.getIdentifier();
-        for (const PeptideHit& hit : pep.getHits())
-        {
-          const set<std::string>& current_accessions = hit.extractProteinAccessionsSet();
-          run_to_accessions[run_id].insert(current_accessions.begin(), current_accessions.end());
-        }
+        addReferencedAccessions(pep, run_to_accessions);
       }
       return run_to_accessions;
+    }
+
+    /// Keep only the protein hits of @p prot whose accession is referenced in its run
+    void keepReferencedProteins(ProteinIdentification& prot, RunToAccessions& run_to_accessions)
+    {
+      const unordered_set<std::string>& accessions = run_to_accessions[prot.getIdentifier()];
+      IDFilter::keepMatchingItems(prot.getHits(), IDFilter::HasMatchingAccessionUnordered<ProteinHit>(accessions));
     }
 
     /// Collect valid protein accessions from protein identifications, grouped by run identifier
@@ -59,8 +74,10 @@ namespace OpenMS
     {
       IDFilter::HasMatchingAccessionUnordered<PeptideEvidence> acc_filter(accessions);
       vector<PeptideEvidence> evidences;
-      remove_copy_if(hit.getPeptideEvidences().begin(), hit.getPeptideEvidences().end(),
-                     back_inserter(evidences), std::not_fn(acc_filter));
+      copy_if(hit.getPeptideEvidences().begin(), hit.getPeptideEvidences().end(),
+              back_inserter(evidences), acc_filter);
+      // copy-assign on purpose: it reuses the hit's buffer, so the temporary's allocation is recycled for the
+      // next hit; moving it in measured ~20% slower (fresh allocation per hit)
       hit.setPeptideEvidences(evidences);
     }
 
@@ -198,15 +215,6 @@ namespace OpenMS
   };
 
 
-  struct IDFilter::HasNoEvidence {
-    typedef PeptideHit argument_type; // for use as a predicate
-
-    bool operator()(const PeptideHit& hit) const
-    {
-      return hit.getPeptideEvidences().empty();
-    }
-  };
-
   struct IDFilter::HasRTInRange {
     typedef PeptideIdentification argument_type; // for use as a predicate
 
@@ -261,27 +269,18 @@ namespace OpenMS
 
   map<std::string, vector<ProteinHit>> IDFilter::extractUnassignedProteins(ConsensusMap& cmap)
   {
-    // collect accessions that are referenced by peptides for each ID run:
-    map<std::string, unordered_set<std::string>> run_to_accessions;
-
+    // collect accessions that are referenced by peptides (in features only) for each ID run:
+    RunToAccessions run_to_accessions;
     for (const auto& f : cmap)
     {
       for (const auto& pepid : f.getPeptideIdentifications())
       {
-        const std::string& run_id = pepid.getIdentifier();
-        // extract protein accessions of each peptide hit:
-        for (const PeptideHit& hit : pepid.getHits())
-        {
-          const set<std::string>& current_accessions = hit.extractProteinAccessionsSet();
-          run_to_accessions[run_id].insert(current_accessions.begin(), current_accessions.end());
-        }
+        addReferencedAccessions(pepid, run_to_accessions);
       }
     }
 
-    vector<ProteinIdentification>& prots = cmap.getProteinIdentifications();
-
     map<std::string, vector<ProteinHit>> result {};
-    for (ProteinIdentification& prot : prots)
+    for (ProteinIdentification& prot : cmap.getProteinIdentifications())
     {
       const std::string& run_id = prot.getIdentifier();
       auto target = result.emplace(run_id, vector<ProteinHit> {});
@@ -295,36 +294,22 @@ namespace OpenMS
   void IDFilter::removeUnreferencedProteins(ConsensusMap& cmap, bool include_unassigned)
   {
     // collect accessions that are referenced by peptides for each ID run:
-    map<std::string, unordered_set<std::string>> run_to_accessions;
-
+    RunToAccessions run_to_accessions;
     auto add_references_to_map = [&run_to_accessions](const PeptideIdentification& pepid) {
-      const std::string& run_id = pepid.getIdentifier();
-      // extract protein accessions of each peptide hit:
-      for (const PeptideHit& hit : pepid.getHits())
-      {
-        const set<std::string>& current_accessions = hit.extractProteinAccessionsSet();
-        run_to_accessions[run_id].insert(current_accessions.begin(), current_accessions.end());
-      }
+      addReferencedAccessions(pepid, run_to_accessions);
     };
     cmap.applyFunctionOnPeptideIDs(add_references_to_map, include_unassigned);
 
-    vector<ProteinIdentification>& prots = cmap.getProteinIdentifications();
-
-    for (ProteinIdentification& prot : prots)
+    for (ProteinIdentification& prot : cmap.getProteinIdentifications())
     {
-      const std::string& run_id = prot.getIdentifier();
-      const unordered_set<std::string>& accessions = run_to_accessions[run_id];
-      HasMatchingAccessionUnordered<ProteinHit> acc_filter(accessions);
-      keepMatchingItems(prot.getHits(), acc_filter);
+      keepReferencedProteins(prot, run_to_accessions);
     }
   }
 
   void IDFilter::removeUnreferencedProteins(ProteinIdentification& proteins, const PeptideIdentificationList& peptides)
   {
     auto run_to_accessions = collectReferencedAccessions(peptides);
-    const unordered_set<std::string>& accessions = run_to_accessions[proteins.getIdentifier()];
-    HasMatchingAccessionUnordered<ProteinHit> acc_filter(accessions);
-    keepMatchingItems(proteins.getHits(), acc_filter);
+    keepReferencedProteins(proteins, run_to_accessions);
   }
 
   void IDFilter::removeUnreferencedProteins(vector<ProteinIdentification>& proteins, const PeptideIdentificationList& peptides)
@@ -332,9 +317,7 @@ namespace OpenMS
     auto run_to_accessions = collectReferencedAccessions(peptides);
     for (ProteinIdentification& prot : proteins)
     {
-      const unordered_set<std::string>& accessions = run_to_accessions[prot.getIdentifier()];
-      HasMatchingAccessionUnordered<ProteinHit> acc_filter(accessions);
-      keepMatchingItems(prot.getHits(), acc_filter);
+      keepReferencedProteins(prot, run_to_accessions);
     }
   }
 
@@ -431,7 +414,7 @@ namespace OpenMS
       valid_accessions.insert(grp.accessions.begin(), grp.accessions.end());
     }
 
-    hits.erase(std::remove_if(hits.begin(), hits.end(), std::not_fn(HasMatchingAccessionUnordered<ProteinHit>(valid_accessions))), hits.end());
+    keepMatchingItems(hits, HasMatchingAccessionUnordered<ProteinHit>(valid_accessions));
   }
 
   void IDFilter::keepBestPeptideHits(PeptideIdentificationList& peptides, bool strict)
@@ -458,16 +441,9 @@ namespace OpenMS
         }
         else
         {
-          // we could use keepMatchingHits() here, but it would be less
-          // efficient (since the hits are already sorted by score):
-          for (vector<PeptideHit>::iterator hit_it = ++hits.begin(); hit_it != hits.end(); ++hit_it)
-          {
-            if (!good_score(*hit_it))
-            {
-              hits.erase(hit_it, hits.end());
-              break;
-            }
-          }
+          // the hits are sorted by score, so cut at the first one that is worse than the top score
+          // (instead of testing all hits with keepMatchingItems()):
+          hits.erase(std::find_if_not(hits.begin() + 1, hits.end(), good_score), hits.end());
         }
       }
     }
@@ -479,7 +455,7 @@ namespace OpenMS
       return ((higher_better && (threshold_score >= g.probability)) || (!higher_better && (threshold_score < g.probability)));
     };
 
-    grps.erase(std::remove_if(grps.begin(), grps.end(), pred), grps.end());
+    removeMatchingItems(grps, pred);
   }
 
   void IDFilter::recordGroupScoreThreshold(ProteinIdentification& protein_id, double threshold_score, bool keep_stricter)
@@ -532,11 +508,7 @@ namespace OpenMS
   {
     if (min_length > 0)
     {
-      struct HasMinPeptideLength length_filter(min_length);
-      for (PeptideIdentification& pep : peptides)
-      {
-        keepMatchingItems(pep.getHits(), length_filter);
-      }
+      keepMatchingItemsUnroll(peptides, HasMinPeptideLength(min_length));
     }
 
     if (max_length == std::numeric_limits<decltype(max_length)>::max()) return; // no upper end filtering needed
@@ -544,34 +516,21 @@ namespace OpenMS
     ++max_length; // the predicate tests for ">=", we need ">"
     if (max_length > min_length)
     {
-      struct HasMinPeptideLength length_filter(max_length);
-      for (PeptideIdentification& pep : peptides)
-      {
-        removeMatchingItems(pep.getHits(), length_filter);
-      }
+      removeMatchingItemsUnroll(peptides, HasMinPeptideLength(max_length));
     }
   }
 
   void IDFilter::filterPeptidesByCharge(PeptideIdentificationList& peptides, Int min_charge, Int max_charge)
   {
-    struct HasMinCharge charge_filter(min_charge);
-    
-    for (PeptideIdentification& pep : peptides)
-    {
-      keepMatchingItems(pep.getHits(), charge_filter);
-    }
+    keepMatchingItemsUnroll(peptides, HasMinCharge(min_charge));
 
     if (max_charge == std::numeric_limits<decltype(max_charge)>::max()) return; // no upper end filtering needed
 
     ++max_charge; // the predicate tests for ">=", we need ">"
     if (max_charge > min_charge)
-    {     
-      charge_filter = HasMinCharge(max_charge);
-      for (PeptideIdentification& pep : peptides)
-      {
-        removeMatchingItems(pep.getHits(), charge_filter);
-      }
-    }    
+    {
+      removeMatchingItemsUnroll(peptides, HasMinCharge(max_charge));
+    }
   }
 
 
@@ -624,11 +583,7 @@ namespace OpenMS
 
   void IDFilter::removePeptidesWithMatchingModifications(PeptideIdentificationList& peptides, const set<std::string>& modifications)
   {
-    struct HasMatchingModification mod_filter(modifications);
-    for (PeptideIdentification& pep : peptides)
-    {
-      removeMatchingItems(pep.getHits(), mod_filter);
-    }
+    removeMatchingItemsUnroll(peptides, HasMatchingModification(modifications));
   }
 
   void IDFilter::removePeptidesWithMatchingRegEx(PeptideIdentificationList& peptides, const std::string& regex)
@@ -638,19 +593,12 @@ namespace OpenMS
     // true if regex matches to parts or entire unmodified sequence
     auto regex_matches = [&re](const PeptideHit& ph) -> bool { return std::regex_search(ph.getSequence().toUnmodifiedString(), re); };
 
-    for (auto& pep : peptides)
-    {
-      removeMatchingItems(pep.getHits(), regex_matches);
-    }
+    removeMatchingItemsUnroll(peptides, regex_matches);
   }
 
   void IDFilter::keepPeptidesWithMatchingModifications(PeptideIdentificationList& peptides, const set<std::string>& modifications)
   {
-    struct HasMatchingModification mod_filter(modifications);
-    for (PeptideIdentification& pep : peptides)
-    {
-      keepMatchingItems(pep.getHits(), mod_filter);
-    }
+    keepMatchingItemsUnroll(peptides, HasMatchingModification(modifications));
   }
 
 
@@ -658,11 +606,7 @@ namespace OpenMS
   {
     set<std::string> bad_seqs;
     extractPeptideSequences(bad_peptides, bad_seqs, ignore_mods);
-    struct HasMatchingSequence seq_filter(bad_seqs, ignore_mods);
-    for (PeptideIdentification& pep : peptides)
-    {
-      removeMatchingItems(pep.getHits(), seq_filter);
-    }
+    removeMatchingItemsUnroll(peptides, HasMatchingSequence(bad_seqs, ignore_mods));
   }
 
 
@@ -670,11 +614,7 @@ namespace OpenMS
   {
     set<std::string> good_seqs;
     extractPeptideSequences(good_peptides, good_seqs, ignore_mods);
-    struct HasMatchingSequence seq_filter(good_seqs, ignore_mods);
-    for (PeptideIdentification& pep : peptides)
-    {
-      keepMatchingItems(pep.getHits(), seq_filter);
-    }
+    keepMatchingItemsUnroll(peptides, HasMatchingSequence(good_seqs, ignore_mods));
   }
 
 
@@ -713,20 +653,29 @@ namespace OpenMS
         {
           if (seqs.insert(hit.getSequence()).second) // new sequence
           {
-            filtered_hits.push_back(hit);
+            filtered_hits.push_back(std::move(hit)); // the original hits are discarded below
           }
         }
       }
       else
       {
         // there's no "PeptideHit::operator<" defined, so we can't use a set nor
-        // "sort" + "unique" from the standard library:
-        for (PeptideHit& hit : pep.getHits())
+        // "sort" + "unique" from the standard library.
+        // Decide which hits to keep before moving any of them: PeptideHit::operator== can throw (getRank() on an
+        // invalid "rank" meta value), and the input must stay intact in that case.
+        vector<PeptideHit>& hits = pep.getHits();
+        vector<Size> keep; // indices of the first occurrences
+        for (Size i = 0; i < hits.size(); ++i)
         {
-          if (find(filtered_hits.begin(), filtered_hits.end(), hit) == filtered_hits.end())
+          if (none_of(keep.begin(), keep.end(), [&](Size k) { return hits[k] == hits[i]; }))
           {
-            filtered_hits.push_back(hit);
+            keep.push_back(i);
           }
+        }
+        filtered_hits.reserve(keep.size());
+        for (Size k : keep)
+        {
+          filtered_hits.push_back(std::move(hits[k]));
         }
       }
       pep.getHits().swap(filtered_hits);

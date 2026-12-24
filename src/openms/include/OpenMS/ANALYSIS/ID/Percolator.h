@@ -97,8 +97,8 @@ namespace OpenMS
       - "percolator_q_value" (PSM-level q-value)
       - "percolator_pep" (posterior error probability)
 
-      @param peptide_ids Target + decoy PSMs, mixed. Mutated in place.
-      @param feature_names Meta-value names on each PeptideHit to use as features.
+      @param[in,out] peptide_ids Target + decoy PSMs, mixed. Mutated in place.
+      @param[in] feature_names Meta-value names on each PeptideHit to use as features.
                           Must be numeric: integer or floating-point meta values, or
                           strings holding a number (read as PercolatorInfile::getFeatureValue
                           does). If empty, auto-discover from the first hit's
@@ -113,7 +113,7 @@ namespace OpenMS
     /**
       @brief Rescore a feature matrix domain-agnostically.
 
-      @param input Feature matrix, target/decoy labels, optional CV grouping keys,
+      @param[in] input Feature matrix, target/decoy labels, optional CV grouping keys,
                    and feature names. See RescoreInput for row/column contract.
       @return Per-row SVM scores, PSM-level q-values, and PEPs, aligned 1:1 with
               input.features (no reordering).
@@ -339,7 +339,7 @@ namespace OpenMS
 
       score() doesn't change the models written.
 
-      @param filename The output file (usually with the extension .weights or .tsv)
+      @param[in] filename The output file (usually with the extension .weights or .tsv)
       @throws Exception::MissingInformation before the first rescore()/train() call, after one that failed (threw),
               after rescorePSMs() with RESET (parameter 'algorithm' 'reset'), which trains no Percolator model, and
               if the vendored output could not be split by fold (e.g. a feature name with a line break)
@@ -448,7 +448,7 @@ namespace OpenMS
       Side effects: the weights are mirrored into getSvmWeights() and
       per-call scratch state in the wrapper is reset.
 
-      @param input Training data. Target/decoy labels required; CV grouping
+      @param[in] input Training data. Target/decoy labels required; CV grouping
                    and PIN-compat fields used if supplied.
       @return PercolatorModel with feature_names, raw-space weights+bias,
               recorded normalizer type and seed.
@@ -491,9 +491,9 @@ namespace OpenMS
       returned as not scored: `score = -100.0`, `q_value = 1.0`, `pep = 1.0`.
       See the rescore(RescoreInput) note.
 
-      @param input Scoring data. Target/decoy labels required for q-value
+      @param[in] input Scoring data. Target/decoy labels required for q-value
                    and PEP computation. feature_names must be populated.
-      @param model Model produced by train() (possibly from another
+      @param[in] model Model produced by train() (possibly from another
                    Percolator instance, or loaded from disk). feature_names
                    must be populated and match @p input.feature_names
                    positionally; weight count must equal n_features+1.
@@ -558,11 +558,11 @@ namespace OpenMS
       `input.features` exactly: same ordering, one row per hit per
       PeptideIdentification.
 
-      @param peptide_ids Source of PIN-equivalent metadata.
-      @param flatten_hits If true, iterate all hits per PeptideIdentification
+      @param[in] peptide_ids Source of PIN-equivalent metadata.
+      @param[in] flatten_hits If true, iterate all hits per PeptideIdentification
              (matches high-level rescore row ordering). If false, use only
              the first hit per pid.
-      @param input Output: the four PIN-compat fields are written here.
+      @param[out] input Output: the four PIN-compat fields are written here.
     */
     static void fillPINCompatibleFields(
         const std::vector<PeptideIdentification>& peptide_ids,
