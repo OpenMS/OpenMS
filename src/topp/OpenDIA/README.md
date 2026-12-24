@@ -254,9 +254,10 @@ filter reports and quantities, not the underlying candidate evidence.
 
 - Peptide quantities additionally require peptide cuts. A peptide is a **canonical modified sequence**, summed across
   accepted charge states. Different modifications remain separate analytes, consistent with PQP peptide identities.
-- Protein quantities require the peak-group and protein cuts, independently of the peptide reporting cut. Only
-  modified peptides mapping to exactly one supplied protein accession contribute protein scores and areas. The
-  `protein_groups` files contain inferred indistinguishable groups. Shared peptide families use a deterministic razor assignment.
+- Protein quantities require the peak-group and protein cuts, independently of the peptide reporting cut. Every
+  modified peptide with a supplied accession contributes to exactly one protein group, its razor group. The protein
+  score is the sum of -log10(run PEP) of the two best peptides of the group.
+  The `protein_groups` files contain inferred indistinguishable groups. Shared peptide families use a deterministic razor assignment.
 - Peptide and protein inference is OpenDIA's own `EntityInference` (`source/results/EntityInference.cpp`), the
   method of PyProphet and Rosenberger et al. (2017), DOI `10.1038/nmeth.4398`, with PyProphet's default settings.
   It uses only OpenMS's general `MultipleTesting` statistics, no OpenSWATH code. Best entity scores are selected
