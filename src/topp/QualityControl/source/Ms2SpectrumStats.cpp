@@ -17,8 +17,8 @@ using namespace std;
 namespace OpenMS
 {
   // check which MS2-Spectra of a mzml-file (MSExperiment) are identified (and therefor have a entry in the featureMap)
-  // MS2 spectra without mate are returned as vector of unassigned PeptideIdentifications (with empty sequence but some metavalue)
-  PeptideIdentificationList Ms2SpectrumStats::compute(const MSExperiment& exp, FeatureMap& features, const QCBase::SpectraMap& map_to_spectrum)
+  // MS2 spectra without mate are returned as observations (for identifications without matches, with some meta values)
+  std::vector<IdentificationData::Observation> Ms2SpectrumStats::compute(const MSExperiment& exp, FeatureMap& features, const QCBase::SpectraMap& map_to_spectrum)
   {
     if (exp.empty())
     {
@@ -26,12 +26,16 @@ namespace OpenMS
     }
 
     setScanEventNumber_(exp);
-    // if MS2-spectrum PeptideIdentifications found ->  ms2_included_ nullptr to PepID pointer
-    std::function<void(PeptideIdentification&)> l_f = [&exp, this, &map_to_spectrum](PeptideIdentification& pep_id) { setPresenceAndScanEventNumber_(pep_id, exp, map_to_spectrum); };
-    features.applyFunctionOnPeptideIDs(l_f);
+    // if MS2-spectrum identifications found (of the features and unassigned) -> mark them in ms2_included_
+    QCBase::annotateIdentifications(features, [&](Feature*, std::vector<QCBase::AnnotatedIdentification>& identifications) {
+      for (auto& id : identifications)
+      {
+        setPresenceAndScanEventNumber_(id, exp, map_to_spectrum);
+      }
+    });
 
-    // if Ms2-spectrum not identified, add to unassigned PeptideIdentification without ID, contains only RT, mz and some meta values
-    return getUnassignedPeptideIdentifications_(exp);
+    // if Ms2-spectrum not identified, return an observation for it, with RT, mz and some meta values
+    return getUnidentifiedObservations_(exp);
   }
 
 
@@ -55,7 +59,7 @@ namespace OpenMS
     }
   }
 
-  void annotatePepIDfromSpectrum_(const MSSpectrum& spectrum, PeptideIdentification& peptide_ID)
+  void annotatePepIDfromSpectrum_(const MSSpectrum& spectrum, MetaInfoInterface& peptide_ID)
   {
     if (!spectrum.getAcquisitionInfo().empty() && spectrum.getAcquisitionInfo()[0].metaValueExists("MS:1000927"))
     {
@@ -68,14 +72,15 @@ namespace OpenMS
   }
 
   // marks all seen (unassigned-)PeptideIdentifications in vector ms2_included
-  void Ms2SpectrumStats::setPresenceAndScanEventNumber_(PeptideIdentification& peptide_ID, const MSExperiment& exp, const QCBase::SpectraMap& map_to_spectrum)
+  void Ms2SpectrumStats::setPresenceAndScanEventNumber_(QCBase::AnnotatedIdentification& id, const MSExperiment& exp, const QCBase::SpectraMap& map_to_spectrum)
   {
-    if (!peptide_ID.metaValueExists("spectrum_reference"))
+    if (id.spectrum_reference.empty())
     {
       throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "No spectrum reference annotated at peptide identification!");
     }
 
-    UInt64 index = map_to_spectrum.at(peptide_ID.getSpectrumReference());
+    MetaInfoInterface& peptide_ID = *id.meta;
+    UInt64 index = map_to_spectrum.at(id.spectrum_reference);
     const MSSpectrum& spectrum = exp[index];
 
     if (spectrum.getMSLevel() == 2)
@@ -89,9 +94,9 @@ namespace OpenMS
     }
   }
 
-  PeptideIdentificationList Ms2SpectrumStats::getUnassignedPeptideIdentifications_(const MSExperiment& exp)
+  std::vector<IdentificationData::Observation> Ms2SpectrumStats::getUnidentifiedObservations_(const MSExperiment& exp)
   {
-    PeptideIdentificationList result;
+    std::vector<IdentificationData::Observation> result;
     for (auto it = ms2_included_.begin(); it != ms2_included_.end(); ++it)
     {
       if (it->ms2_presence)
@@ -103,16 +108,16 @@ namespace OpenMS
       {
         continue;
       }
-      PeptideIdentification unidentified_MS2;
-      unidentified_MS2.setRT(spec.getRT());
+      IdentificationData::Observation unidentified_MS2;
+      unidentified_MS2.rt = spec.getRT();
       unidentified_MS2.setMetaValue("ScanEventNumber", (*it).scan_event_number);
       unidentified_MS2.setMetaValue("identified", 0);
-      unidentified_MS2.setMZ(spec.getPrecursors()[0].getMZ());
+      unidentified_MS2.mz = spec.getPrecursors()[0].getMZ();
       unidentified_MS2.setMetaValue("total_ion_count", spec.calculateTIC());
       unidentified_MS2.setMetaValue("base_peak_intensity", getBPI_(spec));
-      unidentified_MS2.setSpectrumReference( spec.getNativeID());
+      unidentified_MS2.data_id = spec.getNativeID();
       annotatePepIDfromSpectrum_(spec, unidentified_MS2); // ion_injection_time and activation_method
-      result.push_back(unidentified_MS2);
+      result.push_back(std::move(unidentified_MS2));
     }
     return result;
   }

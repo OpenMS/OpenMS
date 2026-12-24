@@ -13,6 +13,7 @@
 
 ///////////////////////////
 #include <OpenMS/FORMAT/ConsensusXMLFile.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/METADATA/PeptideEvidence.h>
 #include <OpenMS/METADATA/ProteinHit.h>
@@ -177,29 +178,31 @@ TEST_EQUAL(map.getDataProcessing()[1].getProcessingActions().size(), 2)
 TEST_EQUAL(map.getDataProcessing()[1].getProcessingActions().count(DataProcessing::SMOOTHING), 1)
 TEST_EQUAL(map.getDataProcessing()[1].getProcessingActions().count(DataProcessing::BASELINE_REDUCTION), 1)
 //protein identifications
-TEST_EQUAL(map.getProteinIdentifications().size(), 2)
-TEST_EQUAL(map.getProteinIdentifications()[0].getHits().size(), 2)
-TEST_EQUAL(map.getProteinIdentifications()[0].getHits()[0].getSequence(), "ABCDEFG")
-TEST_EQUAL(map.getProteinIdentifications()[0].getHits()[1].getSequence(), "HIJKLMN")
-TEST_EQUAL(map.getProteinIdentifications()[1].getHits().size(), 1)
-TEST_EQUAL(map.getProteinIdentifications()[1].getHits()[0].getSequence(), "OPQREST")
+// the identifications (loaded as identification data) as peptide and protein identifications
+const MapPeptideIdentifications ids = IdentificationDataConverter::exportMapIdentifications(map);
+TEST_EQUAL(ids.proteins.size(), 2)
+TEST_EQUAL(ids.proteins[0].getHits().size(), 2)
+TEST_EQUAL(ids.proteins[0].getHits()[0].getSequence(), "ABCDEFG")
+TEST_EQUAL(ids.proteins[0].getHits()[1].getSequence(), "HIJKLMN")
+TEST_EQUAL(ids.proteins[1].getHits().size(), 1)
+TEST_EQUAL(ids.proteins[1].getHits()[0].getSequence(), "OPQREST")
 //peptide identifications
-TEST_EQUAL(map[0].getPeptideIdentifications().size(), 2)
-TEST_EQUAL(map[0].getPeptideIdentifications()[0].getHits().size(), 1)
-TEST_EQUAL(map[0].getPeptideIdentifications()[0].getHits()[0].getSequence(), AASequence::fromString("A"))
-TEST_EQUAL(map[0].getPeptideIdentifications()[1].getHits().size(), 2)
-TEST_EQUAL(map[0].getPeptideIdentifications()[1].getHits()[0].getSequence(), AASequence::fromString("C"))
-TEST_EQUAL(map[0].getPeptideIdentifications()[1].getHits()[1].getSequence(), AASequence::fromString("D"))
-TEST_EQUAL(map[1].getPeptideIdentifications().size(), 1)
-TEST_EQUAL(map[1].getPeptideIdentifications()[0].getHits().size(), 1)
-TEST_EQUAL(map[1].getPeptideIdentifications()[0].getHits()[0].getSequence(),AASequence::fromString( "E"))
+TEST_EQUAL(ids.at({0}).size(), 2)
+TEST_EQUAL(ids.at({0})[0].getHits().size(), 1)
+TEST_EQUAL(ids.at({0})[0].getHits()[0].getSequence(), AASequence::fromString("A"))
+TEST_EQUAL(ids.at({0})[1].getHits().size(), 2)
+TEST_EQUAL(ids.at({0})[1].getHits()[0].getSequence(), AASequence::fromString("C"))
+TEST_EQUAL(ids.at({0})[1].getHits()[1].getSequence(), AASequence::fromString("D"))
+TEST_EQUAL(ids.at({1}).size(), 1)
+TEST_EQUAL(ids.at({1})[0].getHits().size(), 1)
+TEST_EQUAL(ids.at({1})[0].getHits()[0].getSequence(),AASequence::fromString( "E"))
 //unassigned peptide identifications
-TEST_EQUAL(map.getUnassignedPeptideIdentifications().size(), 2)
-TEST_EQUAL(map.getUnassignedPeptideIdentifications()[0].getHits().size(), 1)
-TEST_EQUAL(map.getUnassignedPeptideIdentifications()[0].getHits()[0].getSequence(), AASequence::fromString("F"))
-TEST_EQUAL(map.getUnassignedPeptideIdentifications()[1].getHits().size(), 2)
-TEST_EQUAL(map.getUnassignedPeptideIdentifications()[1].getHits()[0].getSequence(), AASequence::fromString("G"))
-TEST_EQUAL(map.getUnassignedPeptideIdentifications()[1].getHits()[1].getSequence(), AASequence::fromString("H"))
+TEST_EQUAL(ids.unassigned.size(), 2)
+TEST_EQUAL(ids.unassigned[0].getHits().size(), 1)
+TEST_EQUAL(ids.unassigned[0].getHits()[0].getSequence(), AASequence::fromString("F"))
+TEST_EQUAL(ids.unassigned[1].getHits().size(), 2)
+TEST_EQUAL(ids.unassigned[1].getHits()[0].getSequence(), AASequence::fromString("G"))
+TEST_EQUAL(ids.unassigned[1].getHits()[1].getSequence(), AASequence::fromString("H"))
 
 //features
 TEST_EQUAL(map.size(), 6)
@@ -271,10 +274,13 @@ START_SECTION((void store(const std::string &filename, const ConsensusMap &conse
 
   f.load(OPENMS_GET_TEST_DATA_PATH("ConsensusXMLFile_1.consensusXML"), map);
 
-  // make protIDs non-unique
-  map.getProteinIdentifications().push_back(map.getProteinIdentifications()[0]);
-  TEST_EXCEPTION(Exception::ParseError, f.store(tmp_filename, map))
-  map.getProteinIdentifications().pop_back(); // undo
+  // protein runs with the same identifier cannot be the identifications of a map
+  {
+    ConsensusMap duplicate = map;
+    MapPeptideIdentifications ids = IdentificationDataConverter::exportMapIdentifications(map);
+    ids.proteins.push_back(ids.proteins[0]);
+    TEST_EXCEPTION(Exception::InvalidParameter, IdentificationDataConverter::importMapIdentifications(duplicate, ids))
+  }
 
   f.store(tmp_filename, map);
   WHITELIST("?xml-stylesheet")
@@ -346,8 +352,10 @@ START_SECTION([EXTRA] Protein group quantities round-trip)
   ConsensusMap map;
   f.load(OPENMS_GET_TEST_DATA_PATH("ConsensusXMLFile_1.consensusXML"), map);
 
-  // attach quantities the way PeptideAndProteinQuant::annotateQuantificationsToProteins() does
-  ProteinIdentification& prot = map.getProteinIdentifications()[0];
+  // attach quantities the way PeptideAndProteinQuant::annotateQuantificationsToProteins() does (to the protein run
+  // of the identifications, edited as peptide and protein identifications)
+  MapPeptideIdentifications ids = IdentificationDataConverter::exportMapIdentifications(map);
+  ProteinIdentification& prot = ids.proteins[0];
   ProteinIdentification::ProteinGroup group;
   for (const ProteinHit& hit : prot.getHits()) { group.accessions.push_back(hit.getAccession()); }
   TEST_NOT_EQUAL(group.accessions.size(), 0)
@@ -374,6 +382,7 @@ START_SECTION([EXTRA] Protein group quantities round-trip)
   group.getIntegerDataArrays()[3].assign({1, 1});
 
   prot.insertIndistinguishableProteins(group);
+  IdentificationDataConverter::importMapIdentifications(map, ids);
 
   std::string tmp_filename;
   NEW_TMP_FILE(tmp_filename);
@@ -381,9 +390,10 @@ START_SECTION([EXTRA] Protein group quantities round-trip)
 
   ConsensusMap loaded;
   f.load(tmp_filename, loaded);
+  const MapPeptideIdentifications loaded_ids = IdentificationDataConverter::exportMapIdentifications(loaded);
 
-  TEST_EQUAL(loaded.getProteinIdentifications()[0].getIndistinguishableProteins().size(), 1)
-  const ProteinIdentification::ProteinGroup& rt = loaded.getProteinIdentifications()[0].getIndistinguishableProteins()[0];
+  TEST_EQUAL(loaded_ids.proteins[0].getIndistinguishableProteins().size(), 1)
+  const ProteinIdentification::ProteinGroup& rt = loaded_ids.proteins[0].getIndistinguishableProteins()[0];
 
   // The assay-only layout is restored without inventing a legacy sample array.
   TEST_EQUAL(rt.getFloatDataArrays().size(), 4)
@@ -413,7 +423,7 @@ START_SECTION([EXTRA] Protein group quantities round-trip)
 
   // no leftovers of the encoding on the ProteinIdentification
   std::vector<std::string> keys;
-  loaded.getProteinIdentifications()[0].getKeys(keys);
+  loaded_ids.proteins[0].getKeys(keys);
   for (const std::string& key : keys)
   {
     TEST_FALSE(StringUtils::hasSubstring(key, "_abundances"))
@@ -429,7 +439,7 @@ START_SECTION([EXTRA] Protein group quantities round-trip)
   f.store(tmp_filename2, loaded);
   ConsensusMap loaded2;
   f.load(tmp_filename2, loaded2);
-  TEST_TRUE(loaded2.getProteinIdentifications()[0].getIndistinguishableProteins()[0] == rt)
+  TEST_TRUE(IdentificationDataConverter::exportMapIdentifications(loaded2).proteins[0].getIndistinguishableProteins()[0] == rt)
 }
 END_SECTION
 
@@ -447,7 +457,8 @@ START_SECTION([EXTRA] Quantities whose owner no longer matches the group are dis
   ConsensusMap map;
   f.load(OPENMS_GET_TEST_DATA_PATH("ConsensusXMLFile_1.consensusXML"), map);
 
-  ProteinIdentification& prot = map.getProteinIdentifications()[0];
+  MapPeptideIdentifications ids = IdentificationDataConverter::exportMapIdentifications(map);
+  ProteinIdentification& prot = ids.proteins[0];
   TEST_EQUAL(prot.getHits().size(), 2)
   const std::string quantified_accession = prot.getHits()[0].getAccession();
 
@@ -458,6 +469,7 @@ START_SECTION([EXTRA] Quantities whose owner no longer matches the group are dis
   g.getFloatDataArrays()[0].setName("abundances");
   g.getFloatDataArrays()[0].assign({11.0f, 22.0f});
   prot.insertIndistinguishableProteins(g);
+  IdentificationDataConverter::importMapIdentifications(map, ids);
 
   std::string tmp_filename;
   NEW_TMP_FILE(tmp_filename);
@@ -492,7 +504,8 @@ START_SECTION([EXTRA] Quantities whose owner no longer matches the group are dis
 
   ConsensusMap loaded;
   f.load(tampered, loaded);
-  const auto& groups = loaded.getProteinIdentifications()[0].getIndistinguishableProteins();
+  const MapPeptideIdentifications loaded_ids = IdentificationDataConverter::exportMapIdentifications(loaded);
+  const auto& groups = loaded_ids.proteins[0].getIndistinguishableProteins();
   TEST_EQUAL(groups.size(), 1)
   TEST_EQUAL(groups[0].accessions[0], quantified_accession)
 
@@ -506,11 +519,57 @@ START_SECTION([EXTRA] Quantities whose owner no longer matches the group are dis
 
   // and nothing of the discarded block may linger as a stray UserParam
   std::vector<std::string> keys;
-  loaded.getProteinIdentifications()[0].getKeys(keys);
+  loaded_ids.proteins[0].getKeys(keys);
   for (const std::string& key : keys)
   {
     TEST_EQUAL(StringUtils::hasSubstring(key, "indistinguishable_proteins_0_"), false)
   }
+}
+END_SECTION
+
+START_SECTION([EXTRA] Identifications with different scores are rejected with the name of the file)
+{
+  // the searches of two engine versions, whose scores cannot be compared
+  std::string filename;
+  NEW_TMP_FILE(filename);
+  {
+    std::ofstream out(filename);
+    out << R"(<?xml version="1.0" encoding="ISO-8859-1"?>
+<consensusXML version="1.7">
+)";
+    for (const char* version : {"1", "2"})
+    {
+      out << "<IdentificationRun id=\"PI_" << version << "\" date=\"2020-01-0" << version
+          << "T00:00:00\" search_engine=\"Comet\" search_engine_version=\"" << version << R"(">
+  <SearchParameters db="x.fasta" db_version="" taxonomy="" mass_type="monoisotopic" charges="" enzyme="trypsin" missed_cleavages="0" precursor_peak_tolerance="5" precursor_peak_tolerance_ppm="true" peak_mass_tolerance="0" peak_mass_tolerance_ppm="false"/>
+  <ProteinIdentification score_type="" higher_score_better="true" significance_threshold="0"/>
+</IdentificationRun>
+)";
+    }
+    for (const char* version : {"1", "2"})
+    {
+      out << "<UnassignedPeptideIdentification identification_run_ref=\"PI_" << version << R"(" score_type="xcorr" higher_score_better="true" significance_threshold="0" MZ="500" RT="100">
+  <PeptideHit score="3" sequence="PEPTIDEK" charge="2"/>
+</UnassignedPeptideIdentification>
+)";
+    }
+    out << R"(<mapList count="1"><map id="0" name="a.mzML" label="" size="1"/></mapList>
+<consensusElementList>
+  <consensusElement id="e_1" quality="0">
+    <centroid rt="100" mz="500" it="1"/>
+    <groupedElementList><element map="0" id="2" rt="100" mz="500" it="1"/></groupedElementList>
+  </consensusElement>
+</consensusElementList>
+</consensusXML>
+)";
+  }
+  ConsensusMap map;
+  std::string reason;
+  try { ConsensusXMLFile().load(filename, map); }
+  catch (const Exception::IncompatibleScores& e) { reason = e.getReason(); }
+  TEST_TRUE(StringUtils::hasPrefix(reason, "'" + filename + "' has identifications with different scores."))
+  TEST_TRUE(StringUtils::hasSubstring(reason, "from Comet 1)"))
+  TEST_TRUE(StringUtils::hasSubstring(reason, "from Comet 2)"))
 }
 END_SECTION
 
@@ -522,7 +581,8 @@ START_SECTION([EXTRA] Legacy all-zero sample abundances keep their length across
   ConsensusMap map;
   f.load(OPENMS_GET_TEST_DATA_PATH("ConsensusXMLFile_1.consensusXML"), map);
 
-  ProteinIdentification& prot = map.getProteinIdentifications()[0];
+  MapPeptideIdentifications ids = IdentificationDataConverter::exportMapIdentifications(map);
+  ProteinIdentification& prot = ids.proteins[0];
   ProteinIdentification::ProteinGroup group;
   for (const ProteinHit& hit : prot.getHits()) { group.accessions.push_back(hit.getAccession()); }
   group.probability = 0.5;
@@ -544,14 +604,16 @@ START_SECTION([EXTRA] Legacy all-zero sample abundances keep their length across
   group.getIntegerDataArrays()[0].assign({1, 1, 1});
   group.getIntegerDataArrays()[1].setName("file_level_psm_count");
   prot.insertIndistinguishableProteins(group);
+  IdentificationDataConverter::importMapIdentifications(map, ids);
 
   std::string tmp_filename;
   NEW_TMP_FILE(tmp_filename);
   f.store(tmp_filename, map);
   ConsensusMap loaded;
   f.load(tmp_filename, loaded);
+  const MapPeptideIdentifications loaded_ids = IdentificationDataConverter::exportMapIdentifications(loaded);
 
-  const ProteinIdentification::ProteinGroup& rt = loaded.getProteinIdentifications()[0].getIndistinguishableProteins().back();
+  const ProteinIdentification::ProteinGroup& rt = loaded_ids.proteins[0].getIndistinguishableProteins().back();
   TEST_EQUAL(rt.getFloatDataArrays()[0].getName(), "abundances")
   TEST_EQUAL(rt.getFloatDataArrays()[0].size(), 3)
   TEST_EQUAL(rt.getFloatDataArrays()[1].size(), 3)
@@ -569,11 +631,13 @@ START_SECTION([EXTRA] Protein groups without quantities are written unchanged)
   ConsensusMap map;
   f.load(OPENMS_GET_TEST_DATA_PATH("ConsensusXMLFile_1.consensusXML"), map);
 
-  ProteinIdentification& prot = map.getProteinIdentifications()[0];
+  MapPeptideIdentifications ids = IdentificationDataConverter::exportMapIdentifications(map);
+  ProteinIdentification& prot = ids.proteins[0];
   ProteinIdentification::ProteinGroup group;
   for (const ProteinHit& hit : prot.getHits()) { group.accessions.push_back(hit.getAccession()); }
   group.probability = 0.5;
   prot.insertIndistinguishableProteins(group);
+  IdentificationDataConverter::importMapIdentifications(map, ids);
 
   std::string tmp_filename;
   NEW_TMP_FILE(tmp_filename);
@@ -592,8 +656,9 @@ START_SECTION([EXTRA] Protein groups without quantities are written unchanged)
 
   ConsensusMap loaded;
   f.load(tmp_filename, loaded);
-  TEST_EQUAL(loaded.getProteinIdentifications()[0].getIndistinguishableProteins().size(), 1)
-  TEST_EQUAL(loaded.getProteinIdentifications()[0].getIndistinguishableProteins()[0].getFloatDataArrays().empty(), true)
+  const MapPeptideIdentifications loaded_ids = IdentificationDataConverter::exportMapIdentifications(loaded);
+  TEST_EQUAL(loaded_ids.proteins[0].getIndistinguishableProteins().size(), 1)
+  TEST_EQUAL(loaded_ids.proteins[0].getIndistinguishableProteins()[0].getFloatDataArrays().empty(), true)
 }
 END_SECTION
 
@@ -605,10 +670,11 @@ START_SECTION([EXTRA] store/load - tool-defined modifications on assigned and un
   map.ensureUniqueId();
   map.getColumnHeaders()[0].filename = "file0.mzML";
   map.getColumnHeaders()[0].size = 1;
+  MapPeptideIdentifications ids;
   ProteinIdentification prot;
   prot.setIdentifier("run4b");
   prot.setDateTime(DateTime::now());
-  map.getProteinIdentifications().push_back(prot);
+  ids.proteins.push_back(prot);
 
   ConsensusFeature f;
   f.setRT(100.0);
@@ -618,18 +684,21 @@ START_SECTION([EXTRA] store/load - tool-defined modifications on assigned and un
   f.insert(FeatureHandle(0, f));
   PeptideIdentification pa;
   pa.setIdentifier("run4b");
+  pa.setScoreType("score"); // identification data needs the name of a score
   PeptideHit ha;
   ha.setSequence(AASequence::fromString("PEPK(TestCXML:Assigned)IDE"));
   pa.insertHit(ha);
-  f.getPeptideIdentifications().push_back(pa);
+  ids.features[{0}].push_back(pa);
   map.push_back(f);
 
   PeptideIdentification pu;
   pu.setIdentifier("run4b");
+  pu.setScoreType("score"); // identification data needs the name of a score
   PeptideHit hu;
   hu.setSequence(AASequence::fromString("PEPR(TestCXML:Unassigned)IDE"));
   pu.insertHit(hu);
-  map.getUnassignedPeptideIdentifications().push_back(pu);
+  ids.unassigned.push_back(pu);
+  IdentificationDataConverter::importMapIdentifications(map, ids);
 
   std::string tmp_filename;
   NEW_TMP_FILE(tmp_filename)
@@ -641,14 +710,15 @@ START_SECTION([EXTRA] store/load - tool-defined modifications on assigned and un
   ConsensusMap in;
   ConsensusXMLFile().load(tmp_filename, in);
   TEST_EQUAL(in.size(), 1)
-  TEST_EQUAL(in.getUnassignedPeptideIdentifications().size(), 1)
-  if (in.size() == 1 && !in[0].getPeptideIdentifications().empty() && !in[0].getPeptideIdentifications()[0].getHits().empty())
+  const MapPeptideIdentifications in_ids = IdentificationDataConverter::exportMapIdentifications(in);
+  TEST_EQUAL(in_ids.unassigned.size(), 1)
+  if (in.size() == 1 && !in_ids.at({0}).empty() && !in_ids.at({0})[0].getHits().empty())
   {
-    TEST_EQUAL(in[0].getPeptideIdentifications()[0].getHits()[0].getSequence().toString(), "PEPK(TestCXML:Assigned)IDE")
+    TEST_EQUAL(in_ids.at({0})[0].getHits()[0].getSequence().toString(), "PEPK(TestCXML:Assigned)IDE")
   }
-  if (in.getUnassignedPeptideIdentifications().size() == 1 && !in.getUnassignedPeptideIdentifications()[0].getHits().empty())
+  if (in_ids.unassigned.size() == 1 && !in_ids.unassigned[0].getHits().empty())
   {
-    TEST_EQUAL(in.getUnassignedPeptideIdentifications()[0].getHits()[0].getSequence().toString(), "PEPR(TestCXML:Unassigned)IDE")
+    TEST_EQUAL(in_ids.unassigned[0].getHits()[0].getSequence().toString(), "PEPR(TestCXML:Unassigned)IDE")
   }
 }
 END_SECTION
@@ -665,9 +735,11 @@ START_SECTION([EXTRA] load - definitions are registered before the sequences are
   prot.setIdentifier("run4b_fresh");
   prot.setDateTime(DateTime::now());
   ProteinIdentification::SearchParameters sp;
-  sp.setMetaValue(Constants::UserParam::MODIFICATION_DEFINITIONS, freshRecord4b("TestCXML:Fresh", 'K', "C2H2O"));
+  // the definition under a stand-in name: giving the map its identifications registers the definitions
+  sp.setMetaValue(Constants::UserParam::MODIFICATION_DEFINITIONS, freshRecord4b("TestCXML:Stand", 'K', "C2H2O"));
   prot.setSearchParameters(sp);
-  map.getProteinIdentifications().push_back(prot);
+  MapPeptideIdentifications ids;
+  ids.proteins.push_back(prot);
   ConsensusFeature f;
   f.setRT(100.0);
   f.setMZ(500.0);
@@ -676,25 +748,30 @@ START_SECTION([EXTRA] load - definitions are registered before the sequences are
   f.insert(FeatureHandle(0, f));
   PeptideIdentification pep;
   pep.setIdentifier("run4b_fresh");
+  pep.setScoreType("score"); // identification data needs the name of a score
   PeptideHit hit;
   hit.setSequence(AASequence::fromString("PEPTKIDE"));
   pep.insertHit(hit);
-  f.getPeptideIdentifications().push_back(pep);
+  ids.features[{0}].push_back(pep);
   map.push_back(f);
+  IdentificationDataConverter::importMapIdentifications(map, ids);
 
   std::string tmp_filename;
   NEW_TMP_FILE(tmp_filename)
   ConsensusXMLFile().store(tmp_filename, map);
   TEST_FALSE(db->hasDefinedModification("TestCXML:Fresh")) // storing registers nothing
-  // a hit using the not-yet-registered name, as a file from another process would carry it
+  // a definition and a hit using the not-yet-registered name, as a file from another process would carry them
+  TEST_TRUE(replaceInFile4b(tmp_filename, "TestCXML:Stand", "TestCXML:Fresh"))
+  while (replaceInFile4b(tmp_filename, "TestCXML:Stand", "TestCXML:Fresh")) {}
   TEST_TRUE(replaceInFile4b(tmp_filename, "sequence=\"PEPTKIDE\"", "sequence=\"PEPTK(TestCXML:Fresh)IDE\""))
 
   ConsensusMap in;
   ConsensusXMLFile().load(tmp_filename, in);
   TEST_TRUE(db->hasDefinedModification("TestCXML:Fresh"))
-  if (in.size() == 1 && !in[0].getPeptideIdentifications().empty() && !in[0].getPeptideIdentifications()[0].getHits().empty())
+  const MapPeptideIdentifications in_ids = IdentificationDataConverter::exportMapIdentifications(in);
+  if (in.size() == 1 && !in_ids.at({0}).empty() && !in_ids.at({0})[0].getHits().empty())
   {
-    TEST_EQUAL(in[0].getPeptideIdentifications()[0].getHits()[0].getSequence().toString(), "PEPTK(TestCXML:Fresh)IDE")
+    TEST_EQUAL(in_ids.at({0})[0].getHits()[0].getSequence().toString(), "PEPTK(TestCXML:Fresh)IDE")
   }
 }
 END_SECTION
@@ -707,7 +784,8 @@ START_SECTION([EXTRA] store/load - every peptide identification needs its protei
   ProteinIdentification run; // no protein hits, e.g. a de novo or peptidomics search
   run.setIdentifier("search");
   run.setDateTime(DateTime::now());
-  map.setProteinIdentifications({run});
+  MapPeptideIdentifications ids;
+  ids.proteins = {run};
   ConsensusFeature feature;
   feature.setRT(100.0);
   feature.setMZ(500.0);
@@ -715,30 +793,32 @@ START_SECTION([EXTRA] store/load - every peptide identification needs its protei
   map.getColumnHeaders()[0].filename = "file.mzML";
   PeptideIdentification peptide;
   peptide.setIdentifier("search");
+  peptide.setScoreType("score"); // identification data needs the name of a score
   PeptideHit hit;
   hit.setSequence(AASequence::fromString("PEPTIDE"));
   peptide.insertHit(hit);
-  feature.getPeptideIdentifications().push_back(peptide);
+  ids.features[{0}].push_back(peptide);
   map.push_back(feature);
-  map.getUnassignedPeptideIdentifications().push_back(peptide);
+  ids.unassigned.push_back(peptide);
   map.ensureUniqueId();
   map[0].setUniqueId(1);
+  IdentificationDataConverter::importMapIdentifications(map, ids);
 
-  // not omitted: storing fails before the file is opened
+  // not omitted: the map cannot have them
   for (int assigned = 0; assigned < 2; ++assigned)
   {
     ConsensusMap bad = map;
-    (assigned ? bad[0].getPeptideIdentifications() : bad.getUnassignedPeptideIdentifications())[0].setIdentifier("other");
-    std::string bad_file;
-    NEW_TMP_FILE_EXT(bad_file, ".consensusXML")
-    TEST_EXCEPTION_WITH_MESSAGE(Exception::InvalidParameter, ConsensusXMLFile().store(bad_file, bad), message)
-    TEST_FALSE(File::exists(bad_file))
+    auto bad_ids = ids;
+    (assigned ? bad_ids.features[{0}] : bad_ids.unassigned)[0].setIdentifier("other");
+    TEST_EXCEPTION_WITH_MESSAGE(Exception::InvalidParameter, IdentificationDataConverter::importMapIdentifications(bad, bad_ids), message)
   }
 
   // a protein that is no protein hit of the run cannot be referenced (it was written as "PH_0", i.e. another protein)
   {
     ConsensusMap bad = map;
-    bad.getUnassignedPeptideIdentifications()[0].getHits()[0].addPeptideEvidence(PeptideEvidence("PROT_X", 0, 6, '-', '-'));
+    auto bad_ids = ids;
+    bad_ids.unassigned[0].getHits()[0].addPeptideEvidence(PeptideEvidence("PROT_X", 0, 6, '-', '-'));
+    IdentificationDataConverter::importMapIdentifications(bad, bad_ids);
     std::string bad_file;
     NEW_TMP_FILE_EXT(bad_file, ".consensusXML")
     TEST_EXCEPTION(Exception::ElementNotFound, ConsensusXMLFile().store(bad_file, bad))
@@ -751,8 +831,9 @@ START_SECTION([EXTRA] store/load - every peptide identification needs its protei
   ConsensusXMLFile().store(file, map);
   ConsensusMap in;
   ConsensusXMLFile().load(file, in);
-  TEST_EQUAL(in.getUnassignedPeptideIdentifications().size(), 1)
-  TEST_EQUAL(in.getUnassignedPeptideIdentifications()[0].getIdentifier(), in.getProteinIdentifications()[0].getIdentifier())
+  const MapPeptideIdentifications in_ids = IdentificationDataConverter::exportMapIdentifications(in);
+  TEST_EQUAL(in_ids.unassigned.size(), 1)
+  TEST_EQUAL(in_ids.unassigned[0].getIdentifier(), in_ids.proteins[0].getIdentifier())
   std::string content;
   {
     std::ifstream is(file);
@@ -775,19 +856,22 @@ START_SECTION([EXTRA] store/load - every peptide identification needs its protei
   // for unknown accessions by former versions, cannot be loaded)
   {
     ConsensusMap two_runs = map;
+    auto two_runs_ids = ids;
     ProteinIdentification other;
     other.setIdentifier("other");
     other.setDateTime(DateTime::now());
     other.insertHit(ProteinHit(0.0, 1, "PROT_B", ""));
-    two_runs.getProteinIdentifications()[0].insertHit(ProteinHit(0.0, 1, "PROT_A", ""));
-    two_runs.getProteinIdentifications().push_back(other);
-    two_runs.getUnassignedPeptideIdentifications()[0].getHits()[0].addPeptideEvidence(PeptideEvidence("PROT_A", 0, 6, '-', '-'));
+    two_runs_ids.proteins[0].insertHit(ProteinHit(0.0, 1, "PROT_A", ""));
+    two_runs_ids.proteins.push_back(other);
+    two_runs_ids.unassigned[0].getHits()[0].addPeptideEvidence(PeptideEvidence("PROT_A", 0, 6, '-', '-'));
+    IdentificationDataConverter::importMapIdentifications(two_runs, two_runs_ids);
     std::string two_runs_file;
     NEW_TMP_FILE_EXT(two_runs_file, ".consensusXML")
     ConsensusXMLFile().store(two_runs_file, two_runs);
     ConsensusMap two_runs_in;
     ConsensusXMLFile().load(two_runs_file, two_runs_in);
-    TEST_EQUAL(two_runs_in.getUnassignedPeptideIdentifications()[0].getHits()[0].getPeptideEvidences()[0].getProteinAccession(), "PROT_A")
+    const MapPeptideIdentifications two_runs_in_ids = IdentificationDataConverter::exportMapIdentifications(two_runs_in);
+    TEST_EQUAL(two_runs_in_ids.unassigned[0].getHits()[0].getPeptideEvidences()[0].getProteinAccession(), "PROT_A")
     std::string text;
     {
       std::ifstream is(two_runs_file);
@@ -809,34 +893,37 @@ START_SECTION([EXTRA] store/load - every peptide identification needs its protei
   // up as "A_B_C" when writing, so a peptide hit referenced the protein of the other run)
   {
     ConsensusMap runs = map;
-    runs.getUnassignedPeptideIdentifications().clear();
+    auto runs_ids = ids;
+    runs_ids.unassigned.clear();
     for (const auto& [identifier, accession] : std::vector<std::pair<std::string, std::string>>{{"A", "B_C"}, {"A_B", "C"}})
     {
       ProteinIdentification protein_run;
       protein_run.setIdentifier(identifier);
       protein_run.setDateTime(DateTime::now());
       protein_run.insertHit(ProteinHit(0.0, 1, accession, ""));
-      runs.getProteinIdentifications().push_back(protein_run);
+      runs_ids.proteins.push_back(protein_run);
       PeptideIdentification run_peptide = peptide;
       run_peptide.setIdentifier(identifier);
       run_peptide.getHits()[0].addPeptideEvidence(PeptideEvidence(accession, 0, 6, '-', '-'));
-      runs.getUnassignedPeptideIdentifications().push_back(run_peptide);
+      runs_ids.unassigned.push_back(run_peptide);
     }
+    IdentificationDataConverter::importMapIdentifications(runs, runs_ids);
     std::string runs_file;
     NEW_TMP_FILE_EXT(runs_file, ".consensusXML")
     ConsensusXMLFile().store(runs_file, runs);
     ConsensusMap runs_in;
     ConsensusXMLFile().load(runs_file, runs_in);
-    ABORT_IF(runs_in.getUnassignedPeptideIdentifications().size() != 2 || runs_in.getProteinIdentifications().size() != 3)
+    const MapPeptideIdentifications runs_in_ids = IdentificationDataConverter::exportMapIdentifications(runs_in);
+    ABORT_IF(runs_in_ids.unassigned.size() != 2 || runs_in_ids.proteins.size() != 3)
     for (Size i = 0; i < 2; ++i) // (run identifiers are made unique on load)
     {
-      const PeptideIdentification& run_peptide = runs_in.getUnassignedPeptideIdentifications()[i];
-      const ProteinIdentification& protein_run = runs_in.getProteinIdentifications()[i + 1];
+      const PeptideIdentification& run_peptide = runs_in_ids.unassigned[i];
+      const ProteinIdentification& protein_run = runs_in_ids.proteins[i + 1];
       TEST_EQUAL(run_peptide.getIdentifier(), protein_run.getIdentifier())
       TEST_EQUAL(run_peptide.getHits()[0].getPeptideEvidences()[0].getProteinAccession(), protein_run.getHits()[0].getAccession())
     }
-    TEST_EQUAL(runs_in.getProteinIdentifications()[1].getHits()[0].getAccession(), "B_C")
-    TEST_EQUAL(runs_in.getProteinIdentifications()[2].getHits()[0].getAccession(), "C")
+    TEST_EQUAL(runs_in_ids.proteins[1].getHits()[0].getAccession(), "B_C")
+    TEST_EQUAL(runs_in_ids.proteins[2].getHits()[0].getAccession(), "C")
   }
 }
 END_SECTION
@@ -878,7 +965,8 @@ START_SECTION([EXTRA] store/load - non-ASCII text is written as character refere
   ph.setScore(1.0);
   ph.setMetaValue("hit_key", na);
   prot.insertHit(ph);
-  map.getProteinIdentifications().push_back(prot);
+  MapPeptideIdentifications ids;
+  ids.proteins.push_back(prot);
 
   ConsensusFeature f;
   f.setRT(100.0);
@@ -898,8 +986,9 @@ START_SECTION([EXTRA] store/load - non-ASCII text is written as character refere
   hit.addPeptideEvidence(pe);
   hit.setMetaValue("pephit_key", na);
   pep.insertHit(hit);
-  f.getPeptideIdentifications().push_back(pep);
   map.push_back(f);
+  ids.features[{0}].push_back(pep);
+  IdentificationDataConverter::importMapIdentifications(map, ids);
 
   std::string tmp_filename;
   NEW_TMP_FILE(tmp_filename)
@@ -927,8 +1016,9 @@ START_SECTION([EXTRA] store/load - non-ASCII text is written as character refere
   TEST_STRING_EQUAL(in.getDataProcessing()[0].getSoftware().getName(), "Software " + na)
   TEST_STRING_EQUAL(in.getDataProcessing()[0].getSoftware().getVersion(), "1.0 " + na)
   TEST_STRING_EQUAL(in.getDataProcessing()[0].getMetaValue("dp_key").toString(), na)
-  ABORT_IF(in.getProteinIdentifications().size() != 1)
-  const ProteinIdentification& prot_in = in.getProteinIdentifications()[0];
+  const MapPeptideIdentifications in_ids = IdentificationDataConverter::exportMapIdentifications(in);
+  ABORT_IF(in_ids.proteins.size() != 1)
+  const ProteinIdentification& prot_in = in_ids.proteins[0];
   TEST_STRING_EQUAL(prot_in.getSearchEngine(), "Engine " + na)
   TEST_STRING_EQUAL(prot_in.getSearchEngineVersion(), "v " + na)
   TEST_STRING_EQUAL(prot_in.getScoreType(), "score " + na)
@@ -942,8 +1032,8 @@ START_SECTION([EXTRA] store/load - non-ASCII text is written as character refere
   TEST_STRING_EQUAL(prot_in.getHits()[0].getMetaValue("hit_key").toString(), na)
   ABORT_IF(in.size() != 1)
   TEST_STRING_EQUAL(in[0].getMetaValue("feature_key").toString(), "text " + na)
-  ABORT_IF(in[0].getPeptideIdentifications().size() != 1)
-  const PeptideIdentification& pep_in = in[0].getPeptideIdentifications()[0];
+  ABORT_IF(in_ids.at({0}).size() != 1)
+  const PeptideIdentification& pep_in = in_ids.at({0})[0];
   TEST_STRING_EQUAL(pep_in.getScoreType(), "pep score " + na)
   TEST_STRING_EQUAL(pep_in.getMetaValue("spectrum_reference").toString(), "spec=" + na)
   ABORT_IF(pep_in.getHits().size() != 1)
@@ -958,7 +1048,7 @@ END_SECTION
 /// check the temporary files written above against their XML schema (types without a validator are skipped)
 VALIDATE_TMP_FILES
 
-START_SECTION([EXTRA] native identifications of a map without legacy ones are written as legacy identifications)
+START_SECTION([EXTRA] the identification data of a map is written as peptide and protein identifications)
 {
   using ID = IdentificationData;
   ConsensusMap map;
@@ -989,37 +1079,24 @@ START_SECTION([EXTRA] native identifications of a map without legacy ones are wr
   ConsensusXMLFile().store(file, map);
   ConsensusMap loaded;
   ConsensusXMLFile().load(file, loaded);
-  TEST_EQUAL(loaded.getProteinIdentifications().size(), 1)
-  ABORT_IF(loaded.size() != 1 || loaded[0].getPeptideIdentifications().size() != 1)
-  const auto& legacy = loaded[0].getPeptideIdentifications()[0];
+  const MapPeptideIdentifications loaded_ids = IdentificationDataConverter::exportMapIdentifications(loaded);
+  TEST_EQUAL(loaded_ids.proteins.size(), 1)
+  ABORT_IF(loaded.size() != 1 || loaded_ids.at({0}).size() != 1)
+  const auto& legacy = loaded_ids.at({0})[0];
   TEST_EQUAL(legacy.getScoreType(), "Posterior Error Probability")
   TEST_EQUAL(legacy.getSpectrumReference(), "scan=7")
   ABORT_IF(legacy.getHits().size() != 1)
   TEST_EQUAL(legacy.getHits()[0].getSequence().toString(), "PEPTIDE")
   TEST_REAL_SIMILAR(legacy.getHits()[0].getScore(), 0.01)
-  // The map to store is not changed.
-  TEST_EQUAL(map[0].getPeptideIdentifications().size(), 0)
+  // The map to store is not changed; the loaded map has the identification data (edited, it is written so).
   TEST_EQUAL(map.getIdentificationData().getRuns().size(), 1)
-
-  // A map with legacy identifications and identification data is rejected before the file is opened: one of them may
-  // be stale (here the legacy score). Protein or unassigned peptide identifications count as legacy identifications.
-  loaded[0].getPeptideIdentifications()[0].getHits()[0].setScore(0.5);
-  for (int part = 0; part < 3; ++part)
-  {
-    ConsensusMap mixed = loaded;
-    mixed.getIdentificationData() = map.getIdentificationData();
-    if (part > 0) mixed[0].getPeptideIdentifications().clear();
-    if (part == 2) mixed.getUnassignedPeptideIdentifications().push_back(loaded[0].getPeptideIdentifications()[0]);
-    std::string mixed_file;
-    NEW_TMP_FILE(mixed_file)
-    TEST_EXCEPTION(Exception::InvalidParameter, ConsensusXMLFile().store(mixed_file, mixed))
-    TEST_FALSE(File::exists(mixed_file))
-  }
-  // A map with legacy identifications only is written as it is.
+  ABORT_IF(loaded.getIdentificationData().getRuns().size() != 1)
+  auto& loaded_run = loaded.getIdentificationData().getRun(loaded.getIdentificationData().getRuns()[0].getIdentifier());
+  loaded_run.setScore(loaded_run.getSources()[0].identifications[0].getMatches()[0].getId(), *loaded_run.getPrimaryScore(), 0.5);
   ConsensusXMLFile().store(file, loaded);
   ConsensusMap again;
   ConsensusXMLFile().load(file, again);
-  TEST_REAL_SIMILAR(again[0].getPeptideIdentifications()[0].getHits()[0].getScore(), 0.5)
+  TEST_REAL_SIMILAR(IdentificationDataConverter::exportMapIdentifications(again).at({0})[0].getHits()[0].getScore(), 0.5)
 }
 END_SECTION
 
@@ -1027,19 +1104,24 @@ START_SECTION([EXTRA] load - an empty file list ('spectra_data') is not stored)
 {
   // older versions wrote one for runs without files
   ConsensusMap map;
+  MapPeptideIdentifications ids;
   ProteinIdentification run;
   run.setIdentifier("run");
-  run.setMetaValue("spectra_data", StringList());
-  run.setMetaValue("spectra_data_raw", StringList());
-  map.getProteinIdentifications().push_back(run);
+  ids.proteins = {run};
+  IdentificationDataConverter::importMapIdentifications(map, ids);
   std::string file;
   NEW_TMP_FILE_EXT(file, ".consensusXML")
   ConsensusXMLFile().store(file, map);
+  TEST_TRUE(replaceInFile4b(file, "</ProteinIdentification>",
+                            "<UserParam type=\"stringList\" name=\"spectra_data\" value=\"[]\"/>\n"
+                            "<UserParam type=\"stringList\" name=\"spectra_data_raw\" value=\"[]\"/>\n</ProteinIdentification>"))
   ConsensusMap loaded;
   ConsensusXMLFile().load(file, loaded);
-  TEST_EQUAL(loaded.getProteinIdentifications().size(), 1)
-  TEST_EQUAL(loaded.getProteinIdentifications()[0].metaValueExists("spectra_data"), false)
-  TEST_EQUAL(loaded.getProteinIdentifications()[0].metaValueExists("spectra_data_raw"), false)
+  const auto proteins = IdentificationDataConverter::proteinIdentifications(loaded);
+  TEST_EQUAL(proteins.size(), 1)
+  ABORT_IF(proteins.size() != 1)
+  TEST_EQUAL(proteins[0].metaValueExists("spectra_data"), false)
+  TEST_EQUAL(proteins[0].metaValueExists("spectra_data_raw"), false)
 }
 END_SECTION
 

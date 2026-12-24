@@ -164,6 +164,19 @@ public:
                        const ExperimentalDesign& ed);
 
     /**
+         @brief Read quantitative data from identification data (for quantification via spectral counting).
+
+         As the overload for peptide identifications: every identification counts its best match (by primary score),
+         unless that is a decoy, for the MS file of the identification (the file of its source, or the first file of
+         its run if that is not known).
+
+         Parameters should be set before using this method, as setting parameters will clear all results.
+
+         @throw Exception::MissingInformation if a run names no MS file, or an MS file is not in @p ed
+    */
+    void readQuantData(const IdentificationData& identifications, const ExperimentalDesign& ed);
+
+    /**
          @brief Compute peptide abundances.
 
          Based on quantitative data for individual charge states (in member @p pep_quant_), overall abundances for peptides are computed (and stored again in @p pep_quant_).
@@ -282,6 +295,14 @@ private:
          Protein accessions from identical peptide hits are accumulated.
     */
     PeptideHit getAnnotation_(PeptideIdentificationList& peptides);
+
+    /**
+         @brief The annotation of a feature/consensus feature from the identifications it links (see the other overload)
+
+         Only the best match of each identification is taken into account (identifications without matches are
+         skipped). The returned hit has the sequence and charge of the annotation.
+    */
+    PeptideHit getAnnotation_(const std::vector<IdentificationData::QueryMatches>& identifications);
 
     /**
          @brief Gather quantitative information from a feature.
@@ -528,6 +549,9 @@ private:
          The peptide hits in @p peptides are sorted by score in the process.
     */
     void countPeptides_(PeptideIdentificationList& peptides);
+
+    /// Count the number of identifications (best matches only) of each peptide sequence
+    void countPeptides_(const std::vector<IdentificationData::QueryMatches>& identifications);
 
     /**
          @brief (Re)build design-cell lookups from @p experimental_design_.

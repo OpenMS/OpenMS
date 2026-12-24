@@ -56,6 +56,16 @@ namespace OpenMS
     handler.setOptions(options_);
     handler.setLogType(getLogType());
     parse_(filename, &handler);
+    // the identifications of the file as identification data
+    try
+    {
+      IdentificationDataConverter::importMapIdentifications(feature_map, handler.getIdentifications());
+    }
+    catch (const Exception::IncompatibleScores& e) // name the file
+    {
+      throw Exception::IncompatibleScores(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                          "'" + filename + "' has identifications with different scores. " + e.getReason());
+    }
 
     // !!! Hack: set feature FWHM from meta info entries as
     // long as featureXML doesn't support a width entry.
@@ -72,12 +82,10 @@ namespace OpenMS
     feature_map.updateRanges();
   }
 
-  void FeatureXMLFile::store(const std::string& filename, const FeatureMap& map)
+  void FeatureXMLFile::store(const std::string& filename, const FeatureMap& feature_map)
   {
-    // featureXML holds legacy identifications: native identification data is written converted. A map with both is
-    // rejected, as its legacy identifications may be stale.
-    std::optional<FeatureMap> converted;
-    const FeatureMap& feature_map = IdentificationDataConverter::withPeptideIdentifications(map, converted);
+    // featureXML holds peptide and protein identifications: those of the map, or its identification data exported
+    const MapPeptideIdentifications identifications = IdentificationDataConverter::exportMapIdentifications(feature_map);
 
     if (!FileHandler::hasValidExtension(filename, FileTypes::FEATUREXML))
     {
@@ -86,7 +94,7 @@ namespace OpenMS
 
     // every peptide identification needs its protein identification run, and the proteins of its peptide evidences need
     // to be protein hits of that run (they are referenced there): fail before the file is opened (one pass for both)
-    ProteinRunReferences::checkProteinAccessions(feature_map);
+    ProteinRunReferences::checkProteinAccessions(identifications.proteins, identifications.peptides());
 
     if (Size invalid_unique_ids = feature_map.applyMemberFunction(&UniqueIdInterface::hasInvalidUniqueId))
     {
@@ -110,7 +118,7 @@ namespace OpenMS
       throw;
     }
 
-    Internal::FeatureXMLHandler handler(feature_map, filename);
+    Internal::FeatureXMLHandler handler(feature_map, identifications, filename);
     handler.setOptions(options_);
     handler.setLogType(getLogType());
     save_(filename, &handler);

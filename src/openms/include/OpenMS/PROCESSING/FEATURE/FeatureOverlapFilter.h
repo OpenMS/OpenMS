@@ -199,8 +199,9 @@ namespace OpenMS
         any instrument resolution) are therefore collapsed into one. Tolerances are measured from the
         feature with the lowest RT (then m/z) of a group, so they do not chain. The one with
         the highest intensity is kept (the first one on ties); the peptide identifications of all
-        others are appended to it, so no identification is lost and the ambiguity can be resolved
-        afterwards, e.g. by IDConflictResolverAlgorithm. All other properties of the removed features
+        others are appended to it, and their links to the identification data of the map are added
+        to it, so no identification is lost and the ambiguity can be resolved afterwards, e.g. by
+        IDConflictResolverAlgorithm. All other properties of the removed features
         are discarded. Features with a non-finite RT or m/z are never merged. The relative order of
         the remaining features is preserved.
 

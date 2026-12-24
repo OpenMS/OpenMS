@@ -9,6 +9,7 @@
 #include <OpenMS/ANALYSIS/ID/IDBoostGraph.h>
 
 #include <OpenMS/ANALYSIS/ID/IDScoreGetterSetter.h>
+#include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/CONCEPT/ProgressLogger.h>
 #include <OpenMS/KERNEL/ConsensusMap.h>
@@ -31,6 +32,36 @@ namespace OpenMS
     bool isTargetProteinOrThrow_(const ProteinHit* ph)
     {
       return IDBoostGraph::GetScoreTgTVisitor::isTargetOrThrow(ph);
+    }
+
+    /// The PSM of a peptide hit
+    IDBoostGraph::PSM psmOfHit(PeptideHit& hit)
+    {
+      IDBoostGraph::PSM psm;
+      psm.score = hit.getScore();
+      const PeptideHit::TargetDecoyType td = hit.getTargetDecoyType();
+      if (td != PeptideHit::TargetDecoyType::UNKNOWN) psm.target = td != PeptideHit::TargetDecoyType::DECOY;
+      psm.sequence = hit.getSequence().toString();
+      psm.unmodified_sequence = hit.getSequence().toUnmodifiedString();
+      psm.charge = hit.getCharge();
+      for (const auto& evidence : hit.getPeptideEvidences()) psm.accessions.push_back(evidence.getProteinAccession());
+      psm.hit = &hit;
+      return psm;
+    }
+
+    /// The PSM of a match, with the value of the primary score of its run
+    IDBoostGraph::PSM psmOfMatch(const IdentificationData::Run& run, const IdentificationData::Match& match)
+    {
+      IDBoostGraph::PSM psm;
+      psm.score = *run.getScore(match.getId(), *run.getPrimaryScore());
+      if (match.target_decoy != IdentificationData::TargetDecoy::UNKNOWN) psm.target = match.target_decoy != IdentificationData::TargetDecoy::DECOY;
+      const AASequence sequence = AASequence::fromString(match.representation);
+      psm.sequence = sequence.toString();
+      psm.unmodified_sequence = sequence.toUnmodifiedString();
+      psm.charge = match.charge;
+      for (const auto& evidence : match.sequence_evidence) psm.accessions.push_back(evidence.accession);
+      psm.match = IdentificationData::MatchReference {run.getUuid(), match.getId()};
+      return psm;
     }
 
     /// Validate target/decoy annotations before entering code that may run in an OpenMP region,
@@ -194,31 +225,29 @@ namespace OpenMS
       pl.endProgress();
     }
 
-    /// Calls @p f on every PeptideIdentification of run @p run_id in the features of @p cmap
-    /// and (if @p use_unassigned_ids) in its unassigned IDs, with progress logging
+    /// Calls @p f on every identification that the features of @p cmap link (once per feature, in the order of the
+    /// features) and (if @p use_unassigned_ids) on its unassigned ones, with progress logging
     template <typename F>
-    void forEachPeptideIDOfRun(ConsensusMap& cmap, bool use_unassigned_ids, const string& run_id, const string& progress_label, F&& f)
+    void forEachIdentification(const ConsensusMap& cmap, bool use_unassigned_ids, const string& progress_label, F&& f)
     {
+      const IdentificationData& data = cmap.getIdentificationData();
+      std::vector<IdentificationData::QueryMatches> unassigned;
+      if (use_unassigned_ids) unassigned = cmap.getUnassignedIdentifications();
       ProgressLogger pl;
-      Size roughNrIds = cmap.size();
-      if (use_unassigned_ids) roughNrIds += cmap.getUnassignedPeptideIdentifications().size();
       pl.setLogType(ProgressLogger::CMD);
-      pl.startProgress(0, roughNrIds, progress_label);
-      for (auto& feature : cmap)
+      pl.startProgress(0, cmap.size() + unassigned.size(), progress_label);
+      for (const auto& feature : cmap)
       {
-        for (auto& id : feature.getPeptideIdentifications())
+        for (const auto& identification : feature.getLinkedIdentifications(data))
         {
-          if (id.getIdentifier() == run_id) f(id);
+          f(identification);
         }
         pl.nextProgress();
       }
-      if (use_unassigned_ids)
+      for (const auto& identification : unassigned)
       {
-        for (auto& id : cmap.getUnassignedPeptideIdentifications())
-        {
-          if (id.getIdentifier() == run_id) f(id);
-          pl.nextProgress();
-        }
+        f(identification);
+        pl.nextProgress();
       }
       pl.endProgress();
     }
@@ -235,15 +264,42 @@ namespace OpenMS
   }
 
   IDBoostGraph::IDBoostGraph(ProteinIdentification& proteins,
-                             ConsensusMap& cmap,
+                             const ConsensusMap& cmap,
                              Size use_top_psms,
                              bool use_unassigned_ids,
                              bool best_psms_annotated):
       protIDs_(proteins)
   {
-    OPENMS_LOG_INFO << "Building graph on " << cmap.size() << " features, " << cmap.getUnassignedPeptideIdentifications().size() <<
+    OPENMS_LOG_INFO << "Building graph on " << cmap.size() << " features, " << cmap.getUnassignedIdentifications().size() <<
     " unassigned spectra (if chosen) and " << proteins.getHits().size() << " proteins." << std::endl;
     buildGraph_(proteins, cmap, use_top_psms, use_unassigned_ids, best_psms_annotated);
+  }
+
+  void IDBoostGraph::applyToIdentificationData(IdentificationData& data) const
+  {
+    std::map<IdentificationData::MatchReference, std::set<std::string>> accessions; // of all PSMs of a match
+    for (const auto& psm : psms_)
+    {
+      if (psm.match) accessions[*psm.match].insert(psm.accessions.begin(), psm.accessions.end());
+    }
+    if (accessions.empty()) return;
+    for (const auto& current : data.getRuns())
+    {
+      std::vector<std::pair<IdentificationData::MatchId, IdentificationData::MatchData>> edits;
+      for (const auto& source : current.getSources())
+        for (const auto& query : source.identifications)
+          for (const auto& match : query.getMatches())
+          {
+            const auto found = accessions.find({current.getUuid(), match.getId()});
+            if (found == accessions.end()) continue;
+            IdentificationData::MatchData edited = match.getData();
+            std::erase_if(edited.sequence_evidence, [&](const IdentificationData::SequenceEvidence& evidence) { return !found->second.contains(evidence.accession); });
+            if (edited.sequence_evidence.size() != match.sequence_evidence.size()) edits.emplace_back(match.getId(), std::move(edited));
+          }
+      if (edits.empty()) continue;
+      auto& run = data.getRun(current.getIdentifier());
+      for (const auto& [id, edited] : edits) run.replaceMatch(id, edited);
+    }
   }
 
   void IDBoostGraph::addPeptideIDWithAssociatedProteins_(
@@ -261,25 +317,34 @@ namespace OpenMS
     {
       if (!best_psms_annotated || static_cast<int>(pepIt->getMetaValue("best_per_peptide")))
       {
-        IDPointer pepPtr(&(*pepIt));
-        vertex_t pepV = addVertexWithLookup_(pepPtr, vertex_map);
-
-        for (auto const &proteinAcc : pepIt->extractProteinAccessionsSet())
-        {
-          // assumes protein is present
-          auto accToPHit = accession_map.find(proteinAcc);
-          if (accToPHit == accession_map.end())
-          {
-            OPENMS_LOG_WARN << "Warning: Building graph: skipping pep that maps to a non existent protein accession.\n";
-            continue;
-          }
-          //TODO consider/calculate missing digests. Probably not here though!
-
-          IDPointer prot(accToPHit->second);
-          vertex_t protV = addVertexWithLookup_(prot, vertex_map);
-          boost::add_edge(protV, pepV, g);
-        }
+        addPSMWithAssociatedProteins_(psmOfHit(*pepIt), vertex_map, accession_map);
       }
+    }
+  }
+
+  void IDBoostGraph::addPSMWithAssociatedProteins_(
+      PSM&& psm,
+      unordered_map<IDPointer, vertex_t, boost::hash<IDPointer>>& vertex_map,
+      const unordered_map<string, ProteinHit*>& accession_map)
+  {
+    PSM& added = psms_.emplace_back(std::move(psm));
+    IDPointer pepPtr(&added);
+    vertex_t pepV = addVertexWithLookup_(pepPtr, vertex_map);
+
+    for (auto const &proteinAcc : std::set<std::string>(added.accessions.begin(), added.accessions.end()))
+    {
+      // assumes protein is present
+      auto accToPHit = accession_map.find(proteinAcc);
+      if (accToPHit == accession_map.end())
+      {
+        OPENMS_LOG_WARN << "Warning: Building graph: skipping pep that maps to a non existent protein accession.\n";
+        continue;
+      }
+      //TODO consider/calculate missing digests. Probably not here though!
+
+      IDPointer prot(accToPHit->second);
+      vertex_t protV = addVertexWithLookup_(prot, vertex_map);
+      boost::add_edge(protV, pepV, g);
     }
   }
 
@@ -299,7 +364,7 @@ namespace OpenMS
   }
 
   void IDBoostGraph::buildGraph_(ProteinIdentification& proteins,
-                                 ConsensusMap& cmap,
+                                 const ConsensusMap& cmap,
                                  Size use_top_psms,
                                  bool use_unassigned_ids,
                                  bool best_psms_annotated)
@@ -307,10 +372,19 @@ namespace OpenMS
     unordered_map<IDPointer, vertex_t, boost::hash<IDPointer>> vertex_map{};
     const unordered_map<string, ProteinHit*> accession_map = buildAccessionMap(proteins);
 
-    forEachPeptideIDOfRun(cmap, use_unassigned_ids, proteins.getIdentifier(), "Building graph...",
-      [&](PeptideIdentification& id)
+    // the PSMs of an identification: its first use_top_psms matches (the best ones, if annotated)
+    forEachIdentification(cmap, use_unassigned_ids, "Building graph...",
+      [&](const IdentificationData::QueryMatches& identification)
       {
-        addPeptideIDWithAssociatedProteins_(id, vertex_map, accession_map, use_top_psms, best_psms_annotated);
+        const IdentificationData::Run& run = *identification.run;
+        if (run.getMoleculeKind() != IdentificationData::MoleculeKind::PEPTIDE) return;
+        Size n = 0;
+        for (const auto* match : identification.matches)
+        {
+          if (use_top_psms != 0 && n++ >= use_top_psms) break;
+          if (best_psms_annotated && !static_cast<int>(match->getMetaValue("best_per_peptide"))) continue;
+          addPSMWithAssociatedProteins_(psmOfMatch(run, *match), vertex_map, accession_map);
+        }
       });
   }
 
@@ -626,23 +700,26 @@ namespace OpenMS
 
           for (const auto& pep : singles)
           {
-            PeptideHit *peptidePtr = boost::get<PeptideHit*>(fg[pep]);
-            auto& ev = peptidePtr->getPeptideEvidences();
-            for (const auto& e : ev)
-            {
-              if (!accs_to_remove.contains(e.getProteinAccession()))
-              {
-                newev.emplace_back(e);
-              }
-            }
-            if (newev.empty())
+            PSM *psm = boost::get<PSM*>(fg[pep]);
+            std::erase_if(psm->accessions, [&accs_to_remove](const std::string& acc) { return accs_to_remove.contains(acc); });
+            if (psm->accessions.empty())
             {
               OPENMS_LOG_ERROR << "No evidences left for peptide " <<
-              peptidePtr->getSequence().toString() << " This should not happen. Please report an issue on GitHub."
+              psm->sequence << " This should not happen. Please report an issue on GitHub."
               << std::endl;
             }
-            peptidePtr->setPeptideEvidences(std::move(newev));
-            newev.clear();
+            if (psm->hit)
+            {
+              for (const auto& e : psm->hit->getPeptideEvidences())
+              {
+                if (!accs_to_remove.contains(e.getProteinAccession()))
+                {
+                  newev.emplace_back(e);
+                }
+              }
+              psm->hit->setPeptideEvidences(std::move(newev));
+              newev.clear();
+            }
           }
           singles.clear();
         }

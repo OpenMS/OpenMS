@@ -18,7 +18,6 @@
 #include "TransferFDRModel.h"
 #include "Score.h"
 #include "Util.h"
-#include <unordered_map>
 
 #include <algorithm>
 #include <cmath>
@@ -52,32 +51,47 @@ std::string feature_sequence_key(const std::string& ident,
  * Return a key that can be used to link features with the same
  * amino acid sequence and charge state.
  */
-std::string feature_sequence_key(const Feature& feature)
+std::string feature_sequence_key(const Donor& donor)
 {
-  auto hit = PipEcho::Util::feature_hit(feature);
-
-  if (hit)
-  {
-    return feature_sequence_key(hit->getSequence().toString(),
-                                feature.getCharge());
-  }
-
-  std::string msg("donor feature missing peptide sequence");
-  throw(Exception::MissingInformation(__FILE__, __LINE__,
-                                      OPENMS_PRETTY_FUNCTION, msg));
+  return feature_sequence_key(donor.ident(), donor.feature.getCharge());
 }
 
 /******************************************************************************/
-/// Ensure that a feature is ready for analysis.
-void prepare_feature(Feature& feature)
+/**
+ * The q-value of a match, as legacy export gives it to the peptide hit: its primary score if that is a q-value
+ * (any name Scores knows for one), else a q-value meta value or supplementary score (the score switchers keep a
+ * former main score as "<score type>_score", e.g. ProteomicsLFQ switches to PEP). A non-numeric meta value counts
+ * as unknown.
+ */
+std::optional<double> match_q_value(const IdentificationData::Run& run, const IdentificationData::Match& match)
 {
-  // Ensure everything is sorted for later use.
-  for (auto& peptide : feature.getPeptideIdentifications())
+  const auto primary = run.getPrimaryScore();
+  if (primary && Scores::isScoreType(run.getScoreDefinition(*primary).name, Scores::IDType::QVAL))
   {
-    peptide.sort();
+    return run.getScore(match.getId(), *primary);
   }
-
-  feature.sortPeptideIdentifications();
+  const auto& definitions = run.getScoreDefinitions();
+  const auto scores = run.getScores(match);
+  for (const std::string& name : Scores::getIDNamesForType(Scores::IDType::QVAL))
+  {
+    for (const std::string& key : {name, name + "_score"})
+    {
+      if (match.metaValueExists(key))
+      {
+        const DataValue& value = match.getMetaValue(key);
+        if (value.valueType() == DataValue::DOUBLE_VALUE || value.valueType() == DataValue::INT_VALUE)
+        {
+          return static_cast<double>(value);
+        }
+        continue;
+      }
+      for (Size score = 0; score < definitions.size(); ++score)
+      {
+        if (definitions[score].name == key && scores[score]) { return scores[score]; }
+      }
+    }
+  }
+  return std::nullopt;
 }
 
 } // namespace
@@ -294,7 +308,7 @@ LocalRtModel build_local_rt_model(const DonorMap& donor_donors,
   // residuals that inflate the local-sigma tail driving the auto cap (Codex review).
   auto median_rt_by_key = [](const auto& storage) {
     std::unordered_map<std::string, std::vector<double>> tmp;
-    for (const auto& d : storage) { tmp[feature_sequence_key(d->feature)].push_back(d->feature.getRT()); }
+    for (const auto& d : storage) { tmp[feature_sequence_key(*d)].push_back(d->feature.getRT()); }
     std::unordered_map<std::string, double> med;
     med.reserve(tmp.size());
     for (auto& [k, v] : tmp) { std::sort(v.begin(), v.end()); med[k] = v[v.size() / 2]; }
@@ -499,13 +513,7 @@ void Impl::partition_features(const std::vector<FeatureMap>& maps, RunMap& runs)
 
     for (auto& feature : map)
     {
-      // We need to strip off the const-ness of the Feature to
-      // prepare it for use.  We don't really care about it being
-      // const, only that we have a reference/pointer.  But a
-      // FeatureMap doesn't let us have a non-const reference
-      // iterator.  So, we have to cheat and cast it.
-      prepare_feature(const_cast<Feature&>(feature));
-      run.insert(feature, i);
+      run.insert(feature, i, PipEcho::Util::feature_hit(feature, map.getIdentificationData()));
     }
   }
 
@@ -513,44 +521,27 @@ void Impl::partition_features(const std::vector<FeatureMap>& maps, RunMap& runs)
 }
 
 /******************************************************************************/
-void Impl::set_transferable_precursors(const RunMap& runs)
+void Impl::set_transferable_precursors(const std::vector<FeatureMap>& maps, const RunMap& runs)
 {
   transferable_.clear();
   if (donor_max_q >= 1.0) { return; }
 
-  // the best q-value among a feature's identifications of its own peptide (feature IDs are not sorted by score, so
-  // the first one is not necessarily the best): an identification's q-value is its score if the score type is a
-  // q-value (any name Scores knows for one), else its q-value meta value; unknown -> 0 (passes the gate)
+  // the best q-value among a feature's identifications of its own peptide (by the first match of each, as feature IDs
+  // are not sorted by score, so the first one is not necessarily the best): an identification's q-value is its
+  // score if the score type is a q-value (any name Scores knows for one), else its q-value; unknown -> 0 (passes the
+  // gate)
   std::size_t unknown = 0;
-  auto q_value = [&unknown](const Feature& feature) -> double {
-    const auto sequence = PipEcho::Util::feature_hit(feature);
-    if (!sequence) { return 1.0; }
+  auto q_value = [&unknown, &maps](const Donor& donor) -> double {
+    if (!donor.hit) { return 1.0; }
     double best = 1.0;
     bool has_unknown = false;
-    for (const PeptideIdentification& pep : feature.getPeptideIdentifications())
+    for (const auto& identification : donor.feature.getLinkedIdentifications(maps[donor.map_index].getIdentificationData()))
     {
-      if (pep.getHits().empty()) { continue; }
-      const PeptideHit& hit = pep.getHits()[0];
-      if (hit.getSequence() != sequence->getSequence()) { continue; }
-      std::optional<double> q;
-      if (Scores::isScoreType(pep.getScoreType(), Scores::IDType::QVAL)) { q = hit.getScore(); }
-      else
-      {
-        // the score switchers keep a former main score as "<score type>_score" (e.g. ProteomicsLFQ switches to PEP)
-        for (const std::string& name : Scores::getIDNamesForType(Scores::IDType::QVAL))
-        {
-          for (const std::string& key : {name, name + "_score"})
-          {
-            if (q || !hit.metaValueExists(key)) { continue; }
-            const DataValue& value = hit.getMetaValue(key);
-            // a non-numeric value counts as unknown
-            if (value.valueType() == DataValue::DOUBLE_VALUE || value.valueType() == DataValue::INT_VALUE)
-            {
-              q = static_cast<double>(value);
-            }
-          }
-        }
-      }
+      if (identification.matches.empty()) { continue; }
+      const auto& match = *identification.matches.front();
+      if (match.encoding != IdentificationData::Encoding::AA_SEQUENCE
+          || AASequence::fromString(match.representation) != donor.hit->sequence) { continue; }
+      const std::optional<double> q = match_q_value(*identification.run, match);
       if (q) { best = std::min(best, *q); }
       else { has_unknown = true; }
     }
@@ -563,8 +554,8 @@ void Impl::set_transferable_precursors(const RunMap& runs)
   {
     for (const auto& donor : run.second.donors.storage)
     {
-      const std::string key = feature_sequence_key(donor->feature);
-      const double q = q_value(donor->feature);
+      const std::string key = feature_sequence_key(*donor);
+      const double q = q_value(*donor);
       auto [it, inserted] = best_q.emplace(key, q);
       if (!inserted) { it->second = std::min(it->second, q); }
     }
@@ -587,7 +578,7 @@ void Impl::link_donors_and_acceptors(const RunStatistics& stats,
 {
   for (auto& donor : donors.storage)
   {
-    if (donor_max_q < 1.0 && ! transferable_.contains(feature_sequence_key(donor->feature)))
+    if (donor_max_q < 1.0 && ! transferable_.contains(feature_sequence_key(*donor)))
     {
       continue; // [donor_max_q] not confidently identified anywhere: not transferred
     }
@@ -676,7 +667,7 @@ Impl::match_t Impl::find_acceptor_for(const RunStatistics& stats,
       if (acceptor->is_donor_compatible(donor, window, eff_override)
           && std::fabs(acceptor->feature.getRT() - center_rt) <= rt_gate)
       {
-        Score score(stats.score(donor.feature, acceptor->feature, eff_override,
+        Score score(stats.score(donor, acceptor->feature, eff_override,
                                 rt_mode, rt_dist));
 
         if (! best_match.has_value()
@@ -705,14 +696,14 @@ Impl::find_random_donor(const DonorMap& donors,
   /// FIXME: Is this sequence calculation good enough?
   /// FIXME: What is a "Base Sequence"?
   const auto base_seq = [](const Donor& donor) -> std::string {
-    const auto hit(PipEcho::Util::feature_hit(donor.feature));
+    const auto& hit = donor.hit;
     if (! hit.has_value())
     {
       throw Exception::MissingInformation(__FILE__, __LINE__,
                                           OPENMS_PRETTY_FUNCTION,
                                           "donor feature missing peptide sequence");
     }
-    return hit->getSequence().toUnmodifiedString();
+    return hit->sequence.toUnmodifiedString();
   };
 
   const double mass_min_diff = 5.0 * Constants::PROTON_MASS_U;
@@ -826,7 +817,7 @@ void Impl::generate_consensus_map(RunMap& runs, ConsensusMap& consensus_map)
     // Place each donor into the identity map.
     for (auto& donor : run.second.donors.storage)
     {
-      std::string key = feature_sequence_key(donor->feature);
+      std::string key = feature_sequence_key(*donor);
       insert(key, *donor);
     }
   }

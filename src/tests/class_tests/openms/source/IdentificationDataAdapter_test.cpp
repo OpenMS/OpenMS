@@ -267,6 +267,14 @@ START_SECTION((static LegacyResult toLegacy(const IdentificationData&, const Exp
   TEST_EXCEPTION(Exception::InvalidParameter, Adapter::toLegacy(unsupported))
   options.loss_policy = Adapter::LossPolicy::ALLOW;
   TEST_EQUAL(Adapter::toLegacy(unsupported, options).losses.size(), 1)
+  // only the protein runs: what the peptide identifications lose does not matter
+  Adapter::ExportOptions proteins_only;
+  proteins_only.include_peptides = false;
+  const auto proteins = Adapter::toLegacy(unsupported, proteins_only);
+  TEST_EQUAL(proteins.peptides.size(), 0)
+  TEST_EQUAL(proteins.queries.size(), 0)
+  TEST_EQUAL(proteins.losses.size(), 0)
+  TEST_TRUE(proteins.proteins == Adapter::toLegacy(unsupported, options).proteins)
 }
 END_SECTION
 
@@ -501,6 +509,161 @@ START_SECTION([EXTRA] a protein run that export rebuilds from its run is not kep
   TEST_FALSE(with_scores.getRuns().front().getSettings().metaValueExists("identification:legacy_protein_score_type"))
   TEST_TRUE(Adapter::toLegacy(with_scores).proteins[0] == scored)
   TEST_EQUAL(Adapter::fromLegacy({search}, {}).getInferenceResults().size(), 1)
+}
+END_SECTION
+
+START_SECTION((static void keepLegacyProteinScoreType(IdentificationData::Run& run) and static std::string legacyIdentifier(const IdentificationData::Run& run)))
+{
+  // As a search engine writes it: the protein run takes the PSM score type.
+  ProteinIdentification search;
+  search.setIdentifier("search");
+  search.setSearchEngine("test-search");
+  search.setScoreType("PEP");
+  search.setHigherScoreBetter(false);
+  const PeptideIdentificationList peptides {peptide()};
+  auto data = Adapter::fromLegacy({search}, peptides);
+  auto& run = data.getRun("search");
+  TEST_EQUAL(Adapter::legacyIdentifier(run), "search")
+  // A new primary score would become the score type of the legacy protein run, unless it is kept.
+  const auto previous = run.getScoreDefinition(*run.getPrimaryScore());
+  ID::ScoreDefinition q_value;
+  q_value.name = "q-value";
+  q_value.higher_better = false;
+  const auto score = run.addScore(q_value);
+  for (const auto& source : run.getSources())
+    for (const auto& query : source.identifications)
+      for (const auto& match : query.getMatches())
+        run.setScore(match.getId(), score, 0.01);
+  Adapter::keepLegacyProteinScoreType(run);
+  run.setPrimaryScore(score);
+  data.removeScore(previous);
+  const auto exported = Adapter::toLegacy(data);
+  ABORT_IF(exported.proteins.size() != 1)
+  TEST_EQUAL(exported.proteins[0].getScoreType(), "PEP")
+  TEST_EQUAL(exported.proteins[0].isHigherScoreBetter(), false)
+  TEST_EQUAL(exported.peptides[0].getScoreType(), "q-value")
+  // A second call keeps what the first recorded.
+  Adapter::keepLegacyProteinScoreType(run);
+  TEST_EQUAL(Adapter::toLegacy(data).proteins[0].getScoreType(), "PEP")
+}
+END_SECTION
+
+START_SECTION((static IdentificationData::Run& unscoredRun(IdentificationData& data, const std::string& identifier)))
+{
+  // A search run with two files and inferred proteins (with an inference result)
+  ProteinIdentification search;
+  search.setIdentifier("search");
+  search.setSearchEngine("test-search");
+  search.setScoreType("protein score");
+  search.setPrimaryMSRunPath({"a.mzML", "b.mzML"});
+  ProteinHit protein(0.9, 1, "P1", "PEPTIDEK");
+  search.setHits({protein});
+  auto first = peptide();
+  first.setMetaValue(Constants::UserParam::ID_MERGE_INDEX, 1);
+  const std::vector<ProteinIdentification> proteins {search};
+  auto data = Adapter::fromLegacy(proteins, {first});
+  TEST_EQUAL(data.getInferenceResults().size(), 1)
+
+  auto& run = Adapter::unscoredRun(data, "search");
+  TEST_NOT_EQUAL(run.getIdentifier(), "search")
+  TEST_EQUAL(Adapter::legacyIdentifier(run), "search")
+  TEST_EQUAL(run.getScoreDefinitions().empty(), true)
+  TEST_EQUAL(run.getSources().size(), 2)
+  TEST_EQUAL(data.getInferenceResults()[0].inputs.size(), 2)
+  // the same run on a second call
+  TEST_EQUAL(&Adapter::unscoredRun(data, "search"), &run)
+  // a run without primary score is its own
+  TEST_EQUAL(&Adapter::unscoredRun(data, run.getIdentifier()), &run)
+
+  // export writes its identifications without score type into the legacy protein run
+  PeptideIdentification unidentified;
+  unidentified.setIdentifier("search");
+  unidentified.setRT(50);
+  unidentified.setMZ(600);
+  run.addIdentification(Adapter::legacySource(run, Adapter::legacyFiles(run).size(), unidentified), ID::Observation {});
+  const auto exported = Adapter::toLegacy(data);
+  TEST_EQUAL(exported.proteins.size(), 1)
+  ABORT_IF(exported.proteins.size() != 1)
+  TEST_EQUAL(exported.proteins[0] == Adapter::toLegacy(Adapter::fromLegacy(proteins, {first})).proteins[0], true)
+  ABORT_IF(exported.peptides.size() != 2)
+  TEST_EQUAL(exported.peptides[1].getScoreType(), "")
+  TEST_EQUAL(exported.peptides[1].getIdentifier(), "search")
+}
+END_SECTION
+
+START_SECTION((static void editPooledProteins(IdentificationData& data, const std::function<void(ProteinIdentification&)>& edit)))
+{
+  ProteinIdentification search;
+  search.setIdentifier("search");
+  search.setSearchEngine("test-search");
+  search.setScoreType("PEP");
+  search.setHigherScoreBetter(false);
+  ProteinHit protein(0.0, 1, "P1", "PEPTIDEK");
+  search.setHits({protein});
+  auto data = Adapter::fromLegacy({search}, {peptide()});
+  // protein-level values: an inference result over the run
+  Adapter::editPooledProteins(data, [](ProteinIdentification& proteins) {
+    proteins.setScoreType("q-value");
+    proteins.getHits()[0].setScore(0.01);
+  });
+  TEST_EQUAL(data.getInferenceResults().size(), 1)
+  const auto exported = Adapter::toLegacy(data);
+  ABORT_IF(exported.proteins.size() != 1 || exported.proteins[0].getHits().size() != 1)
+  TEST_EQUAL(exported.proteins[0].getScoreType(), "q-value")
+  TEST_REAL_SIMILAR(exported.proteins[0].getHits()[0].getScore(), 0.01)
+  // the protein sequence comes from the run's database sequences, as before
+  TEST_EQUAL(exported.proteins[0].getHits()[0].getSequence(), "PEPTIDEK")
+  // a second edit works on the stored result
+  Adapter::editPooledProteins(data, [](ProteinIdentification& proteins) { TEST_EQUAL(proteins.getScoreType(), "q-value") });
+  TEST_EQUAL(data.getInferenceResults().size(), 1)
+  // nothing to edit without peptide identifications
+  IdentificationData empty;
+  TEST_EXCEPTION(Exception::MissingInformation, Adapter::editPooledProteins(empty, [](ProteinIdentification&) {}))
+}
+END_SECTION
+
+START_SECTION((static void replacePrimaryScore(IdentificationData& data, const IdentificationData::ScoreDefinition& definition, ...)))
+{
+  ProteinIdentification search;
+  search.setIdentifier("search");
+  search.setSearchEngine("test-search");
+  search.setScoreType("PEP");
+  search.setHigherScoreBetter(false);
+  const PeptideIdentificationList peptides {peptide("PEP", 0.1)};
+  auto data = Adapter::fromLegacy({search}, peptides);
+  ID::ScoreDefinition q_value;
+  q_value.name = "q-value";
+  q_value.higher_better = false;
+  // As legacy rescoring: the new score is the main score, the previous one the meta value "<name>_score".
+  Adapter::replacePrimaryScore(data, q_value, [](const ID::Run&, const ID::Match&, double previous) { return previous / 10; }, "_score");
+  TEST_EQUAL(data.getScoreDefinitions().size(), 1)
+  auto exported = Adapter::toLegacy(data);
+  TEST_EQUAL(exported.proteins[0].getScoreType(), "PEP")
+  ABORT_IF(exported.peptides.size() != 1)
+  TEST_EQUAL(exported.peptides[0].getScoreType(), "q-value")
+  TEST_REAL_SIMILAR(exported.peptides[0].getHits()[0].getScore(), 0.01)
+  TEST_REAL_SIMILAR(exported.peptides[0].getHits()[0].getMetaValue("PEP_score"), 0.1)
+  // An existing meta value of the previous score's name with another value stays (keep_different).
+  ID::ScoreDefinition pep;
+  pep.name = "PEP";
+  pep.higher_better = false;
+  Adapter::replacePrimaryScore(data, pep, [](const ID::Run&, const ID::Match&, double) { return 0.5; }, "", true, "PEP_score");
+  exported = Adapter::toLegacy(data);
+  TEST_EQUAL(exported.peptides[0].getScoreType(), "PEP")
+  TEST_REAL_SIMILAR(exported.peptides[0].getHits()[0].getMetaValue("PEP_score"), 0.1)
+  TEST_REAL_SIMILAR(exported.peptides[0].getHits()[0].getMetaValue("PEP_score~"), 0.01)
+  // A previous score whose meta value name is invalid (MetaInfoRegistry allows only ASCII) is rejected before any run
+  // changes, as in FalseDiscoveryRate::apply(): no run keeps a new score column.
+  search.setScoreType("Sc\xC3\xB6re");
+  auto invalid = Adapter::fromLegacy({search}, {peptide("Sc\xC3\xB6re", 0.1)});
+  const auto before = invalid;
+  TEST_EXCEPTION(Exception::InvalidMetaValueName,
+                 Adapter::replacePrimaryScore(invalid, q_value, [](const ID::Run&, const ID::Match&, double previous) { return previous; }, "_score"))
+  TEST_TRUE(invalid == before)
+  TEST_EXCEPTION(Exception::InvalidMetaValueName,
+                 Adapter::replacePrimaryScore(invalid, q_value, [](const ID::Run&, const ID::Match&, double previous) { return previous; }, "", true,
+                                              "Sc\xC3\xB6re_score"))
+  TEST_TRUE(invalid == before)
 }
 END_SECTION
 

@@ -555,7 +555,7 @@ add_test("TOPP_FeatureFinderIdentification_7" ${TOPP_BIN_PATH}/FeatureFinderIden
 add_test("TOPP_FeatureFinderIdentification_7_rescore" ${TOPP_BIN_PATH}/FeatureFinderIdentification -test -in ${DATA_DIR_TOPP}/FeatureFinderIdentification_1_input.mzML -id ${DATA_DIR_TOPP}/FeatureFinderIdentification_1_input.idXML -candidates_in ${TESTS_TEMP_DIR}/FeatureFinderIdentification_7_candidates.tmp.featureXML -out ${TESTS_TEMP_DIR}/FeatureFinderIdentification_7_rescored.tmp.featureXML -model:type none)
 set_tests_properties("TOPP_FeatureFinderIdentification_7_rescore" PROPERTIES DEPENDS "TOPP_FeatureFinderIdentification_7")
 add_test("TOPP_FeatureFinderIdentification_7_no_pseudo_ids"
-  bash -c "grep -q 'XXX' ${TESTS_TEMP_DIR}/FeatureFinderIdentification_7_candidates.tmp.featureXML && ! grep -q 'XXX' ${TESTS_TEMP_DIR}/FeatureFinderIdentification_7.tmp.featureXML && ! grep -q 'XXX' ${TESTS_TEMP_DIR}/FeatureFinderIdentification_7_rescored.tmp.featureXML")
+  bash -c "grep -q 'SeedFeatureID' ${TESTS_TEMP_DIR}/FeatureFinderIdentification_7_candidates.tmp.featureXML && ! grep -q 'SeedFeatureID' ${TESTS_TEMP_DIR}/FeatureFinderIdentification_7.tmp.featureXML && ! grep -q 'SeedFeatureID' ${TESTS_TEMP_DIR}/FeatureFinderIdentification_7_rescored.tmp.featureXML")
 set_tests_properties("TOPP_FeatureFinderIdentification_7_no_pseudo_ids" PROPERTIES DEPENDS "TOPP_FeatureFinderIdentification_7_rescore")
 add_test("TOPP_FeatureFinderIdentification_10" ${TOPP_BIN_PATH}/FeatureFinderIdentification -test -in ${DATA_DIR_TOPP}/FeatureFinderIdentification_1_input.mzML -id ${DATA_DIR_TOPP}/FeatureFinderIdentification_1_input.idXML -out ${TESTS_TEMP_DIR}/FeatureFinderIdentification_10.tmp.featureXML -chrom_out ${TESTS_TEMP_DIR}/FeatureFinderIdentification_10_chrom.tmp.mzML -lib_out ${TESTS_TEMP_DIR}/FeatureFinderIdentification_10_lib.tmp.traML -extract:mz_window 0.1 -extract:batch_size 10 -detect:peak_width 60 -model:type none)
 add_test("TOPP_FeatureFinderIdentification_10_chrom_out" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/FeatureFinderIdentification_10_chrom.tmp.mzML -in2 ${DATA_DIR_TOPP}/FeatureFinderIdentification_10_chrom_output.mzML)
@@ -2400,10 +2400,13 @@ add_test("TOPP_IDFilter_24" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}
 add_test("TOPP_IDFilter_24_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_24_output.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IDFilter_24_output.consensusXML)
 set_tests_properties("TOPP_IDFilter_24_out1" PROPERTIES DEPENDS "TOPP_IDFilter_24")
 
-add_test("TOPP_IDFilter_25_reference" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/ConsensusID_1_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_25_reference_output.tmp.idXML -score:psm 0.95)
-add_test("TOPP_IDFilter_25" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/ConsensusID_1_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_25_output.tmp.idXML -score:peptide 0.95 -score:type_peptide PEP)
+add_test("TOPP_IDFilter_25_reference" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_25_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_25_reference_output.tmp.idXML -score:psm 0.95)
+add_test("TOPP_IDFilter_25" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_25_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_25_output.tmp.idXML -score:peptide 0.95 -score:type_peptide PEP)
 add_test("TOPP_IDFilter_25_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_25_output.tmp.idXML -in2 ${TESTS_TEMP_DIR}/IDFilter_25_reference_output.tmp.idXML)
 set_tests_properties("TOPP_IDFilter_25_out1" PROPERTIES DEPENDS "TOPP_IDFilter_25;TOPP_IDFilter_25_reference")
+# runs of several search engines (score schemas) are rejected: their scores cannot be filtered together
+add_test("TOPP_IDFilter_26" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/ConsensusID_1_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_26_output.tmp.idXML -score:psm 0.95)
+set_tests_properties("TOPP_IDFilter_26" PROPERTIES WILL_FAIL 1)
 add_test("TOPP_IDFilter_best_n_peptides" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_subset_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_best_n_peptides_output.tmp.idXML -best:spectrum_per_peptide sequence -best:n_spectra 10)
 add_test("TOPP_IDFilter_best_n_peptides_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_best_n_peptides_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFilter_best_n_peptides_output.idXML )
 set_tests_properties("TOPP_IDFilter_best_n_peptides_out" PROPERTIES DEPENDS "TOPP_IDFilter_best_n_peptides")
@@ -5023,10 +5026,19 @@ add_test("TOPP_AccurateMassSearch_6_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/Accurat
 add_test("TOPP_AccurateMassSearch_6_out2" ${DIFF} -in1 ${TESTS_TEMP_DIR}/AccurateMassSearch_6_output.tmp.featureXML -in2 ${DATA_DIR_TOPP}/AccurateMassSearch_6_output.featureXML -whitelist "IdentificationRun id=\"PI_0\" date=" "database_location")
 set_tests_properties("TOPP_AccurateMassSearch_6_out1" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_6")
 set_tests_properties("TOPP_AccurateMassSearch_6_out2" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_6")
-# the identifications that the input has (here from an earlier search in legacy format) are kept
+# All identifications of a map need the same scores: a map with others (here from an earlier search in legacy format) is rejected,
+# with a message that names the way to search a map more than once, ...
 add_test("TOPP_AccurateMassSearch_7" ${TOPP_BIN_PATH}/AccurateMassSearch -test -in ${DATA_DIR_TOPP}/AccurateMassSearch_2_output.featureXML -out ${TESTS_TEMP_DIR}/AccurateMassSearch_7_output.tmp.mzTab -out_annotation ${TESTS_TEMP_DIR}/AccurateMassSearch_7_output.tmp.featureXML -db:mapping ${DATA_DIR_TOPP}/AMS_test_Mapping.tsv -db:struct ${DATA_DIR_TOPP}/AMS_test_Struct.tsv -positive_adducts ${DATA_DIR_TOPP}/AMS_PositiveAdducts.tsv -negative_adducts ${DATA_DIR_TOPP}/AMS_NegativeAdducts.tsv -algorithm:id_format ID)
-add_test("TOPP_AccurateMassSearch_7_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/AccurateMassSearch_7_output.tmp.featureXML -in2 ${DATA_DIR_TOPP}/AccurateMassSearch_7_output.featureXML -whitelist "IdentificationRun id=" "database_location")
-set_tests_properties("TOPP_AccurateMassSearch_7_out1" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_7")
+set_tests_properties("TOPP_AccurateMassSearch_7" PROPERTIES PASS_REGULAR_EXPRESSION "Incompatible scores.*To search a map more than once, use the value 'legacy'")
+# ... which keeps the results of both searches
+add_test("TOPP_AccurateMassSearch_8" ${TOPP_BIN_PATH}/AccurateMassSearch -test -in ${DATA_DIR_TOPP}/AccurateMassSearch_2_output.featureXML -out ${TESTS_TEMP_DIR}/AccurateMassSearch_8_output.tmp.mzTab -out_annotation ${TESTS_TEMP_DIR}/AccurateMassSearch_8_output.tmp.featureXML -db:mapping ${DATA_DIR_TOPP}/AMS_test_Mapping.tsv -db:struct ${DATA_DIR_TOPP}/AMS_test_Struct.tsv -positive_adducts ${DATA_DIR_TOPP}/AMS_PositiveAdducts.tsv -negative_adducts ${DATA_DIR_TOPP}/AMS_NegativeAdducts.tsv -algorithm:id_format legacy)
+add_test("TOPP_AccurateMassSearch_8_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/AccurateMassSearch_8_output.tmp.featureXML -in2 ${DATA_DIR_TOPP}/AccurateMassSearch_8_output.featureXML -whitelist "IdentificationRun id=\"PI_" "database_location")
+set_tests_properties("TOPP_AccurateMassSearch_8_out1" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_8")
+# a file with different scores is not loaded (the message names it), and maps with different scores are not linked
+add_test("TOPP_FeatureXML_different_scores" ${TOPP_BIN_PATH}/FileInfo -test -in ${DATA_DIR_TOPP}/AccurateMassSearch_different_scores.featureXML)
+set_tests_properties("TOPP_FeatureXML_different_scores" PROPERTIES PASS_REGULAR_EXPRESSION "Incompatible scores.*AccurateMassSearch_different_scores[.]featureXML' has identifications with different scores")
+add_test("TOPP_FeatureLinkerUnlabeledQT_different_scores" ${TOPP_BIN_PATH}/FeatureLinkerUnlabeledQT -test -in ${DATA_DIR_TOPP}/AccurateMassSearch_2_output.featureXML ${DATA_DIR_TOPP}/AccurateMassSearch_6_output.featureXML -out ${TESTS_TEMP_DIR}/FeatureLinkerUnlabeledQT_different_scores.tmp.consensusXML)
+set_tests_properties("TOPP_FeatureLinkerUnlabeledQT_different_scores" PROPERTIES PASS_REGULAR_EXPRESSION "The identifications of '[^']*AccurateMassSearch_6_output[.]featureXML' have other scores")
 
 # Tools on a map bundle with native identification data (from TOPP_AccurateMassSearch_5; TOPP_AccurateMassSearch_6 has the
 # same identifications in a featureXML file): exporters convert the identifications
@@ -5040,18 +5052,28 @@ add_test("TOPP_MzTabExporter_9_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/MzTabExporter
 set_tests_properties("TOPP_MzTabExporter_9" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_5")
 set_tests_properties("TOPP_MzTabExporter_9_reference" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_6")
 set_tests_properties("TOPP_MzTabExporter_9_out" PROPERTIES DEPENDS "TOPP_MzTabExporter_9;TOPP_MzTabExporter_9_reference")
-# ... tools that would write native identifications unfiltered or unresolved stop
+# ... and tools that change or combine the identifications process them in the bundle. Apart from the order of the meta values and
+# the conversion to XML, the expected files are the results of the same tools for the featureXML file of TOPP_AccurateMassSearch_6.
 add_test("TOPP_IDConflictResolver_6" ${TOPP_BIN_PATH}/IDConflictResolver -test -in ${TESTS_TEMP_DIR}/AccurateMassSearch_5_output.tmp.featureparquet -out ${TESTS_TEMP_DIR}/IDConflictResolver_6_output.tmp.featureparquet)
-set_tests_properties("TOPP_IDConflictResolver_6" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_5" PASS_REGULAR_EXPRESSION "which IDConflictResolver cannot resolve[.] Convert the file to featureXML")
-add_test("TOPP_IDFilter_26_prep" ${TOPP_BIN_PATH}/FileConverter -test -in ${TESTS_TEMP_DIR}/AccurateMassSearch_5_output.tmp.featureparquet -out ${TESTS_TEMP_DIR}/IDFilter_26_input.tmp.consensusparquet -out_type consensusparquet)
-add_test("TOPP_IDFilter_26" ${TOPP_BIN_PATH}/IDFilter -test -in ${TESTS_TEMP_DIR}/IDFilter_26_input.tmp.consensusparquet -out ${TESTS_TEMP_DIR}/IDFilter_26_output.tmp.consensusparquet -score:psm 0.01)
-set_tests_properties("TOPP_IDFilter_26_prep" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_5")
-set_tests_properties("TOPP_IDFilter_26" PROPERTIES DEPENDS "TOPP_IDFilter_26_prep" PASS_REGULAR_EXPRESSION "which IDFilter cannot filter in maps[.] Convert the file to consensusXML")
-# ... and feature linking, which does not transfer them, warns and writes a valid bundle without them
-add_test("TOPP_FeatureLinkerUnlabeledQT_native" ${TOPP_BIN_PATH}/FeatureLinkerUnlabeledQT -test -in ${TESTS_TEMP_DIR}/AccurateMassSearch_5_output.tmp.featureparquet ${TESTS_TEMP_DIR}/AccurateMassSearch_5_output.tmp.featureparquet -out ${TESTS_TEMP_DIR}/FeatureLinkerUnlabeledQT_native.tmp.consensusparquet)
-set_tests_properties("TOPP_FeatureLinkerUnlabeledQT_native" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_5" PASS_REGULAR_EXPRESSION "linking does not transfer: the linked features have no identifications from it.*of size  2:      2")
-add_test("TOPP_FeatureLinkerUnlabeledQT_native_load" ${TOPP_BIN_PATH}/FileConverter -test -in ${TESTS_TEMP_DIR}/FeatureLinkerUnlabeledQT_native.tmp.consensusparquet -out ${TESTS_TEMP_DIR}/FeatureLinkerUnlabeledQT_native.tmp.consensusXML)
-set_tests_properties("TOPP_FeatureLinkerUnlabeledQT_native_load" PROPERTIES DEPENDS "TOPP_FeatureLinkerUnlabeledQT_native")
+add_test("TOPP_IDConflictResolver_6_convert" ${TOPP_BIN_PATH}/FileConverter -test -in ${TESTS_TEMP_DIR}/IDConflictResolver_6_output.tmp.featureparquet -out ${TESTS_TEMP_DIR}/IDConflictResolver_6_output.tmp.featureXML)
+add_test("TOPP_IDConflictResolver_6_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDConflictResolver_6_output.tmp.featureXML -in2 ${DATA_DIR_TOPP}/IDConflictResolver_6_output.featureXML -whitelist "IdentificationRun id=" "database_location" "consensusXML version" "featureMap version")
+set_tests_properties("TOPP_IDConflictResolver_6" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_5")
+set_tests_properties("TOPP_IDConflictResolver_6_convert" PROPERTIES DEPENDS "TOPP_IDConflictResolver_6")
+set_tests_properties("TOPP_IDConflictResolver_6_out" PROPERTIES DEPENDS "TOPP_IDConflictResolver_6_convert")
+add_test("TOPP_IDFilter_27_prep" ${TOPP_BIN_PATH}/FileConverter -test -in ${TESTS_TEMP_DIR}/AccurateMassSearch_5_output.tmp.featureparquet -out ${TESTS_TEMP_DIR}/IDFilter_27_input.tmp.consensusparquet -out_type consensusparquet)
+set_tests_properties("TOPP_IDFilter_27_prep" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_5")
+add_test("TOPP_IDFilter_27" ${TOPP_BIN_PATH}/IDFilter -test -in ${TESTS_TEMP_DIR}/IDFilter_27_input.tmp.consensusparquet -score:psm 1.5 -out ${TESTS_TEMP_DIR}/IDFilter_27_output.tmp.consensusparquet)
+add_test("TOPP_IDFilter_27_convert" ${TOPP_BIN_PATH}/FileConverter -test -in ${TESTS_TEMP_DIR}/IDFilter_27_output.tmp.consensusparquet -out ${TESTS_TEMP_DIR}/IDFilter_27_output.tmp.consensusXML)
+add_test("TOPP_IDFilter_27_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_27_output.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/IDFilter_27_output.consensusXML -whitelist "IdentificationRun id=" "database_location" "consensusXML version" "featureMap version")
+set_tests_properties("TOPP_IDFilter_27" PROPERTIES DEPENDS "TOPP_IDFilter_27_prep")
+set_tests_properties("TOPP_IDFilter_27_convert" PROPERTIES DEPENDS "TOPP_IDFilter_27")
+set_tests_properties("TOPP_IDFilter_27_out" PROPERTIES DEPENDS "TOPP_IDFilter_27_convert")
+add_test("TOPP_FeatureLinkerUnlabeledQT_native" ${TOPP_BIN_PATH}/FeatureLinkerUnlabeledQT -test -in ${TESTS_TEMP_DIR}/AccurateMassSearch_5_output.tmp.featureparquet ${TESTS_TEMP_DIR}/AccurateMassSearch_5_output.tmp.featureparquet -out ${TESTS_TEMP_DIR}/FeatureLinkerUnlabeledQT_native_output.tmp.consensusparquet)
+add_test("TOPP_FeatureLinkerUnlabeledQT_native_convert" ${TOPP_BIN_PATH}/FileConverter -test -in ${TESTS_TEMP_DIR}/FeatureLinkerUnlabeledQT_native_output.tmp.consensusparquet -out ${TESTS_TEMP_DIR}/FeatureLinkerUnlabeledQT_native_output.tmp.consensusXML)
+add_test("TOPP_FeatureLinkerUnlabeledQT_native_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/FeatureLinkerUnlabeledQT_native_output.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/FeatureLinkerUnlabeledQT_native_output.consensusXML -whitelist "IdentificationRun id=" "database_location" "consensusXML version" "featureMap version")
+set_tests_properties("TOPP_FeatureLinkerUnlabeledQT_native" PROPERTIES DEPENDS "TOPP_AccurateMassSearch_5")
+set_tests_properties("TOPP_FeatureLinkerUnlabeledQT_native_convert" PROPERTIES DEPENDS "TOPP_FeatureLinkerUnlabeledQT_native")
+set_tests_properties("TOPP_FeatureLinkerUnlabeledQT_native_out" PROPERTIES DEPENDS "TOPP_FeatureLinkerUnlabeledQT_native_convert")
 
 # SiriusExport
 # without featureinfo
@@ -5480,15 +5502,6 @@ add_test("TOPP_MS1LabeledWorkflow_7_partial_min_correlation" ${TOPP_BIN_PATH}/MS
   -out_cxml ${TESTS_TEMP_DIR}/MS1LabeledWorkflow_7_partial_min_correlation.tmp.consensusXML)
 set_tests_properties("TOPP_MS1LabeledWorkflow_7_partial_min_correlation" PROPERTIES PASS_REGULAR_EXPRESSION
   "Re-quantified 0 channel.s. the detection did not find.*4 re-quantified channel.s. weaker than 1000 times the reference are not quantifiable: their elution profile correlates with the reference's by less than 1")
-add_test("TOPP_MS1LabeledWorkflow_7_attached" ${TOPP_BIN_PATH}/MS1LabeledWorkflow -test
-  -in ${DATA_DIR_TOPP}/MS1LabeledWorkflow_7_input.mzML
-  -ids ${DATA_DIR_TOPP}/MS1LabeledWorkflow_7.idXML
-  -fasta ${DATA_DIR_TOPP}/MS1LabeledWorkflow_7.fasta
-  -labels "[][Lys4,Arg6][Lys8,Arg10]"
-  -proteinFDR 1.0
-  -ratios:min_ratio_count 1
-  -out_cxml ${TESTS_TEMP_DIR}/MS1LabeledWorkflow_7_attached.tmp.consensusXML)
-set_tests_properties("TOPP_MS1LabeledWorkflow_7_attached" PROPERTIES PASS_REGULAR_EXPRESSION "1 identification.s. of channels the detection did not find were attached")
 add_test("TOPP_MS1LabeledWorkflow_7_complete_only" ${TOPP_BIN_PATH}/MS1LabeledWorkflow -test
   -in ${DATA_DIR_TOPP}/MS1LabeledWorkflow_7_input.mzML
   -ids ${DATA_DIR_TOPP}/MS1LabeledWorkflow_7.idXML

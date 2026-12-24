@@ -21,15 +21,20 @@
 #include <OpenMS/CHEMISTRY/ProteaseDigestion.h>
 #include <OpenMS/PROCESSING/ID/IDFilter.h>
 #include <OpenMS/CONCEPT/Constants.h>
+#include <OpenMS/METADATA/AnnotatedMSRun.h>
+#include <OpenMS/METADATA/ID/IdentificationDataAdapter.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/METADATA/PeptideEvidence.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/KERNEL/ConsensusMap.h>
 #include <OpenMS/KERNEL/ConsensusFeature.h>
+#include <OpenMS/KERNEL/FeatureMap.h>
 #include <OpenMS/FORMAT/IdXMLFile.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
+#include <OpenMS/MATH/MathFunctions.h>
 
 
 ///////////////////////////
@@ -49,6 +54,115 @@ struct IsEven
     return (i % 2 == 0);
   }
 } is_even;
+
+namespace
+{
+  using namespace OpenMS;
+  using ID = IdentificationData;
+
+  /**
+    A consensus map with identification data: run "search" (q-value scores) with database sequences PROT1-3.
+    Feature 0 links both matches of identification 1 (PEPTIDEA/PROT1 0.01, PEPTIDEB/PROT3 0.05), feature 1 the match
+    of identification 2 (PEPTIDEA/PROT1 0.02) and identification 5 (no matches); identification 3 (PEPTIDEC/PROT2
+    0.03) and 4 (no matches) are unassigned.
+  */
+  ConsensusMap nativeMap()
+  {
+    ConsensusMap map;
+    auto& run = map.getIdentificationData().addRun("search");
+    ID::ScoreDefinition score;
+    score.name = "q-value";
+    score.higher_better = false;
+    run.setPrimaryScore(run.addScore(score));
+    ID::Database database;
+    database.path = "proteins.fasta";
+    const auto db = run.addDatabase(database);
+    run.setDatabaseSequences(std::vector<ID::DatabaseSequence> {{db, "PROT1"}, {db, "PROT2"}, {db, "PROT3"}});
+    const auto source = run.addSource({});
+    std::vector<ID::QueryId> queries;
+    for (int i = 0; i < 5; ++i) queries.push_back(run.addIdentification(source, ID::Observation {}));
+    const auto add = [&](Size query, const std::string& sequence, const std::string& protein, double value) {
+      ID::MatchData match;
+      match.representation = sequence;
+      match.charge = 2;
+      match.sequence_evidence.push_back({db, protein, std::nullopt, std::nullopt, 0, 0});
+      return run.addMatch(queries[query], match, {value});
+    };
+    const auto m1a = add(0, "PEPTIDEA", "PROT1", 0.01);
+    const auto m1b = add(0, "PEPTIDEB", "PROT3", 0.05);
+    const auto m2 = add(1, "PEPTIDEA", "PROT1", 0.02);
+    add(2, "PEPTIDEC", "PROT2", 0.03);
+    ConsensusFeature f0, f1;
+    f0.setUniqueId(1);
+    f0.addIDMatch({run.getUuid(), m1a});
+    f0.addIDMatch({run.getUuid(), m1b});
+    f1.setUniqueId(2);
+    f1.addIDMatch({run.getUuid(), m2});
+    f1.addIDQuery({run.getUuid(), queries[4]});
+    map.push_back(f0);
+    map.push_back(f1);
+    return map;
+  }
+
+  /// The representations of the matches of a map, in order
+  std::vector<std::string> matchSequences(const ConsensusMap& map)
+  {
+    std::vector<std::string> sequences;
+    for (const auto& source : map.getIdentificationData().getRuns()[0].getSources())
+      for (const auto& query : source.identifications)
+        for (const auto& match : query.getMatches()) sequences.push_back(match.representation);
+    return sequences;
+  }
+
+  std::vector<std::string> proteinAccessions(const ConsensusMap& map)
+  {
+    std::vector<std::string> accessions;
+    for (const auto& sequence : *map.getIdentificationData().getRuns()[0].getDatabaseSequences()) accessions.push_back(sequence.accession);
+    return accessions;
+  }
+
+  /**
+    Peptide identifications for comparing the filters of identification data with their counterparts: those of
+    IDFilter_test5.idXML with RTs, m/z values (of the first hit), charges, target/decoy states, a duplicate hit, meta
+    values, a decoy protein and protein groups
+  */
+  void legacyInput(std::vector<ProteinIdentification>& proteins, PeptideIdentificationList& peptides)
+  {
+    IdXMLFile().load(OPENMS_GET_TEST_DATA_PATH("IDFilter_test5.idXML"), proteins, peptides);
+    for (Size i = 0; i < peptides.size(); ++i)
+    {
+      auto& hits = peptides[i].getHits();
+      for (Size j = 0; j < hits.size(); ++j)
+      {
+        hits[j].setCharge(Int(1 + (i + j) % 3));
+        hits[j].setMetaValue("predicted_RT_p_value", 0.1 * double(i + j));
+        hits[j].setMetaValue("target_decoy", (i + j) % 2 == 1 ? "decoy" : "target");
+        if (j == 0) hits[j].setMetaValue("protein_references", "unique");
+      }
+      peptides[i].setRT(100.0 * double(i));
+      peptides[i].setMZ(hits[0].getSequence().getMZ(hits[0].getCharge()) * (1.0 + 0.5e-6));
+    }
+    peptides[2].getHits().push_back(peptides[2].getHits()[0]);
+    proteins[0].getHits()[1].setMetaValue("target_decoy", "decoy");
+    ProteinIdentification::ProteinGroup group;
+    group.accessions = {"Q824A5", "S53854"};
+    group.probability = 0.9;
+    proteins[0].getIndistinguishableProteins().push_back(group);
+    group.accessions = {"AAD30739"};
+    group.probability = 0.5;
+    proteins[0].getProteinGroups().push_back(group);
+  }
+
+  /// Peptide identifications with hits of @p sequences (e.g. a whitelist)
+  PeptideIdentificationList withSequences(const std::vector<std::string>& sequences)
+  {
+    PeptideIdentification peptide;
+    for (const auto& sequence : sequences) peptide.insertHit(PeptideHit(0, 0, 2, AASequence::fromString(sequence)));
+    PeptideIdentificationList peptides;
+    peptides.push_back(peptide);
+    return peptides;
+  }
+} // namespace
 
 START_TEST(IDFilter, "$Id$")
 
@@ -309,7 +423,8 @@ START_SECTION((static void removeDanglingProteinReferences(ConsensusMap& cmap, b
     ProteinHit ph2; ph2.setAccession("PROT2");
     prot.insertHit(ph1);
     prot.insertHit(ph2);
-    cmap.setProteinIdentifications({prot});
+    MapPeptideIdentifications ids;
+    ids.proteins = {prot};
 
     // assigned PSMs on a consensus feature
     PeptideHit hitA;
@@ -321,11 +436,13 @@ START_SECTION((static void removeDanglingProteinReferences(ConsensusMap& cmap, b
     { PeptideEvidence e; e.setProteinAccession("DECOY_PROT1"); hitB.addPeptideEvidence(e); }
     PeptideIdentification pid;
     pid.setIdentifier("run1");
+    pid.setScoreType("q-value");
+    pid.setHigherScoreBetter(false);
     pid.setHits({hitA, hitB});
 
     ConsensusFeature cf;
     cf.setRT(1.0); cf.setMZ(100.0);
-    cf.getPeptideIdentifications().push_back(pid);
+    ids.features[{0}].push_back(pid);
     cmap.push_back(cf);
 
     // unassigned PSM
@@ -335,8 +452,11 @@ START_SECTION((static void removeDanglingProteinReferences(ConsensusMap& cmap, b
     { PeptideEvidence e; e.setProteinAccession("DECOY_PROT2"); hitC.addPeptideEvidence(e); }
     PeptideIdentification upid;
     upid.setIdentifier("run1");
+    upid.setScoreType("q-value");
+    upid.setHigherScoreBetter(false);
     upid.setHits({hitC});
-    cmap.getUnassignedPeptideIdentifications().push_back(upid);
+    ids.unassigned.push_back(upid);
+    IdentificationDataConverter::importMapIdentifications(cmap, ids);
 
     return cmap;
   };
@@ -345,15 +465,16 @@ START_SECTION((static void removeDanglingProteinReferences(ConsensusMap& cmap, b
   {
     ConsensusMap cmap = make_cmap();
     IDFilter::removeDanglingProteinReferences(cmap, false);
+    const auto ids = IdentificationDataConverter::exportMapIdentifications(cmap);
 
-    const vector<PeptideHit>& assigned = cmap[0].getPeptideIdentifications()[0].getHits();
+    const vector<PeptideHit>& assigned = ids.at({0})[0].getHits();
     TEST_EQUAL(assigned.size(), 2);
     TEST_EQUAL(assigned[0].getPeptideEvidences().size(), 1);
     TEST_STRING_EQUAL(assigned[0].getPeptideEvidences()[0].getProteinAccession(), "PROT1");
     TEST_EQUAL(assigned[1].getPeptideEvidences().size(), 0); // only DECOY_PROT1 -> removed
 
     // unassigned PSMs are processed too (include_unassigned defaults to true)
-    const vector<PeptideHit>& unassigned = cmap.getUnassignedPeptideIdentifications()[0].getHits();
+    const vector<PeptideHit>& unassigned = ids.unassigned[0].getHits();
     TEST_EQUAL(unassigned.size(), 1);
     TEST_EQUAL(unassigned[0].getPeptideEvidences().size(), 1);
     TEST_STRING_EQUAL(unassigned[0].getPeptideEvidences()[0].getProteinAccession(), "PROT2");
@@ -363,7 +484,8 @@ START_SECTION((static void removeDanglingProteinReferences(ConsensusMap& cmap, b
   {
     ConsensusMap cmap = make_cmap();
     IDFilter::removeDanglingProteinReferences(cmap, true);
-    const vector<PeptideHit>& assigned = cmap[0].getPeptideIdentifications()[0].getHits();
+    const auto ids = IdentificationDataConverter::exportMapIdentifications(cmap);
+    const vector<PeptideHit>& assigned = ids.at({0})[0].getHits();
     TEST_EQUAL(assigned.size(), 1); // hitB removed (no surviving evidence)
     TEST_STRING_EQUAL(assigned[0].getPeptideEvidences()[0].getProteinAccession(), "PROT1");
   }
@@ -381,36 +503,39 @@ START_SECTION((static void removeDanglingProteinReferences(ConsensusMap& cmap, c
   ProteinHit ph2; ph2.setAccession("PROT2");
   prot.insertHit(ph1);
   prot.insertHit(ph2);
-  cmap.setProteinIdentifications({prot});
+  MapPeptideIdentifications ids;
+  ids.proteins = {prot};
 
   PeptideHit hitA;
   hitA.setSequence(AASequence::fromString("PEPTIDEA"));
   { PeptideEvidence e; e.setProteinAccession("PROT1"); hitA.addPeptideEvidence(e); }
   { PeptideEvidence e; e.setProteinAccession("DECOY_PROT1"); hitA.addPeptideEvidence(e); }
-  PeptideIdentification pid; pid.setIdentifier("run1"); pid.setHits({hitA});
+  PeptideIdentification pid; pid.setIdentifier("run1"); pid.setScoreType("q-value"); pid.setHits({hitA});
   ConsensusFeature cf; cf.setRT(1.0); cf.setMZ(100.0);
-  cf.getPeptideIdentifications().push_back(pid);
+  ids.features[{0}].push_back(pid);
   cmap.push_back(cf);
 
   PeptideHit hitC;
   hitC.setSequence(AASequence::fromString("PEPTIDEC"));
   { PeptideEvidence e; e.setProteinAccession("PROT2"); hitC.addPeptideEvidence(e); }
-  PeptideIdentification upid; upid.setIdentifier("run1"); upid.setHits({hitC});
-  cmap.getUnassignedPeptideIdentifications().push_back(upid);
+  PeptideIdentification upid; upid.setIdentifier("run1"); upid.setScoreType("q-value"); upid.setHits({hitC});
+  ids.unassigned.push_back(upid);
+  IdentificationDataConverter::importMapIdentifications(cmap, ids);
 
   ProteinIdentification ref_run;
   ProteinHit only1; only1.setAccession("PROT1");
   ref_run.insertHit(only1);
 
   IDFilter::removeDanglingProteinReferences(cmap, ref_run, false);
+  const auto filtered = IdentificationDataConverter::exportMapIdentifications(cmap);
 
   // assigned hitA: PROT1 kept, DECOY_PROT1 removed
-  const PeptideHit& a = cmap[0].getPeptideIdentifications()[0].getHits()[0];
+  const PeptideHit& a = filtered.at({0})[0].getHits()[0];
   TEST_EQUAL(a.getPeptideEvidences().size(), 1);
   TEST_STRING_EQUAL(a.getPeptideEvidences()[0].getProteinAccession(), "PROT1");
 
   // unassigned hitC: PROT2 is NOT in ref_run -> removed (ref_run overrides per-run)
-  const PeptideHit& c = cmap.getUnassignedPeptideIdentifications()[0].getHits()[0];
+  const PeptideHit& c = filtered.unassigned[0].getHits()[0];
   TEST_EQUAL(c.getPeptideEvidences().size(), 0);
 }
 END_SECTION
@@ -1158,6 +1283,215 @@ START_SECTION((static void keepNBestSpectra(PeptideIdentificationList& peptides,
 }
 END_SECTION
 
+START_SECTION((static void keepNBestPeptideHits(ConsensusMap& map, Size n)))
+{
+  auto map = nativeMap();
+  IDFilter::keepNBestPeptideHits(map, 1);
+  TEST_EQUAL(ListUtils::concatenate(matchSequences(map), ","), "PEPTIDEA,PEPTIDEA,PEPTIDEC")
+  // the feature keeps its link to the best match only
+  TEST_EQUAL(map[0].getIDMatches().size(), 1)
+  TEST_EQUAL(map[0].getLinkedIdentifications(map.getIdentificationData())[0].matches[0]->representation, "PEPTIDEA")
+}
+END_SECTION
+
+START_SECTION((static void keepNBestPeptideHits(FeatureMap& map, Size n)))
+{
+  FeatureMap map;
+  map.getIdentificationData() = nativeMap().getIdentificationData();
+  IDFilter::keepNBestPeptideHits(map, 2);
+  TEST_EQUAL(map.getIdentificationData().getRuns()[0].getNumberOfMatches(), 4)
+}
+END_SECTION
+
+START_SECTION((static void filterHitsByScore(ConsensusMap& map, double threshold_score)))
+{
+  auto map = nativeMap();
+  // q-values: lower is better
+  IDFilter::filterHitsByScore(map, 0.02);
+  TEST_EQUAL(ListUtils::concatenate(matchSequences(map), ","), "PEPTIDEA,PEPTIDEA")
+  // identifications stay, also without matches (the unassigned one of PEPTIDEC)
+  TEST_EQUAL(map.getIdentificationData().getRuns()[0].getNumberOfIdentifications(), 5)
+  TEST_EQUAL(map[0].getIDMatches().size(), 1)
+
+  // the identifications of the map are filtered as peptide identifications
+  auto expected = IdentificationDataConverter::exportMapIdentifications(nativeMap());
+  for (auto& [path, peptides] : expected.features) IDFilter::filterHitsByScore(peptides, 0.02);
+  IDFilter::filterHitsByScore(expected.unassigned, 0.02);
+  const auto actual = IdentificationDataConverter::exportMapIdentifications(map);
+  TEST_EQUAL(actual.at({0}) == expected.at({0}), true)
+  TEST_EQUAL(actual.at({1}) == expected.at({1}), true)
+  TEST_EQUAL(actual.unassigned.size(), expected.unassigned.size())
+}
+END_SECTION
+
+START_SECTION((static void filterHitsByScore(FeatureMap& map, double threshold_score)))
+{
+  FeatureMap map;
+  map.getIdentificationData() = nativeMap().getIdentificationData();
+  IDFilter::filterHitsByScore(map, 0.03);
+  TEST_EQUAL(map.getIdentificationData().getRuns()[0].getNumberOfMatches(), 3)
+}
+END_SECTION
+
+START_SECTION((static void keepUniquePeptidesPerProtein(ConsensusMap& map)))
+{
+  auto map = nativeMap();
+  auto& run = map.getIdentificationData().getRun("search");
+  const auto annotate = [&](const std::string& sequence, const std::string& value) {
+    std::vector<std::pair<ID::MatchId, ID::MatchData>> edits;
+    for (const auto& source : run.getSources())
+      for (const auto& query : source.identifications)
+        for (const auto& match : query.getMatches())
+          if (match.representation == sequence)
+          {
+            ID::MatchData data = match.getData();
+            data.setMetaValue("protein_references", value);
+            edits.emplace_back(match.getId(), data);
+          }
+    for (const auto& [id, data] : edits) run.replaceMatch(id, data);
+  };
+  annotate("PEPTIDEA", "unique");
+  annotate("PEPTIDEB", "non-unique");
+  // PEPTIDEC has no annotation and goes as well
+  IDFilter::keepUniquePeptidesPerProtein(map);
+  TEST_EQUAL(ListUtils::concatenate(matchSequences(map), ","), "PEPTIDEA,PEPTIDEA")
+  TEST_EQUAL(map[0].getIDMatches().size(), 1)
+}
+END_SECTION
+
+START_SECTION((static void removeEmptyIdentifications(ConsensusMap& map)))
+{
+  auto map = nativeMap();
+  IDFilter::removeEmptyIdentifications(map);
+  const auto& run = map.getIdentificationData().getRuns()[0];
+  TEST_EQUAL(run.getNumberOfIdentifications(), 3)
+  // the query link of feature 1 to an identification without matches is gone
+  TEST_EQUAL(map[1].getIDQueries().empty(), true)
+  TEST_EQUAL(map[1].getLinkedIdentifications(map.getIdentificationData()).size(), 1)
+}
+END_SECTION
+
+START_SECTION((static void removeEmptyIdentifications(FeatureMap& map)))
+{
+  FeatureMap map;
+  map.getIdentificationData() = nativeMap().getIdentificationData();
+  IDFilter::removeEmptyIdentifications(map);
+  TEST_EQUAL(map.getIdentificationData().getRuns()[0].getNumberOfIdentifications(), 3)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] static void removeUnreferencedProteins(ConsensusMap& cmap, bool include_unassigned) with identification data))
+{
+  // database sequences of a run without an inference result
+  auto map = nativeMap();
+  IDFilter::removeUnreferencedProteins(map, true);
+  TEST_EQUAL(ListUtils::concatenate(proteinAccessions(map), ","), "PROT1,PROT2,PROT3")
+  IDFilter::removeUnreferencedProteins(map, false);
+  TEST_EQUAL(ListUtils::concatenate(proteinAccessions(map), ","), "PROT1,PROT3")
+
+  // the proteins of the inference result that covers the run
+  map = nativeMap();
+  ID::InferenceResult inference;
+  inference.identifier = "inference";
+  for (const auto* accession : {"PROT1", "PROT2", "PROT4"})
+  {
+    ProteinHit hit;
+    hit.setAccession(accession);
+    inference.proteins.insertHit(hit);
+  }
+  const auto& run = map.getIdentificationData().getRuns()[0];
+  inference.inputs.push_back({run.getIdentifier(), run.getUuid(), std::nullopt, ""});
+  map.getIdentificationData().addInferenceResult(inference);
+  IDFilter::removeUnreferencedProteins(map, true);
+  const auto& hits = map.getIdentificationData().getInferenceResults()[0].proteins.getHits();
+  TEST_EQUAL(hits.size(), 2)
+  ABORT_IF(hits.size() != 2)
+  TEST_EQUAL(hits[0].getAccession(), "PROT1")
+  TEST_EQUAL(hits[1].getAccession(), "PROT2")
+  // (the database sequences stay)
+  TEST_EQUAL(proteinAccessions(map).size(), 3)
+
+  // dangling references to proteins outside the inference result: PEPTIDEB (PROT3) has none left
+  IDFilter::removeDanglingProteinReferences(map, true);
+  TEST_EQUAL(ListUtils::concatenate(matchSequences(map), ","), "PEPTIDEA,PEPTIDEA,PEPTIDEC")
+  TEST_EQUAL(map[0].getIDMatches().size(), 1)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] static void removeDanglingProteinReferences(ConsensusMap& cmap, const ProteinIdentification& ref_run, bool remove_peptides_without_reference) with identification data))
+{
+  auto map = nativeMap();
+  ProteinIdentification reference;
+  ProteinHit hit;
+  hit.setAccession("PROT1");
+  reference.insertHit(hit);
+  IDFilter::removeDanglingProteinReferences(map, reference, false);
+  // matches without remaining references stay
+  TEST_EQUAL(map.getIdentificationData().getRuns()[0].getNumberOfMatches(), 4)
+  IDFilter::removeDanglingProteinReferences(map, reference, true);
+  TEST_EQUAL(ListUtils::concatenate(matchSequences(map), ","), "PEPTIDEA,PEPTIDEA")
+}
+END_SECTION
+
+START_SECTION(([EXTRA] static std::map<std::string, std::vector<ProteinHit>> extractUnassignedProteins(ConsensusMap& cmap) with identification data))
+{
+  auto map = nativeMap();
+  const auto extracted = IDFilter::extractUnassignedProteins(map);
+  TEST_EQUAL(extracted.size(), 1)
+  ABORT_IF(extracted.size() != 1)
+  TEST_EQUAL(extracted.begin()->first, "search")
+  TEST_EQUAL(extracted.begin()->second.size(), 1)
+  ABORT_IF(extracted.begin()->second.size() != 1)
+  TEST_EQUAL(extracted.begin()->second[0].getAccession(), "PROT2")
+  TEST_EQUAL(ListUtils::concatenate(proteinAccessions(map), ","), "PROT1,PROT3")
+}
+END_SECTION
+
+START_SECTION((static void annotateBestPerPeptidePerRun(ConsensusMap& map, bool ignore_mods, bool ignore_charges, Size nr_best_spectrum)))
+{
+  auto map = nativeMap();
+  IDFilter::annotateBestPerPeptidePerRun(map, false, false, 1);
+  std::vector<std::string> annotations;
+  for (const auto& query : map.getIdentificationData().getRuns()[0].getSources()[0].identifications)
+    for (const auto& match : query.getMatches())
+      annotations.push_back(match.representation + ":" + (match.metaValueExists("best_per_peptide") ? match.getMetaValue("best_per_peptide").toString() : "-"));
+  // the top match of each identification counts; PEPTIDEB is not the top match of its identification
+  TEST_EQUAL(ListUtils::concatenate(annotations, ","), "PEPTIDEA:1,PEPTIDEB:-,PEPTIDEA:0,PEPTIDEC:1")
+}
+END_SECTION
+
+START_SECTION((static void keepBestPerPeptidePerRun(ConsensusMap& map, bool ignore_mods, bool ignore_charges, Size nr_best_spectrum)))
+{
+  auto map = nativeMap();
+  IDFilter::keepBestPerPeptidePerRun(map, false, false, 1);
+  TEST_EQUAL(ListUtils::concatenate(matchSequences(map), ","), "PEPTIDEA,PEPTIDEC")
+  // feature 1 links its identification without the match
+  TEST_EQUAL(map[1].getIDMatches().empty(), true)
+}
+END_SECTION
+
+START_SECTION((static void annotateBestPerPeptidePerRun(FeatureMap& map, bool ignore_mods, bool ignore_charges, Size nr_best_spectrum)))
+{
+  FeatureMap map;
+  map.getIdentificationData() = nativeMap().getIdentificationData();
+  // all matches are unassigned here, and all are considered (nr_best_spectrum 0)
+  IDFilter::annotateBestPerPeptidePerRun(map, false, false, 0);
+  Size best = 0;
+  for (const auto& query : map.getIdentificationData().getRuns()[0].getSources()[0].identifications)
+    for (const auto& match : query.getMatches()) best += int(match.getMetaValue("best_per_peptide"));
+  TEST_EQUAL(best, 3)
+}
+END_SECTION
+
+START_SECTION((static void keepBestPerPeptidePerRun(FeatureMap& map, bool ignore_mods, bool ignore_charges, Size nr_best_spectrum)))
+{
+  FeatureMap map;
+  map.getIdentificationData() = nativeMap().getIdentificationData();
+  IDFilter::keepBestPerPeptidePerRun(map, true, true, 0);
+  TEST_EQUAL(map.getIdentificationData().getRuns()[0].getNumberOfMatches(), 3)
+}
+END_SECTION
+
 START_SECTION((static void filterObservationMatchesByScore(IdentificationData& data, const IdentificationData::ScoreDefinition& score, double cutoff)))
 {
   using ID = IdentificationData;
@@ -1271,6 +1605,459 @@ END_SECTION
 
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
+
+START_SECTION(([EXTRA] AnnotatedMSRun: filterHitsByScore, keepNBestHits, keepHitsMatchingProteins on identification data))
+{
+  using ID = IdentificationData;
+  // two MS2 spectra and an MS1 spectrum; the identification of each MS2 spectrum has matches with scores 10, 20, 30
+  // that refer to proteins P1, P2 and the absent protein P3; the MS1 spectrum links an identification of P2 (score 5)
+  const auto make = []() {
+    MSExperiment exp;
+    for (UInt level : {2u, 2u, 1u})
+    {
+      MSSpectrum spectrum;
+      spectrum.setMSLevel(level);
+      exp.addSpectrum(spectrum);
+    }
+    AnnotatedMSRun annotated(std::move(exp));
+    auto& run = annotated.getIdentificationData().addRun("search");
+    ID::ScoreDefinition score;
+    score.name = "score";
+    run.setPrimaryScore(run.addScore(score));
+    ID::Database database;
+    database.path = "proteins.fasta";
+    const auto db = run.addDatabase(database);
+    run.setDatabaseSequences(std::vector<ID::DatabaseSequence> {{db, "P1"}, {db, "P2"}});
+    const auto source = run.addSource(ID::SourceFile());
+    const auto add = [&](Size spectrum, const std::vector<std::pair<std::string, std::vector<std::string>>>& matches, double first_score) {
+      const auto query = run.addIdentification(source, ID::Observation());
+      double value = first_score;
+      for (const auto& [sequence, accessions] : matches)
+      {
+        ID::MatchData match;
+        match.representation = sequence;
+        for (const auto& accession : accessions) match.sequence_evidence.push_back({db, accession, std::nullopt, std::nullopt, 0, 0});
+        run.addMatch(query, match, {value});
+        value += 10.0;
+      }
+      annotated.addSpectrumIDQuery(spectrum, {run.getUuid(), query});
+    };
+    add(0, {{"PEPA", {"P1"}}, {"PEPB", {"P2"}}, {"PEPC", {"P1", "P3"}}}, 10.0);
+    add(1, {{"PEPD", {"P2"}}, {"PEPE", {"P2"}}, {"PEPF", {"P3"}}}, 10.0);
+    add(2, {{"PEPG", {"P2"}}}, 5.0);
+    return annotated;
+  };
+  const auto representations = [](const AnnotatedMSRun& annotated, Size spectrum) {
+    std::vector<std::string> result;
+    for (const auto& identification : annotated.getSpectrumIdentifications(spectrum))
+    {
+      for (const auto* match : identification.matches) result.push_back(match->representation);
+    }
+    return ListUtils::concatenate(result, ",");
+  };
+  const auto evidence = [](const AnnotatedMSRun& annotated, const std::string& sequence) {
+    for (const auto& source : annotated.getIdentificationData().getRuns()[0].getSources())
+    {
+      for (const auto& query : source.identifications)
+      {
+        for (const auto& match : query.getMatches())
+        {
+          if (match.representation != sequence) continue;
+          std::vector<std::string> accessions;
+          for (const auto& item : match.sequence_evidence) accessions.push_back(item.accession);
+          return ListUtils::concatenate(accessions, ",");
+        }
+      }
+    }
+    return std::string("-");
+  };
+  const auto proteins = [](const AnnotatedMSRun& annotated) {
+    std::vector<std::string> accessions;
+    for (const auto& sequence : *annotated.getIdentificationData().getRuns()[0].getDatabaseSequences()) accessions.push_back(sequence.accession);
+    return ListUtils::concatenate(accessions, ",");
+  };
+
+  // matches with a score below 15 go, their identifications stay; evidence of absent proteins goes
+  AnnotatedMSRun annotated = make();
+  IDFilter::filterHitsByScore(annotated, 15.0, 0.0);
+  TEST_EQUAL(representations(annotated, 0), "PEPB,PEPC")
+  TEST_EQUAL(representations(annotated, 1), "PEPE,PEPF")
+  TEST_EQUAL(annotated.getSpectrumIdentifications(2).size(), 1)
+  TEST_EQUAL(representations(annotated, 2), "")
+  TEST_EQUAL(evidence(annotated, "PEPC"), "P1")
+  TEST_EQUAL(evidence(annotated, "PEPF"), "")
+  TEST_EQUAL(proteins(annotated), "P1,P2")
+
+  // the best match of each identification; evidence of absent proteins goes (the matches stay); proteins that no match
+  // refers to go
+  annotated = make();
+  IDFilter::keepNBestHits(annotated, 1);
+  TEST_EQUAL(representations(annotated, 0), "PEPC")
+  TEST_EQUAL(representations(annotated, 1), "PEPF")
+  TEST_EQUAL(representations(annotated, 2), "PEPG")
+  TEST_EQUAL(evidence(annotated, "PEPC"), "P1")
+  TEST_EQUAL(evidence(annotated, "PEPF"), "")
+  TEST_EQUAL(proteins(annotated), "P1,P2")
+  annotated.eraseMatches([](const ID::Run&, const ID::Identification&, const ID::Match& match) { return match.representation == "PEPG"; });
+  IDFilter::keepNBestHits(annotated, 1);
+  TEST_EQUAL(proteins(annotated), "P1")
+
+  // matches of MS2 spectra that refer to none of the proteins go, and identifications left without matches
+  annotated = make();
+  std::vector<FASTAFile::FASTAEntry> fasta(1);
+  fasta[0].identifier = "P1";
+  IDFilter::keepHitsMatchingProteins(annotated, fasta);
+  TEST_EQUAL(proteins(annotated), "P1")
+  TEST_EQUAL(representations(annotated, 0), "PEPA,PEPC")
+  TEST_EQUAL(annotated.getSpectrumIDQueries(1).empty(), true)
+  TEST_EQUAL(representations(annotated, 2), "PEPG") // MS1
+}
+END_SECTION
+
+
+START_SECTION(([EXTRA] filters of identification data: as their counterparts for peptide identifications))
+{
+  using Native = std::function<void(IdentificationData&)>;
+  using Legacy = std::function<void(vector<ProteinIdentification>&, PeptideIdentificationList&)>;
+  struct Case
+  {
+    std::string name;
+    Native native;
+    Legacy legacy;
+    bool any_order = false; ///< the counterpart reorders the peptide identifications
+  };
+  const std::set<std::string> accessions {"S53854"};
+  const std::set<std::string> oxidation {"Oxidation (M)"};
+  const std::vector<std::string> sequences {"DLEPGTDYEVTVSTLFGR", "MSLLSNMISIVKVGYNAR"};
+  ProteaseDigestion trypsin;
+  trypsin.setEnzyme("Trypsin");
+  const std::vector<Case> cases {
+    {"RT", [](auto& data) { IDFilter::filterPeptidesByRT(data, 100.0, 300.0); },
+           [](auto&, auto& peptides) { IDFilter::filterPeptidesByRT(peptides, 100.0, 300.0); }},
+    {"m/z", [](auto& data) { IDFilter::filterPeptidesByMZ(data, 900.0, 1000.0); },
+            [](auto&, auto& peptides) { IDFilter::filterPeptidesByMZ(peptides, 900.0, 1000.0); }},
+    {"duplicates", [](auto& data) { IDFilter::removeDuplicatePeptideHits(data); },
+                   [](auto&, auto& peptides) { IDFilter::removeDuplicatePeptideHits(peptides); }},
+    {"RT p-value", [](auto& data) { IDFilter::filterPeptidesByRTPredictPValue(data, "predicted_RT_p_value", 0.75); },
+                   [](auto&, auto& peptides) { IDFilter::filterPeptidesByRTPredictPValue(peptides, "predicted_RT_p_value", 0.75); }},
+    {"whitelist proteins", [&](auto& data) { IDFilter::keepHitsMatchingProteins(data, accessions); },
+                           [&](auto& proteins, auto& peptides) {
+                             IDFilter::keepHitsMatchingProteins(peptides, accessions);
+                             IDFilter::keepHitsMatchingProteins(proteins, accessions);
+                           }},
+    {"blacklist proteins", [&](auto& data) { IDFilter::removeHitsMatchingProteins(data, accessions); },
+                           [&](auto& proteins, auto& peptides) {
+                             IDFilter::removeHitsMatchingProteins(peptides, accessions);
+                             IDFilter::removeHitsMatchingProteins(proteins, accessions);
+                           }},
+    {"whitelist peptides", [&](auto& data) { IDFilter::keepPeptidesWithMatchingSequences(data, {sequences.begin(), sequences.end()}, true); },
+                           [&](auto&, auto& peptides) { IDFilter::keepPeptidesWithMatchingSequences(peptides, withSequences(sequences), true); }},
+    {"blacklist peptides", [&](auto& data) { IDFilter::removePeptidesWithMatchingSequences(data, {sequences.begin(), sequences.end()}, false); },
+                           [&](auto&, auto& peptides) { IDFilter::removePeptidesWithMatchingSequences(peptides, withSequences(sequences), false); }},
+    {"whitelist modifications", [&](auto& data) { IDFilter::keepPeptidesWithMatchingModifications(data, oxidation); },
+                                [&](auto&, auto& peptides) { IDFilter::keepPeptidesWithMatchingModifications(peptides, oxidation); }},
+    {"modified", [](auto& data) { IDFilter::keepPeptidesWithMatchingModifications(data, {}); },
+                 [](auto&, auto& peptides) { IDFilter::keepPeptidesWithMatchingModifications(peptides, {}); }},
+    {"blacklist modifications", [&](auto& data) { IDFilter::removePeptidesWithMatchingModifications(data, oxidation); },
+                                [&](auto&, auto& peptides) { IDFilter::removePeptidesWithMatchingModifications(peptides, oxidation); }},
+    {"regex", [](auto& data) { IDFilter::removePeptidesWithMatchingRegEx(data, "^MS"); },
+              [](auto&, auto& peptides) { IDFilter::removePeptidesWithMatchingRegEx(peptides, "^MS"); }},
+    {"best", [](auto& data) {
+               IDFilter::sortMatchesByScore(data);
+               IDFilter::keepBestPeptideHits(data, false);
+             },
+             [](auto&, auto& peptides) { IDFilter::keepBestPeptideHits(peptides, false); }},
+    {"best (strict)", [](auto& data) {
+                        IDFilter::sortMatchesByScore(data);
+                        IDFilter::keepBestPeptideHits(data, true);
+                      },
+                      [](auto&, auto& peptides) { IDFilter::keepBestPeptideHits(peptides, true); }},
+    {"length", [](auto& data) { IDFilter::filterPeptidesByLength(data, 18, 18); },
+               [](auto&, auto& peptides) { IDFilter::filterPeptidesByLength(peptides, 18, 18); }},
+    {"minimum length", [](auto& data) { IDFilter::filterPeptidesByLength(data, 19); },
+                       [](auto&, auto& peptides) { IDFilter::filterPeptidesByLength(peptides, 19); }},
+    {"charge", [](auto& data) { IDFilter::filterPeptidesByCharge(data, 2, 3); },
+               [](auto&, auto& peptides) { IDFilter::filterPeptidesByCharge(peptides, 2, 3); }},
+    {"score", [](auto& data) { IDFilter::filterHitsByScore(data, 30.0); },
+              [](auto&, auto& peptides) { IDFilter::filterHitsByScore(peptides, 30.0); }},
+    {"score type (main score)", [](auto& data) { IDFilter::filterHitsByScore(data, 30.0, IDScoreSwitcherAlgorithm::ScoreType::RAW); },
+                                [](auto&, auto& peptides) { IDFilter::filterHitsByScore(peptides.getData(), 30.0, IDScoreSwitcherAlgorithm::ScoreType::RAW); }},
+    {"score type (missing)", [](auto& data) { IDFilter::filterHitsByScore(data, 0.05, IDScoreSwitcherAlgorithm::ScoreType::PEP); },
+                             [](auto&, auto& peptides) { IDFilter::filterHitsByScore(peptides.getData(), 0.05, IDScoreSwitcherAlgorithm::ScoreType::PEP); }},
+    {"N best spectra", [](auto& data) {
+                         IDFilter::sortMatchesByScore(data);
+                         IDFilter::keepNBestSpectra(data, 3);
+                       },
+                       [](auto&, auto& peptides) { IDFilter::keepNBestSpectra(peptides, 3); }, true},
+    {"N random spectra", [](auto& data) { IDFilter::keepNRandomSpectra(data, 2, 7); },
+                         [](auto&, auto& peptides) {
+                           // as the IDFilter tool draws peptide identifications with hits
+                           std::vector<Size> chosen;
+                           for (Size i = 0; i < peptides.size(); ++i)
+                           {
+                             if (!peptides[i].getHits().empty()) chosen.push_back(i);
+                           }
+                           Math::RandomShuffler shuffler(7);
+                           shuffler.portable_random_shuffle(chosen.begin(), chosen.end());
+                           chosen.resize(std::min<Size>(2, chosen.size()));
+                           std::sort(chosen.begin(), chosen.end());
+                           PeptideIdentificationList kept;
+                           for (Size i : chosen) kept.push_back(peptides[i]);
+                           peptides = kept;
+                         }},
+    {"N best hits", [](auto& data) {
+                      IDFilter::sortMatchesByScore(data);
+                      IDFilter::keepNBestPeptideHits(data, 1);
+                    },
+                    [](auto&, auto& peptides) { IDFilter::keepNBestHits(peptides, 1); }},
+    {"best per peptide", [](auto& data) {
+                           IDFilter::sortMatchesByScore(data);
+                           IDFilter::keepBestPerPeptide(data, true, true, 1);
+                         },
+                         [](auto&, auto& peptides) { IDFilter::keepBestPerPeptide(peptides, true, true, 1); }},
+    {"best per modified peptide and charge", [](auto& data) {
+                                               IDFilter::sortMatchesByScore(data);
+                                               IDFilter::keepBestPerPeptide(data, false, false, 0);
+                                             },
+                                             [](auto&, auto& peptides) { IDFilter::keepBestPerPeptide(peptides, false, false, 0); }},
+    {"rank", [](auto& data) {
+               IDFilter::sortMatchesByScore(data);
+               IDFilter::filterHitsByRank(data, 2, 2);
+             },
+             [](auto&, auto& peptides) { IDFilter::filterHitsByRank(peptides, 2, 2); }},
+    {"m/z error", [](auto& data) { IDFilter::filterPeptidesByMZError(data, 1.0, true); },
+                  [](auto&, auto& peptides) { IDFilter::filterPeptidesByMZError(peptides, 1.0, true); }},
+    {"decoys", [](auto& data) { IDFilter::removeDecoyHits(data); },
+               [](auto& proteins, auto& peptides) {
+                 IDFilter::removeDecoyHits(peptides);
+                 IDFilter::removeDecoyHits(proteins);
+               }},
+    {"unique peptides", [](auto& data) { IDFilter::keepUniquePeptidesPerProtein(data); },
+                        [](auto&, auto& peptides) { IDFilter::keepUniquePeptidesPerProtein(peptides); }},
+    {"unreferenced proteins", [](auto& data) { IDFilter::removeUnreferencedProteins(data); },
+                              [](auto& proteins, auto& peptides) { IDFilter::removeUnreferencedProteins(proteins, peptides); }},
+    {"dangling references", [&](auto& data) {
+                              IDFilter::editProteinRuns(data, [&](auto& proteins) { IDFilter::removeHitsMatchingProteins(proteins, accessions); });
+                              IDFilter::removeDanglingProteinReferences(data, true);
+                            },
+                            [&](auto& proteins, auto& peptides) {
+                              IDFilter::removeHitsMatchingProteins(proteins, accessions);
+                              IDFilter::removeDanglingProteinReferences(peptides, proteins, true);
+                            }},
+    {"empty identifications", [](auto& data) {
+                                IDFilter::filterHitsByScore(data, 39.0);
+                                IDFilter::removeEmptyIdentifications(data);
+                              },
+                              [](auto&, auto& peptides) {
+                                IDFilter::filterHitsByScore(peptides, 39.0);
+                                IDFilter::removeEmptyIdentifications(peptides);
+                              }},
+    {"missed cleavages", [&](auto& data) { IDFilter::PeptideDigestionFilter(trypsin, 0, 0).filterPeptideSequences(data); },
+                         [&](auto&, auto& peptides) {
+                           IDFilter::PeptideDigestionFilter filter(trypsin, 0, 0);
+                           for (auto& peptide : peptides) filter.filterPeptideSequences(peptide.getHits());
+                         }},
+    {"protein runs", [](auto& data) {
+                       IDFilter::editProteinRuns(data, [](auto& proteins) {
+                         IDFilter::keepNBestHits(proteins, 2);
+                         for (auto& run : proteins)
+                         {
+                           IDFilter::updateProteinGroups(run.getIndistinguishableProteins(), run.getHits());
+                           IDFilter::updateProteinGroups(run.getProteinGroups(), run.getHits());
+                         }
+                       });
+                     },
+                     [](auto& proteins, auto&) {
+                       IDFilter::keepNBestHits(proteins, 2);
+                       for (auto& run : proteins)
+                       {
+                         IDFilter::updateProteinGroups(run.getIndistinguishableProteins(), run.getHits());
+                         IDFilter::updateProteinGroups(run.getProteinGroups(), run.getHits());
+                       }
+                     }},
+  };
+
+  // both are compared as export writes them after importing them
+  const auto normalized = [](const vector<ProteinIdentification>& proteins, const PeptideIdentificationList& peptides) {
+    return IdentificationDataAdapter::toLegacy(IdentificationDataAdapter::fromLegacy(proteins, peptides));
+  };
+  const auto byRT = [](PeptideIdentificationList peptides) {
+    std::stable_sort(peptides.begin(), peptides.end(), [](const auto& a, const auto& b) { return a.getRT() < b.getRT(); });
+    return peptides;
+  };
+  vector<ProteinIdentification> input_proteins;
+  PeptideIdentificationList input_peptides;
+  legacyInput(input_proteins, input_peptides);
+  const auto unfiltered = normalized(input_proteins, input_peptides);
+  for (const auto& test : cases)
+  {
+    STATUS(test.name)
+    auto proteins = input_proteins;
+    auto peptides = input_peptides;
+    auto data = IdentificationDataAdapter::fromLegacy(proteins, peptides);
+    test.native(data);
+    test.legacy(proteins, peptides);
+    const auto expected = normalized(proteins, peptides);
+    const auto actual = IdentificationDataAdapter::toLegacy(data);
+    TEST_EQUAL(IDFilter::countHits(actual.peptides), IDFilter::countHits(expected.peptides))
+    TEST_EQUAL(IDFilter::countHits(actual.proteins), IDFilter::countHits(expected.proteins))
+    TEST_TRUE(test.any_order ? byRT(actual.peptides) == byRT(expected.peptides) : actual.peptides == expected.peptides)
+    TEST_TRUE(actual.proteins == expected.proteins)
+    // the filter does something
+    TEST_FALSE(expected.peptides == unfiltered.peptides && expected.proteins == unfiltered.proteins)
+  }
+}
+END_SECTION
+
+START_SECTION(([EXTRA] static Size removeMatches(ConsensusMap& map, const MatchPredicate& remove) and removeIdentifications()))
+{
+  // the links of the features stay consistent
+  auto map = nativeMap();
+  TEST_EQUAL(IDFilter::removeMatches(map, [](const ID::Run&, const ID::Identification&, const ID::Match& match) { return match.representation == "PEPTIDEB"; }), 1)
+  TEST_EQUAL(ListUtils::concatenate(matchSequences(map), ","), "PEPTIDEA,PEPTIDEA,PEPTIDEC")
+  TEST_EQUAL(map[0].getIDMatches().size(), 1)
+  // feature 1 linked identification 5 (without matches), which goes
+  TEST_EQUAL(IDFilter::removeIdentifications(map, [](const ID::Run&, const ID::Identification& query) { return query.getMatches().empty(); }), 2)
+  TEST_EQUAL(map[1].getIDQueries().empty(), true)
+  TEST_EQUAL(map.getIdentificationData().getRuns()[0].getNumberOfIdentifications(), 3)
+
+  // identification data without a map
+  auto data = nativeMap().getIdentificationData();
+  TEST_EQUAL(IDFilter::removeMatches(data, [](const ID::Run&, const ID::Identification&, const ID::Match& match) { return match.representation == "PEPTIDEA"; }), 2)
+  // identification 2 is left without matches, 4 and 5 have none
+  TEST_EQUAL(IDFilter::removeIdentifications(data, [](const ID::Run&, const ID::Identification& query) { return query.getMatches().empty(); }), 3)
+  TEST_EQUAL(data.getRuns()[0].getNumberOfMatches(), 2)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] static DataValue legacyMetaValue(const IdentificationData::Run& run, const IdentificationData::Match& match, const std::string& key)))
+{
+  ID data;
+  auto& run = data.addRun("search");
+  ID::ScoreDefinition primary, pep;
+  primary.name = "q-value";
+  primary.higher_better = false;
+  pep.name = "Posterior Error Probability";
+  pep.higher_better = false;
+  run.setPrimaryScore(run.addScore(primary));
+  run.addScore(pep);
+  const auto query = run.addIdentification(run.addSource({}), ID::Observation {});
+  ID::MatchData match_data;
+  match_data.representation = "PEPTIDEK";
+  match_data.target_decoy = ID::TargetDecoy::DECOY;
+  match_data.setMetaValue("protein_references", "unique");
+  const auto& match = run.getMatch(run.addMatch(query, match_data, {0.01, 0.2}));
+  // the meta values of the peptide hit that export writes (the definition of the supplementary score is not kept)
+  IdentificationDataAdapter::ExportOptions options;
+  options.loss_policy = IdentificationDataAdapter::LossPolicy::ALLOW;
+  const auto hit = IdentificationDataAdapter::toLegacy(data, options).peptides[0].getHits()[0];
+  for (const std::string key : {"protein_references", "Posterior Error Probability", "target_decoy"})
+  {
+    TEST_EQUAL(IDFilter::legacyMetaValue(run, match, key), hit.getMetaValue(key))
+  }
+  // the primary score is the score of the hit, not a meta value
+  TEST_EQUAL(IDFilter::legacyMetaValue(run, match, "q-value").isEmpty(), true)
+  TEST_EQUAL(IDFilter::legacyMetaValue(run, match, "missing").isEmpty(), true)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] static void sortMatchesByScore(IdentificationData& data)))
+{
+  // q-values: lower is better; equal ones keep their order
+  auto data = nativeMap().getIdentificationData();
+  auto& run = data.getRun("search");
+  const auto query = run.getSources()[0].identifications[0].getId();
+  ID::MatchData match;
+  match.representation = "PEPTIDED";
+  run.addMatch(query, match, {0.001});
+  match.representation = "PEPTIDEE";
+  run.addMatch(query, match, {0.05});
+  IDFilter::sortMatchesByScore(data);
+  std::vector<std::string> order;
+  for (const auto& item : data.getRuns()[0].getIdentification(query).getMatches()) order.push_back(item.representation);
+  TEST_EQUAL(ListUtils::concatenate(order, ","), "PEPTIDED,PEPTIDEA,PEPTIDEB,PEPTIDEE")
+}
+END_SECTION
+
+START_SECTION(([EXTRA] static void editProteinRuns(IdentificationData& data, const std::function<void(std::vector<ProteinIdentification>&)>& edit)))
+{
+  // a run without an inference result: its database sequences are the protein hits
+  auto data = nativeMap().getIdentificationData();
+  IDFilter::editProteinRuns(data, [](vector<ProteinIdentification>& proteins) {
+    TEST_EQUAL(proteins.size(), 1)
+    auto& hits = proteins[0].getHits();
+    TEST_EQUAL(hits.size(), 3)
+    std::reverse(hits.begin(), hits.end());
+    hits.pop_back();
+  });
+  std::vector<std::string> accessions;
+  for (const auto& sequence : *data.getRuns()[0].getDatabaseSequences()) accessions.push_back(sequence.accession);
+  TEST_EQUAL(ListUtils::concatenate(accessions, ","), "PROT3,PROT2")
+  // proteins cannot be added
+  TEST_EXCEPTION(Exception::InvalidParameter, IDFilter::editProteinRuns(data, [](vector<ProteinIdentification>& proteins) {
+    proteins[0].insertHit(ProteinHit(0.0, 1, "PROT4", ""));
+  }))
+  TEST_EXCEPTION(Exception::InvalidParameter, IDFilter::editProteinRuns(data, [](vector<ProteinIdentification>& proteins) { proteins.emplace_back(); }))
+
+  // an inference result takes its groups and meta values, e.g. the cutoff the groups were filtered with
+  ID::InferenceResult inference;
+  inference.identifier = "inference";
+  inference.proteins.setScoreType("Posterior Probability");
+  inference.proteins.setHigherScoreBetter(true);
+  for (const auto* accession : {"PROT2", "PROT3"})
+  {
+    ProteinHit hit;
+    hit.setAccession(accession);
+    inference.proteins.insertHit(hit);
+  }
+  for (const auto& [accession, probability] : {std::pair<std::string, double>{"PROT2", 0.999}, {"PROT3", 0.5}})
+  {
+    ProteinIdentification::ProteinGroup group;
+    group.accessions = {accession};
+    group.probability = probability;
+    inference.proteins.getIndistinguishableProteins().push_back(group);
+  }
+  const auto& run = data.getRuns()[0];
+  inference.inputs.push_back({run.getIdentifier(), run.getUuid(), std::nullopt, ""});
+  data.addInferenceResult(inference);
+  IDFilter::editProteinRuns(data, [](vector<ProteinIdentification>& proteins) {
+    TEST_EQUAL(proteins.size(), 1) // (the run has an inference result now)
+    IDFilter::filterGroupsByScore(proteins[0].getIndistinguishableProteins(), 0.99, true);
+    IDFilter::recordGroupScoreThreshold(proteins[0], 0.99);
+  });
+  const auto& edited = data.getInferenceResults()[0].proteins;
+  TEST_EQUAL(edited.getIndistinguishableProteins().size(), 1)
+  TEST_REAL_SIMILAR(edited.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD), 0.99)
+  TEST_EQUAL(edited.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD_TYPE), "Posterior Probability")
+}
+END_SECTION
+
+START_SECTION(([EXTRA] void DigestionFilter::filterPeptideEvidences(IdentificationData& data)))
+{
+  std::vector<FASTAFile::FASTAEntry> proteins(1, FASTAFile::FASTAEntry("P02769", "", "MKWVTFISLLLLFSSAYSRGVFRR"));
+  ProteaseDigestion digestion;
+  digestion.setEnzyme("Trypsin");
+  IDFilter::DigestionFilter filter(proteins, digestion, true, false);
+  ID data;
+  auto& run = data.addRun("search");
+  ID::ScoreDefinition score;
+  score.name = "score";
+  run.setPrimaryScore(run.addScore(score));
+  ID::Database database;
+  database.path = "proteins.fasta";
+  const auto db = run.addDatabase(database);
+  ID::MatchData match;
+  match.representation = "WVTFISLLLLFSSAYSR";
+  // a tryptic product (2..18) and none (2..19, see DigestionFilter::operator())
+  match.sequence_evidence.push_back({db, "P02769", 2u, 18u, 'K', 'G'});
+  match.sequence_evidence.push_back({db, "P02769", 2u, 19u, 'K', 'V'});
+  run.addMatch(run.addIdentification(run.addSource({}), ID::Observation {}), match, {1.0});
+  filter.filterPeptideEvidences(data);
+  const auto& evidence = data.getRuns()[0].getSources()[0].identifications[0].getMatches()[0].sequence_evidence;
+  TEST_EQUAL(evidence.size(), 1)
+  TEST_EQUAL(*evidence[0].end, 18)
+}
+END_SECTION
 
 START_SECTION((static void recordGroupScoreThreshold(ProteinIdentification& protein_id, double threshold_score)))
 {
@@ -1451,6 +2238,7 @@ START_SECTION((static void keepNBestHits(AnnotatedMSRun& annotated_data, Size n)
     }
     PeptideHit hit;
     hit.setScore(score);
+    hit.setSequence(AASequence::fromString("PEPTIDE")); // (a match of identification data needs a sequence)
     hit.setPeptideEvidences(evs);
     return hit;
   };
@@ -1458,18 +2246,33 @@ START_SECTION((static void keepNBestHits(AnnotatedMSRun& annotated_data, Size n)
   for (PeptideIdentification* pep : {&pep1, &pep2, &pep3})
   {
     pep->setIdentifier("run");
+    pep->setScoreType("score"); // (identification data keeps the scores of hits only under a score type)
     pep->setHigherScoreBetter(true);
   }
   pep1.setHits({make_hit(1.0, {"P3"}), make_hit(5.0, {"P1", "DANGLING"}), make_hit(3.0, {"P2"})});
   pep2.setHits({make_hit(2.0, {"DANGLING"})});
   // pep3 has no hits: stays (IDs belong to spectra)
 
-  AnnotatedMSRun run;
-  run.setProteinIdentifications({prot});
-  run.setPeptideIdentifications(PeptideIdentificationList{pep1, pep2, pep3});
+  // the identifications of an AnnotatedMSRun are identification data: import the peptide identifications, link one to
+  // each spectrum, and export them again for the checks
+  MSExperiment exp;
+  exp.resize(3);
+  AnnotatedMSRun run(std::move(exp));
+  IdentificationDataConverter::importIDs(run.getIdentificationData(), {prot}, PeptideIdentificationList{pep1, pep2, pep3});
+  Size spectrum = 0;
+  for (const auto& id_run : run.getIdentificationData().getRuns())
+  {
+    for (const auto& source : id_run.getSources())
+    {
+      for (const auto& query : source.identifications) run.addSpectrumIDQuery(spectrum++, {id_run.getUuid(), query.getId()});
+    }
+  }
+  TEST_EQUAL(spectrum, 3)
   IDFilter::keepNBestHits(run, 1);
 
-  const PeptideIdentificationList& peps = run.getPeptideIdentifications();
+  vector<ProteinIdentification> proteins;
+  PeptideIdentificationList peps;
+  IdentificationDataConverter::exportIDs(run.getIdentificationData(), proteins, peps);
   TEST_EQUAL(peps.size(), 3)
   // N best hits per spectrum:
   TEST_EQUAL(peps[0].getHits().size(), 1)
@@ -1482,7 +2285,8 @@ START_SECTION((static void keepNBestHits(AnnotatedMSRun& annotated_data, Size n)
   TEST_EQUAL(peps[1].getHits()[0].getPeptideEvidences().empty(), true)
   TEST_EQUAL(peps[2].getHits().empty(), true)
   // protein hits that are no longer referenced are removed:
-  const vector<ProteinHit>& prot_hits = run.getProteinIdentifications()[0].getHits();
+  ABORT_IF(proteins.size() != 1)
+  const vector<ProteinHit>& prot_hits = proteins[0].getHits();
   TEST_EQUAL(prot_hits.size(), 1)
   TEST_EQUAL(prot_hits[0].getAccession(), "P1")
 }

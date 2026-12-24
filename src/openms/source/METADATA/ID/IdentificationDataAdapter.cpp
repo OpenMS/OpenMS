@@ -22,6 +22,7 @@
 #include <set>
 #include <tuple>
 #include <type_traits>
+#include <unordered_set>
 
 namespace OpenMS
 {
@@ -202,27 +203,10 @@ namespace
     if (! files.empty()) proteins.setPrimaryMSRunPath(files);
     if (run.getDatabaseSequences())
     {
-      std::vector<ProteinHit> hits;
       for (const auto& sequence : *run.getDatabaseSequences())
-      {
-        ProteinHit hit;
-        static_cast<MetaInfoInterface&>(hit) = sequence;
-        hit.setAccession(sequence.accession);
-        hit.setSequence(sequence.sequence);
-        // ProteinHit stores the description as metadata; an empty one is not written.
-        if (! sequence.description.empty()) hit.setDescription(sequence.description);
         if (sequence.target_decoy == ID::TargetDecoy::BOTH)
           loss(result, options, "Legacy proteins cannot represent a combined target/decoy database sequence");
-        else
-        {
-          const auto state = sequence.target_decoy == ID::TargetDecoy::TARGET  ? ProteinHit::TargetDecoyType::TARGET
-                             : sequence.target_decoy == ID::TargetDecoy::DECOY ? ProteinHit::TargetDecoyType::DECOY
-                                                                               : ProteinHit::TargetDecoyType::UNKNOWN;
-          if (legacyTargetDecoy(hit, true) != sequence.target_decoy) hit.setTargetDecoyType(state);
-        }
-        hits.push_back(std::move(hit));
-      }
-      proteins.setHits(hits);
+      proteins.setHits(Adapter::proteinHits(run));
     }
     return proteins;
   }
@@ -424,26 +408,6 @@ namespace
     return locations;
   }
 
-  void collectFeatures(const std::vector<Feature>& features,
-                       std::vector<Size> prefix,
-                       PeptideIdentificationList& peptides,
-                       std::vector<Adapter::FeatureAssociation>& locations)
-  {
-    for (Size i = 0; i < features.size(); ++i)
-    {
-      auto path = prefix;
-      path.push_back(i);
-      for (const auto& item : features[i].getPeptideIdentifications())
-      {
-        peptides.push_back(item);
-        Adapter::FeatureAssociation association;
-        association.feature_path = path;
-        locations.push_back(std::move(association));
-      }
-      collectFeatures(features[i].getSubordinates(), path, peptides, locations);
-    }
-  }
-
   /// Whether export rebuilds the legacy protein run @p original exactly from the settings and database sequences
   /// of @p run, so that an inference result holding @p original would only repeat them.
   bool rebuildsLegacyProteins(const ID::Run& run, const ProteinIdentification& original)
@@ -471,15 +435,6 @@ namespace
     if (rebuildsLegacyProteins(run, original)) return true;
     run.setSettings(previous);
     return false;
-  }
-
-  void clearFeatures(std::vector<Feature>& features)
-  {
-    for (auto& feature : features)
-    {
-      feature.getPeptideIdentifications().clear();
-      clearFeatures(feature.getSubordinates());
-    }
   }
 
   PeptideIdentification
@@ -736,6 +691,166 @@ IdentificationDataAdapter::ImportResult IdentificationDataAdapter::importLegacy(
   return result;
 }
 
+namespace
+{
+  /// replacePrimaryScore(), keeping the previous score as the meta value @p previous_name (unless null) of the matches
+  void replacePrimary(ID& data, const ID::ScoreDefinition& definition, const std::function<double(const ID::Run&, const ID::Match&, double)>& value,
+                      const std::string* previous_name, bool keep_different)
+  {
+    const auto previous = data.getPrimaryScoreDefinition();
+    if (! previous) return;
+    std::vector<std::string> names;
+    for (const auto& run : data.getRuns())
+      if (! run.getScoreDefinitions().empty() || run.getNumberOfMatches()) names.push_back(run.getIdentifier());
+    for (const auto& name : names)
+    {
+      auto& run = data.getRun(name);
+      IdentificationDataAdapter::keepLegacyProteinScoreType(run);
+      // Values first: adding a score invalidates bound views.
+      std::vector<std::tuple<ID::MatchId, double, double>> values;
+      values.reserve(run.getNumberOfMatches());
+      const auto current = run.bindScore(*run.getPrimaryScore());
+      for (const auto& source : run.getSources())
+        for (const auto& query : source.identifications)
+          for (const auto& match : query.getMatches())
+          {
+            const double old = *current(match);
+            values.emplace_back(match.getId(), old, value(run, match, old));
+          }
+      const auto score = run.addScore(definition);
+      for (const auto& [id, old, replacement] : values)
+        run.setScore(id, score, replacement);
+      if (previous_name == nullptr) continue;
+      for (const auto& [id, old, replacement] : values)
+      {
+        ID::MatchData match = run.getMatch(id);
+        const DataValue& existing = match.getMetaValue(*previous_name);
+        if (keep_different && ! existing.isEmpty())
+        {
+          // The relative tolerance of IDScoreSwitcherAlgorithm
+          if (std::fabs((double(existing) - old) * 2.0 / (double(existing) + old)) > 1e-6) match.setMetaValue(*previous_name + "~", old);
+        }
+        else
+        {
+          match.setMetaValue(*previous_name, old);
+        }
+        run.replaceMatch(id, match);
+      }
+    }
+    data.setPrimaryScore(definition);
+    if (! (*previous == definition)) data.removeScore(*previous);
+  }
+} // namespace
+
+void IdentificationDataAdapter::replacePrimaryScore(ID& data, const ID::ScoreDefinition& definition,
+                                                    const std::function<double(const ID::Run&, const ID::Match&, double)>& value,
+                                                    const std::string& previous_suffix, bool keep_different, const std::string& previous_meta)
+{
+  const auto previous = data.getPrimaryScoreDefinition();
+  if (! previous) return;
+  const std::string previous_name = previous_meta.empty() ? previous->name + previous_suffix : previous_meta;
+  // An invalid meta value name throws here, before any run gets the new score (as in FalseDiscoveryRate::apply()).
+  MetaInfoInterface::metaRegistry().registerName(previous_name);
+  if (keep_different) MetaInfoInterface::metaRegistry().registerName(previous_name + "~");
+  replacePrimary(data, definition, value, &previous_name, keep_different);
+}
+
+void IdentificationDataAdapter::replacePrimaryScore(ID& data, const ID::ScoreDefinition& definition,
+                                                    const std::function<double(const ID::Run&, const ID::Match&, double)>& value)
+{
+  replacePrimary(data, definition, value, nullptr, false);
+}
+
+std::string IdentificationDataAdapter::legacyIdentifier(const ID::Run& run)
+{
+  return run.getSettings().metaValueExists(LEGACY_RUN) ? run.getSettings().getMetaValue(LEGACY_RUN).toString() : run.getIdentifier();
+}
+
+ID::Run& IdentificationDataAdapter::unscoredRun(ID& data, const std::string& identifier)
+{
+  auto& run = data.getRun(identifier);
+  if (! run.getPrimaryScore()) return run;
+  const auto legacy = legacyIdentifier(run);
+  const auto settings_of = [](const ID::Run& item) {
+    auto settings = item.getSettings();
+    settings.removeMetaValue(LEGACY_RUN);
+    return settings;
+  };
+  const auto files_of = [](const ID::Run& item) {
+    std::vector<ID::SourceFile> files;
+    for (const auto& source : item.getSources())
+      files.push_back(source.file);
+    return files;
+  };
+  for (const auto& other : data.getRuns())
+  {
+    if (! other.getScoreDefinitions().empty() || other.getMoleculeKind() != run.getMoleculeKind() || legacyIdentifier(other) != legacy) continue;
+    if (settings_of(other) == settings_of(run) && files_of(other) == files_of(run) && other.getDatabases() == run.getDatabases()
+        && other.getDatabaseSequences() == run.getDatabaseSequences())
+      return data.getRun(other.getIdentifier());
+  }
+  // A new run, named as import names the runs of another score type
+  std::string name;
+  Size suffix = 1;
+  do
+  {
+    name = legacy + ":score_" + std::to_string(suffix++);
+  } while (std::any_of(data.getRuns().begin(), data.getRuns().end(), [&](const ID::Run& item) { return item.getIdentifier() == name; }));
+  // Runs are not moved when one is added, so 'run' stays valid.
+  auto& added = data.addRun(name, run.getMoleculeKind());
+  auto settings = run.getSettings();
+  settings.setMetaValue(LEGACY_RUN, legacy);
+  added.setSettings(settings);
+  for (const auto& file : files_of(run))
+    added.addSource(file);
+  for (const auto& database : run.getDatabases())
+    added.addDatabase(database);
+  added.setDatabaseSequences(run.getDatabaseSequences());
+  // Export writes the legacy protein run of an inference result that both runs are inputs of once.
+  auto results = data.getInferenceResults();
+  bool input = false;
+  for (auto& result : results)
+  {
+    const auto found = std::find_if(result.inputs.begin(), result.inputs.end(), [&](const auto& item) { return item.run_uuid == run.getUuid(); });
+    if (found == result.inputs.end()) continue;
+    auto added_input = *found;
+    added_input.run_identifier = added.getIdentifier();
+    added_input.run_uuid = added.getUuid();
+    result.inputs.push_back(std::move(added_input));
+    input = true;
+  }
+  if (input)
+  {
+    data.clearInferenceResults();
+    for (auto& result : results)
+      data.addInferenceResult(std::move(result));
+  }
+  return added;
+}
+
+void IdentificationDataAdapter::keepLegacyProteinScoreType(ID::Run& run)
+{
+  if (! run.getPrimaryScore() || run.getSettings().metaValueExists(LEGACY_PROTEIN_SCORE_TYPE)) return;
+  const auto& definition = run.getScoreDefinition(*run.getPrimaryScore());
+  auto settings = run.getSettings();
+  settings.setMetaValue(LEGACY_PROTEIN_SCORE_TYPE, definition.name);
+  settings.setMetaValue(LEGACY_PROTEIN_HIGHER_BETTER, definition.higher_better ? "true" : "false");
+  run.setSettings(settings);
+}
+
+void IdentificationDataAdapter::setLegacyProteinScoreType(ID::Run& run, const std::string& score_type, bool higher_better)
+{
+  auto settings = run.getSettings();
+  settings.setMetaValue(LEGACY_PROTEIN_SCORE_TYPE, score_type);
+  settings.setMetaValue(LEGACY_PROTEIN_HIGHER_BETTER, higher_better ? "true" : "false");
+  run.setSettings(settings);
+}
+
+bool IdentificationDataAdapter::recordsLegacyProteinScoreType(const ID::Run& run)
+{
+  return run.getSettings().metaValueExists(LEGACY_PROTEIN_SCORE_TYPE);
+}
+
 ID::RunSettings IdentificationDataAdapter::settingsFromLegacy(const ProteinIdentification& proteins)
 {
   ID::RunSettings settings;
@@ -818,6 +933,139 @@ std::vector<ProteinHit> IdentificationDataAdapter::proteinHits(const ID& data, c
     sequence.getKeys(keys);
     for (const auto& key : keys)
       if (! hit.metaValueExists(key)) hit.setMetaValue(key, sequence.getMetaValue(key));
+  }
+  return hits;
+}
+
+ProteinIdentification IdentificationDataAdapter::proteinRun(const ID::Run& run)
+{
+  LegacyResult scratch;
+  ExportOptions options;
+  options.loss_policy = LossPolicy::ALLOW;
+  return legacyProteins(run, scratch, options);
+}
+
+std::optional<ID::InferenceResult> IdentificationDataAdapter::pooledInferenceResult(const ID& data)
+{
+  const ID::InferenceResult* pooling = nullptr;
+  const ID::Run* single_run = nullptr;
+  Size uncovered = 0;
+  for (const auto& run : data.getRuns())
+  {
+    if (run.getMoleculeKind() != ID::MoleculeKind::PEPTIDE) continue;
+    const ID::InferenceResult* covering = nullptr;
+    for (const auto& result : data.getInferenceResults())
+    {
+      for (const auto& input : result.inputs)
+      {
+        if (input.run_uuid != run.getUuid() || covering == &result) continue;
+        if (covering != nullptr)
+        {
+          throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Several inference results cover run '" + run.getIdentifier() + "'");
+        }
+        covering = &result;
+      }
+    }
+    if (covering == nullptr)
+    {
+      ++uncovered;
+      single_run = &run;
+    }
+    else if (pooling != nullptr && pooling != covering)
+    {
+      uncovered = 2; // several protein runs
+    }
+    else
+    {
+      pooling = covering;
+    }
+  }
+  if ((pooling != nullptr && uncovered > 0) || uncovered > 1)
+  {
+    throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                      "Protein inference over a consensus map needs its identifications in one protein run. "
+                                      "Merge the runs first (ConsensusMapMergerAlgorithm::mergeAllIDRuns()).");
+  }
+  ID::InferenceResult result;
+  if (pooling != nullptr)
+  {
+    result = *pooling;
+    result.proteins.setHits(proteinHits(data, *pooling));
+    // as export names the protein run of an inference result
+    if (result.proteins.getIdentifier().empty()) result.proteins.setIdentifier(result.identifier);
+  }
+  else if (single_run != nullptr)
+  {
+    result.proteins = proteinRun(*single_run);
+    result.identifier = result.proteins.getIdentifier();
+    result.inputs.push_back({single_run->getIdentifier(), single_run->getUuid(), std::nullopt, ""});
+  }
+  else
+  {
+    return std::nullopt;
+  }
+  return result;
+}
+
+void IdentificationDataAdapter::storeInferenceResult(ID& data, const ID::InferenceResult& result)
+{
+  std::set<std::string> covered;
+  for (const auto& input : result.inputs) covered.insert(input.run_uuid);
+  std::vector<ID::InferenceResult> kept;
+  for (const auto& existing : data.getInferenceResults())
+  {
+    if (std::none_of(existing.inputs.begin(), existing.inputs.end(), [&](const auto& input) { return covered.contains(input.run_uuid); }))
+    {
+      kept.push_back(existing);
+    }
+  }
+  data.clearInferenceResults();
+  for (auto& existing : kept) data.addInferenceResult(std::move(existing));
+  data.addInferenceResult(result);
+}
+
+void IdentificationDataAdapter::editPooledProteins(ID& data, const std::function<void(ProteinIdentification&)>& edit)
+{
+  auto result = pooledInferenceResult(data);
+  if (! result) throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "No peptide identifications to edit the proteins of");
+  edit(result->proteins);
+  if (result->protein_score && result->protein_score->name != result->proteins.getScoreType()) result->protein_score.reset();
+  storeInferenceResult(data, *result);
+}
+
+void IdentificationDataAdapter::editInferenceResults(ID& data, const std::function<void(ProteinIdentification&)>& edit)
+{
+  auto results = data.getInferenceResults();
+  for (auto& result : results)
+  {
+    edit(result.proteins);
+    if (result.protein_score && result.protein_score->name != result.proteins.getScoreType()) result.protein_score.reset();
+  }
+  data.clearInferenceResults();
+  for (auto& result : results) data.addInferenceResult(std::move(result));
+}
+
+std::vector<ProteinHit> IdentificationDataAdapter::proteinHits(const ID::Run& run)
+{
+  std::vector<ProteinHit> hits;
+  if (! run.getDatabaseSequences()) return hits;
+  for (const auto& sequence : *run.getDatabaseSequences())
+  {
+    ProteinHit hit;
+    static_cast<MetaInfoInterface&>(hit) = sequence;
+    hit.setAccession(sequence.accession);
+    hit.setSequence(sequence.sequence);
+    // ProteinHit stores the description as metadata; an empty one is not written.
+    if (! sequence.description.empty()) hit.setDescription(sequence.description);
+    // (legacy proteins cannot represent a combined target/decoy state)
+    if (sequence.target_decoy != ID::TargetDecoy::BOTH)
+    {
+      const auto state = sequence.target_decoy == ID::TargetDecoy::TARGET  ? ProteinHit::TargetDecoyType::TARGET
+                         : sequence.target_decoy == ID::TargetDecoy::DECOY ? ProteinHit::TargetDecoyType::DECOY
+                                                                           : ProteinHit::TargetDecoyType::UNKNOWN;
+      if (legacyTargetDecoy(hit, true) != sequence.target_decoy) hit.setTargetDecoyType(state);
+    }
+    hits.push_back(std::move(hit));
   }
   return hits;
 }
@@ -970,9 +1218,11 @@ IdentificationDataAdapter::LegacyResult IdentificationDataAdapter::toLegacy(cons
     if (primary)
     {
       const auto& definition = run.getScoreDefinition(*primary);
+      // A score without a recorded producer (e.g. one of legacy rescoring) takes the legacy default, the search engine.
       if (! definition.accession.empty() || definition.scope != ID::ScoreScope::MATCH || ! definition.calibration.empty()
           || ! definition.aggregation.empty() || ! definition.parameters.isMetaEmpty()
-          || std::make_pair(definition.software, definition.software_version) != proteins.getScoreSoftware(definition.name))
+          || (! definition.software.empty()
+              && std::make_pair(definition.software, definition.software_version) != proteins.getScoreSoftware(definition.name)))
         loss(result, options, "Legacy export cannot retain the complete primary score definition: " + run.getIdentifier());
     }
     registerDefinitions(run.getSettings().search);
@@ -992,7 +1242,8 @@ IdentificationDataAdapter::LegacyResult IdentificationDataAdapter::toLegacy(cons
     exports[run_index] = std::move(exported);
   }
   // The identifications in the order of their IDs, which is their legacy order after an import (see queryOrder()).
-  for (const auto& position : queryOrder(data))
+  const auto order = options.include_peptides ? queryOrder(data) : std::vector<QueryPosition> {};
+  for (const auto& position : order)
   {
     if (! exports[position.run]) continue;
     const auto& run = data.getRuns()[position.run];
@@ -1094,6 +1345,15 @@ namespace
     std::map<std::string, Size> run_positions;
     for (const auto& run : data.getRuns())
       run_positions.emplace(run.getUuid(), run_positions.size());
+    // Runs that share identification IDs (combined data, e.g. linked maps) order like the unassigned ones (see queryOrder()).
+    bool shared_ids = false;
+    {
+      std::unordered_set<UInt64> ids;
+      for (const auto& run : data.getRuns())
+        for (const auto& source : run.getSources())
+          for (const auto& query : source.identifications)
+            shared_ids = ! ids.insert(query.getId().value).second || shared_ids;
+    }
     const auto collect = [&](const auto& self, const auto& feature, std::vector<Size> path) -> void {
       std::map<ID::QueryReference, std::set<ID::MatchId>> linked;
       for (const auto& query : feature.getIDQueries())
@@ -1104,13 +1364,17 @@ namespace
         if (owner == owners.end()) invalid("Feature association refers to a missing match");
         linked[owner->second].insert(match.match);
       }
-      // The identifications of a feature in the order of their IDs, then of their runs: the legacy order of an import.
+      // The identifications of a feature in the order of their IDs, then of their runs: the legacy order of an import;
+      // by run, then ID, if runs share IDs.
       std::vector<std::pair<ID::QueryReference, std::set<ID::MatchId>>> ordered(linked.begin(), linked.end());
-      const auto key = [&](const auto& item) {
+      const auto position = [&](const auto& item) {
         const auto run = run_positions.find(item.first.run_uuid);
-        return std::make_pair(item.first.query, run == run_positions.end() ? run_positions.size() : run->second);
+        return run == run_positions.end() ? run_positions.size() : run->second;
       };
-      std::stable_sort(ordered.begin(), ordered.end(), [&](const auto& a, const auto& b) { return key(a) < key(b); });
+      std::stable_sort(ordered.begin(), ordered.end(), [&](const auto& a, const auto& b) {
+        if (shared_ids) return std::make_pair(position(a), a.first.query) < std::make_pair(position(b), b.first.query);
+        return std::make_pair(a.first.query, position(a)) < std::make_pair(b.first.query, position(b));
+      });
       for (const auto& [query, matches] : ordered)
       {
         const auto* run = data.findRunByUuid(query.run_uuid);
@@ -1149,59 +1413,24 @@ namespace
   }
 } // namespace
 
-IdentificationDataAdapter::FeatureImportResult IdentificationDataAdapter::fromFeatureMap(const FeatureMap& map)
+IdentificationDataAdapter::FeatureImportResult IdentificationDataAdapter::importLegacyMap(const std::vector<ProteinIdentification>& proteins,
+                                                                                          const PeptideIdentificationList& peptides,
+                                                                                          std::vector<FeatureAssociation> locations)
 {
-  if (! map.getIdentificationData().empty()) return nativeMap(map);
-  PeptideIdentificationList peptides;
-  std::vector<FeatureAssociation> locations;
-  for (Size i = 0; i < map.size(); ++i)
-  {
-    for (const auto& item : map[i].getPeptideIdentifications())
-    {
-      peptides.push_back(item);
-      FeatureAssociation location;
-      location.feature_path = {i};
-      locations.push_back(std::move(location));
-    }
-    collectFeatures(map[i].getSubordinates(), {i}, peptides, locations);
-  }
-  for (const auto& item : map.getUnassignedPeptideIdentifications())
-  {
-    peptides.push_back(item);
-    FeatureAssociation location;
-    location.unassigned = true;
-    locations.push_back(std::move(location));
-  }
-  auto imported = importLegacy(map.getProteinIdentifications(), peptides);
+  if (locations.size() != peptides.size()) invalid("Every peptide identification needs its location in the map");
+  auto imported = importLegacy(proteins, peptides);
   auto associations = makeAssociations(imported, std::move(locations));
   return {std::move(imported.data), std::move(associations)};
 }
 
+IdentificationDataAdapter::FeatureImportResult IdentificationDataAdapter::fromFeatureMap(const FeatureMap& map)
+{
+  return nativeMap(map);
+}
+
 IdentificationDataAdapter::FeatureImportResult IdentificationDataAdapter::fromConsensusMap(const ConsensusMap& map)
 {
-  if (! map.getIdentificationData().empty()) return nativeMap(map);
-  PeptideIdentificationList peptides;
-  std::vector<FeatureAssociation> locations;
-  for (Size i = 0; i < map.size(); ++i)
-  {
-    for (const auto& item : map[i].getPeptideIdentifications())
-    {
-      peptides.push_back(item);
-      FeatureAssociation location;
-      location.feature_path = {i};
-      locations.push_back(std::move(location));
-    }
-  }
-  for (const auto& item : map.getUnassignedPeptideIdentifications())
-  {
-    peptides.push_back(item);
-    FeatureAssociation location;
-    location.unassigned = true;
-    locations.push_back(std::move(location));
-  }
-  auto imported = importLegacy(map.getProteinIdentifications(), peptides);
-  auto associations = makeAssociations(imported, std::move(locations));
-  return {std::move(imported.data), std::move(associations)};
+  return nativeMap(map);
 }
 
 Size IdentificationDataAdapter::reconcileAssociations(const ID& data, std::vector<FeatureAssociation>& associations, MissingLinkPolicy policy)
@@ -1236,106 +1465,29 @@ Size IdentificationDataAdapter::reconcileAssociations(const ID& data, std::vecto
   return removed;
 }
 
-std::vector<std::string> IdentificationDataAdapter::applyToFeatureMap(const ID& data,
-                                                                      const std::vector<FeatureAssociation>& associations,
-                                                                      FeatureMap& map,
-                                                                      const ExportOptions& options,
-                                                                      MissingLinkPolicy policy)
+IdentificationDataAdapter::LegacyMapResult IdentificationDataAdapter::toLegacyMap(const ID& data,
+                                                                                  const std::vector<FeatureAssociation>& associations,
+                                                                                  const ExportOptions& options,
+                                                                                  MissingLinkPolicy policy)
 {
   auto links = associations;
   reconcileAssociations(data, links, policy);
-  const auto converted = toLegacy(data, options);
+  auto converted = toLegacy(data, options);
   std::map<QueryReference, Size> query_indices;
   for (Size i = 0; i < converted.queries.size(); ++i)
     query_indices[converted.queries[i]] = i;
-  auto updated = map;
-  updated.getIdentificationData() = data;
-  const auto clear_links = [&](const auto& self, auto& feature) -> void {
-    feature.getIDMatches().clear();
-    feature.getIDQueries().clear();
-    if constexpr (std::is_same_v<std::remove_cvref_t<decltype(feature)>, Feature>)
-      for (auto& child : feature.getSubordinates())
-        self(self, child);
-  };
-  for (auto& feature : updated)
-    clear_links(clear_links, feature);
-  updated.setProteinIdentifications(converted.proteins);
-  updated.getUnassignedPeptideIdentifications().clear();
-  for (auto& feature : updated)
-  {
-    feature.getPeptideIdentifications().clear();
-    clearFeatures(feature.getSubordinates());
-  }
-  for (const auto& association : links)
+  LegacyMapResult result;
+  result.peptides.reserve(links.size());
+  for (auto& association : links)
   {
     const auto index = query_indices.find(association.query);
     if (index == query_indices.end()) invalid("Associated query is not representable as a legacy peptide identification");
     auto item = linkedPeptide(data, converted, index->second, association);
-    if (association.unassigned) updated.getUnassignedPeptideIdentifications().push_back(std::move(item));
-    else
-    {
-      if (association.feature_path.empty() || association.feature_path.front() >= updated.size()) invalid("Feature association path is out of range");
-      auto* feature = &updated[association.feature_path.front()];
-      for (Size i = 1; i < association.feature_path.size(); ++i)
-      {
-        if (association.feature_path[i] >= feature->getSubordinates().size()) invalid("Subordinate feature association path is out of range");
-        feature = &feature->getSubordinates()[association.feature_path[i]];
-      }
-      feature->addIDQuery(association.query);
-      for (auto match : association.matches)
-        feature->addIDMatch({association.query.run_uuid, match});
-      feature->getPeptideIdentifications().push_back(std::move(item));
-    }
+    result.peptides.emplace_back(std::move(association), std::move(item));
   }
-  map = std::move(updated);
-  return converted.losses;
+  result.proteins = std::move(converted.proteins);
+  result.losses = std::move(converted.losses);
+  return result;
 }
 
-std::vector<std::string> IdentificationDataAdapter::applyToConsensusMap(const ID& data,
-                                                                        const std::vector<FeatureAssociation>& associations,
-                                                                        ConsensusMap& map,
-                                                                        const ExportOptions& options,
-                                                                        MissingLinkPolicy policy)
-{
-  auto links = associations;
-  reconcileAssociations(data, links, policy);
-  const auto converted = toLegacy(data, options);
-  std::map<QueryReference, Size> query_indices;
-  for (Size i = 0; i < converted.queries.size(); ++i)
-    query_indices[converted.queries[i]] = i;
-  auto updated = map;
-  updated.getIdentificationData() = data;
-  const auto clear_links = [&](const auto& self, auto& feature) -> void {
-    feature.getIDMatches().clear();
-    feature.getIDQueries().clear();
-    if constexpr (std::is_same_v<std::remove_cvref_t<decltype(feature)>, Feature>)
-      for (auto& child : feature.getSubordinates())
-        self(self, child);
-  };
-  for (auto& feature : updated)
-    clear_links(clear_links, feature);
-  updated.setProteinIdentifications(converted.proteins);
-  updated.getUnassignedPeptideIdentifications().clear();
-  for (auto& feature : updated)
-    feature.getPeptideIdentifications().clear();
-  for (const auto& association : links)
-  {
-    const auto index = query_indices.find(association.query);
-    if (index == query_indices.end()) invalid("Associated query is not representable as a legacy peptide identification");
-    auto item = linkedPeptide(data, converted, index->second, association);
-    if (association.unassigned) updated.getUnassignedPeptideIdentifications().push_back(std::move(item));
-    else
-    {
-      if (association.feature_path.size() != 1 || association.feature_path.front() >= updated.size())
-        invalid("Consensus feature association path is out of range");
-      auto& feature = updated[association.feature_path.front()];
-      feature.addIDQuery(association.query);
-      for (auto match : association.matches)
-        feature.addIDMatch({association.query.run_uuid, match});
-      feature.getPeptideIdentifications().push_back(std::move(item));
-    }
-  }
-  map = std::move(updated);
-  return converted.losses;
-}
 } // namespace OpenMS

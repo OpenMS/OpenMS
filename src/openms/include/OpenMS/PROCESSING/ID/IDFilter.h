@@ -388,7 +388,7 @@ namespace OpenMS
 
     */
 
-    class PeptideDigestionFilter
+    class OPENMS_DLLAPI PeptideDigestionFilter
     {
     private:
       EnzymaticDigestion& digestion_;
@@ -410,18 +410,29 @@ namespace OpenMS
       /// returns true if peptide should be removed (does not pass filter)
       bool operator()(PeptideHit& p) const
       {
+        return (*this)(p.getSequence());
+      }
+
+      /// Whether a peptide of @p sequence should be removed (does not pass the filter)
+      bool operator()(const AASequence& sequence) const
+      {
         const auto& fun = [&](const Int missed_cleavages) {
           bool max_filter = max_cleavages_ != disabledValue() ? missed_cleavages > max_cleavages_ : false;
           bool min_filter = min_cleavages_ != disabledValue() ? missed_cleavages < min_cleavages_ : false;
           return max_filter || min_filter;
         };
-        return digestion_.filterByMissedCleavages(p.getSequence().toUnmodifiedString(), fun);
+        return digestion_.filterByMissedCleavages(sequence.toUnmodifiedString(), fun);
       }
 
       void filterPeptideSequences(std::vector<PeptideHit>& hits)
       {
         removeMatchingItems(hits, *this);
       }
+
+      /// Remove the peptide matches that do not pass the filter (the map overloads keep the links of the features)
+      void filterPeptideSequences(IdentificationData& data);
+      void filterPeptideSequences(FeatureMap& map);
+      void filterPeptideSequences(ConsensusMap& map);
     };
 
 
@@ -430,7 +441,7 @@ namespace OpenMS
 
        Keeps all valid products
      */
-    struct DigestionFilter {
+    struct OPENMS_DLLAPI DigestionFilter {
       typedef PeptideEvidence argument_type;
 
       // Build an accession index to avoid the linear search cost
@@ -478,6 +489,9 @@ namespace OpenMS
         auto filter_ref = std::cref(*this);
         IDFilter::FilterPeptideEvidences(filter_ref, peptides);
       }
+
+      /// Remove the sequence evidence of peptide matches that does not pass the filter (matches stay, also without evidence)
+      void filterPeptideEvidences(IdentificationData& data);
     };
 
     ///@}
@@ -560,36 +574,6 @@ namespace OpenMS
       {
         keepMatchingItems(item.getHits(), pred);
       }
-    }
-
-    template<class MapType, class Predicate>
-    static void keepMatchingPeptideHits(MapType& prot_and_pep_ids, Predicate& pred)
-    {
-      for (auto& feat : prot_and_pep_ids)
-      {
-        keepMatchingItemsUnroll(feat.getPeptideIdentifications(), pred);
-      }
-      keepMatchingItemsUnroll(prot_and_pep_ids.getUnassignedPeptideIdentifications(), pred);
-    }
-
-    template<class MapType, class Predicate>
-    static void removeMatchingPeptideHits(MapType& prot_and_pep_ids, Predicate& pred)
-    {
-      for (auto& feat : prot_and_pep_ids)
-      {
-        removeMatchingItemsUnroll(feat.getPeptideIdentifications(), pred);
-      }
-      removeMatchingItemsUnroll(prot_and_pep_ids.getUnassignedPeptideIdentifications(), pred);
-    }
-
-    template<IsFeatureOrConsensusMap MapType, class Predicate>
-    static void removeMatchingPeptideIdentifications(MapType& prot_and_pep_ids, Predicate& pred)
-    {
-      for (auto& feat : prot_and_pep_ids)
-      {
-        removeMatchingItems(feat.getPeptideIdentifications(), pred);
-      }
-      removeMatchingItems(prot_and_pep_ids.getUnassignedPeptideIdentifications(), pred);
     }
 
     // Specialization for PeptideIdentificationList
@@ -727,8 +711,12 @@ namespace OpenMS
 
     /**
      * @brief Extracts all proteins not matched by PSMs in features
+     *
+     * The proteins come from the identification data of @p cmap: those of the inference result that covers a run
+     * (as its legacy protein run), else the database sequences of the run.
+     *
      * @param[in] cmap the Input ConsensusMap
-     * @return extracted ProteinHits for every IDRun
+     * @return extracted ProteinHits for every IDRun (by the identifier of its legacy protein run)
      */
     static std::map<std::string, std::vector<ProteinHit>> extractUnassignedProteins(ConsensusMap& cmap);
 
@@ -757,8 +745,13 @@ namespace OpenMS
 
     /// @name Clean-up functions
     ///@{
-    /// Removes protein hits from the protein IDs in a @p cmap that are not referenced by a peptide in the features
-    /// or if requested in the unassigned peptide list
+    /**
+       @brief Removes protein hits from the protein IDs in a @p cmap that are not referenced by a peptide in the features
+       or if requested in the unassigned peptide list
+
+       The proteins of a run are those of the inference result that covers it (as its legacy protein run), else its
+       database sequences; the peptides of the features are the matches they link.
+    */
     static void removeUnreferencedProteins(ConsensusMap& cmap, bool include_unassigned);
 
     /// Removes protein hits from @p proteins that are not referenced by a peptide in @p peptides
@@ -796,6 +789,9 @@ namespace OpenMS
 
        @note Only PeptideEvidence entries referencing protein hits in the corresponding
              protein run of @p cmap are kept. The matching is done per identification run.
+
+       In identification data, the proteins of a run are those of the inference result that covers it, else its
+       database sequences, and peptide hits are matches; removing a match keeps its identification.
     */
     static void removeDanglingProteinReferences(ConsensusMap& cmap, bool remove_peptides_without_reference = false);
 
@@ -812,6 +808,8 @@ namespace OpenMS
               protein references after cleanup are also removed (default: false)
 
        @note Only PeptideEvidence entries referencing protein hits in @p ref_run are kept.
+
+       Works on identification data like removeDanglingProteinReferences(ConsensusMap&, bool).
     */
     static void removeDanglingProteinReferences(ConsensusMap& cmap, const ProteinIdentification& ref_run, bool remove_peptides_without_reference = false);
 
@@ -1208,62 +1206,70 @@ namespace OpenMS
     /// @name Filter functions for AnnotatedMSRun
     ///@{
 
-    /// Filters AnnotatedMSRun according to score thresholds
+    /**
+       @brief Filters the identifications of an AnnotatedMSRun according to score thresholds
+
+       Works on its identification data: matches whose primary score is not at least as good as
+       @p peptide_threshold_score (or that have none) are erased, as are the proteins of inference results whose score is
+       not at least as good as @p protein_threshold_score (score orientations are taken into account). Identifications
+       and runs stay, also without matches or proteins (they contain search meta data). Sequence evidence of proteins
+       that are gone is removed.
+    */
     static void filterHitsByScore(AnnotatedMSRun& annotated_data,
                                   double peptide_threshold_score,
-                                  double protein_threshold_score)
-    {
-      // filter protein hits:
-      filterHitsByScore(annotated_data.getProteinIdentifications(),
-                        protein_threshold_score);
-      // don't remove empty protein IDs - they contain search meta data and may
-      // be referenced by peptide IDs (via run ID)
+                                  double protein_threshold_score);
 
-      // filter peptide hits:
-      for (PeptideIdentification& peptide_id : annotated_data.getPeptideIdentifications())
-      {
-        filterHitsByScore(peptide_id, peptide_threshold_score);
-      }
-      removeDanglingProteinReferences(annotated_data.getPeptideIdentifications(), annotated_data.getProteinIdentifications());
-    }
+    /**
+       @brief Filters the identifications of an AnnotatedMSRun by keeping the N best matches of every identification
 
-    /// Filters AnnotatedMSRun by keeping the N best peptide hits for every spectrum
-    static void keepNBestHits(AnnotatedMSRun& annotated_data, Size n)
-    {
-      // don't filter the protein hits by "N best" here - filter the peptides
-      // and update the protein hits!
-      PeptideIdentificationList& peptides = annotated_data.getPeptideIdentifications();
-      // filter peptide hits (empty IDs are kept: they belong to their spectra):
-      keepNBestHits(peptides, n);
-      // remove references to proteins that are not in the protein IDs (one pass over all peptide IDs):
-      removeDanglingProteinReferences(peptides, annotated_data.getProteinIdentifications());
-      // update protein hits:
-      removeUnreferencedProteins(annotated_data.getProteinIdentifications(), std::as_const(peptides));
-    }
+       Works on its identification data, as keepNBestPeptideHits() for maps (an identification of several spectra keeps
+       its @p n best matches). Sequence evidence of proteins that are not among the proteins of its run is removed (the
+       matches stay, also without any), as by filterHitsByScore(). Proteins that no match refers to any more are removed.
+    */
+    static void keepNBestHits(AnnotatedMSRun& annotated_data, Size n);
 
     /// Filter identifications by "N best" PeptideIdentification objects (better PeptideIdentification means better [best] PeptideHit than other).
     /// The vector is sorted and reduced to @p n elements. If the vector's size 's' is less than @p n, only 's' best spectra are kept.
     static void keepNBestSpectra(PeptideIdentificationList& peptides, Size n);
 
-    /// Filters a Consensus/FeatureMap by keeping the N best peptide hits for every spectrum
-    template<class MapType>
-    static void keepNBestPeptideHits(MapType& map, Size n)
-    {
-      // The rank predicate needs annotated ranks, not sure if they are always updated. Use the following instead,
-      // which sorts Hits first.
-      for (auto& feat : map)
-      {
-        keepNBestHits(feat.getPeptideIdentifications(), n);
-      }
-      keepNBestHits(map.getUnassignedPeptideIdentifications(), n);
-    }
+    /**
+       @brief Filters a Consensus/FeatureMap by keeping the N best peptide hits for every spectrum
 
-    template<IsNotIdentificationVector MapType>
-    static void removeEmptyIdentifications(MapType& prot_and_pep_ids)
-    {
-      const auto pred = HasNoHits<PeptideIdentification>();
-      removeMatchingPeptideIdentifications(prot_and_pep_ids, pred);
-    }
+       Works on identification data: each identification keeps its @p n best matches by primary score (the first
+       ones of equal scores, matches without a score last).
+    */
+    static void keepNBestPeptideHits(FeatureMap& map, Size n);
+    static void keepNBestPeptideHits(ConsensusMap& map, Size n);
+
+    /**
+       @brief Keeps the peptide hits of a Consensus/FeatureMap with a score at least as good as @p threshold_score
+
+       As filterHitsByScore() for peptide identifications, for the identifications that features link and the
+       unassigned ones. Works on identification data: matches whose primary score is not at least as good as
+       @p threshold_score (score orientation is taken into account) or that have no primary score value are erased;
+       identifications stay, also without matches.
+    */
+    static void filterHitsByScore(FeatureMap& map, double threshold_score);
+    static void filterHitsByScore(ConsensusMap& map, double threshold_score);
+
+    /**
+       @brief Keeps the peptide hits of a Consensus/FeatureMap that match exactly one protein
+
+       As keepUniquePeptidesPerProtein() for peptide identifications, for the identifications that features link and
+       the unassigned ones: matches without the meta value 'protein_references' (added by PeptideIndexer) or whose
+       value is not 'unique' are erased. Works on identification data.
+    */
+    static void keepUniquePeptidesPerProtein(FeatureMap& map);
+    static void keepUniquePeptidesPerProtein(ConsensusMap& map);
+
+    /**
+       @brief Removes the peptide identifications without hits of a Consensus/FeatureMap
+
+       Works on identification data: identifications without matches are erased, and features no longer link an
+       identification without any of its matches (whose legacy peptide identification has no hits).
+    */
+    static void removeEmptyIdentifications(FeatureMap& map);
+    static void removeEmptyIdentifications(ConsensusMap& map);
 
     /// Filters PeptideHits from PeptideIdentification by keeping only the best peptide hits for every peptide sequence
     static void keepBestPerPeptide(PeptideIdentificationList& pep_ids, bool ignore_mods, bool ignore_charges, Size nr_best_spectrum)
@@ -1280,33 +1286,20 @@ namespace OpenMS
       keepMatchingItemsUnroll(pep_ids, best_per_peptide);
     }
 
-    // TODO allow skipping unassigned?
-    template<class MapType>
-    static void annotateBestPerPeptidePerRun(MapType& prot_and_pep_ids, bool ignore_mods, bool ignore_charges, Size nr_best_spectrum)
-    {
-      const auto& prot_ids = prot_and_pep_ids.getProteinIdentifications();
+    /**
+       @brief Annotates the best peptide hits for every peptide sequence of a protein run in a Consensus/FeatureMap
+       (meta value "best_per_peptide"; see annotateBestPerPeptideWithData())
 
-      RunToSequenceToChargeToPepHitP best_peps_per_run;
-      for (const auto& idrun : prot_ids)
-      {
-        best_peps_per_run[idrun.getIdentifier()] = SequenceToChargeToPepHitP();
-      }
+       Works on identification data: the matches that features link count once per feature, the unassigned ones
+       once; the protein run of a run is the inference result that covers it, else the run itself.
+    */
+    static void annotateBestPerPeptidePerRun(FeatureMap& map, bool ignore_mods, bool ignore_charges, Size nr_best_spectrum);
+    static void annotateBestPerPeptidePerRun(ConsensusMap& map, bool ignore_mods, bool ignore_charges, Size nr_best_spectrum);
 
-      for (auto& feat : prot_and_pep_ids)
-      {
-        annotateBestPerPeptidePerRunWithData(best_peps_per_run, feat.getPeptideIdentifications(), ignore_mods, ignore_charges, nr_best_spectrum);
-      }
-
-      annotateBestPerPeptidePerRunWithData(best_peps_per_run, prot_and_pep_ids.getUnassignedPeptideIdentifications(), ignore_mods, ignore_charges, nr_best_spectrum);
-    }
-
-    template<class MapType>
-    static void keepBestPerPeptidePerRun(MapType& prot_and_pep_ids, bool ignore_mods, bool ignore_charges, Size nr_best_spectrum)
-    {
-      annotateBestPerPeptidePerRun(prot_and_pep_ids, ignore_mods, ignore_charges, nr_best_spectrum);
-      HasMetaValue<PeptideHit> best_per_peptide {"best_per_peptide", 1};
-      keepMatchingPeptideHits(prot_and_pep_ids, best_per_peptide);
-    }
+    /// Keeps only the best peptide hits for every peptide sequence of a protein run in a Consensus/FeatureMap (see
+    /// annotateBestPerPeptidePerRun())
+    static void keepBestPerPeptidePerRun(FeatureMap& map, bool ignore_mods, bool ignore_charges, Size nr_best_spectrum);
+    static void keepBestPerPeptidePerRun(ConsensusMap& map, bool ignore_mods, bool ignore_charges, Size nr_best_spectrum);
 
     /// Annotates PeptideHits from PeptideIdentification if it is the best peptide hit for its peptide sequence
     /// Adds metavalue "bestForItsPeps" which can be used for additional filtering.
@@ -1404,31 +1397,16 @@ namespace OpenMS
       }
     }
 
-    /// Filters AnnotatedMSRun according to the given proteins.
+    /**
+       @brief Filters the identifications of an AnnotatedMSRun according to the given proteins
+
+       Works on its identification data: proteins that are not in @p proteins are removed, and so are the matches of
+       identifications of MS2 spectra that refer to none of them. Identifications left without matches are removed,
+       with the links of the spectra to them.
+    */
     static void keepHitsMatchingProteins(
       AnnotatedMSRun& experiment,
-      const std::vector<FASTAFile::FASTAEntry>& proteins)
-    {
-      std::set<std::string> accessions;
-      for (const FASTAFile::FASTAEntry& protein : proteins)
-      {
-        accessions.insert(protein.identifier);
-      }
-
-      // filter protein hits:
-      keepHitsMatchingProteins(experiment.getProteinIdentifications(), accessions);
-
-      // filter peptide hits:
-      // std::pair<OpenMS::MSSpectrum&, OpenMS::PeptideIdentification&>
-      for (auto [spectrum, peptide_id] : experiment)
-      {
-        if (spectrum.getMSLevel() == 2)
-        {
-          keepHitsMatchingProteins(peptide_id, accessions);
-        }
-      }
-      removeEmptyIdentifications(experiment.getPeptideIdentifications());
-    }
+      const std::vector<FASTAFile::FASTAEntry>& proteins);
 
     ///@}
 
@@ -1446,6 +1424,161 @@ namespace OpenMS
     static void filterObservationMatchesByScore(IdentificationData& data, const IdentificationData::ScoreDefinition& score, double cutoff);
     /// Remove decoy-only matches, decoy database sequences and the evidence that refers to them; preserve inference.
     static void removeDecoys(IdentificationData& data);
+
+    /**
+      @name Filters of identification data and of the identifications of feature and consensus maps
+
+      The filters of peptide identifications for identification data (e.g. of an identification file) and for the
+      identifications of maps, with the semantics of their counterparts for peptide identifications: a match stands for
+      a peptide hit, an identification for a peptide identification, and the protein runs are those that export writes
+      (see IdentificationDataAdapter::toLegacy()). The map overloads keep the links of the features consistent (see
+      FeatureMap::eraseMatches()). Identifications stay, also without matches, unless a filter removes identifications
+      (see removeEmptyIdentifications()). The filters keep the order of the matches; sortMatchesByScore() orders them
+      best first, as the counterparts that sort the hits do (e.g. keepNBestHits()).
+    */
+    ///@{
+    /// Decides on a match of an identification of a run
+    using MatchPredicate = std::function<bool(const IdentificationData::Run&, const IdentificationData::Identification&,
+                                              const IdentificationData::Match&)>;
+    /// Decides on an identification of a run
+    using IdentificationPredicate = std::function<bool(const IdentificationData::Run&, const IdentificationData::Identification&)>;
+
+    /// Remove the matches for which @p remove returns true (evaluated for every match first); returns the number removed
+    static Size removeMatches(IdentificationData& data, const MatchPredicate& remove);
+    static Size removeMatches(FeatureMap& map, const MatchPredicate& remove);
+    static Size removeMatches(ConsensusMap& map, const MatchPredicate& remove);
+    /// Remove the identifications (with their matches) for which @p remove returns true; returns the number removed
+    static Size removeIdentifications(IdentificationData& data, const IdentificationPredicate& remove);
+    static Size removeIdentifications(FeatureMap& map, const IdentificationPredicate& remove);
+    static Size removeIdentifications(ConsensusMap& map, const IdentificationPredicate& remove);
+
+    /**
+      @brief The value that the peptide hit of @p match has as meta value @p key in export: the metadata of the match,
+      else a supplementary score of that name, else (for "target_decoy") its target/decoy state; empty if none
+    */
+    static DataValue legacyMetaValue(const IdentificationData::Run& run, const IdentificationData::Match& match, const std::string& key);
+
+    /// Order the matches of every identification best first by the primary score of the run, as PeptideIdentification::sort()
+    static void sortMatchesByScore(IdentificationData& data);
+
+    /**
+      @brief Edit the protein runs of @p data as export writes them, with complete protein hits
+
+      @p edit gets the protein run of every inference result and of every run without one (its database sequences as
+      protein hits). The identification data takes removed and reordered protein hits and edited protein groups: of an
+      inference result its hits, groups and meta values (e.g. a cutoff recorded by recordGroupScoreThreshold()), of a
+      run its database sequences.
+
+      @throw Exception::InvalidParameter if @p edit added protein runs or hits (the data is unchanged)
+    */
+    static void editProteinRuns(IdentificationData& data, const std::function<void(std::vector<ProteinIdentification>&)>& edit);
+
+    /// See filterPeptidesByRT(PeptideIdentificationList&, double, double): removes identifications without RT
+    static void filterPeptidesByRT(IdentificationData& data, double min_rt, double max_rt);
+    static void filterPeptidesByRT(FeatureMap& map, double min_rt, double max_rt);
+    static void filterPeptidesByRT(ConsensusMap& map, double min_rt, double max_rt);
+    /// See filterPeptidesByMZ(PeptideIdentificationList&, double, double): removes identifications without m/z
+    static void filterPeptidesByMZ(IdentificationData& data, double min_mz, double max_mz);
+    static void filterPeptidesByMZ(FeatureMap& map, double min_mz, double max_mz);
+    static void filterPeptidesByMZ(ConsensusMap& map, double min_mz, double max_mz);
+    /// See removeDuplicatePeptideHits(PeptideIdentificationList&): of equal matches (data and scores) of an identification, the first stays
+    static void removeDuplicatePeptideHits(IdentificationData& data);
+    static void removeDuplicatePeptideHits(FeatureMap& map);
+    static void removeDuplicatePeptideHits(ConsensusMap& map);
+    /// See filterPeptidesByRTPredictPValue(PeptideIdentificationList&, const std::string&, double)
+    static void filterPeptidesByRTPredictPValue(IdentificationData& data, const std::string& metavalue_key, double threshold = 0.05);
+    static void filterPeptidesByRTPredictPValue(FeatureMap& map, const std::string& metavalue_key, double threshold = 0.05);
+    static void filterPeptidesByRTPredictPValue(ConsensusMap& map, const std::string& metavalue_key, double threshold = 0.05);
+    /// Keep the peptide matches and the proteins that refer to (or are) one of @p accessions (see keepHitsMatchingProteins())
+    static void keepHitsMatchingProteins(IdentificationData& data, const std::set<std::string>& accessions);
+    static void keepHitsMatchingProteins(FeatureMap& map, const std::set<std::string>& accessions);
+    static void keepHitsMatchingProteins(ConsensusMap& map, const std::set<std::string>& accessions);
+    /// Remove the peptide matches and the proteins that refer to (or are) one of @p accessions (see removeHitsMatchingProteins())
+    static void removeHitsMatchingProteins(IdentificationData& data, const std::set<std::string>& accessions);
+    static void removeHitsMatchingProteins(FeatureMap& map, const std::set<std::string>& accessions);
+    static void removeHitsMatchingProteins(ConsensusMap& map, const std::set<std::string>& accessions);
+    /// The sequences of the peptide matches of @p data (see extractPeptideSequences())
+    static void extractPeptideSequences(const IdentificationData& data, std::set<std::string>& sequences, bool ignore_mods = false);
+    /// Keep the peptide matches whose sequence is one of @p sequences (see extractPeptideSequences(), keepPeptidesWithMatchingSequences())
+    static void keepPeptidesWithMatchingSequences(IdentificationData& data, const std::set<std::string>& sequences, bool ignore_mods = false);
+    static void keepPeptidesWithMatchingSequences(FeatureMap& map, const std::set<std::string>& sequences, bool ignore_mods = false);
+    static void keepPeptidesWithMatchingSequences(ConsensusMap& map, const std::set<std::string>& sequences, bool ignore_mods = false);
+    /// Remove the peptide matches whose sequence is one of @p sequences (see removePeptidesWithMatchingSequences())
+    static void removePeptidesWithMatchingSequences(IdentificationData& data, const std::set<std::string>& sequences, bool ignore_mods = false);
+    static void removePeptidesWithMatchingSequences(FeatureMap& map, const std::set<std::string>& sequences, bool ignore_mods = false);
+    static void removePeptidesWithMatchingSequences(ConsensusMap& map, const std::set<std::string>& sequences, bool ignore_mods = false);
+    /// See keepPeptidesWithMatchingModifications(PeptideIdentificationList&, const std::set<std::string>&)
+    static void keepPeptidesWithMatchingModifications(IdentificationData& data, const std::set<std::string>& modifications);
+    static void keepPeptidesWithMatchingModifications(FeatureMap& map, const std::set<std::string>& modifications);
+    static void keepPeptidesWithMatchingModifications(ConsensusMap& map, const std::set<std::string>& modifications);
+    /// See removePeptidesWithMatchingModifications(PeptideIdentificationList&, const std::set<std::string>&)
+    static void removePeptidesWithMatchingModifications(IdentificationData& data, const std::set<std::string>& modifications);
+    static void removePeptidesWithMatchingModifications(FeatureMap& map, const std::set<std::string>& modifications);
+    static void removePeptidesWithMatchingModifications(ConsensusMap& map, const std::set<std::string>& modifications);
+    /// See removePeptidesWithMatchingRegEx(PeptideIdentificationList&, const std::string&)
+    static void removePeptidesWithMatchingRegEx(IdentificationData& data, const std::string& regex);
+    static void removePeptidesWithMatchingRegEx(FeatureMap& map, const std::string& regex);
+    static void removePeptidesWithMatchingRegEx(ConsensusMap& map, const std::string& regex);
+    /// See keepBestPeptideHits(PeptideIdentificationList&, bool): the best match of each identification (by the primary score)
+    static void keepBestPeptideHits(IdentificationData& data, bool strict = false);
+    static void keepBestPeptideHits(FeatureMap& map, bool strict = false);
+    static void keepBestPeptideHits(ConsensusMap& map, bool strict = false);
+    /// See filterPeptidesByLength(PeptideIdentificationList&, Size, Size)
+    static void filterPeptidesByLength(IdentificationData& data, Size min_length, Size max_length = UINT_MAX);
+    static void filterPeptidesByLength(FeatureMap& map, Size min_length, Size max_length = UINT_MAX);
+    static void filterPeptidesByLength(ConsensusMap& map, Size min_length, Size max_length = UINT_MAX);
+    /// See filterPeptidesByCharge(PeptideIdentificationList&, Int, Int)
+    static void filterPeptidesByCharge(IdentificationData& data, Int min_charge, Int max_charge);
+    static void filterPeptidesByCharge(FeatureMap& map, Int min_charge, Int max_charge);
+    static void filterPeptidesByCharge(ConsensusMap& map, Int min_charge, Int max_charge);
+    /// See filterHitsByScore(PeptideIdentificationList&, double): the primary score of the run
+    static void filterHitsByScore(IdentificationData& data, double threshold_score);
+    /// See filterHitsByScore(std::vector<IdentificationType>&, double, IDScoreSwitcherAlgorithm::ScoreType)
+    static void filterHitsByScore(IdentificationData& data, double threshold_score, IDScoreSwitcherAlgorithm::ScoreType score_type);
+    static void filterHitsByScore(FeatureMap& map, double threshold_score, IDScoreSwitcherAlgorithm::ScoreType score_type);
+    static void filterHitsByScore(ConsensusMap& map, double threshold_score, IDScoreSwitcherAlgorithm::ScoreType score_type);
+    /// See keepNBestSpectra(PeptideIdentificationList&, Size): the identifications with the best matches (by the primary
+    /// score) stay, in their order (of equally good ones, the first; identifications without matches last)
+    static void keepNBestSpectra(IdentificationData& data, Size n);
+    static void keepNBestSpectra(FeatureMap& map, Size n);
+    static void keepNBestSpectra(ConsensusMap& map, Size n);
+    /**
+      @brief Keep @p n identifications with matches, drawn at random; the others go, as do identifications without matches
+
+      The draw is reproducible: the same @p seed and data give the same selection on every platform (see
+      Math::RandomShuffler::portable_random_shuffle()). The candidates are in the order of the peptide identifications
+      that export writes (see IdentificationDataAdapter::toLegacy()), each identification once.
+    */
+    static void keepNRandomSpectra(IdentificationData& data, Size n, int seed);
+    static void keepNRandomSpectra(FeatureMap& map, Size n, int seed);
+    static void keepNRandomSpectra(ConsensusMap& map, Size n, int seed);
+    /// See keepNBestHits(PeptideIdentificationList&, Size) and keepNBestPeptideHits() of maps
+    static void keepNBestPeptideHits(IdentificationData& data, Size n);
+    /// See keepBestPerPeptide(PeptideIdentificationList&, bool, bool, Size): over all runs
+    static void keepBestPerPeptide(IdentificationData& data, bool ignore_mods, bool ignore_charges, Size nr_best_spectrum);
+    static void keepBestPerPeptide(FeatureMap& map, bool ignore_mods, bool ignore_charges, Size nr_best_spectrum);
+    static void keepBestPerPeptide(ConsensusMap& map, bool ignore_mods, bool ignore_charges, Size nr_best_spectrum);
+    /// See filterHitsByRank(PeptideIdentificationList&, Size, Size)
+    static void filterHitsByRank(IdentificationData& data, Size min_rank, Size max_rank);
+    static void filterHitsByRank(FeatureMap& map, Size min_rank, Size max_rank);
+    static void filterHitsByRank(ConsensusMap& map, Size min_rank, Size max_rank);
+    /// See filterPeptidesByMZError(PeptideIdentificationList&, double, bool)
+    static void filterPeptidesByMZError(IdentificationData& data, double mass_error, bool unit_ppm);
+    static void filterPeptidesByMZError(FeatureMap& map, double mass_error, bool unit_ppm);
+    static void filterPeptidesByMZError(ConsensusMap& map, double mass_error, bool unit_ppm);
+    /// See removeDecoyHits(): the decoy peptide matches and proteins
+    static void removeDecoyHits(IdentificationData& data);
+    static void removeDecoyHits(FeatureMap& map);
+    static void removeDecoyHits(ConsensusMap& map);
+    /// See keepUniquePeptidesPerProtein(PeptideIdentificationList&)
+    static void keepUniquePeptidesPerProtein(IdentificationData& data);
+    /// Remove the proteins that no peptide match refers to (see removeUnreferencedProteins())
+    static void removeUnreferencedProteins(IdentificationData& data);
+    /// Remove the sequence evidence of peptide matches that refers to no protein of their protein run, and optionally the matches left without any
+    static void removeDanglingProteinReferences(IdentificationData& data, bool remove_peptides_without_reference = false);
+    /// Remove the identifications without matches
+    static void removeEmptyIdentifications(IdentificationData& data);
+    ///@}
 
     // Specific overloads for PeptideIdentificationList to ensure correct template resolution
     static void removeDecoyHits(PeptideIdentificationList& ids)

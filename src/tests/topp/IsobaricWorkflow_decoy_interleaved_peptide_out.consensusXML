@@ -46,7 +46,7 @@
 			<UserParam type="stringList" name="indistinguishable_proteins_1_quantified_proteins" value="[PROTB]"/>
 		</ProteinIdentification>
 	</IdentificationRun>
-	<UnassignedPeptideIdentification identification_run_ref="PI_0" score_type="Posterior Error Probability" higher_score_better="false" significance_threshold="0" MZ="479.744303406726" RT="4881.26316" >
+	<UnassignedPeptideIdentification identification_run_ref="PI_0" score_type="peptide q-value" higher_score_better="false" significance_threshold="0" MZ="479.744303406726" RT="4881.26316" >
 		<UserParam type="int" name="id_merge_index" value="0"/>
 	</UnassignedPeptideIdentification>
 	<mapList count="10">

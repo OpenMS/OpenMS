@@ -11,10 +11,12 @@
 #include <OpenMS/CONCEPT/Types.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/KERNEL/StandardTypes.h>
+#include <OpenMS/METADATA/ID/IdentificationData.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 
+#include <deque>
 #include <functional>
 #include <limits>
 #include <queue>
@@ -87,9 +89,28 @@ namespace OpenMS
     #pragma clang diagnostic pop
     #endif
 
+    /**
+      @brief A PSM of the graph: the values that inference reads and changes, and the hit or match it stands for
+
+      Inference changes the score (to a posterior) and, during group resolution, the protein accessions. The peptide hit
+      of a graph on peptide identifications gets these changes right away; the match of a graph on identification data
+      gets them with applyToIdentificationData().
+    */
+    struct PSM
+    {
+      double score = 0.0;              ///< the main score, e.g. a posterior (error) probability
+      std::optional<bool> target;      ///< whether it counts as target (also target+decoy); none if not annotated
+      std::string sequence;            ///< the (modified) peptide sequence
+      std::string unmodified_sequence; ///< the peptide sequence without modifications
+      int charge = 0;
+      std::vector<std::string> accessions; ///< the protein accession of each of its sequence evidences
+      PeptideHit* hit = nullptr;       ///< the peptide hit it stands for, if any
+      std::optional<IdentificationData::MatchReference> match; ///< the match it stands for, if any
+    };
+
     //typedefs
     //TODO rename ProteinGroup type since it collides with the actual OpenMS ProteinGroup
-    typedef boost::variant<ProteinHit*, ProteinGroup, PeptideCluster, Peptide, RunIndex, Charge, PeptideHit*> IDPointer;
+    typedef boost::variant<ProteinHit*, ProteinGroup, PeptideCluster, Peptide, RunIndex, Charge, PSM*> IDPointer;
     //TODO check the impact of different data structures to store nodes/edges
     // Directed graphs would make the internal computations much easier (less in/out edge checking) but boost
     // does not allow computation of "non-strongly" connected components for directed graphs, which is what we would
@@ -149,16 +170,15 @@ namespace OpenMS
         {
         public:
 
-          std::pair<double,bool> operator()(PeptideHit* pep) const
+          std::pair<double,bool> operator()(PSM* pep) const
           {
-            const PeptideHit::TargetDecoyType td = pep->getTargetDecoyType();
-            if (td == PeptideHit::TargetDecoyType::UNKNOWN)
+            if (! pep->target)
             {
               throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
                 "PeptideHit lacks the 'target_decoy' meta value (run PeptideIndexer first); cannot compute FDR.");
             }
             // TARGET_DECOY counts as target, consistent with FalseDiscoveryRate
-            return {pep->getScore(), td != PeptideHit::TargetDecoyType::DECOY};
+            return {pep->score, *pep->target};
           }
 
           std::pair<double,bool> operator()(ProteinHit* prot) const
@@ -198,11 +218,33 @@ namespace OpenMS
                 Size use_top_psms,
                 bool best_psms_annotated);
 
+    /**
+      @brief Graph of @p proteins and the identifications of @p cmap: those that its consensus features link (once per
+      feature, in the order of the features) and, with @p use_unassigned_ids, the unassigned ones
+
+      The identifications of @p cmap must be in one protein run (see IdentificationDataAdapter::pooledInferenceResult()),
+      whose proteins @p proteins are. A PSM stands for a match of an identification: of each, its first @p use_top_psms
+      matches (0: all), with @p best_psms_annotated only those whose meta value "best_per_peptide" is set. The scores
+      are those of the primary score of the runs. applyToIdentificationData() takes what inference changed back to the
+      matches.
+    */
     IDBoostGraph(ProteinIdentification& proteins,
-                ConsensusMap& cmap,
+                const ConsensusMap& cmap,
                 Size use_top_psms,
                 bool use_unassigned_ids,
                 bool best_psms_annotated);
+
+    /// The PSMs refer to the graph's own records, so a graph is not copied
+    IDBoostGraph(const IDBoostGraph&) = delete;
+    IDBoostGraph& operator=(const IDBoostGraph&) = delete;
+
+    /**
+      @brief Take what inference changed in the PSMs of a graph on identification data back to their matches in @p data
+
+      A match keeps the sequence evidence of the proteins that one of its PSMs still refers to (see
+      resolveGraphPeptideCentric()). PSMs that stand for peptide hits are skipped: those already have the changes.
+    */
+    void applyToIdentificationData(IdentificationData& data) const;
 
     /// Do sth on connected components single threaded (your functor object has to inherit from std::function or be a lambda)
     void applyFunctorOnCCsST(const std::function<void(Graph&)>& functor);
@@ -278,6 +320,9 @@ namespace OpenMS
 
     ProteinIdentification& protIDs_;
 
+    /// the PSMs that the vertices refer to (a deque, so that they stay in place)
+    std::deque<PSM> psms_;
+
     /* ----------------  Either of them is used, preferably second  --------------- */
     /// the initial boost Graph (will be cleared when split into CCs)
     Graph g;
@@ -315,11 +360,12 @@ namespace OpenMS
                     Size use_top_psms,
                     bool best_psms_annotated = false);
 
+    /// The graph on the identifications of @p cmap (see the constructor)
     void buildGraph_(ProteinIdentification& proteins,
-                    ConsensusMap& cmap,
+                    const ConsensusMap& cmap,
                     Size use_top_psms,
                     bool use_unassigned_ids,
-                    bool best_psms_annotated = false);
+                    bool best_psms_annotated);
 
     /// Used during building
     void addPeptideIDWithAssociatedProteins_(
@@ -328,6 +374,13 @@ namespace OpenMS
         const std::unordered_map<std::string, ProteinHit*>& accession_map,
         Size use_top_psms,
         bool best_psms_annotated);
+
+    /// Add @p psm as a vertex with edges to the proteins of its accessions
+    void addPSMWithAssociatedProteins_(
+        PSM&& psm,
+        std::unordered_map<IDPointer, vertex_t, boost::hash<IDPointer>>& vertex_map,
+        const std::unordered_map<std::string, ProteinHit*>& accession_map);
+
 
     /// see equivalent public method
     void resolveGraphPeptideCentric_(Graph& fg, bool removeAssociationsInData);

@@ -6,7 +6,9 @@
 // --------------------------------------------------------------------------
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/METADATA/ID/IdentificationData.h>
+#include <unordered_set>
 #include <algorithm>
+#include <numeric>
 #include <atomic>
 #include <cctype>
 #include <cmath>
@@ -30,6 +32,8 @@ namespace
   static_assert(std::is_nothrow_move_assignable_v<ID::Match>);
   [[noreturn]] void invalid(const std::string& message)
   { throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, message, "IdentificationData"); }
+  [[noreturn]] void incompatibleScores(const std::string& reason)
+  { throw Exception::IncompatibleScores(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, reason); }
   std::string describe(const ID::ScoreDefinition& definition)
   {
     std::string text = "'" + definition.name + "' (" + (definition.higher_better ? "higher" : "lower") + " is better, from "
@@ -74,13 +78,15 @@ namespace
         continue;
       }
       if (definitions != expected->getScoreDefinitions())
-        invalid("PSM score definitions differ between runs '" + expected->getIdentifier() + "' " + describe(expected->getScoreDefinitions())
+        incompatibleScores(
+                "PSM score definitions differ between runs '" + expected->getIdentifier() + "' " + describe(expected->getScoreDefinitions())
                 + " and '" + run->getIdentifier() + "' " + describe(definitions)
-                + ". Runs can only be combined with one ordered score schema, including the producing software and version. "
-                  "Normalize the scores first, e.g. rescore each search with PercolatorAdapter or IDPosteriorErrorProbability, "
-                  "or select a common score with IDScoreSwitcher");
+                + ". All runs of a dataset, a feature map or a consensus map need one ordered score schema, including the producing "
+                  "software and version. Normalize the scores of the search results first, e.g. rescore each search with "
+                  "PercolatorAdapter or IDPosteriorErrorProbability, or select a common score with IDScoreSwitcher. For maps, "
+                  "then assign the results with IDMapper to features that have no identifications yet");
       if (check_primary && primary->value != expected->getPrimaryScore()->value)
-        invalid("Primary PSM score selection differs between runs '" + expected->getIdentifier() + "' and '" + run->getIdentifier() + "'");
+        incompatibleScores("Primary PSM score selection differs between runs '" + expected->getIdentifier() + "' and '" + run->getIdentifier() + "'");
     }
     return expected;
   }
@@ -382,6 +388,57 @@ ID::SourceId ID::Run::addSource(const SourceFile& source)
   revision_ = token();
   return id;
 }
+ID::Run::AppendResult ID::Run::append(const Run& other)
+{
+  checkMutation_();
+  if (&other == this) invalid("A run cannot be appended to itself");
+  if (other.kind_ != kind_) invalid("Appended run differs in molecule kind");
+  const bool adopt_scores = scores_.empty() && match_count_ == 0;
+  // a part without scores and matches (e.g. identifications without candidates) fits any run
+  const bool without_scores = other.scores_.empty() && other.match_count_ == 0;
+  if (! adopt_scores && ! without_scores && (other.scores_ != scores_ || (other.primary_.has_value() != primary_.has_value())
+                         || (primary_ && other.primary_->value != primary_->value)))
+    invalid("Appended run differs in score definitions");
+  if (adopt_scores && ! other.scores_.empty())
+  {
+    for (const auto& definition : other.scores_) addScore(definition);
+    if (other.primary_) setPrimaryScore(getScoreId(other.primary_->value));
+  }
+  // databases and database sequences
+  std::vector<DatabaseId> databases;
+  for (const auto& database : other.databases_) databases.push_back(addDatabase(database));
+  if (other.sequences_)
+  {
+    auto sequences = sequences_.value_or(std::vector<DatabaseSequence> {});
+    std::set<std::pair<UInt32, std::string>> known;
+    for (const auto& sequence : sequences) known.emplace(sequence.database.value, sequence.accession);
+    for (auto sequence : *other.sequences_)
+    {
+      sequence.database = databases[sequence.database.value];
+      if (known.emplace(sequence.database.value, sequence.accession).second) sequences.push_back(std::move(sequence));
+    }
+    setDatabaseSequences(std::move(sequences));
+  }
+  AppendResult result;
+  for (const auto& source : other.sources_)
+  {
+    const auto equal = std::find_if(sources_.begin(), sources_.end(), [&](const Source& item) { return item.file == source.file; });
+    const SourceId target = equal != sources_.end() ? equal->id : addSource(source.file);
+    for (const auto& query : source.identifications)
+    {
+      const QueryId added = addIdentification(target, query.getObservation());
+      result.queries.emplace(query.getId(), added);
+      for (const auto& match : query.getMatches())
+      {
+        MatchData data = match.getData();
+        for (auto& evidence : data.sequence_evidence) evidence.database = databases[evidence.database.value];
+        result.matches.emplace(match.getId(), addMatch(added, data, other.getScores(match)));
+      }
+      if (query.getSelectedMatch()) setSelectedMatch(added, result.matches.at(*query.getSelectedMatch()));
+    }
+  }
+  return result;
+}
 ID::SourceId ID::Run::getSourceId(UInt32 index) const
 {
   if (index >= sources_.size()) invalid("Invalid source index");
@@ -414,6 +471,26 @@ ID::ScoreId ID::Run::addScore(const ScoreDefinition& definition)
   score_table_->tag = state;
   revision_ = token();
   return getScoreId(static_cast<UInt32>(scores_.size() - 1));
+}
+void ID::Run::removeScore(ScoreId score)
+{
+  checkMutation_();
+  checkScore_(score);
+  if (primary_ == score) invalid("Cannot remove the primary score");
+  const auto index = score.value;
+  scores_.erase(scores_.begin() + index);
+  score_owners_.erase(score_owners_.begin() + index);
+  score_table_->columns.erase(score_table_->columns.begin() + index);
+  // The primary score keeps its handle owner; its column may move up.
+  if (primary_ && primary_->value > index) primary_ = ScoreId {primary_->value - 1, primary_->owner};
+  // A new schema is a new state of the columns: views bound before reject the matches.
+  const UInt32 state = newTag();
+  for (auto& source : sources_)
+    for (auto& query : source.identifications)
+      for (auto& match : query.matches_)
+        match.tag_ = state;
+  score_table_->tag = state;
+  revision_ = token();
 }
 ID::ScoreId ID::Run::getScoreId(UInt32 index) const
 {
@@ -849,7 +926,7 @@ Size ID::Run::eraseIdentifications(const std::function<bool(const Identification
           for (const auto& match : query.matches_)
             matches.insert(match.id_);
   }
-  // Removing the matches first changes nothing if it throws.
+  // Removing the matches first rebuilds the score columns; it changes nothing if it throws.
   // Afterwards the identifications to remove are empty, and erasing them cannot throw.
   filterMatches([&](const Match& match) { return ! matches.contains(match.id_); }, true);
   Size offset = 0;
@@ -863,7 +940,58 @@ Size ID::Run::eraseIdentifications(const std::function<bool(const Identification
   }
   query_count_ -= erased;
   invalidateIndexes_();
+  revision_ = token();
   return erased;
+}
+void ID::Run::sortMatches(const std::function<bool(const Match&, const Match&)>& before)
+{
+  checkMutation_();
+  // The order of every identification is decided first: exceptions and attempted reentrant edits change nothing.
+  std::vector<std::vector<Size>> orders;
+  orders.reserve(query_count_);
+  {
+    CallbackGuard guard(callback_active_);
+    for (const auto& source : sources_)
+      for (const auto& query : source.identifications)
+      {
+        std::vector<Size> order(query.matches_.size());
+        std::iota(order.begin(), order.end(), Size(0));
+        std::stable_sort(order.begin(), order.end(), [&](Size a, Size b) { return before(query.matches_[a], query.matches_[b]); });
+        orders.push_back(std::move(order));
+      }
+  }
+  // The score columns and the match vectors in the new order are built before anything changes.
+  std::vector<std::vector<double>> columns(score_table_->columns.size());
+  for (auto& column : columns)
+    column.reserve(match_count_);
+  std::vector<std::vector<Match>> sorted;
+  sorted.reserve(orders.size());
+  {
+    Size at = 0;
+    for (const auto& source : sources_)
+      for (const auto& query : source.identifications)
+      {
+        for (Size index : orders[at])
+          for (Size i = 0; i < columns.size(); ++i)
+            columns[i].push_back(score_table_->columns[i][query.matches_[index].slot_]);
+        sorted.emplace_back().reserve(query.matches_.size());
+        ++at;
+      }
+  }
+  // Commit: matches move without throwing; swapping vectors cannot throw.
+  Size at = 0;
+  for (auto& source : sources_)
+    for (auto& query : source.identifications)
+    {
+      for (Size index : orders[at])
+        sorted[at].push_back(std::move(query.matches_[index]));
+      query.matches_.swap(sorted[at]);
+      ++at;
+    }
+  score_table_->columns.swap(columns);
+  renumberRows_();
+  invalidateIndexes_();
+  revision_ = token();
 }
 const ID::Match* ID::Run::getBestMatch(const Identification& query, ScoreId score) const
 {
@@ -1165,6 +1293,14 @@ void ID::clear()
   runs_.clear();
   inference_.clear();
 }
+std::set<std::string> ID::MatchData::extractProteinAccessionsSet() const
+{
+  std::set<std::string> accessions;
+  for (const auto& evidence : sequence_evidence)
+    if (! evidence.accession.empty()) accessions.insert(evidence.accession);
+  return accessions;
+}
+
 const ID::Match* ID::QueryMatches::getBestMatch() const
 {
   const auto primary = run ? run->getPrimaryScore() : std::nullopt;
@@ -1217,10 +1353,45 @@ std::vector<ID::QueryMatches> ID::resolveLinks(const std::set<QueryReference>& q
     std::sort(entry.matches.begin(), entry.matches.end(), std::less<const Match*>());
     result.push_back(std::move(entry));
   }
+  // As export orders them: by ID, then run, or by run, then ID if runs share IDs.
+  const bool shared = sharesQueryIds_();
   std::stable_sort(result.begin(), result.end(), [&](const QueryMatches& a, const QueryMatches& b) {
+    if (shared) return std::make_pair(positions[a.run], a.query->getId()) < std::make_pair(positions[b.run], b.query->getId());
     return std::make_pair(a.query->getId(), positions[a.run]) < std::make_pair(b.query->getId(), positions[b.run]);
   });
   return result;
+}
+bool ID::sharesQueryIds_() const
+{
+  std::vector<std::pair<std::string, UInt64>> state;
+  state.reserve(runs_.size());
+  for (const auto& run : runs_)
+    state.emplace_back(run.getUuid(), run.getRevision());
+  std::lock_guard<std::mutex> lock(shared_query_ids_.mutex);
+  if (state != shared_query_ids_.state || state.empty())
+  {
+    bool shared = false;
+    std::unordered_set<UInt64> ids;
+    for (const auto& run : runs_)
+    {
+      for (const auto& source : run.getSources())
+      {
+        for (const auto& query : source.identifications)
+        {
+          if (! ids.insert(query.getId().value).second)
+          {
+            shared = true;
+            break;
+          }
+        }
+        if (shared) break;
+      }
+      if (shared) break;
+    }
+    shared_query_ids_.shared = shared;
+    shared_query_ids_.state = std::move(state);
+  }
+  return shared_query_ids_.shared;
 }
 std::vector<ID::QueryMatches> ID::getUnlinked(const std::set<QueryReference>& queries, const std::set<MatchReference>& matches) const
 {
@@ -1464,6 +1635,68 @@ void ID::setPrimaryScore(const ScoreDefinition& definition)
     run->primary_ = score;
     run->revision_ = revision;
   }
+}
+std::map<ID::MatchReference, ID::QueryReference> ID::eraseMatches(const std::function<bool(const Run&, const Identification&, const Match&)>& remove)
+{
+  checkMutation_();
+  std::map<MatchReference, QueryReference> erased;
+  {
+    // the callback cannot edit the records it gets
+    CallbackGuard guard(callback_active_);
+    std::vector<std::unique_ptr<CallbackGuard>> guards;
+    for (auto& run : runs_)
+      guards.push_back(std::make_unique<CallbackGuard>(run.callback_active_));
+    for (const auto& run : runs_)
+      for (const auto& source : run.getSources())
+        for (const auto& query : source.identifications)
+          for (const auto& match : query.getMatches())
+            if (remove(run, query, match)) erased.emplace(MatchReference {run.getUuid(), match.getId()}, QueryReference {run.getUuid(), query.getId()});
+  }
+  if (erased.empty()) return erased;
+  for (auto& run : runs_)
+    run.eraseMatches([&](const Match& match) { return erased.contains({run.getUuid(), match.getId()}); }, true);
+  return erased;
+}
+std::pair<std::set<ID::QueryReference>, std::set<ID::MatchReference>> ID::eraseIdentifications(const std::function<bool(const Run&, const Identification&)>& remove)
+{
+  checkMutation_();
+  std::pair<std::set<QueryReference>, std::set<MatchReference>> erased;
+  {
+    // the callback cannot edit the records it gets
+    CallbackGuard guard(callback_active_);
+    std::vector<std::unique_ptr<CallbackGuard>> guards;
+    for (auto& run : runs_)
+      guards.push_back(std::make_unique<CallbackGuard>(run.callback_active_));
+    for (const auto& run : runs_)
+      for (const auto& source : run.getSources())
+        for (const auto& query : source.identifications)
+          if (remove(run, query))
+          {
+            erased.first.insert({run.getUuid(), query.getId()});
+            for (const auto& match : query.getMatches())
+              erased.second.insert({run.getUuid(), match.getId()});
+          }
+  }
+  if (erased.first.empty()) return erased;
+  for (auto& run : runs_)
+    run.eraseIdentifications([&](const Identification& query) { return erased.first.contains({run.getUuid(), query.getId()}); });
+  return erased;
+}
+void ID::removeScore(const ScoreDefinition& definition)
+{
+  checkMutation_();
+  std::vector<std::pair<Run*, ScoreId>> removals;
+  for (auto& run : runs_)
+  {
+    const auto& scores = run.getScoreDefinitions();
+    const auto found = std::find(scores.begin(), scores.end(), definition);
+    if (found == scores.end()) continue;
+    const auto score = run.getScoreId(static_cast<UInt32>(found - scores.begin()));
+    if (run.primary_ == score) invalid("Cannot remove the primary score of run '" + run.identifier_ + "'");
+    removals.emplace_back(&run, score);
+  }
+  for (auto& [run, score] : removals)
+    run->removeScore(score);
 }
 void ID::validate() const
 {

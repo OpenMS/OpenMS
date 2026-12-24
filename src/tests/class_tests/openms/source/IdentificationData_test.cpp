@@ -100,12 +100,12 @@ START_SECTION((dataset ordered score schema and atomic switching))
   TEST_TRUE(data.getPrimaryScoreDefinition() == raw)
   TEST_TRUE(data.getScoreDefinitions() == a.getScoreDefinitions())
   incompatible.setPrimaryScore(incompatible.addScore(score("raw", false)));
-  TEST_EXCEPTION(Exception::InvalidValue, data.addRun(incompatible))
+  TEST_EXCEPTION(Exception::IncompatibleScores, data.addRun(incompatible))
   TEST_EQUAL(data.getRuns().size(), 3)
   ID mixed(data);
   mixed.getRun("B").setScore(bm, bp, 0.2);
   mixed.getRun("B").setPrimaryScore(bp);
-  TEST_EXCEPTION(Exception::InvalidValue, mixed.validate())
+  TEST_EXCEPTION(Exception::IncompatibleScores, mixed.validate())
   TEST_EXCEPTION(Exception::InvalidValue, data.setPrimaryScore(pep))
   TEST_TRUE(data.getRun("A").getPrimaryScore() == ar)
   TEST_TRUE(data.getRun("B").getPrimaryScore() == br)
@@ -310,6 +310,41 @@ START_SECTION((Size Run::retainBest(ScoreId score, bool keep_ties = true, bool k
 }
 END_SECTION
 
+START_SECTION((void Run::sortMatches(const std::function<bool(const Match&, const Match&)>& before)))
+{
+  ID::Run run("search");
+  auto source = run.addSource({});
+  auto value = run.addScore(score("test", true));
+  auto second = run.addScore(score("second", true));
+  auto query = run.addIdentification(source, {});
+  auto other = run.addIdentification(source, {});
+  const auto low = run.addMatch(query, peptide("AAG"), {1.0, 10.0});
+  const auto high = run.addMatch(query, peptide("AGG"), {3.0, 30.0});
+  const auto tie = run.addMatch(query, peptide("GGA"), {1.0, std::nullopt});
+  const auto single = run.addMatch(other, peptide("GAG"), {2.0, 20.0});
+  const auto revision = run.getRevision();
+  // best first; equal matches keep their order
+  run.sortMatches([&](const ID::Match& a, const ID::Match& b) { return *run.getScore(a.getId(), value) > *run.getScore(b.getId(), value); });
+  std::vector<ID::MatchId> order;
+  for (const auto& match : run.getIdentification(query).getMatches()) order.push_back(match.getId());
+  TEST_TRUE(order == (std::vector<ID::MatchId> {high, low, tie}))
+  TEST_EQUAL(run.getIdentification(other).getMatches()[0].getId() == single, true)
+  // the matches keep their IDs and scores (also through bound score access), and the run its counts
+  TEST_EQUAL(*run.getScore(high, second), 30.0)
+  TEST_EQUAL(*run.getScore(low, second), 10.0)
+  TEST_EQUAL(run.getScore(tie, second).has_value(), false)
+  TEST_EQUAL(*run.bindScore(value)(run.getMatch(single)), 2.0)
+  TEST_EQUAL(run.getIdentificationForMatch(tie).getId() == query, true)
+  TEST_EQUAL(run.getNumberOfMatches(), 4)
+  TEST_EQUAL(run.getRevision() > revision, true)
+  run.validate();
+  // a throwing comparison changes nothing
+  const ID::Run before_throw(run);
+  TEST_EXCEPTION(std::runtime_error, run.sortMatches([](const ID::Match&, const ID::Match&) -> bool { throw std::runtime_error("comparison"); }))
+  TEST_TRUE(run == before_throw)
+}
+END_SECTION
+
 START_SECTION((Size Run::eraseIdentifications(const std::function<bool(const Identification&)>& remove)))
 {
   ID::Run run("search");
@@ -326,6 +361,7 @@ START_SECTION((Size Run::eraseIdentifications(const std::function<bool(const Ide
   auto last = run.addIdentification(second_file, {});
   auto d = run.addMatch(last, peptide("PEPTIDED"), {4.0});
   run.setSelectedMatch(removed, c);
+  const auto view = run.bindScore(raw);
   // a throwing predicate changes nothing
   TEST_EXCEPTION(std::runtime_error, run.eraseIdentifications([](const ID::Identification& query) -> bool {
     if (query.getMatches().empty()) throw std::runtime_error("stop");
@@ -333,8 +369,11 @@ START_SECTION((Size Run::eraseIdentifications(const std::function<bool(const Ide
   }))
   TEST_EQUAL(run.getNumberOfIdentifications(), 5)
   TEST_EQUAL(run.getNumberOfMatches(), 4)
+  const auto revision = run.getRevision();
   TEST_EQUAL(run.eraseIdentifications([](const ID::Identification&) { return false; }), 0)
+  TEST_EQUAL(run.getRevision(), revision)
   TEST_EQUAL(run.eraseIdentifications([&](const ID::Identification& query) { return query.getId() == removed || query.getId() == empty_removed; }), 2)
+  TEST_TRUE(run.getRevision() > revision)
   TEST_EQUAL(run.getNumberOfIdentifications(), 3)
   TEST_EQUAL(run.getNumberOfMatches(), 2)
   TEST_TRUE(run.findIdentification(removed) == nullptr && run.findIdentification(empty_removed) == nullptr)
@@ -342,9 +381,10 @@ START_SECTION((Size Run::eraseIdentifications(const std::function<bool(const Ide
   TEST_TRUE(run.findIdentification(empty_kept) != nullptr)
   TEST_EQUAL(run.getSources()[0].identifications.size(), 1)
   TEST_EQUAL(run.getSources()[1].identifications.size(), 2)
-  // the remaining matches keep their scores
+  // the remaining matches keep their scores; views of the earlier state are rejected
   TEST_REAL_SIMILAR(*run.getScore(a, raw), 1.0)
   TEST_REAL_SIMILAR(*run.getScore(d, raw), 4.0)
+  TEST_EXCEPTION(Exception::InvalidValue, view(run.getMatch(d)))
   TEST_REAL_SIMILAR(*run.bindScore(raw)(run.getMatch(d)), 4.0)
   // IDs are not reused
   TEST_TRUE(run.addIdentification(first_file, {}).value > last.value)
@@ -671,6 +711,107 @@ START_SECTION((void Run::shrinkToFit()))
 }
 END_SECTION
 
+START_SECTION((void Run::removeScore(ScoreId score)))
+{
+  ID::Run run("columns");
+  const auto raw = run.addScore(score("raw"));
+  const auto pep = run.addScore(score("pep", false));
+  const auto q = run.addScore(score("q", false));
+  run.setPrimaryScore(q);
+  const auto match = run.addMatch(run.addIdentification(run.addSource({}), {}), peptide("PEPTIDE"), {1.0, 0.1, 0.01});
+  const auto view = run.bindScore(q);
+  TEST_EXCEPTION(Exception::InvalidValue, run.removeScore(q)) // the primary score
+  run.removeScore(raw);
+  TEST_EQUAL(run.getScoreDefinitions().size(), 2)
+  TEST_EQUAL(run.getScoreDefinitions()[0].name, "pep")
+  // The primary score keeps its value; handles of moved and removed scores and views bound before are rejected.
+  TEST_EQUAL(run.getScoreDefinition(*run.getPrimaryScore()).name, "q")
+  TEST_REAL_SIMILAR(*run.getScore(match, *run.getPrimaryScore()), 0.01)
+  TEST_EXCEPTION(Exception::InvalidValue, run.getScore(match, raw))
+  TEST_EXCEPTION(Exception::InvalidValue, run.getScore(match, pep))
+  TEST_EXCEPTION(Exception::InvalidValue, view(run.getMatch(match)))
+  TEST_EQUAL(run.getScores(match).size(), 2)
+  TEST_REAL_SIMILAR(*run.getScores(match)[0], 0.1)
+  run.validate();
+
+  // In a dataset, a score is removed from every run, or (if primary somewhere) from none.
+  ID data;
+  for (const auto* name : {"A", "B"})
+  {
+    auto& other = data.addRun(name);
+    other.setPrimaryScore(other.addScore(score("raw")));
+    other.addScore(score("pep", false));
+    other.addMatch(other.addIdentification(other.addSource({}), {}), peptide("PEPTIDE"), {1.0, 0.1});
+  }
+  TEST_EXCEPTION(Exception::InvalidValue, data.removeScore(score("raw")))
+  TEST_EQUAL(data.getScoreDefinitions().size(), 2)
+  data.removeScore(score("pep", false));
+  TEST_EQUAL(data.getScoreDefinitions().size(), 1)
+  data.validate();
+}
+END_SECTION
+
+START_SECTION((std::map<MatchReference, QueryReference> eraseMatches(...) and eraseIdentifications(...)))
+{
+  ID data;
+  auto& run = data.addRun("A");
+  run.setPrimaryScore(run.addScore(score("raw")));
+  const auto source = run.addSource({});
+  const auto first = run.addIdentification(source, {});
+  const auto second = run.addIdentification(source, {});
+  const auto kept = run.addMatch(first, peptide("PEPTIDE"), {1.0});
+  const auto erased = run.addMatch(first, peptide("PEPTIDER"), {2.0});
+  const auto alone = run.addMatch(second, peptide("PEPTIDEK"), {3.0});
+  const auto removed = data.eraseMatches([&](const ID::Run&, const ID::Identification&, const ID::Match& match) {
+    return match.getId() == erased || match.getId() == alone;
+  });
+  TEST_EQUAL(removed.size(), 2)
+  TEST_TRUE(removed.at({run.getUuid(), alone}) == (ID::QueryReference {run.getUuid(), second}))
+  // Identifications stay, also without matches.
+  TEST_EQUAL(run.getNumberOfIdentifications(), 2)
+  TEST_EQUAL(run.getNumberOfMatches(), 1)
+  TEST_TRUE(run.findMatch(kept) != nullptr)
+  const auto gone = data.eraseIdentifications([&](const ID::Run&, const ID::Identification& query) { return query.getId() == first; });
+  TEST_TRUE(gone.first == (std::set<ID::QueryReference> {{run.getUuid(), first}}))
+  TEST_TRUE(gone.second == (std::set<ID::MatchReference> {{run.getUuid(), kept}}))
+  TEST_EQUAL(run.getNumberOfIdentifications(), 1)
+  TEST_EQUAL(run.getNumberOfMatches(), 0)
+  data.validate();
+
+  // The callbacks cannot edit the dataset or its runs, whose records they get; nothing changes then.
+  run.addMatch(second, peptide("PEPTIDEK"), {3.0});
+  const auto revision = run.getRevision();
+  TEST_EXCEPTION(Exception::InvalidValue, data.eraseMatches([&](const ID::Run&, const ID::Identification& query, const ID::Match&) {
+    run.addMatch(query.getId(), peptide("PEPTIDEC"), {4.0});
+    return true;
+  }))
+  TEST_EXCEPTION(Exception::InvalidValue, data.eraseIdentifications([&](const ID::Run&, const ID::Identification&) {
+    data.addRun("B");
+    return true;
+  }))
+  TEST_EQUAL(run.getRevision(), revision)
+  TEST_EQUAL(run.getNumberOfMatches(), 1)
+  TEST_EQUAL(data.getRuns().size(), 1)
+  // and the dataset can be edited again afterwards
+  TEST_EQUAL(data.eraseMatches([](const ID::Run&, const ID::Identification&, const ID::Match&) { return true; }).size(), 1)
+}
+END_SECTION
+
+START_SECTION((std::set<std::string> MatchData::extractProteinAccessionsSet() const))
+{
+  ID::MatchData match;
+  TEST_TRUE(match.extractProteinAccessionsSet().empty())
+  for (const auto* accession : {"P2", "P1", "", "P2"})
+  {
+    ID::SequenceEvidence evidence;
+    evidence.accession = accession;
+    match.sequence_evidence.push_back(evidence);
+  }
+  // Distinct and sorted; an empty accession is left out (as PeptideHit::extractProteinAccessionsSet())
+  TEST_TRUE(match.extractProteinAccessionsSet() == (std::set<std::string> {"P1", "P2"}))
+}
+END_SECTION
+
 START_SECTION((DatabaseSequence(DatabaseId database, std::string accession, TargetDecoy target_decoy)))
 {
   ID::Run run("catalog");
@@ -821,6 +962,84 @@ START_SECTION(([EXTRA] repeated merges add an inference result once, also under 
   TEST_EQUAL(IdentificationDataAdapter::toLegacy(nested).proteins.size(), 2)
 }
 END_SECTION
+START_SECTION((AppendResult Run::append(const Run& other)))
+{
+  // a run, and a part of it built separately (e.g. by a parallel producer)
+  ID data;
+  auto& run = data.addRun("search");
+  run.setPrimaryScore(run.addScore(score()));
+  run.addScore(score("second", false));
+  ID::Database database;
+  database.path = "db.fasta";
+  const auto db = run.addDatabase(database);
+  run.setDatabaseSequences(std::vector<ID::DatabaseSequence> {{db, "P1"}});
+  ID::SourceFile file;
+  file.path = "a.mzML";
+  const auto source = run.addSource(file);
+  run.addMatch(run.addIdentification(source, {}), peptide("PEPA"), {1.0, 2.0});
+
+  ID::Run part("search");
+  part.setPrimaryScore(part.addScore(score()));
+  part.addScore(score("second", false));
+  ID::Database other_database;
+  other_database.path = "other.fasta";
+  part.addDatabase(other_database); // a database the run does not have, before the one it has
+  const auto part_db = part.addDatabase(database);
+  part.setDatabaseSequences(std::vector<ID::DatabaseSequence> {{part_db, "P1"}, {part_db, "P2"}});
+  const auto part_source = part.addSource(file);
+  ID::SourceFile other_file;
+  other_file.path = "b.mzML";
+  const auto other_source = part.addSource(other_file);
+  ID::Observation observation;
+  observation.rt = 12.5;
+  const auto part_query = part.addIdentification(part_source, observation);
+  auto match_data = peptide("PEPB");
+  match_data.sequence_evidence.push_back({part_db, "P2", 3u, 6u, 'K', 'R'});
+  const auto part_match = part.addMatch(part_query, match_data, {3.0, std::nullopt});
+  const auto selected = part.addMatch(part_query, peptide("PEPC"), {4.0, 5.0});
+  part.setSelectedMatch(part_query, selected);
+  part.addIdentification(other_source, {});
+
+  const auto result = run.append(part);
+  TEST_EQUAL(result.queries.size(), 2)
+  TEST_EQUAL(result.matches.size(), 2)
+  TEST_EQUAL(run.getNumberOfIdentifications(), 3)
+  TEST_EQUAL(run.getNumberOfMatches(), 3)
+  // the source with the same file is shared, the other one added
+  TEST_EQUAL(run.getSources().size(), 2)
+  TEST_EQUAL(run.getSources()[0].identifications.size(), 2)
+  TEST_EQUAL(run.getSources()[1].file.path, "b.mzML")
+  // databases are mapped (the equal one) or added, database sequences added unless present
+  TEST_EQUAL(run.getDatabases().size(), 2)
+  TEST_EQUAL(run.getDatabaseSequences()->size(), 2)
+  const auto& appended = run.getIdentification(result.queries.at(part_query));
+  TEST_REAL_SIMILAR(*appended.rt, 12.5)
+  const auto& match = run.getMatch(result.matches.at(part_match));
+  TEST_EQUAL(match.representation, "PEPB")
+  TEST_EQUAL(run.getDatabase(match.sequence_evidence.at(0).database).path, "db.fasta")
+  TEST_EQUAL(match.sequence_evidence.at(0).accession, "P2")
+  const auto scores = run.getScores(match);
+  TEST_REAL_SIMILAR(*scores.at(0), 3.0)
+  TEST_EQUAL(bool(scores.at(1)), false)
+  TEST_EQUAL(*appended.getSelectedMatch() == result.matches.at(selected), true)
+  data.validate();
+
+  // other score definitions or another molecule kind are rejected, nothing changes
+  ID::Run foreign("search");
+  foreign.setPrimaryScore(foreign.addScore(score("other")));
+  TEST_EXCEPTION(Exception::InvalidValue, run.append(foreign))
+  ID::Run compounds("search", ID::MoleculeKind::COMPOUND);
+  TEST_EXCEPTION(Exception::InvalidValue, run.append(compounds))
+  TEST_EQUAL(run.getNumberOfMatches(), 3)
+
+  // a run without scores and matches takes those of the appended run
+  ID::Run empty("empty");
+  empty.append(part);
+  TEST_EQUAL(empty.getScoreDefinitions().size(), 2)
+  TEST_EQUAL(empty.getPrimaryScore()->value, 0)
+  TEST_EQUAL(empty.getNumberOfMatches(), 2)
+}
+END_SECTION
 START_SECTION(([EXTRA] scores are per-run columns, read through the run or bound views))
 {
   // Compact records: no per-match score vector, molecule details and evidence flanks out of line or as characters.
@@ -896,6 +1115,49 @@ START_SECTION(([EXTRA] molecule details are stored apart; an absent box equals e
   ID::SequenceEvidence evidence {run.addDatabase({}), "P1", 3, 9, 'K', 'R'};
   TEST_EQUAL(evidence.before, 'K')
   TEST_EQUAL(*evidence.end, 9)
+}
+END_SECTION
+
+START_SECTION((std::vector<QueryMatches> resolveLinks(...) const))
+{
+  // Two runs; queries with IDs 1 and 2 each, as runs of separately imported maps have them after merging.
+  ID data;
+  std::vector<ID::QueryReference> references;
+  for (const std::string name : {"A", "B"})
+  {
+    auto& run = data.addRun(name);
+    const auto source = run.addSource({});
+    for (int i = 0; i < 2; ++i) references.push_back({run.getUuid(), run.addIdentification(source, {})});
+  }
+  // A2 (ID 2 of run A) and B1 (ID 1 of run B): runs that share IDs are ordered by run, then ID, as export orders them.
+  auto linked = data.resolveLinks({references[1], references[2]}, {});
+  ABORT_IF(linked.size() != 2)
+  TEST_EQUAL(linked[0].run->getIdentifier(), "A")
+  TEST_EQUAL(linked[1].run->getIdentifier(), "B")
+  TEST_EQUAL(data.getUnlinked({}, {}).front().run->getIdentifier(), "A")
+
+  // Without shared IDs the order is by ID, then run (the order of the peptide identifications an import numbers).
+  ID unique;
+  std::vector<ID::QueryReference> unique_references;
+  for (const std::string name : {"A", "B"})
+  {
+    auto& run = unique.addRun(name);
+    const auto source = run.addSource({});
+    unique_references.push_back({run.getUuid(), run.importIdentification(source, ID::QueryId {name == "A" ? 2u : 1u}, {})});
+  }
+  linked = unique.resolveLinks({unique_references.begin(), unique_references.end()}, {});
+  ABORT_IF(linked.size() != 2)
+  TEST_EQUAL(linked[0].run->getIdentifier(), "B")
+  TEST_EQUAL(linked[1].run->getIdentifier(), "A")
+
+  // The order follows edits of the runs: once run A no longer shares an ID with run B, it is by ID again.
+  auto& a = data.getRun("A");
+  a.eraseIdentifications([](const ID::Identification&) { return true; });
+  const auto a3 = a.addIdentification(a.getSourceId(0), {});
+  linked = data.resolveLinks({{a.getUuid(), a3}, references[2]}, {});
+  ABORT_IF(linked.size() != 2)
+  TEST_EQUAL(linked[0].run->getIdentifier(), "B")
+  TEST_EQUAL(linked[1].run->getIdentifier(), "A")
 }
 END_SECTION
 

@@ -119,6 +119,22 @@ protected:
     ConsensusMap out_map;
     StringList ms_run_locations;
 
+    // A consensus map has the same scores for all identifications. Compare them here, because grouping, which merges the
+    // identifications at its end, can take long.
+    std::vector<IdentificationData::ScoreDefinition> scores;
+    const auto has_other_scores = [&](const std::string& file, const IdentificationData& data)
+    {
+      const auto& map_scores = data.getScoreDefinitions();
+      if (scores.empty()) scores = map_scores;
+      if (map_scores.empty() || map_scores == scores) return false;
+      writeLogError_("Error: The identifications of '" + file + "' have other scores than those of the maps before it, but a consensus "
+                     "map has the same scores (also from the same version of a tool) for all identifications. Rescore the search "
+                     "results, e.g. with PercolatorAdapter or IDPosteriorErrorProbability, or select a common score with "
+                     "IDScoreSwitcher. Then assign them with IDMapper to features that have no identifications yet, and link these. "
+                     "Aborting!");
+      return true;
+    };
+
     if (file_type == FileTypes::FEATUREXML || file_type == FileTypes::FEATUREPARQUET)
     {
       OPENMS_LOG_INFO << "Linking " << ins.size() << " feature maps." << endl;
@@ -179,6 +195,8 @@ protected:
 
       for (Size i = 0; i < ins.size(); ++i)
       {
+        if (has_other_scores(ins[i], maps[i].getIdentificationData())) { return INCOMPATIBLE_INPUT_DATA; }
+
         StringList ms_runs;
         maps[i].getPrimaryMSRunPath(ms_runs);
 
@@ -224,6 +242,7 @@ protected:
       for (Size i = 0; i < ins.size(); ++i)
       {
         f.loadConsensusFeatures(ins[i], maps[i], {FileTypes::CONSENSUSXML, FileTypes::CONSENSUSPARQUET});
+        if (has_other_scores(ins[i], maps[i].getIdentificationData())) { return INCOMPATIBLE_INPUT_DATA; }
         maps[i].updateRanges();
         // copy over information on the primary MS run
         StringList ms_runs;
@@ -231,20 +250,32 @@ protected:
         ms_run_locations.insert(ms_run_locations.end(), ms_runs.begin(), ms_runs.end());
         if (keep_subelements)
         {
-          auto saveOldMapIndex =
-            [](PeptideIdentification &p)
+          // grouping gives the identifications the index of their input map; save the one they have in it:
+          Size missing = 0;
+          auto& data = maps[i].getIdentificationData();
+          for (const auto& current : data.getRuns())
+          {
+            auto& run = data.getRun(current.getIdentifier());
+            for (const auto& source : run.getSources())
             {
-              if (p.metaValueExists("map_index"))
+              for (const auto& query : source.identifications)
               {
-                p.setMetaValue("old_map_index", p.getMetaValue("map_index"));
+                if (!query.metaValueExists("map_index"))
+                {
+                  ++missing;
+                  continue;
+                }
+                IdentificationData::Observation observation = query;
+                observation.setMetaValue("old_map_index", query.getMetaValue("map_index"));
+                run.replaceObservation(query.getId(), observation);
               }
-              else
-              {
-                OPENMS_LOG_WARN << "Warning: map_index not found in PeptideID. The tool will not be able to assign a"
-                                   "consistent one. Check the settings of previous tools." << std::endl;
-              }
-            };
-          maps[i].applyFunctionOnPeptideIDs(saveOldMapIndex, true);
+            }
+          }
+          if (missing > 0)
+          {
+            OPENMS_LOG_WARN << "Warning: map_index not found in " << missing << " identification(s) of " << ins[i]
+                            << ". The tool will not be able to assign a consistent one. Check the settings of previous tools." << std::endl;
+          }
         }
       }
       // group
@@ -277,8 +308,7 @@ protected:
                        getProcessingInfo_(DataProcessing::FEATURE_GROUPING));
 
 
-    // sort list of peptide identifications in each consensus feature by map index
-    out_map.sortPeptideIdentificationsByMapIndex();
+    // (the identifications of a consensus feature are written in the order of the input maps)
 
     // write output
     FileHandler().storeConsensusFeatures(out, out_map, {consensusOutTypeFor(file_type)});

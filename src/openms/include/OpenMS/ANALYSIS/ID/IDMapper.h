@@ -55,29 +55,47 @@ public:
     /**
       @brief Mapping method for peak maps
 
-      The identifications stored in a PeptideIdentification instance can be added to the
-      corresponding spectrum.
-      Note that a PeptideIdentication is added to ALL spectra which are within the allowed RT and MZ boundaries.
+      The identifications are added to the identification data of @p map, and the spectra they map to link them (see
+      AnnotatedMSRun::getSpectrumIDQueries()): the spectrum that an identification refers to (its spectrum reference),
+      else ALL spectra which are within the allowed RT and MZ boundaries. Identifications that map to no spectrum are not
+      added; the identification runs are added with all their settings.
 
       @param[in,out] map MSExperiment to receive the identifications
       @param[in] peptide_ids PeptideIdentification for the MSExperiment
       @param[in] protein_ids ProteinIdentification for the MSExperiment
-      @param[in] clear_ids Reset peptide and protein identifications of each scan before annotating
+      @param[in] clear_ids Remove the identifications of @p map before annotating
       @param[in] map_ms1 Attach Ids to MS1 spectra using RT mapping only (without precursor, without m/z)
 
       @exception Exception::MissingInformation is thrown if entries of @p peptide_ids do not contain 'MZ' and 'RT' information.
+      @exception Exception::InvalidParameter if the identifications do not share the score schema of the identifications of @p map
     */
     void annotate(AnnotatedMSRun& map, const PeptideIdentificationList& peptide_ids, const std::vector<ProteinIdentification>& protein_ids, const bool clear_ids = false, const bool map_ms1 = false);
 
     /**
+      @brief Mapping method for peak maps with identification data
+
+      As the overload for peptide identifications: the runs of @p ids are added to the identification data of @p map
+      (IdentificationData::merge()) with the identifications that map to a spectrum, which links them (by the spectrum that
+      an identification refers to (IdentificationData::Observation::data_id), else by RT and precursor m/z).
+
+      @param[in,out] map MSExperiment to receive the identifications
+      @param[in] ids Identifications for the MSExperiment
+      @param[in] clear_ids Remove the identifications of @p map before annotating
+      @param[in] map_ms1 Attach Ids to MS1 spectra using RT mapping only (without precursor, without m/z)
+
+      @exception Exception::MissingInformation is thrown if an identification of @p ids has no RT or m/z
+      @exception Exception::InvalidParameter if the identifications do not share the score schema of the identifications of @p map
+    */
+    void annotate(AnnotatedMSRun& map, const IdentificationData& ids, bool clear_ids = false, bool map_ms1 = false);
+
+    /**
       @brief Mapping method for peak maps
 
-      Add peptide identifications stored in a feature map to their
-      corresponding spectrum.
-
-      This function converts the feature map to a vector of peptide identifications (all peptide IDs from each feature are taken)
-      and calls the respective annotate() function.
-      RT and m/z are taken from the peptides, or (if missing) from the feature itself.
+      Add the identifications that the features of a feature map link (with the matches they link) to their
+      corresponding spectra, as the function above.
+      RT and m/z are taken from the identifications, or (if missing) from the feature itself.
+      If features link different matches of one identification and map to different spectra, each of these spectra gets the
+      matches of its features: the identification is copied for them, within its run and source.
 
       @param[in,out] map MSExperiment to receive the identifications
       @param[in] fmap FeatureMap with PeptideIdentifications for the MSExperiment
@@ -103,9 +121,29 @@ public:
       @param[in] spectra [Optional] Provide the underlying mass spectra, which allows adding an empty PeptideIdentification object containing the MS2 scan index
                      to each Feature that covers an MS/MS spectrum (irrespective if it already has an ID).
 
+      A map that holds identification data is annotated as identification data (see the overload for identification data), with
+      @p ids and @p protein_ids imported; otherwise its features get peptide identifications.
+
       @exception Exception::MissingInformation is thrown if entries of @p ids do not contain 'MZ' and 'RT' information.
     */
     void annotate(FeatureMap& map, const PeptideIdentificationList& ids, const std::vector<ProteinIdentification>& protein_ids, bool use_centroid_rt = false, bool use_centroid_mz = false, const PeakMap& spectra = PeakMap());
+
+    /**
+      @brief Mapping method for feature maps with identification data
+
+      As the overload for peptide identifications: the runs of @p ids are added to the identification data of @p map
+      (IdentificationData::merge()), and every feature that an identification maps to links it with its matches. An
+      identification that maps to several features is linked by all of them; one that maps to none stays unassigned
+      (unlinked). Identifications without matches are not added.
+
+      With @p spectra, every precursor without identification that maps to a feature becomes an identification without
+      matches (with the spectrum index as meta value "spectrum_index"), which the feature links. It is in the first run
+      of @p map (a new run "UNKNOWN_SEARCH_RUN_IDENTIFIER" if there is none), as legacy peptide identifications without
+      score type (see IdentificationDataAdapter::unscoredRun()).
+
+      @exception Exception::MissingInformation is thrown if an identification of @p ids has no RT or m/z
+    */
+    void annotate(FeatureMap& map, const IdentificationData& ids, bool use_centroid_rt = false, bool use_centroid_mz = false, const PeakMap& spectra = PeakMap());
 
     /**
       @brief Mapping method for consensus maps
@@ -121,12 +159,29 @@ public:
       @param[in] spectra [Optional] Provide the underlying mass spectra, which allows adding an empty PeptideIdentification object containing the MS2 scan index
                      to each ConsensusFeature that covers an MS/MS spectrum (irrespective if it already has an ID).
 
+      A map that holds identification data is annotated as identification data (see the overload for identification data), with
+      @p ids and @p protein_ids imported; otherwise its consensus features get peptide identifications.
+
       @exception Exception::MissingInformation is thrown if the MetaInfoInterface of @p ids does not contain 'MZ' and 'RT'
     */
     void annotate(ConsensusMap& map, const PeptideIdentificationList& ids, 
                   const std::vector<ProteinIdentification>& protein_ids, 
                   bool measure_from_subelements = false, 
                   bool annotate_ids_with_subelements = false, 
+                  const PeakMap& spectra = PeakMap());
+
+    /**
+      @brief Mapping method for consensus maps with identification data
+
+      As the overload for peptide identifications, with identifications linked as by annotate(FeatureMap&, const IdentificationData&, bool, bool, const PeakMap&).
+      With @p annotate_ids_with_subelements, every assignment of an identification to a consensus feature is an
+      identification of its own, with the map index of the matching subelement as meta value "map_index" (and the
+      identification it copies is removed). For TMT/iTRAQ data (mapped by spectrum reference), identifications that map
+      to no consensus feature are removed.
+
+      @exception Exception::MissingInformation is thrown if an identification of @p ids has no RT or m/z
+    */
+    void annotate(ConsensusMap& map, const IdentificationData& ids, bool measure_from_subelements = false, bool annotate_ids_with_subelements = false,
                   const PeakMap& spectra = PeakMap());
 
 
@@ -210,6 +265,9 @@ public:
       return ret;
     }
 
+    /// As above, for the identifications of @p ids (identifications without matches do not identify a spectrum)
+    static PeptideIdentificationListState mapPrecursorsToIdentifications(const PeakMap& spectra, const IdentificationData& ids, double mz_tol = 0.001,
+                                                                         double rt_tol = 0.001);
 
 protected:
     void updateMembers_() override;
@@ -222,6 +280,8 @@ protected:
     Measure measure_;
     /// Ignore charge states during matching?
     bool ignore_charge_;
+    /// Meta value that a feature and an identification must agree on to match (none if empty)
+    std::string match_meta_value_;
 
     /// compute absolute Da tolerance, for a given m/z,
     /// when @p measure is MEASURE_DA, the value is unchanged,
@@ -231,13 +291,38 @@ protected:
     /// check if distance constraint is fulfilled (using @p rt_tolerance_, @p mz_tolerance_ and @p measure_)
     bool isMatch_(const double rt_distance, const double mz_theoretical, const double mz_observed) const;
 
+    /// check that @p feature and @p identification have the same value of the meta value @p match_meta_value_, or both
+    /// none (always true without one)
+    bool sameMetaValue_(const MetaInfoInterface& feature, const MetaInfoInterface& identification) const;
+
     /// helper function that checks if all peptide hits are annotated with RT and MZ meta values
     void checkHits_(const PeptideIdentificationList& ids) const;
+    /// check that all identifications of @p ids have RT and m/z
+    void checkHits_(const IdentificationData& ids) const;
 
-    /// get RT, m/z and charge value(s) of a PeptideIdentification
-    /// - multiple m/z values are returned if "mz_reference" is set to "peptide" (one for each PeptideHit)
+    /// Where an identification maps to spectra: the spectrum of its spectrum reference, else by RT (and precursor m/z)
+    struct SpectrumCandidate_
+    {
+      std::string spectrum_reference;
+      double rt;
+      double mz;
+    };
+    /// For each of the @p candidates, the indices of the spectra of @p experiment that it maps to
+    std::vector<std::vector<Size>> mapToSpectra_(const MSExperiment& experiment, const std::vector<SpectrumCandidate_>& candidates, bool map_ms1) const;
+    /// Add the identifications @p queries of @p data that @p mapped maps to spectra (see mapToSpectra_()) to @p map,
+    /// linked by those spectra, with the runs of @p data
+    static void addToSpectra_(AnnotatedMSRun& map, IdentificationData&& data, const std::vector<IdentificationData::QueryReference>& queries,
+                              const std::vector<std::vector<Size>>& mapped);
+
+    /// annotate @p map, which holds its identifications as identification data, with @p ids (without data processing)
+    void annotate_(FeatureMap& map, IdentificationData ids, bool use_centroid_rt, bool use_centroid_mz, const PeakMap& spectra);
+    void annotate_(ConsensusMap& map, IdentificationData ids, bool measure_from_subelements, bool annotate_ids_with_subelements, const PeakMap& spectra);
+
+    /// get RT, m/z and charge value(s) of an identification (with RT and m/z) of @p run
+    /// - multiple m/z values are returned if "mz_reference" is set to "peptide" (one for each match)
     /// - one m/z value is returned if "mz_reference" is set to "precursor"
-    void getIDDetails_(const PeptideIdentification& id, double& rt_pep, DoubleList& mz_values, IntList& charges, bool use_avg_mass = false) const;
+    void getIDDetails_(const IdentificationData::Run& run, const IdentificationData::Identification& id, double& rt_pep, DoubleList& mz_values, IntList& charges,
+                       bool use_avg_mass = false) const;
 
     /// increase a bounding box by the given RT and m/z tolerances
     void increaseBoundingBox_(DBoundingBox<2>& box);
@@ -248,6 +333,8 @@ protected:
 
     /// create DataProcessing entries from ProteinIdentification objects and append to the given vector
     static void addIdentificationDataProcessing_(std::vector<DataProcessing>& data_processing, const std::vector<ProteinIdentification>& protein_ids);
+    /// as above, for the legacy protein runs of the runs of @p ids
+    static void addIdentificationDataProcessing_(std::vector<DataProcessing>& data_processing, const IdentificationData& ids);
 
   };
 

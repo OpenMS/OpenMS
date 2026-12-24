@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<?xml-stylesheet type="text/xsl" href="https://www.openms.de/xml-stylesheet/ConsensusXML.xsl" ?>
+<consensusXML version="1.7" id="cm_14128832103716313886" experiment_type="label-free" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/OpenMS/OpenMS/develop/share/OpenMS/SCHEMAS/ConsensusXML_1_7.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<dataProcessing completion_time="1999-12-31T23:59:59">
+		<software name="FileConverter" version="version_string" />
+		<processingAction name="File format conversion" />
+		<UserParam type="string" name="parameter: mode" value="test_mode"/>
+	</dataProcessing>
+	<dataProcessing completion_time="1999-12-31T23:59:59">
+		<software name="FileConverter" version="version_string" />
+		<processingAction name="File format conversion" />
+		<UserParam type="string" name="parameter: mode" value="test_mode"/>
+	</dataProcessing>
+	<IdentificationRun id="PI_0" date="2026-12-22T11:26:24" search_engine="AccurateMassSearch" search_engine_version="3.7.0-pre-disabled-20261222">
+		<SearchParameters db="Custom" db_version="0.0" taxonomy="" mass_type="monoisotopic" charges="" enzyme="unknown_enzyme" missed_cleavages="0" precursor_peak_tolerance="5" precursor_peak_tolerance_ppm="true" peak_mass_tolerance="0" peak_mass_tolerance_ppm="false" >
+				<UserParam type="string" name="database_location" value="AMS_test_Mapping.tsv"/>
+		</SearchParameters>
+		<ProteinIdentification score_type="MassErrorAbsPPMScore" higher_score_better="false" significance_threshold="0">
+			<UserParam type="string" name="reliability" value="2"/>
+			<UserParam type="stringList" name="spectra_data" value="[file://I:\OpenSWATH_Metabolomics_data\20181121_full_data\04_PestMixes_individually_Solvent_DDA_20-50/PestMix1_1ngSolventDDA20-50.wiff]"/>
+		</ProteinIdentification>
+	</IdentificationRun>
+	<mapList count="1">
+		<map id="0" name="" label="" size="2">
+		</map>
+	</mapList>
+	<consensusElementList>
+		<consensusElement id="e_8308517420049663419" quality="1.054042e-04">
+			<centroid rt="355.507999999979972" mz="235.144546436815318" it="1.2743557e04"/>
+			<groupedElementList>
+				<element map="0" id="8308517420049663419" rt="355.507999999979972" mz="235.144546436815318" it="1.2743557e04"/>
+			</groupedElementList>
+			<UserParam type="string" name="label" value="T23.2"/>
+			<UserParam type="float" name="FWHM" value="7.11004114151001"/>
+			<UserParam type="int" name="num_of_masstraces" value="1"/>
+			<UserParam type="floatList" name="masstrace_intensity" value="[1.2743557101815793e04]"/>
+			<UserParam type="floatList" name="masstrace_centroid_rt" value="[355.507999999979972]"/>
+			<UserParam type="floatList" name="masstrace_centroid_mz" value="[235.144546436815318]"/>
+			<UserParam type="floatList" name="isotope_distances" value="[]"/>
+			<UserParam type="int" name="legal_isotope_pattern" value="-1"/>
+			<UserParam type="string" name="Group" value="13002802444478882467"/>
+			<UserParam type="int" name="is_ungrouped_monoisotopic" value="1"/>
+		</consensusElement>
+		<consensusElement id="e_248283675846367528" quality="7.195689e-04" charge="1">
+			<centroid rt="518.841000000000008" mz="332.108359495389948" it="7.707571e04"/>
+			<groupedElementList>
+				<element map="0" id="248283675846367528" rt="518.841000000000008" mz="332.108359495389948" it="7.707571e04" charge="1"/>
+			</groupedElementList>
+			<PeptideIdentification identification_run_ref="PI_0" score_type="MassErrorAbsPPMScore" higher_score_better="false" significance_threshold="0" MZ="332.10835949539" RT="518.841" spectrum_reference="248283675846367528" >
+				<PeptideHit score="1.15337005258795" sequence="" charge="1">
+					<UserParam type="string" name="label" value="CC(C)NP(=S)(OC)Oc1ccccc1C(=O)OC(C)C"/>
+					<UserParam type="string" name="inchi_key" value="&quot;InChI=1S/C14H22NO4PS/c1-10(2)15-20(21,17-5)19-13-9-7-6-8-12(13)14(16)18-11(3)4/h6-11H,1-5H3,(H,15,21)&quot;"/>
+					<UserParam type="stringList" name="identifier" value="[99675-03-3]"/>
+					<UserParam type="stringList" name="description" value="[Isofenphos-methyl]"/>
+					<UserParam type="string" name="modifications" value="M+H;1+"/>
+					<UserParam type="string" name="chemical_formula" value="C14H22NO4PS"/>
+					<UserParam type="float" name="mz_error_ppm" value="1.153370052587946"/>
+					<UserParam type="float" name="mz_error_Da" value="3.830433942653144e-04"/>
+					<UserParam type="string" name="molecule_type" value="compound"/>
+					<UserParam type="string" name="adduct" value="M+H;1+"/>
+					<UserParam type="string" name="identification:adduct_formula" value="H1"/>
+					<UserParam type="int" name="identification:adduct_multiplier" value="1"/>
+					<UserParam type="int" name="identification:encoding" value="2"/>
+					<UserParam type="stringList" name="identification:identifier_databases" value="[Custom]"/>
+					<UserParam type="stringList" name="identification:identifier_accessions" value="[99675-03-3]"/>
+					<UserParam type="string" name="identification:formula" value="C14H22N1O4P1S1"/>
+					<UserParam type="string" name="identification:name" value="Isofenphos-methyl"/>
+					<UserParam type="float" name="identification:calculated_mz" value="332.107976451995683"/>
+					<UserParam type="float" name="MassErrorPPMScore" value="1.153370052587946"/>
+					<UserParam type="float" name="MassErrorDaScore" value="3.830433942653144e-04"/>
+				</PeptideHit>
+				<UserParam type="int" name="map_index" value="0"/>
+			</PeptideIdentification>
+			<UserParam type="string" name="label" value="T158_T810"/>
+			<UserParam type="float" name="FWHM" value="2.577003717422485"/>
+			<UserParam type="int" name="num_of_masstraces" value="2"/>
+			<UserParam type="floatList" name="masstrace_intensity" value="[7.707570750051929e04, 1.3072681000091005e04]"/>
+			<UserParam type="floatList" name="masstrace_centroid_rt" value="[518.841000000000008, 518.841000000000008]"/>
+			<UserParam type="floatList" name="masstrace_centroid_mz" value="[332.108359495389948, 333.11124488484495]"/>
+			<UserParam type="floatList" name="isotope_distances" value="[1.002885389455002]"/>
+			<UserParam type="int" name="legal_isotope_pattern" value="-1"/>
+			<UserParam type="string" name="Group" value="11077938174211635056"/>
+			<UserParam type="int" name="map_idx" value="0"/>
+			<UserParam type="string" name="dc_charge_adducts" value="H1"/>
+			<UserParam type="stringList" name="adducts" value="[[M+H]+]"/>
+			<UserParam type="float" name="dc_charge_adduct_mass" value="1.0078250319"/>
+			<UserParam type="int" name="is_backbone" value="1"/>
+		</consensusElement>
+	</consensusElementList>
+</consensusXML>

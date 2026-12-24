@@ -97,6 +97,20 @@ public:
                         FeatureMap const& input_map,
                         ConsensusMap& output_map,
                         Size n = -1);
+
+    /**
+      @brief Convert the features of a @c FeatureMap at @p selected to a @c ConsensusMap.
+
+      As convert(UInt64, const FeatureMap&, ConsensusMap&, Size), but the features at the indices @p selected (in this
+      order) are written instead of the first @p n: their identifications get @c map_index, those linked only by the
+      other features or subordinates are removed.
+
+      @exception Exception::IndexOverflow if an index of @p selected is not below @c input_map.size()
+    */
+    static void convert(UInt64 const input_map_index,
+                        FeatureMap const& input_map,
+                        ConsensusMap& output_map,
+                        const std::vector<Size>& selected);
   };
 } // namespace OpenMS
 

@@ -12,6 +12,7 @@
 
 #include <OpenMS/PROCESSING/FEATURE/FeatureOverlapFilter.h>
 #include <OpenMS/CONCEPT/Constants.h>
+#include <OpenMS/NativeIdentificationTest.h>
 
 #include <algorithm>
 
@@ -646,51 +647,67 @@ END_SECTION
 
 START_SECTION(mergeFAIMSFeatures - identifications)
 {
-  auto identified = [](double intensity, double cv, const std::string& sequence)
+  using namespace Internal::ClassTest;
+  auto identification = [](double cv, const std::string& sequence)
   {
-    Feature f = createTestFeature(100.0, 500.0, intensity, 2);
-    f.setMetaValue(Constants::UserParam::FAIMS_CV, cv);
     PeptideIdentification pep_id;
     pep_id.setSpectrumReference("scan=" + StringUtils::toStr(int(-cv))); // an MS2 spectrum at this CV
     pep_id.insertHit(PeptideHit(1.0, 1, 2, AASequence::fromString(sequence)));
-    f.getPeptideIdentifications().push_back(pep_id);
+    return pep_id;
+  };
+  auto feature = [](double intensity, double cv)
+  {
+    Feature f = createTestFeature(100.0, 500.0, intensity, 2);
+    f.setMetaValue(Constants::UserParam::FAIMS_CV, cv);
     f.ensureUniqueId();
     return f;
   };
+  // the features of @p map with their identifications (by position) as identification data
+  auto identify = [](FeatureMap& map, const std::vector<std::vector<PeptideIdentification>>& ids)
+  {
+    MapPeptideIdentifications mapped;
+    for (Size i = 0; i < ids.size(); ++i) mapped.features[{i}] = PeptideIdentificationList(ids[i]);
+    addSearchRun(mapped);
+    setIdentifications(map, mapped);
+  };
+  auto linked = [](const FeatureMap& map, Size index) { return map[index].getLinkedIdentifications(map.getIdentificationData()).size(); };
 
   // the same peptide at two CVs: merged, with the identifications of both
   FeatureMap same;
-  same.push_back(identified(1000.0, -45.0, "PEPTIDEK"));
-  same.push_back(identified(500.0, -55.0, "PEPTIDEK"));
+  same.push_back(feature(1000.0, -45.0));
+  same.push_back(feature(500.0, -55.0));
+  identify(same, {{identification(-45.0, "PEPTIDEK")}, {identification(-55.0, "PEPTIDEK")}});
   FeatureOverlapFilter::mergeFAIMSFeatures(same, 5.0, 0.05);
   TEST_EQUAL(same.size(), 1)
   TEST_REAL_SIMILAR(same[0].getIntensity(), 1500.0)
-  TEST_EQUAL(same[0].getPeptideIdentifications().size(), 2)
+  TEST_EQUAL(linked(same, 0), 2)
 
   // different peptides within the tolerances (e.g. near-isobaric): not merged
   FeatureMap different;
-  different.push_back(identified(1000.0, -45.0, "LTSENPIDLVR"));
-  different.push_back(identified(500.0, -55.0, "VSADAPLELVSR"));
+  different.push_back(feature(1000.0, -45.0));
+  different.push_back(feature(500.0, -55.0));
+  identify(different, {{identification(-45.0, "LTSENPIDLVR")}, {identification(-55.0, "VSADAPLELVSR")}});
   FeatureOverlapFilter::mergeFAIMSFeatures(different, 5.0, 0.05);
   TEST_EQUAL(different.size(), 2)
   TEST_REAL_SIMILAR(different[0].getIntensity() + different[1].getIntensity(), 1500.0)
 
   // an identification without a CV is given to the features of every CV: the merged feature keeps it once
-  // (here also without m/z, i.e. NaN, as from an idXML that has none)
+  // (here also without m/z, as from an idXML that has none)
   PeptideIdentification without_cv;
   without_cv.setSpectrumReference("scan=100");
   without_cv.setRT(100.0);
   without_cv.insertHit(PeptideHit(1.0, 1, 2, AASequence::fromString("PEPTIDEK")));
   FeatureMap shared;
+  std::vector<std::vector<PeptideIdentification>> shared_ids;
   for (double cv : {-45.0, -55.0, -65.0})
   {
-    Feature f = identified(1100.0 + 10.0 * cv, cv, "PEPTIDEK");
-    f.getPeptideIdentifications().push_back(without_cv);
-    shared.push_back(f);
+    shared.push_back(feature(1100.0 + 10.0 * cv, cv));
+    shared_ids.push_back({identification(cv, "PEPTIDEK"), without_cv});
   }
+  identify(shared, shared_ids);
   FeatureOverlapFilter::mergeFAIMSFeatures(shared, 5.0, 0.05);
   TEST_EQUAL(shared.size(), 1)
-  TEST_EQUAL(shared[0].getPeptideIdentifications().size(), 4) // the one of each CV, and the shared one once
+  TEST_EQUAL(linked(shared, 0), 4) // the one of each CV, and the shared one once
 }
 END_SECTION
 
@@ -698,13 +715,15 @@ START_SECTION(static Size mergeCoincidentFeatures(FeatureMap& feature_map))
 {
   // Positional isomers identified from the HCD and ETD scans of one precursor: FFId reports the
   // same signal once per isomer, at exactly the same position.
+  using namespace Internal::ClassTest;
   FeatureMap fmap;
+  MapPeptideIdentifications ids;
   Feature iso1 = createTestFeature(659.206, 698.827042711, 1977408.0, 2);
-  iso1.getPeptideIdentifications().push_back(createTestPepID("ESKS(Phospho)SPRPTAEK", 0.2));
+  ids.features[{0}].push_back(createTestPepID("ESKS(Phospho)SPRPTAEK", 0.2));
   Feature other = createTestFeature(700.0, 698.827042711, 5000.0, 2); // same m/z, other RT
-  other.getPeptideIdentifications().push_back(createTestPepID("PEPTIDER", 0.01));
+  ids.features[{1}].push_back(createTestPepID("PEPTIDER", 0.01));
   Feature iso2 = createTestFeature(659.206, 698.827042711, 1977408.0, 2);
-  iso2.getPeptideIdentifications().push_back(createTestPepID("ESKSSPRPT(Phospho)AEK", 0.5));
+  ids.features[{2}].push_back(createTestPepID("ESKSSPRPT(Phospho)AEK", 0.5));
   Feature other_charge = createTestFeature(659.206, 698.827042711, 1000.0, 3); // different charge
   // a third copy, more intense: it is the one kept, in its own position
   Feature iso3 = createTestFeature(659.206, 698.827042711, 2000000.0, 2);
@@ -720,6 +739,8 @@ START_SECTION(static Size mergeCoincidentFeatures(FeatureMap& feature_map))
   {
     f.ensureUniqueId();
   }
+  addSearchRun(ids);
+  setIdentifications(fmap, ids);
   const UInt64 iso3_uid = fmap[4].getUniqueId();
 
   TEST_EQUAL(FeatureOverlapFilter::mergeCoincidentFeatures(fmap), 2)
@@ -731,26 +752,31 @@ START_SECTION(static Size mergeCoincidentFeatures(FeatureMap& feature_map))
   TEST_REAL_SIMILAR(fmap[2].getIntensity(), 2000000.0)
   TEST_REAL_SIMILAR(fmap[3].getMZ(), 698.8271)
   // no identification is lost: both isomers' IDs are now on the merged feature
-  TEST_EQUAL(fmap[2].getPeptideIdentifications().size(), 2)
-  TEST_EQUAL(fmap[2].getPeptideIdentifications()[0].getHits()[0].getSequence().toString(), "ESKS(Phospho)SPRPTAEK")
-  TEST_EQUAL(fmap[2].getPeptideIdentifications()[1].getHits()[0].getSequence().toString(), "ESKSSPRPT(Phospho)AEK")
-  TEST_EQUAL(fmap[0].getPeptideIdentifications().size(), 1)
+  const auto merged = peptidesOf(fmap, {2});
+  TEST_EQUAL(merged.size(), 2)
+  ABORT_IF(merged.size() != 2)
+  TEST_EQUAL(merged[0].getHits()[0].getSequence().toString(), "ESKS(Phospho)SPRPTAEK")
+  TEST_EQUAL(merged[1].getHits()[0].getSequence().toString(), "ESKSSPRPT(Phospho)AEK")
+  TEST_EQUAL(peptidesOf(fmap, {0}).size(), 1)
 
   // ties keep the first feature
   FeatureMap tie;
   tie.push_back(createTestFeature(10.0, 500.0, 100.0, 2));
   tie.push_back(createTestFeature(10.0, 500.0, 100.0, 2));
-  tie[0].getPeptideIdentifications().push_back(createTestPepID("PEPTIDEK", 0.1));
-  tie[1].getPeptideIdentifications().push_back(createTestPepID("PEPTIDER", 0.1));
+  MapPeptideIdentifications tie_ids;
+  tie_ids.features[{0}].push_back(createTestPepID("PEPTIDEK", 0.1));
+  tie_ids.features[{1}].push_back(createTestPepID("PEPTIDER", 0.1));
   for (auto& f : tie)
   {
     f.ensureUniqueId();
   }
+  addSearchRun(tie_ids);
+  setIdentifications(tie, tie_ids);
   const UInt64 first_uid = tie[0].getUniqueId();
   TEST_EQUAL(FeatureOverlapFilter::mergeCoincidentFeatures(tie), 1)
   TEST_EQUAL(tie.size(), 1)
   TEST_EQUAL(tie[0].getUniqueId(), first_uid)
-  TEST_EQUAL(tie[0].getPeptideIdentifications().size(), 2)
+  TEST_EQUAL(peptidesOf(tie, {0}).size(), 2)
 
   // nothing to merge: untouched
   FeatureMap distinct;
@@ -773,6 +799,39 @@ START_SECTION(static Size mergeCoincidentFeatures(FeatureMap& feature_map))
 
   FeatureMap empty;
   TEST_EQUAL(FeatureOverlapFilter::mergeCoincidentFeatures(empty), 0)
+
+  // identification data of the map: the links of the removed features move to the kept one, so no identification
+  // becomes unassigned; one that only a subordinate of a removed feature links goes with it
+  using ID = IdentificationData;
+  FeatureMap native;
+  auto& run = native.getIdentificationData().addRun("search");
+  ID::ScoreDefinition score;
+  score.name = "score";
+  run.setPrimaryScore(run.addScore(score));
+  const auto source = run.addSource({});
+  ID::MatchData data;
+  data.representation = "ESKS(Phospho)SPRPTAEK";
+  const auto first = run.addMatch(run.addIdentification(source, {}), data, {0.2});
+  data.representation = "ESKSSPRPT(Phospho)AEK";
+  const auto second_query = run.addIdentification(source, {});
+  const auto second = run.addMatch(second_query, data, {0.5});
+  const auto unidentified = run.addIdentification(source, {});
+  data.representation = "PEPTIDER";
+  const auto subordinate_match = run.addMatch(run.addIdentification(source, {}), data, {0.1});
+  native.push_back(createTestFeature(659.206, 698.827042711, 2000000.0, 2));
+  native.push_back(createTestFeature(659.206, 698.827042711, 1977408.0, 2));
+  native[0].addIDMatch({run.getUuid(), first});
+  native[1].addIDMatch({run.getUuid(), second});
+  native[1].addIDQuery({run.getUuid(), unidentified});
+  native[1].getSubordinates().push_back(createTestFeature(659.206, 698.827042711, 100.0, 2));
+  native[1].getSubordinates()[0].addIDMatch({run.getUuid(), subordinate_match});
+  TEST_EQUAL(FeatureOverlapFilter::mergeCoincidentFeatures(native), 1)
+  ABORT_IF(native.size() != 1)
+  TEST_TRUE(native[0].getIDMatches() == (std::set<ID::MatchReference> {{run.getUuid(), first}, {run.getUuid(), second}}))
+  TEST_TRUE(native[0].getIDQueries() == (std::set<ID::QueryReference> {{run.getUuid(), unidentified}}))
+  TEST_TRUE(native.getUnassignedIdentifications().empty())
+  TEST_EQUAL(native.getIdentificationData().getRuns()[0].getNumberOfIdentifications(), 3)
+  native.getIdentificationData().validate();
 }
 END_SECTION
 

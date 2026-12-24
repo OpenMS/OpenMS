@@ -170,10 +170,6 @@ std::map<MS1LabeledFAIMS::CV, std::vector<ConsensusMap>> MS1LabeledFAIMS::split_
     {
       cvs.insert(getCV_(feature));
     }
-    for (const auto& id : map.getUnassignedPeptideIdentifications())
-    {
-      cvs.insert(getCV_(id));
-    }
   }
   if (cvs.empty()) { cvs.insert(std::nullopt); }
 
@@ -185,7 +181,6 @@ std::map<MS1LabeledFAIMS::CV, std::vector<ConsensusMap>> MS1LabeledFAIMS::split_
     for (auto& part : parts)
     {
       part.resize(0);
-      part.getUnassignedPeptideIdentifications().clear();
       for (auto& [index, header] : part.getColumnHeaders())
       {
         header.size = 0;
@@ -203,10 +198,6 @@ std::map<MS1LabeledFAIMS::CV, std::vector<ConsensusMap>> MS1LabeledFAIMS::split_
         ++part.getColumnHeaders().at(handle.getMapIndex()).size;
       }
     }
-    for (const auto& id : maps[i].getUnassignedPeptideIdentifications())
-    {
-      result.at(getCV_(id))[i].getUnassignedPeptideIdentifications().push_back(id);
-    }
   }
   return result;
 }
@@ -218,8 +209,9 @@ void MS1LabeledFAIMS::append(ConsensusMap& result, ConsensusMap&& part)
     result = std::move(part);
     return;
   }
-  // appendRows rewrites filenames and duplicates protein runs. These partitions share columns
-  // and protein runs: only feature rows, column sizes and unassigned IDs need concatenating.
+  // The two maps were linked from maps with the same columns, protein runs and identification data (see the workflow): only
+  // the feature rows and the column sizes are concatenated. The features of part link identifications that result has as well
+  // (as unassigned ones until now), with the same map index.
   for (const auto& [index, header] : part.getColumnHeaders())
   {
     result.getColumnHeaders().at(index).size += header.size;
@@ -228,18 +220,12 @@ void MS1LabeledFAIMS::append(ConsensusMap& result, ConsensusMap&& part)
   {
     result.push_back(std::move(feature));
   }
-  for (auto& id : part.getUnassignedPeptideIdentifications())
-  {
-    result.getUnassignedPeptideIdentifications().push_back(std::move(id));
-  }
 }
 
-void MS1LabeledFAIMS::annotate(IDMapper& mapper,
-                               ConsensusMap& map,
-                               const FeatureMap& channels,
-                               const PeptideIdentificationList& ids,
-                               const std::vector<ProteinIdentification>& proteins)
+void MS1LabeledFAIMS::annotate(const IDMapper& mapper, ConsensusMap& map, const FeatureMap& channels, const IdentificationData& ids)
 {
+  using ID = IdentificationData;
+
   // channel feature (= handle unique id) -> (multiplet, channel)
   std::unordered_map<UInt64, std::pair<Size, Size>> channel_of;
   for (Size m = 0; m < map.size(); ++m)
@@ -250,65 +236,81 @@ void MS1LabeledFAIMS::annotate(IDMapper& mapper,
     }
   }
 
-  // The channels and IDs of one CV are mapped together. The position of an ID in 'ids' travels along
-  // as a meta value, so that its copies on several channels can be recognized.
-  const std::string id_index = "MS1Label:id_index";
-  std::map<CV, FeatureMap> channel_parts;
-  std::map<CV, PeptideIdentificationList> id_parts;
-  for (const Feature& channel : channels)
-  {
-    channel_parts[getCV_(channel)].push_back(channel);
-  }
-  for (Size i = 0; i < ids.size(); ++i)
-  {
-    PeptideIdentification id = ids[i];
-    id.setMetaValue(id_index, i);
-    id_parts[getCV_(id)].push_back(std::move(id));
-  }
-  if (channel_parts.empty()) { channel_parts[std::nullopt]; } // still records proteins and data processing
+  // The channels and IDs of one CV are mapped together; the channels get the identification data of the map, which
+  // the mapping adds the runs of the IDs to.
+  IDMapper constrained = mapper;
+  Param param = constrained.getParameters();
+  param.setValue("match_meta_value", Constants::UserParam::FAIMS_CV);
+  constrained.setParameters(param);
+  FeatureMap part = channels;
+  part.getIdentificationData() = std::move(map.getIdentificationData());
+  part.updateRanges();
+  const Size recorded = part.getDataProcessing().size();
+  // RT and m/z from the convex hulls: the elution region of the channel, plus the tolerances
+  constrained.annotate(part, ids, false, false);
+  map.getDataProcessing().insert(map.getDataProcessing().end(), part.getDataProcessing().begin() + recorded, part.getDataProcessing().end());
+  ID& data = part.getIdentificationData();
 
-  std::vector<std::set<Size>> attached(map.size()); // per multiplet: the IDs (by position) attached to it
-  std::vector<bool> mapped(ids.size(), false);
-  bool first_part = true;
-  for (auto& [cv, part] : channel_parts)
+  // the source of every identification, for its copies
+  std::map<ID::QueryReference, ID::SourceId> source_of;
+  for (const auto& run : data.getRuns())
   {
-    part.updateRanges();
-    PeptideIdentificationList& part_ids = id_parts[cv];
-    // RT and m/z from the convex hulls: the elution region of the channel, plus the tolerances
-    mapper.annotate(part, part_ids, proteins, false, false);
-    if (first_part)
+    for (const auto& source : run.getSources())
     {
-      map.getDataProcessing().insert(map.getDataProcessing().end(), part.getDataProcessing().begin(), part.getDataProcessing().end());
-      first_part = false;
-    }
-    for (const Feature& channel : part)
-    {
-      if (channel.getPeptideIdentifications().empty()) { continue; }
-      const auto it = channel_of.find(channel.getUniqueId());
-      if (it == channel_of.end())
-      {
-        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "A channel feature does not belong to any multiplet.",
-                                      StringUtils::toStr(channel.getUniqueId()));
-      }
-      const auto [multiplet, map_index] = it->second;
-      for (const PeptideIdentification& id : channel.getPeptideIdentifications())
-      {
-        const Size index = static_cast<Size>(id.getMetaValue(id_index));
-        if (!attached[multiplet].insert(index).second) { continue; } // already attached through another channel
-        PeptideIdentification copy = id;
-        copy.removeMetaValue(id_index);
-        copy.setMetaValue("map_index", map_index);
-        map[multiplet].getPeptideIdentifications().push_back(std::move(copy));
-        mapped[index] = true;
-      }
+      for (const auto& query : source.identifications) { source_of.emplace(ID::QueryReference {run.getUuid(), query.getId()}, source.id); }
     }
   }
 
-  map.getProteinIdentifications().insert(map.getProteinIdentifications().end(), proteins.begin(), proteins.end());
-  for (Size i = 0; i < ids.size(); ++i)
+  // Every assignment of an ID to a multiplet is a copy of it, with the matched channel as map index. A channel links
+  // the IDs it matched with all their matches.
+  struct Copy
   {
-    if (!mapped[i]) { map.getUnassignedPeptideIdentifications().push_back(ids[i]); }
+    std::string run;
+    ID::SourceId source;
+    ID::Observation observation;
+    std::vector<std::pair<ID::MatchData, std::vector<std::optional<double>>>> matches;
+    Size multiplet;
+  };
+  std::vector<Copy> copies;
+  std::set<ID::QueryReference> copied;
+  std::vector<std::set<ID::QueryReference>> attached(map.size()); // per multiplet: the IDs attached to it
+  for (const Feature& channel : part)
+  {
+    const auto linked = channel.getLinkedIdentifications(data);
+    if (linked.empty()) { continue; }
+    const auto it = channel_of.find(channel.getUniqueId());
+    if (it == channel_of.end())
+    {
+      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "A channel feature does not belong to any multiplet.",
+                                    StringUtils::toStr(channel.getUniqueId()));
+    }
+    const auto [multiplet, map_index] = it->second;
+    for (const auto& entry : linked)
+    {
+      const ID::QueryReference reference {entry.run->getUuid(), entry.query->getId()};
+      if (!attached[multiplet].insert(reference).second) { continue; } // already attached through another channel
+      Copy copy {entry.run->getIdentifier(), source_of.at(reference), entry.query->getObservation(), {}, multiplet};
+      copy.observation.setMetaValue("map_index", map_index);
+      for (const ID::Match* match : entry.matches) { copy.matches.emplace_back(match->getData(), entry.run->getScores(*match)); }
+      copies.push_back(std::move(copy));
+      copied.insert(reference);
+    }
   }
+
+  // the copies are listed after all other identifications, in the order of assignment
+  UInt64 next = 1;
+  for (const auto& run : data.getRuns()) { next = std::max(next, run.getNextQueryId()); }
+  for (auto& copy : copies)
+  {
+    auto& run = data.getRun(copy.run);
+    const ID::QueryId query = run.importIdentification(copy.source, ID::QueryId {next++}, std::move(copy.observation));
+    ConsensusFeature& feature = map[copy.multiplet];
+    feature.addIDQuery({run.getUuid(), query});
+    for (const auto& [match, scores] : copy.matches) { feature.addIDMatch({run.getUuid(), run.addMatch(query, match, scores)}); }
+  }
+  // the attached IDs are replaced by their copies; the others stay unassigned
+  data.eraseIdentifications([&](const ID::Run& run, const ID::Identification& query) { return copied.contains({run.getUuid(), query.getId()}); });
+  map.getIdentificationData() = std::move(data);
   map.updateRanges();
 }
 
@@ -316,6 +318,7 @@ void MS1LabeledFAIMS::group(FeatureGroupingAlgorithmQT& linker, const std::vecto
 {
   auto partitions = split_(maps);
   result.clear(true);
+  bool first = true;
   for (auto& [cv, parts] : partitions)
   {
     for (auto& part : parts)
@@ -324,7 +327,6 @@ void MS1LabeledFAIMS::group(FeatureGroupingAlgorithmQT& linker, const std::vecto
     }
     ConsensusMap linked;
     linker.group(parts, linked);
-    linker.transferSubelements(parts, linked);
     if (cv)
     {
       for (auto& feature : linked)
@@ -332,7 +334,43 @@ void MS1LabeledFAIMS::group(FeatureGroupingAlgorithmQT& linker, const std::vecto
         feature.setMetaValue(Constants::UserParam::FAIMS_CV, *cv);
       }
     }
-    append(result, std::move(linked));
+    // The partitions share protein runs; the columns follow from the input maps below.
+    if (first)
+    {
+      result = std::move(linked);
+      first = false;
+      continue;
+    }
+    for (auto& feature : linked)
+    {
+      result.push_back(std::move(feature));
+    }
+  }
+  // Every partition has all identifications of its maps (only the features are split), and linking a partition drops
+  // those that only its features left out link. The identifications come from the input maps instead, for the features
+  // of all partitions.
+  if (std::any_of(maps.begin(), maps.end(), [](const ConsensusMap& map) { return ! map.getIdentificationData().empty(); }))
+  {
+    FeatureGroupingAlgorithm::groupIdentifications(maps, result);
+  }
+  // the partitions have the features and columns of the input maps: their channels are the subelements of those
+  linker.transferSubelements(maps, result);
+  // as in the partitions, a column has the size of its channel values
+  Size column = 0;
+  for (const auto& map : maps)
+  {
+    std::map<UInt64, Size> sizes;
+    for (const auto& feature : map)
+    {
+      for (const auto& handle : feature.getFeatures())
+      {
+        ++sizes[handle.getMapIndex()];
+      }
+    }
+    for (const auto& [index, header] : map.getColumnHeaders())
+    {
+      result.getColumnHeaders().at(column++).size = sizes[index];
+    }
   }
   result.updateRanges();
 }

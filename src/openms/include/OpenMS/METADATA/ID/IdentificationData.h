@@ -305,6 +305,8 @@ public:
     std::vector<SequenceEvidence> sequence_evidence;
     std::vector<PeptideHit::PeakAnnotation> peak_annotations;
     bool operator==(const MatchData&) const = default;
+    /// The accessions of the sequence evidence (as PeptideHit::extractProteinAccessionsSet())
+    std::set<std::string> extractProteinAccessionsSet() const;
   };
 
   class Run;
@@ -426,6 +428,15 @@ public:
     ScoreId findScore(const ScoreDefinition& definition) const;
     const ScoreDefinition& getScoreDefinition(ScoreId score) const;
     ScoreView bindScore(ScoreId score) const;
+    /**
+      @brief Remove a score column with the values of all matches
+
+      Handles of the removed score and of the scores after it become invalid; views bound before reject the matches.
+      Within a dataset, remove a score from every run (IdentificationData::removeScore()) to keep its score schema.
+
+      @throw Exception::InvalidValue for the primary score or a foreign handle
+    */
+    void removeScore(ScoreId score);
     std::optional<ScoreId> getPrimaryScore() const
     { return primary_; }
     void setPrimaryScore(std::optional<ScoreId> score);
@@ -456,6 +467,13 @@ public:
     /// Evaluates all predicates before committing, like filterMatches().
     Size eraseIdentifications(const std::function<bool(const Identification&)>& remove);
     /**
+      @brief Order the matches of each identification by @p before (a strict weak ordering), stably
+
+      The matches keep their IDs and scores, so links to them stay valid; export writes them in this order (e.g. best
+      first, as PeptideIdentification::sort()). Evaluates all comparisons before committing, like filterMatches().
+    */
+    void sortMatches(const std::function<bool(const Match&, const Match&)>& before);
+    /**
       @brief The match of @p query with the best value of @p score, or nullptr if none has a value
 
       Of equally good matches, the first in value order (molecule encoding and representation, charge, adduct), so the
@@ -473,6 +491,25 @@ public:
     */
     Size retainBest(ScoreId score, bool keep_ties = true, bool keep_empty_queries = false);
     void transformMatches(const std::function<void(MatchData&)>& transform);
+    /// The new IDs of the identifications and matches of a run appended to another (see append())
+    struct OPENMS_DLLAPI AppendResult
+    {
+      std::map<QueryId, QueryId> queries;
+      std::map<MatchId, MatchId> matches;
+    };
+    /**
+      @brief Append the identifications of @p other, e.g. a part of this run built separately (by a parallel producer)
+
+      @p other must be of the same molecule kind and have the same score definitions with the same primary score, or
+      have neither scores nor matches, or this run has neither scores nor matches yet and takes those of @p other. A source of @p other is the first source
+      of this run with the same file (added if there is none); its databases are those of this run that are equal
+      (added if there are none), and its database sequences are added unless this run has the same entry. The settings
+      of this run stay. Identifications and matches get new IDs of this run, with their scores and selected matches.
+
+      @return The new IDs, to update links to the identifications and matches of @p other
+      @throw Exception::InvalidValue if the runs differ in molecule kind or score definitions (nothing changes)
+    */
+    AppendResult append(const Run& other);
     Size getNumberOfIdentifications() const;
     Size getNumberOfMatches() const;
     UInt64 getNextQueryId() const
@@ -619,7 +656,8 @@ public:
     @brief Resolve links to identifications and matches (e.g. of a feature)
 
     Every linked identification appears once, with its linked matches (an identification linked only by itself has none),
-    ordered by identification ID, then run: the order of peptide identifications exported from imported ones.
+    ordered by identification ID, then run (by run, then ID, if runs share IDs, e.g. those of linked maps): the order
+    of exported peptide identifications.
 
     @throw Exception::MissingInformation if a link refers to an identification or match that does not exist
   */
@@ -642,6 +680,18 @@ public:
     @return The number of removed matches
   */
   Size filterMatches(const std::function<bool(const Match&)>& keep, InferencePolicy policy, bool keep_empty_queries = false);
+  /**
+    @brief Erase the matches for which @p remove returns true from every run; their identifications stay, also without matches
+
+    @return The identification of each erased match, to update links to them (see FeatureMap::eraseMatches())
+  */
+  std::map<MatchReference, QueryReference> eraseMatches(const std::function<bool(const Run&, const Identification&, const Match&)>& remove);
+  /**
+    @brief Erase the identifications for which @p remove returns true, with their matches, from every run
+
+    @return The erased identifications and matches, to remove links to them (see FeatureMap::eraseIdentifications())
+  */
+  std::pair<std::set<QueryReference>, std::set<MatchReference>> eraseIdentifications(const std::function<bool(const Run&, const Identification&)>& remove);
   /// The same with the run of each match, e.g. for run.getUuid() (match IDs repeat between runs) or
   /// run.getScore(match.getId(), *run.getPrimaryScore()).
   Size filterMatches(const std::function<bool(const Run&, const Match&)>& keep, InferencePolicy policy, bool keep_empty_queries = false);
@@ -669,14 +719,30 @@ public:
   /// Select an existing score in every participating run, checking coverage first.
   /// Failure leaves all primary selections unchanged. Empty unconfigured runs are ignored.
   void setPrimaryScore(const ScoreDefinition& definition);
+  /// Remove a score from every run that has it (see Run::removeScore()); throws, changing nothing, if it is primary in a run.
+  void removeScore(const ScoreDefinition& definition);
   void validate() const;
   void swap(IdentificationData& other);
 
 private:
+  /// Whether runs share query IDs, cached for a state of the runs (their UUIDs and revisions); copies start empty
+  struct SharedQueryIds
+  {
+    std::mutex mutex;
+    std::vector<std::pair<std::string, UInt64>> state;
+    bool shared = false;
+    SharedQueryIds() = default;
+    SharedQueryIds(const SharedQueryIds&) {}
+    SharedQueryIds& operator=(const SharedQueryIds&) { return *this; }
+  };
   std::deque<Run> runs_;
   std::vector<InferenceResult> inference_;
   bool callback_active_ = false;
+  mutable SharedQueryIds shared_query_ids_;
   void checkMutation_() const;
+  /// Whether two runs have identifications with the same ID (combined datasets, e.g. linked maps); export then orders
+  /// identifications by run, then ID
+  bool sharesQueryIds_() const;
   /// addRun() for each of @p runs, in time linear in the number of runs (addRun() compares a run with every run of
   /// the dataset); checks everything before it appends. IdentificationDataFile::load() reads bundles with it.
   void addRuns_(std::vector<Run>&& runs);

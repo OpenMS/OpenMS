@@ -9,8 +9,6 @@
 #include <OpenMS/METADATA/ProteinRunReferences.h>
 
 #include <OpenMS/CONCEPT/Exception.h>
-#include <OpenMS/KERNEL/ConsensusMap.h>
-#include <OpenMS/KERNEL/FeatureMap.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
 
@@ -46,15 +44,6 @@ namespace OpenMS
       }
     }
 
-    void checkFeature(const RunIdentifiers& runs, const Feature& feature)
-    {
-      checkPeptides(runs, feature.getPeptideIdentifications());
-      for (const auto& subordinate : feature.getSubordinates())
-      {
-        checkFeature(runs, subordinate);
-      }
-    }
-
     /// the protein accessions of each run, by run identifier
     using RunAccessions = std::unordered_map<std::string, std::unordered_set<std::string>>;
 
@@ -72,9 +61,8 @@ namespace OpenMS
       return accessions;
     }
 
-    void checkAccessions(const RunAccessions& runs, const PeptideIdentificationList& peptides)
+    void checkAccessions(const RunAccessions& runs, const PeptideIdentification& peptide)
     {
-      for (const auto& peptide : peptides)
       {
         const auto run = runs.find(peptide.getIdentifier());
         if (run == runs.end())
@@ -100,14 +88,14 @@ namespace OpenMS
       }
     }
 
-    void checkFeatureAccessions(const RunAccessions& runs, const Feature& feature)
+    void checkAccessions(const RunAccessions& runs, const PeptideIdentificationList& peptides)
     {
-      checkAccessions(runs, feature.getPeptideIdentifications());
-      for (const auto& subordinate : feature.getSubordinates())
+      for (const auto& peptide : peptides)
       {
-        checkFeatureAccessions(runs, subordinate);
+        checkAccessions(runs, peptide);
       }
     }
+
   } // namespace
 
   std::string ProteinRunReferences::missingRunMessage(const std::string& identifier)
@@ -144,43 +132,13 @@ namespace OpenMS
     }
   }
 
-  void ProteinRunReferences::check(const FeatureMap& map)
+  void ProteinRunReferences::checkProteinAccessions(const std::vector<ProteinIdentification>& runs,
+                                                    const std::vector<const PeptideIdentification*>& peptides)
   {
-    const RunIdentifiers runs = runIdentifiers(map.getProteinIdentifications());
-    for (const auto& feature : map)
+    const RunAccessions accessions = runAccessions(runs);
+    for (const PeptideIdentification* peptide : peptides)
     {
-      checkFeature(runs, feature);
+      checkAccessions(accessions, *peptide);
     }
-    checkPeptides(runs, map.getUnassignedPeptideIdentifications());
-  }
-
-  void ProteinRunReferences::check(const ConsensusMap& map)
-  {
-    const RunIdentifiers runs = runIdentifiers(map.getProteinIdentifications());
-    for (const auto& feature : map)
-    {
-      checkPeptides(runs, feature.getPeptideIdentifications());
-    }
-    checkPeptides(runs, map.getUnassignedPeptideIdentifications());
-  }
-
-  void ProteinRunReferences::checkProteinAccessions(const FeatureMap& map)
-  {
-    const RunAccessions runs = runAccessions(map.getProteinIdentifications());
-    for (const auto& feature : map)
-    {
-      checkFeatureAccessions(runs, feature);
-    }
-    checkAccessions(runs, map.getUnassignedPeptideIdentifications());
-  }
-
-  void ProteinRunReferences::checkProteinAccessions(const ConsensusMap& map)
-  {
-    const RunAccessions runs = runAccessions(map.getProteinIdentifications());
-    for (const auto& feature : map)
-    {
-      checkAccessions(runs, feature.getPeptideIdentifications());
-    }
-    checkAccessions(runs, map.getUnassignedPeptideIdentifications());
   }
 } // namespace OpenMS

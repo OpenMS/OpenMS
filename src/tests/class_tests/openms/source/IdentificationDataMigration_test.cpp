@@ -342,8 +342,8 @@ END_SECTION
 START_SECTION(([EXTRA] compound featureXML of OpenMS 3.6 (from MzTabMFile_input_1.oms) loads and agrees with the native fixture))
 {
   FeatureMap map;
+  // loading imports the identifications into the identification data of the map
   FeatureXMLFile().load(OPENMS_GET_TEST_DATA_PATH("IdentificationDataMigration36_MzTabMFile_input_1.featureXML"), map);
-  IdentificationDataConverter::importFeatureIDs(map);
   TEST_EQUAL(map.size(), 83)
   const auto& data = map.getIdentificationData();
   TEST_EQUAL(data.getRuns().size(), 1)
@@ -373,7 +373,6 @@ START_SECTION(([EXTRA] compound featureXML of OpenMS 3.6 (from MzTabMFile_input_
   Size links = 0;
   for (const auto& feature : map)
   {
-    TEST_EQUAL(feature.getPeptideIdentifications().size(), 0)
     links += feature.getIDMatches().size();
   }
   TEST_EQUAL(links, 312)

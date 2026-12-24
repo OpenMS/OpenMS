@@ -8,7 +8,8 @@
 
 #include <OpenMS/DATASTRUCTURES/GridFeature.h>
 #include <OpenMS/KERNEL/BaseFeature.h>
-#include <OpenMS/METADATA/PeptideIdentification.h>
+#include <OpenMS/CHEMISTRY/AASequence.h>
+#include <OpenMS/METADATA/ID/IdentificationData.h>
 
 using namespace std;
 
@@ -21,12 +22,25 @@ namespace OpenMS
     map_index_(map_index),
     feature_index_(feature_index)
   {
-    for (const PeptideIdentification& pep : feature.getPeptideIdentifications())
+  }
+
+  GridFeature::GridFeature(const BaseFeature& feature, Size map_index,
+                           Size feature_index, const IdentificationData& data) :
+    GridFeature(feature, map_index, feature_index)
+  {
+    for (const auto& linked : feature.getLinkedIdentifications(data))
     {
-      if (!pep.getHits().empty()) // shouldn't be empty
+      // the top match (the first, if none has a score), like the first hit of a sorted peptide identification:
+      const auto* best = linked.getBestMatch();
+      if (!best && !linked.matches.empty())
       {
-        annotations_.insert(pep.getHits()[0].getSequence());
+        best = linked.matches.front();
       }
+      if (!best || best->encoding != IdentificationData::Encoding::AA_SEQUENCE)
+      {
+        continue; // no peptide match
+      }
+      annotations_.insert(AASequence::fromString(best->representation));
     }
   }
 

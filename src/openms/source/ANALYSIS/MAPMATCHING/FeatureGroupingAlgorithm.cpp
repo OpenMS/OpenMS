@@ -15,6 +15,10 @@
 #include <OpenMS/ANALYSIS/MAPMATCHING/FeatureGroupingAlgorithmKD.h>
 
 #include <OpenMS/CONCEPT/LogStream.h>
+#include <OpenMS/KERNEL/ConversionHelper.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
+
+#include <algorithm>
 
 using namespace std;
 
@@ -39,24 +43,6 @@ namespace OpenMS
     }
     // call FeatureMap version of group()
     group(maps_f, out);
-  }
-
-  void FeatureGroupingAlgorithm::dropIdentificationLinks_(bool has_identification_data, ConsensusMap& out)
-  {
-    // every consensus feature got the links of its features
-    const auto is_dangling = [&out](const auto& reference) { return out.getIdentificationData().findRunByUuid(reference.run_uuid) == nullptr; };
-    Size dropped = 0;
-    for (ConsensusFeature& feature : out)
-    {
-      dropped += std::erase_if(feature.getIDQueries(), is_dangling);
-      dropped += std::erase_if(feature.getIDMatches(), is_dangling);
-    }
-    if (has_identification_data || dropped > 0)
-    {
-      OPENMS_LOG_WARN << "Warning: The input maps have identification data (e.g. from AccurateMassSearch or a .featureparquet file), which feature "
-                         "linking does not transfer: the linked features have no identifications from it. To keep them, convert the input files "
-                         "to featureXML or consensusXML with FileConverter before linking." << endl;
-    }
   }
 
   void FeatureGroupingAlgorithm::transferSubelements(const vector<ConsensusMap>& maps, ConsensusMap& out) const
@@ -112,44 +98,205 @@ namespace OpenMS
         }
       }
       *cons_it = adjusted;
-
-      for (auto& id : cons_it->getPeptideIdentifications())
-      {
-        // if old_map_index is not present, there was no map_index in the beginning,
-        // therefore the newly assigned map_index cannot be "corrected"
-        // -> remove the MetaValue to be consistent.
-        if (id.metaValueExists("old_map_index"))
-        {
-          Size old_map_index = (Size)id.getMetaValue("old_map_index");
-          Size file_index = (Size)id.getMetaValue("map_index");
-          Size new_idx = mapid_table[make_pair(file_index, old_map_index)];
-          id.setMetaValue("map_index", new_idx);
-          id.removeMetaValue("old_map_index");
-        }
-        else
-        {
-          id.removeMetaValue("map_index");
-        }
-      }
     }
-    for (auto& id : out.getUnassignedPeptideIdentifications())
+    // the map indices of the identifications:
+    auto& data = out.getIdentificationData();
+    for (const auto& current : data.getRuns())
     {
-      // if old_map_index is not present, there was no map_index in the beginning,
-      // therefore the newly assigned map_index cannot be "corrected"
-      // -> remove the MetaValue to be consistent.
-      if (id.metaValueExists("old_map_index"))
+      auto& run = data.getRun(current.getIdentifier());
+      for (const auto& source : run.getSources())
       {
-        Size old_map_index = (Size)id.getMetaValue("old_map_index");
-        Size file_index = (Size)id.getMetaValue("map_index");
-        Size new_idx = mapid_table[make_pair(file_index, old_map_index)];
-        id.setMetaValue("map_index", new_idx);
-        id.removeMetaValue("old_map_index");
-      }
-      else
-      {
-        id.removeMetaValue("map_index");
+        for (const auto& query : source.identifications)
+        {
+          if (!query.metaValueExists("old_map_index") && !query.metaValueExists("map_index")) continue;
+          IdentificationData::Observation observation = query;
+          if (observation.metaValueExists("old_map_index"))
+          {
+            Size old_map_index = (Size)observation.getMetaValue("old_map_index");
+            Size file_index = (Size)observation.getMetaValue("map_index");
+            observation.setMetaValue("map_index", mapid_table[make_pair(file_index, old_map_index)]);
+            observation.removeMetaValue("old_map_index");
+          }
+          else
+          {
+            observation.removeMetaValue("map_index");
+          }
+          run.replaceObservation(query.getId(), observation);
+        }
       }
     }
+  }
+
+  namespace
+  {
+    template <class MapType>
+    FeatureGroupingAlgorithm::MapIdentifications mapIdentifications(const MapType& map)
+    {
+      FeatureGroupingAlgorithm::MapIdentifications result {map.getIdentificationData(), {}, {}};
+      const auto collect = [&](const auto& self, const auto& feature) -> void {
+        result.queries.insert(feature.getIDQueries().begin(), feature.getIDQueries().end());
+        result.matches.insert(feature.getIDMatches().begin(), feature.getIDMatches().end());
+        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(feature)>, Feature>)
+        {
+          for (const auto& subordinate : feature.getSubordinates())
+          {
+            self(self, subordinate);
+          }
+        }
+      };
+      for (const auto& feature : map)
+      {
+        collect(collect, feature);
+      }
+      return result;
+    }
+
+    template <class MapType>
+    void groupMaps(const std::vector<MapType>& maps, ConsensusMap& grouped)
+    {
+      std::vector<FeatureGroupingAlgorithm::MapIdentifications> identifications;
+      identifications.reserve(maps.size());
+      for (const auto& map : maps)
+      {
+        identifications.push_back(FeatureGroupingAlgorithm::getMapIdentifications(map));
+      }
+      FeatureGroupingAlgorithm::groupIdentifications(std::move(identifications), grouped);
+    }
+
+    template <class MapType>
+    void postprocessMaps(const std::vector<MapType>& maps, ConsensusMap& out)
+    {
+      FeatureGroupingAlgorithm::groupIdentifications(maps, out);
+
+      // Position first, so the order is independent of the features' (random) unique ids;
+      // size/maps/quality only break exact-position ties.
+      std::stable_sort(out.begin(), out.end(),
+        [](const ConsensusFeature& a, const ConsensusFeature& b)
+        {
+          if (ConsensusFeature::PositionLess()(a, b)) { return true; }   // asc
+          if (ConsensusFeature::PositionLess()(b, a)) { return false; }
+          if (ConsensusFeature::SizeLess()(b, a)) { return true; }       // desc
+          if (ConsensusFeature::SizeLess()(a, b)) { return false; }
+          if (ConsensusFeature::MapsLess()(a, b)) { return true; }       // asc
+          if (ConsensusFeature::MapsLess()(b, a)) { return false; }
+          if (ConsensusFeature::QualityLess()(a, b)) { return true; }    // asc
+          if (ConsensusFeature::QualityLess()(b, a)) { return false; }
+          return false;
+        });
+    }
+
+    template <class MapType>
+    void groupWithData(const std::vector<MapType>& maps, const std::function<void(const std::vector<MapType>&)>& group)
+    {
+      std::vector<MapType> distinct;
+      group(IdentificationDataConverter::withDistinctRuns(maps, distinct));
+    }
+  } // namespace
+
+  FeatureGroupingAlgorithm::MapIdentifications FeatureGroupingAlgorithm::getMapIdentifications(const FeatureMap& map)
+  {
+    return mapIdentifications(map);
+  }
+
+  FeatureGroupingAlgorithm::MapIdentifications FeatureGroupingAlgorithm::getMapIdentifications(const ConsensusMap& map)
+  {
+    return mapIdentifications(map);
+  }
+
+  void FeatureGroupingAlgorithm::groupIdentifications(std::vector<MapIdentifications> maps, ConsensusMap& grouped)
+  {
+    using ID = IdentificationData;
+    std::set<ID::QueryReference> grouped_queries;
+    std::set<ID::MatchReference> grouped_matches;
+    for (const ConsensusFeature& feature : grouped)
+    {
+      grouped_queries.insert(feature.getIDQueries().begin(), feature.getIDQueries().end());
+      grouped_matches.insert(feature.getIDMatches().begin(), feature.getIDMatches().end());
+    }
+    ID result;
+    for (Size map_index = 0; map_index < maps.size(); ++map_index)
+    {
+      ID& data = maps[map_index].data;
+      const auto& queries = maps[map_index].queries;
+      const auto& matches = maps[map_index].matches;
+      // Like the peptide identifications of features that grouping leaves out: what only such features link goes.
+      const auto dropped = [&](const ID::MatchReference& match) {
+        return matches.contains(match) && !grouped_matches.contains(match);
+      };
+      std::set<ID::QueryReference> drop;
+      for (const auto& run : data.getRuns())
+      {
+        for (const auto& source : run.getSources())
+        {
+          for (const auto& query : source.identifications)
+          {
+            const ID::QueryReference reference {run.getUuid(), query.getId()};
+            bool linked = queries.contains(reference), kept = grouped_queries.contains(reference), left = false;
+            for (const auto& match : query.getMatches())
+            {
+              const ID::MatchReference match_reference {run.getUuid(), match.getId()};
+              linked = linked || matches.contains(match_reference);
+              kept = kept || grouped_matches.contains(match_reference);
+              left = left || !dropped(match_reference);
+            }
+            if (linked && !kept && !left) drop.insert(reference);
+          }
+        }
+      }
+      data.eraseMatches([&](const ID::Run& run, const ID::Identification&, const ID::Match& match) {
+        return dropped({run.getUuid(), match.getId()});
+      });
+      data.eraseIdentifications([&](const ID::Run& run, const ID::Identification& query) {
+        return drop.contains({run.getUuid(), query.getId()});
+      });
+      for (const auto& current : data.getRuns())
+      {
+        auto& run = data.getRun(current.getIdentifier());
+        for (const auto& source : run.getSources())
+        {
+          for (const auto& query : source.identifications)
+          {
+            ID::Observation observation = query;
+            observation.setMetaValue("map_index", map_index);
+            run.replaceObservation(query.getId(), observation);
+          }
+        }
+      }
+      result.merge(data);
+    }
+    grouped.getIdentificationData() = std::move(result);
+  }
+
+  void FeatureGroupingAlgorithm::groupIdentifications(const std::vector<FeatureMap>& maps, ConsensusMap& grouped)
+  {
+    groupMaps(maps, grouped);
+  }
+
+  void FeatureGroupingAlgorithm::groupIdentifications(const std::vector<ConsensusMap>& maps, ConsensusMap& grouped)
+  {
+    groupMaps(maps, grouped);
+  }
+
+  void FeatureGroupingAlgorithm::postprocess_(const std::vector<FeatureMap>& maps, ConsensusMap& out) const
+  {
+    postprocessMaps(maps, out);
+  }
+
+  void FeatureGroupingAlgorithm::postprocess_(const std::vector<ConsensusMap>& maps, ConsensusMap& out) const
+  {
+    postprocessMaps(maps, out);
+  }
+
+  void FeatureGroupingAlgorithm::groupWithDistinctRuns_(const std::vector<FeatureMap>& maps,
+                                                              const std::function<void(const std::vector<FeatureMap>&)>& group)
+  {
+    groupWithData(maps, group);
+  }
+
+  void FeatureGroupingAlgorithm::groupWithDistinctRuns_(const std::vector<ConsensusMap>& maps,
+                                                              const std::function<void(const std::vector<ConsensusMap>&)>& group)
+  {
+    groupWithData(maps, group);
   }
 
   FeatureGroupingAlgorithm::~FeatureGroupingAlgorithm() = default;

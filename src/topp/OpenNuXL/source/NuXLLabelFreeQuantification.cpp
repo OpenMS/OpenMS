@@ -18,6 +18,7 @@
 #include <OpenMS/FEATUREFINDER/FeatureFinderIdentificationAlgorithm.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
 
@@ -212,10 +213,12 @@ namespace OpenMS
     FeatureMap found;
     ffid.run(seeds, proteins, found);
 
+    // the seeds that each feature quantifies, as peptide identifications (the map holds them as identification data)
+    const MapPeptideIdentifications identifications = IdentificationDataConverter::exportMapIdentifications(found);
     for (Size f = 0; f < found.size(); ++f)
     {
       const Feature& feature = found[f];
-      for (const PeptideIdentification& pid : feature.getPeptideIdentifications())
+      for (const PeptideIdentification& pid : identifications.at({f}))
       {
         if (!pid.metaValueExists("spectrum_reference") || pid.getHits().empty()) continue;
         const PeptideHit& seed_hit = pid.getHits()[0]; // the seed's: its sequence is the precursor's

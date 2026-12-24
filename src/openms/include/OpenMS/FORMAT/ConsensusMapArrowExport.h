@@ -12,6 +12,7 @@
 
 #include <OpenMS/CONCEPT/Types.h>
 #include <OpenMS/KERNEL/ConsensusMap.h>
+#include <OpenMS/METADATA/ID/MapPeptideIdentifications.h>
 #include <OpenMS/FORMAT/MSExperimentArrowExport.h>
 #include <OpenMS/FORMAT/QPXIdentity.h>
 
@@ -85,6 +86,8 @@ public:
     @throws Exception::IllegalArgument if any feature has divergent peptide annotations
   */
   static void requireUnambiguousIdentities(const ConsensusMap& cmap);
+  /// Same as above, for the identifications of a map (see IdentificationDataConverter::exportMapIdentifications())
+  static void requireUnambiguousIdentities(const MapPeptideIdentifications& ids);
 
   /**
     @brief Refuse a map whose features cannot be attributed to an origin MS run
@@ -105,6 +108,8 @@ public:
            merged run but carries no usable @c id_merge_index
   */
   static void requireResolvableIdRuns(const ConsensusMap& cmap);
+  /// Same as above, for the identifications of a map (see IdentificationDataConverter::exportMapIdentifications())
+  static void requireResolvableIdRuns(const MapPeptideIdentifications& ids);
 
   /**
     @brief Export ConsensusMap to Parquet file
@@ -118,6 +123,14 @@ public:
   */
   static bool exportToParquet(
     const ConsensusMap& cmap,
+    const std::string& filename,
+    const ParquetWriteConfig& config = ParquetWriteConfig{},
+    QPXIdentity::FeatureLinks* out_links = nullptr);
+  /// Same as above, with the identifications @p ids of @p cmap (see IdentificationDataConverter::exportMapIdentifications()),
+  /// e.g. exported once for several views
+  static bool exportToParquet(
+    const ConsensusMap& cmap,
+    const MapPeptideIdentifications& ids,
     const std::string& filename,
     const ParquetWriteConfig& config = ParquetWriteConfig{},
     QPXIdentity::FeatureLinks* out_links = nullptr);
@@ -150,6 +163,15 @@ public:
   */
   static bool exportToParquetStreaming(
     const ConsensusMap& cmap,
+    const std::string& filename,
+    size_t batch_size = 1000000,
+    const ParquetWriteConfig& config = ParquetWriteConfig{},
+    int n_threads = 1,
+    QPXIdentity::FeatureLinks* out_links = nullptr);
+  /// Same as above, with the identifications @p ids of @p cmap (see IdentificationDataConverter::exportMapIdentifications())
+  static bool exportToParquetStreaming(
+    const ConsensusMap& cmap,
+    const MapPeptideIdentifications& ids,
     const std::string& filename,
     size_t batch_size = 1000000,
     const ParquetWriteConfig& config = ParquetWriteConfig{},

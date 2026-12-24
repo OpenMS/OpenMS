@@ -12,6 +12,7 @@
 #include <OpenMS/FORMAT/FeatureMapArrowIO.h>
 #include <OpenMS/FORMAT/IdentificationDataArrow.h>
 #include <OpenMS/FORMAT/ProteinIdentificationArrowIO.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 
 #include <arrow/c/abi.h>
 #include <arrow/c/bridge.h>
@@ -129,7 +130,15 @@ namespace OpenMS
 
   bool ArrowTableStream::importPSMs(::ArrowArrayStream* stream, FeatureMap& map)
   {
-    return FeatureMapArrowIO::importPSMsFromArrow(importTable(stream), map);
+    const auto table = importTable(stream);
+    // added to the identifications of the map, as peptide identifications
+    auto identifications = IdentificationDataConverter::exportMapIdentifications(map);
+    if (!FeatureMapArrowIO::importPSMsFromArrow(table, map, identifications))
+    {
+      return false;
+    }
+    IdentificationDataConverter::importMapIdentifications(map, identifications);
+    return true;
   }
 
   bool ArrowTableStream::importFeatures(::ArrowArrayStream* stream, ConsensusMap& map)
@@ -139,7 +148,15 @@ namespace OpenMS
 
   bool ArrowTableStream::importPSMs(::ArrowArrayStream* stream, ConsensusMap& map)
   {
-    return ConsensusMapArrowIO::importPSMsFromArrow(importTable(stream), map);
+    const auto table = importTable(stream);
+    // added to the identifications of the map, as peptide identifications
+    auto identifications = IdentificationDataConverter::exportMapIdentifications(map);
+    if (!ConsensusMapArrowIO::importPSMsFromArrow(table, map, identifications))
+    {
+      return false;
+    }
+    IdentificationDataConverter::importMapIdentifications(map, identifications);
+    return true;
   }
 
   bool ArrowTableStream::importProteins(::ArrowArrayStream* stream, std::vector<ProteinIdentification>& ids)

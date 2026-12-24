@@ -10,8 +10,10 @@
 
 #include <OpenMS/ANALYSIS/ID/IDConflictResolverAlgorithm.h>
 #include <OpenMS/CONCEPT/Constants.h>
+#include <OpenMS/NativeIdentificationTest.h>
 
 using namespace OpenMS;
+using namespace OpenMS::Internal::ClassTest;
 using namespace std;
 
 // One identification of one spectrum. Hits are deliberately not sorted by the helper:
@@ -37,6 +39,15 @@ static PeptideIdentification makePepID_(const std::string& reference,
   return id;
 }
 
+// The protein run of the identifications that the map sections put on features.
+static ProteinIdentification makeSearch_()
+{
+  ProteinIdentification search;
+  search.setIdentifier("search");
+  search.setSearchEngine("Engine");
+  return search;
+}
+
 START_TEST(IDConflictResolverAlgorithm, "$Id$")
 
 START_SECTION((static void resolve(FeatureMap& features, bool keep_matching = false)))
@@ -55,10 +66,14 @@ START_SECTION((static void resolve(FeatureMap& features, bool keep_matching = fa
       ids.push_back(makePepID_("scan=2", "PEPTIDEK", 2, 0.25, higher_better));
       ids.push_back(makePepID_("scan=3", "PEPTIDER", 2, 0.75, higher_better));
       ids.push_back(makePepID_("scan=4", "", 2, 0.0, higher_better)); // no hits
-      feature.setPeptideIdentifications(ids);
+      for (auto& id : ids) id.setIdentifier("search");
+      MapPeptideIdentifications view;
+      view.features[{0}] = ids;
+      view.proteins = {makeSearch_()};
       map.push_back(feature);
+      setIdentifications(map, view);
       IDConflictResolverAlgorithm::resolve(map, keep_matching);
-      const auto& kept = map[0].getPeptideIdentifications();
+      const auto kept = peptidesOf(map, {0});
       ABORT_IF(kept.empty() || kept[0].getHits().empty())
       TEST_EQUAL(kept[0].getHits()[0].getSequence().toString(), higher_better ? "PEPTIDER" : "PEPTIDEK")
     }
@@ -77,22 +92,28 @@ START_SECTION((resolve with keep_matching and only hitless identifications))
     {
       auto id = makePepID_("scan=" + StringUtils::toStr(i + 1), "", 2, 0.0, higher_better);
       id.setMetaValue("test_metadata", "preserve me");
+      id.setIdentifier("search");
       ids.push_back(id);
     }
-    feature.setPeptideIdentifications(ids);
+    MapPeptideIdentifications view;
+    if (! ids.empty()) view.features[{0}] = ids;
     map.push_back(feature);
+    // every peptide identification needs its protein identification run
+    view.proteins = {makeSearch_()};
 
     auto unassigned = makePepID_("scan=unassigned", "PEPTIDEK", 2, 0.5, higher_better);
+    unassigned.setIdentifier("search");
     // resolve() annotates pre-existing unassigned IDs as "not mapped" in either mode.
     unassigned.setMetaValue("feature_id", "not mapped");
-    map.getUnassignedPeptideIdentifications().push_back(unassigned);
-    const auto unassigned_before = map.getUnassignedPeptideIdentifications();
+    view.unassigned.push_back(unassigned);
+    setIdentifications(map, view);
+    const auto unassigned_before = unassignedOf(map);
 
     IDConflictResolverAlgorithm::resolve(map, true);
 
     TEST_EQUAL(map.size(), 1)
-    TEST_TRUE(map[0].getPeptideIdentifications() == ids)
-    TEST_TRUE(map.getUnassignedPeptideIdentifications() == unassigned_before)
+    TEST_TRUE(peptidesOf(map, {0}) == ids)
+    TEST_TRUE(unassignedOf(map) == unassigned_before)
   };
 
   for (const bool higher_better : {false, true})
@@ -106,71 +127,99 @@ START_SECTION((resolve with keep_matching and only hitless identifications))
 }
 END_SECTION
 
+START_SECTION((static void resolve(ConsensusMap& features, bool keep_matching = false, bool by_map_index = false)))
+{
+  // Of equally scoring identifications of a consensus feature the first is kept, or with 'by_map_index' the one of the
+  // lowest "map_index" (those without one come last); a better score wins either way.
+  const auto resolve = [](double score_of_map_1, bool by_map_index)
+  {
+    ConsensusMap map;
+    ConsensusFeature cf;
+    cf.setUniqueId(7);
+    map.push_back(cf);
+    PeptideIdentificationList ids;
+    ids.push_back(makePepID_("scan=1", "PEPTIDEM", 2, 0.1)); // no map index
+    ids.push_back(makePepID_("scan=2", "PEPTIDEK", 2, score_of_map_1));
+    ids.back().setMetaValue("map_index", 1);
+    ids.push_back(makePepID_("scan=3", "PEPTIDER", 2, 0.1));
+    ids.back().setMetaValue("map_index", 0);
+    for (auto& id : ids) id.setIdentifier("search");
+    MapPeptideIdentifications view;
+    view.features[{0}] = ids;
+    view.proteins = {makeSearch_()};
+    setIdentifications(map, view);
+    IDConflictResolverAlgorithm::resolve(map, false, by_map_index);
+    const auto kept = peptidesOf(map, {0});
+    TEST_EQUAL(kept.size(), 1)
+    TEST_EQUAL(unassignedOf(map).size(), 2)
+    return (kept.empty() || kept[0].getHits().empty()) ? std::string() : kept[0].getHits()[0].getSequence().toString();
+  };
+  TEST_EQUAL(resolve(0.1, false), "PEPTIDEM")
+  TEST_EQUAL(resolve(0.1, true), "PEPTIDER")
+  TEST_EQUAL(resolve(0.05, false), "PEPTIDEK")
+  TEST_EQUAL(resolve(0.05, true), "PEPTIDEK")
+}
+END_SECTION
+
 START_SECTION((static void annotateTransfers(ConsensusMap& features)))
 {
   const std::string& key = Constants::UserParam::MBR_TRANSFER_MAP_INDICES;
 
-  // a feature of one run, identified as 'sequence' (none if empty)
+  ConsensusMap map;
+  MapPeptideIdentifications view;
+  view.proteins = {makeSearch_()};
   UInt64 next_uid = 1;
-  const auto make_feature = [&next_uid](const std::string& sequence, double score)
-  {
-    Feature f;
-    f.setUniqueId(next_uid++);
-    f.setRT(100.0);
-    f.setMZ(500.0);
-    if (!sequence.empty())
-    {
-      f.setPeptideIdentifications({makePepID_("scan=" + StringUtils::toStr(next_uid), sequence, 2, score)});
-    }
-    return f;
-  };
-  // group the features of runs 0, 1, 2, ... as a feature linker does (annotates "map_index" of the IDs)
-  const auto link = [](const std::vector<Feature>& features)
+  // a consensus feature of the features of runs 0, 1, 2, ..., each identified as its sequence (none if empty) with
+  // its score; its identifications carry the run as "map_index", as a feature linker annotates them
+  const auto link = [&](const std::vector<std::pair<std::string, double>>& runs) -> ConsensusFeature&
   {
     ConsensusFeature cf;
-    for (Size map_index = 0; map_index < features.size(); ++map_index)
+    PeptideIdentificationList ids;
+    for (Size map_index = 0; map_index < runs.size(); ++map_index)
     {
-      cf.insert(map_index, features[map_index]);
+      BaseFeature f;
+      f.setUniqueId(next_uid++);
+      f.setRT(100.0);
+      f.setMZ(500.0);
+      cf.insert(map_index, f);
+      if (runs[map_index].first.empty()) { continue; }
+      auto id = makePepID_("scan=" + StringUtils::toStr(next_uid), runs[map_index].first, 2, runs[map_index].second);
+      id.setIdentifier("search");
+      id.setMetaValue("map_index", map_index);
+      ids.push_back(id);
     }
-    return cf;
+    if (!ids.empty()) { view.features[{map.size()}] = ids; }
+    map.push_back(cf);
+    return map.back();
   };
 
-  ConsensusMap map;
   for (Size i = 0; i < 3; ++i) { map.getColumnHeaders()[i].filename = "run" + StringUtils::toStr(i); }
   // 0: unidentified feature of run 1 linked to identified ones -> transferred to run 1
-  map.push_back(link({make_feature("PEPTIDEK", 0.1), make_feature("", 0.0), make_feature("PEPTIDEK", 0.2)}));
+  link({{"PEPTIDEK", 0.1}, {"", 0.0}, {"PEPTIDEK", 0.2}});
   // 1: run 1 identified as a different (worse) peptide, run 2 unidentified -> transferred to runs 1 and 2
-  map.push_back(link({make_feature("PEPTIDEK", 0.1), make_feature("PEPTIDER", 0.5), make_feature("", 0.0)}));
+  link({{"PEPTIDEK", 0.1}, {"PEPTIDER", 0.5}, {"", 0.0}});
   // 2: identified in every run -> no transfer
-  map.push_back(link({make_feature("PEPTIDEK", 0.1), make_feature("PEPTIDEK", 0.2), make_feature("PEPTIDEK", 0.3)}));
+  link({{"PEPTIDEK", 0.1}, {"PEPTIDEK", 0.2}, {"PEPTIDEK", 0.3}});
   // 3: not identified at all -> no transfer
-  map.push_back(link({make_feature("", 0.0), make_feature("", 0.0)}));
+  link({{"", 0.0}, {"", 0.0}});
   // 4: annotated by the linker already (e.g. PIP-ECHO) -> kept as it is
-  ConsensusFeature annotated = link({make_feature("PEPTIDEK", 0.1), make_feature("", 0.0), make_feature("", 0.0)});
-  annotated.setMetaValue(key, IntList{2});
-  map.push_back(annotated);
+  link({{"PEPTIDEK", 0.1}, {"", 0.0}, {"", 0.0}}).setMetaValue(key, IntList{2});
   // 5: an identification without "map_index" -> the identified runs are unknown, no transfer
-  ConsensusFeature unknown_runs;
-  unknown_runs.insert(0, make_feature("", 0.0), 0);
-  unknown_runs.insert(1, make_feature("", 0.0), 1);
-  unknown_runs.setPeptideIdentifications({makePepID_("scan=99", "PEPTIDEK", 2, 0.1)});
-  map.push_back(unknown_runs);
-
+  link({{"", 0.0}, {"", 0.0}});
+  auto unknown_run = makePepID_("scan=99", "PEPTIDEK", 2, 0.1);
+  unknown_run.setIdentifier("search");
+  view.features[{map.size() - 1}] = {unknown_run};
   // 6: identified in runs 0 and 1, but the hits of run 1 get filtered out below -> transferred to run 1
-  map.push_back(link({make_feature("PEPTIDEK", 0.1), make_feature("PEPTIDEK", 0.6)}));
+  link({{"PEPTIDEK", 0.1}, {"PEPTIDEK", 0.6}});
   // 7: all hits filtered out -> no identification left, no transfer
-  map.push_back(link({make_feature("PEPTIDEK", 0.7), make_feature("", 0.0)}));
+  link({{"PEPTIDEK", 0.7}, {"", 0.0}});
 
   map.applyMemberFunction(&UniqueIdInterface::setUniqueId);
+  setIdentifications(map, view);
   IDConflictResolverAlgorithm::resolve(map, true);
   // e.g. FDR filtering after the conflict resolution: keeps the identifications, removes their hits
-  for (ConsensusFeature& cf : map)
-  {
-    for (PeptideIdentification& pep : cf.getPeptideIdentifications())
-    {
-      if (!pep.getHits().empty() && pep.getHits()[0].getScore() > 0.5) { pep.setHits({}); }
-    }
-  }
+  map.eraseMatches([](const IdentificationData::Run& run, const IdentificationData::Identification&,
+                      const IdentificationData::Match& match) { return *run.getScore(match.getId(), *run.getPrimaryScore()) > 0.5; });
   IDConflictResolverAlgorithm::annotateTransfers(map);
 
   ABORT_IF(map.size() != 8)
@@ -205,6 +254,8 @@ START_SECTION(resolveBetweenFeatures())
   hit.setScore(23);
   hit.setSequence(AASequence::fromString("MORRISSEY"));
   PeptideIdentification id;
+  id.setIdentifier("search");
+  id.setScoreType("score");
   id.insertHit(hit);
   PeptideIdentificationList ids;
   ids.push_back(id);
@@ -213,6 +264,8 @@ START_SECTION(resolveBetweenFeatures())
   hit2.setScore(23);
   hit2.setSequence(AASequence::fromString("M(Oxidation)ORRISSEY"));
   PeptideIdentification id2;
+  id2.setIdentifier("search");
+  id2.setScoreType("score");
   id2.insertHit(hit2);
   PeptideIdentificationList ids2;
   ids2.push_back(id2);
@@ -222,59 +275,63 @@ START_SECTION(resolveBetweenFeatures())
   f1.setIntensity(1000.0);
   f1.setCharge(2);
   f1.setOverallQuality(1.0);
-  f1.setPeptideIdentifications(ids);
   
   f2.setRT(1600.5);
   f2.setMZ(400.7);
   f2.setIntensity(10000.0);
   f2.setCharge(2);
   f2.setOverallQuality(1.0);
-  f2.setPeptideIdentifications(ids);
   
   f3.setRT(1600.5);
   f3.setMZ(400.7);
   f3.setIntensity(1000.0);
   f3.setCharge(3);
   f3.setOverallQuality(1.0);
-  f3.setPeptideIdentifications(ids);
   
   f4.setRT(1600.5);
   f4.setMZ(400.7);
   f4.setIntensity(1001.0);
   f4.setCharge(2);
   f4.setOverallQuality(1.0);
-  f4.setPeptideIdentifications(ids2);
   
   map.push_back(f1);
   map.push_back(f2);
+  // f1 and f2 have the identifications ids (f3 and f4 would have ids and ids2)
+  MapPeptideIdentifications view;
+  view.features[{0}] = ids;
+  view.features[{1}] = ids;
+  view.proteins = {makeSearch_()};
+  setIdentifications(map, view);
   
   IDConflictResolverAlgorithm::resolveBetweenFeatures(map);
   
+  const auto resolved = identificationsOf(map);
   for (FeatureMap::ConstIterator it = map.begin(); it != map.end(); ++it)
   {
+    const auto& peptides = resolved.at({Size(it - map.begin())});
     
     if ((it->getIntensity() == 1000.0) && (it->getCharge() == 2))
     {
       // This identification was removed by the resolveBetweenFeatures() method.
-      TEST_EQUAL(it->getPeptideIdentifications().empty(), true)
+      TEST_EQUAL(peptides.empty(), true)
     }
       
     if ((it->getIntensity() == 10000.0) && (it->getCharge() == 2))
     {
       // This identification remains unchanged by the resolveBetweenFeatures() method.
-      TEST_EQUAL(it->getPeptideIdentifications().empty(), false)
+      TEST_EQUAL(peptides.empty(), false)
     }
     
     if ((it->getIntensity() == 1000.0) && (it->getCharge() == 3))
     {
       // This identification remains unchanged by the resolveBetweenFeatures() method.
-      TEST_EQUAL(it->getPeptideIdentifications().empty(), false)
+      TEST_EQUAL(peptides.empty(), false)
     }
     
     if ((it->getIntensity() == 1001.0) && (it->getCharge() == 2))
     {
       // This identification remains unchanged by the resolveBetweenFeatures() method.
-      TEST_EQUAL(it->getPeptideIdentifications().empty(), false)
+      TEST_EQUAL(peptides.empty(), false)
     }
 
   }
@@ -316,6 +373,7 @@ START_SECTION(resolveAllHitRankAggregation())
   PeptideIdentification id1;
   id1.setHigherScoreBetter(true);
   id1.setScoreType("score");
+  id1.setIdentifier("search");
   id1.insertHit(hitB1);
   id1.insertHit(hitA1);
 
@@ -325,6 +383,7 @@ START_SECTION(resolveAllHitRankAggregation())
   PeptideIdentification id2;
   id2.setHigherScoreBetter(true);
   id2.setScoreType("score");
+  id2.setIdentifier("search");
   id2.insertHit(hitA2);
   id2.insertHit(hitB2);
 
@@ -334,6 +393,7 @@ START_SECTION(resolveAllHitRankAggregation())
   PeptideIdentification id3;
   id3.setHigherScoreBetter(true);
   id3.setScoreType("score");
+  id3.setIdentifier("search");
   id3.insertHit(hitA3);
   id3.insertHit(hitB3);
 
@@ -341,15 +401,17 @@ START_SECTION(resolveAllHitRankAggregation())
   pep_ids.push_back(id1);
   pep_ids.push_back(id2);
   pep_ids.push_back(id3);
-  cf.setPeptideIdentifications(pep_ids);
-
   cmap.push_back(cf);
+  MapPeptideIdentifications view;
+  view.features[{0}] = pep_ids;
+  view.proteins = {makeSearch_()};
+  setIdentifications(cmap, view);
 
   IDConflictResolverAlgorithm::resolveAllHitRankAggregation(cmap);
 
   // After resolution: each feature should have exactly 1 PeptideIdentification with 1 hit
   TEST_EQUAL(cmap.size(), 1)
-  const PeptideIdentificationList& result_ids = cmap[0].getPeptideIdentifications();
+  const PeptideIdentificationList result_ids = peptidesOf(cmap, {0});
   TEST_EQUAL(result_ids.size(), 1)
   TEST_EQUAL(result_ids[0].getHits().size(), 1)
   // SEQ_A should be selected as the winner by rank aggregation,
@@ -359,7 +421,7 @@ START_SECTION(resolveAllHitRankAggregation())
   TEST_REAL_SIMILAR(result_ids[0].getHits()[0].getScore(), 0.8)
 
   // The other 2 IDs should have been moved to unassigned
-  TEST_EQUAL(cmap.getUnassignedPeptideIdentifications().size(), 2)
+  TEST_EQUAL(unassignedOf(cmap).size(), 2)
 }
 END_SECTION
 

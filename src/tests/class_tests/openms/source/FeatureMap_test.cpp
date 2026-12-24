@@ -53,32 +53,41 @@ START_SECTION((virtual ~FeatureMap()))
 	delete pl_ptr;
 END_SECTION
 
-PeptideIdentificationList ids(1);
-PeptideHit hit;
-hit.setSequence(AASequence::fromString("ABCDE"));
-ids[0].setHits(std::vector<PeptideHit>(1, hit));
+// identification data with matches of ABCDE (in two identifications) and KRGH, which the features link
+IdentificationData id_data;
+auto& id_run = id_data.addRun("search");
+{
+  IdentificationData::ScoreDefinition score;
+  score.name = "score";
+  id_run.setPrimaryScore(id_run.addScore(score));
+}
+const auto id_source = id_run.addSource({});
+const auto addMatch = [&](const std::string& sequence) {
+  IdentificationData::MatchData match;
+  match.representation = sequence;
+  return IdentificationData::MatchReference {id_run.getUuid(), id_run.addMatch(id_run.addIdentification(id_source, {}), match, {1.0})};
+};
+const auto abcde = addMatch("ABCDE"), abcde_again = addMatch("ABCDE"), krgh = addMatch("KRGH");
 
 Feature feature1;
 feature1.getPosition()[0] = 2.0;
 feature1.getPosition()[1] = 3.0;
 feature1.setIntensity(1.0f);
-feature1.setPeptideIdentifications(ids);  // single hit
+feature1.addIDMatch(abcde); // single hit
 
 Feature feature2;
 feature2.getPosition()[0] = 0.0;
 feature2.getPosition()[1] = 2.5;
 feature2.setIntensity(0.5f);
-ids.resize(2);
-ids[1].setHits(std::vector<PeptideHit>(1, hit)); // same as first hit
-feature2.setPeptideIdentifications(ids);
+feature2.addIDMatch(abcde);
+feature2.addIDMatch(abcde_again); // same as first hit
 
 Feature feature3;
 feature3.getPosition()[0] = 10.5;
 feature3.getPosition()[1] = 0.0;
 feature3.setIntensity(0.01f);
-hit.setSequence(AASequence::fromString("KRGH"));
-ids[1].setHits(std::vector<PeptideHit>(1, hit)); // different to first hit
-feature3.setPeptideIdentifications(ids);
+feature3.addIDMatch(abcde);
+feature3.addIDMatch(krgh); // different to first hit
 
 //feature with convex hulls
 Feature feature4;
@@ -90,40 +99,6 @@ hulls[0].addPoint(DPosition<2>(-1.0,2.0));
 hulls[0].addPoint(DPosition<2>(4.0,1.2));
 hulls[0].addPoint(DPosition<2>(5.0,3.123));
 feature4.setConvexHulls(hulls);
-
-START_SECTION((const std::vector<ProteinIdentification>& getProteinIdentifications() const))
-	FeatureMap tmp;
-	TEST_EQUAL(tmp.getProteinIdentifications().size(),0)
-END_SECTION
-
-START_SECTION((std::vector<ProteinIdentification>& getProteinIdentifications()))
-	FeatureMap tmp;
-	tmp.getProteinIdentifications().resize(1);
-	TEST_EQUAL(tmp.getProteinIdentifications().size(),1)
-END_SECTION
-
-START_SECTION((void setProteinIdentifications(const std::vector<ProteinIdentification>& protein_identifications)))
-	FeatureMap tmp;
-	tmp.setProteinIdentifications(std::vector<ProteinIdentification>(2));
-	TEST_EQUAL(tmp.getProteinIdentifications().size(),2)
-END_SECTION
-
-START_SECTION((const PeptideIdentificationList& getUnassignedPeptideIdentifications() const))
-	FeatureMap tmp;
-	TEST_EQUAL(tmp.getUnassignedPeptideIdentifications().size(),0)
-END_SECTION
-
-START_SECTION((PeptideIdentificationList& getUnassignedPeptideIdentifications()))
-	FeatureMap tmp;
-	tmp.getUnassignedPeptideIdentifications().resize(1);
-	TEST_EQUAL(tmp.getUnassignedPeptideIdentifications().size(),1)
-END_SECTION
-
-START_SECTION((void setUnassignedPeptideIdentifications(const PeptideIdentificationList& unassigned_peptide_identifications)))
-	FeatureMap tmp;
-	tmp.setUnassignedPeptideIdentifications(PeptideIdentificationList(2));
-	TEST_EQUAL(tmp.getUnassignedPeptideIdentifications().size(),2)
-END_SECTION
 
 START_SECTION((const std::vector<DataProcessing>& getDataProcessing() const))
   FeatureMap tmp;
@@ -182,8 +157,7 @@ START_SECTION((FeatureMap(const FeatureMap &source)))
   map1.updateRanges();
   map1.setIdentifier("lsid");;
   map1.getDataProcessing().resize(1);
-  map1.getProteinIdentifications().resize(1);
-  map1.getUnassignedPeptideIdentifications().resize(1);
+  map1.getIdentificationData() = id_data;
 
   FeatureMap map2(map1);
 
@@ -192,8 +166,7 @@ START_SECTION((FeatureMap(const FeatureMap &source)))
   TEST_REAL_SIMILAR(map2.getMaxIntensity(),1.0)
   TEST_STRING_EQUAL(map2.getIdentifier(),"lsid")
   TEST_EQUAL(map2.getDataProcessing().size(),1)
-  TEST_EQUAL(map2.getProteinIdentifications().size(),1);
-  TEST_EQUAL(map2.getUnassignedPeptideIdentifications().size(),1);
+  TEST_EQUAL(map2.getIdentificationData().getRuns().size(), 1);
 END_SECTION
 
 START_SECTION((FeatureMap& operator = (const FeatureMap& rhs)))
@@ -205,8 +178,7 @@ START_SECTION((FeatureMap& operator = (const FeatureMap& rhs)))
 	map1.updateRanges();
 	map1.setIdentifier("lsid");
 	map1.getDataProcessing().resize(1);
-	map1.getProteinIdentifications().resize(1);
-	map1.getUnassignedPeptideIdentifications().resize(1);
+	map1.getIdentificationData() = id_data;
 
 	//assignment
 	FeatureMap map2;
@@ -217,8 +189,7 @@ START_SECTION((FeatureMap& operator = (const FeatureMap& rhs)))
   TEST_REAL_SIMILAR(map2.getMaxIntensity(),1.0)
   TEST_STRING_EQUAL(map2.getIdentifier(),"lsid")
   TEST_EQUAL(map2.getDataProcessing().size(),1)
-	TEST_EQUAL(map2.getProteinIdentifications().size(),1);
-	TEST_EQUAL(map2.getUnassignedPeptideIdentifications().size(),1);
+	TEST_EQUAL(map2.getIdentificationData().getRuns().size(), 1);
 
   //assignment of empty object
    map2 = FeatureMap();
@@ -227,8 +198,7 @@ START_SECTION((FeatureMap& operator = (const FeatureMap& rhs)))
   TEST_EQUAL(map2.hasRange() == HasRangeType::NONE, true)
   TEST_STRING_EQUAL(map2.getIdentifier(),"")
   TEST_EQUAL(map2.getDataProcessing().size(),0)
-	TEST_EQUAL(map2.getProteinIdentifications().size(),0);
-	TEST_EQUAL(map2.getUnassignedPeptideIdentifications().size(),0);
+	TEST_EQUAL(map2.getIdentificationData().getRuns().size(), 0);
 END_SECTION
 
 START_SECTION((FeatureMap& operator=(FeatureMap&& rhs)))
@@ -240,8 +210,7 @@ START_SECTION((FeatureMap& operator=(FeatureMap&& rhs)))
   map1.updateRanges();
   map1.setIdentifier("lsid");
   map1.getDataProcessing().resize(1);
-  map1.getProteinIdentifications().resize(1);
-  map1.getUnassignedPeptideIdentifications().resize(1);
+  map1.getIdentificationData() = id_data;
 
   // move assignment
   FeatureMap map2;
@@ -252,8 +221,7 @@ START_SECTION((FeatureMap& operator=(FeatureMap&& rhs)))
   TEST_REAL_SIMILAR(map2.getMaxIntensity(), 1.0)
   TEST_STRING_EQUAL(map2.getIdentifier(), "lsid")
   TEST_EQUAL(map2.getDataProcessing().size(), 1)
-  TEST_EQUAL(map2.getProteinIdentifications().size(), 1);
-  TEST_EQUAL(map2.getUnassignedPeptideIdentifications().size(), 1);
+  TEST_EQUAL(map2.getIdentificationData().getRuns().size(), 1);
 
   // move assignment of empty object
   map2 = FeatureMap();
@@ -262,8 +230,7 @@ START_SECTION((FeatureMap& operator=(FeatureMap&& rhs)))
   TEST_EQUAL(map2.hasRange() == HasRangeType::NONE, true)
   TEST_STRING_EQUAL(map2.getIdentifier(), "")
   TEST_EQUAL(map2.getDataProcessing().size(), 0)
-  TEST_EQUAL(map2.getProteinIdentifications().size(), 0);
-  TEST_EQUAL(map2.getUnassignedPeptideIdentifications().size(), 0);
+  TEST_EQUAL(map2.getIdentificationData().getRuns().size(), 0);
 END_SECTION
 
 START_SECTION((bool operator == (const FeatureMap& rhs) const))
@@ -283,12 +250,8 @@ START_SECTION((bool operator == (const FeatureMap& rhs) const))
 	TEST_EQUAL(empty==edit, false)
 
     edit = empty;
-	edit.getProteinIdentifications().resize(1);
+	edit.getIdentificationData() = id_data;
     TEST_EQUAL(edit==empty, false)
-
-	edit = empty;
-	edit.getUnassignedPeptideIdentifications().resize(10);
-	TEST_EQUAL(empty==edit, false)
 
 
 	edit = empty;
@@ -316,12 +279,8 @@ START_SECTION((bool operator != (const FeatureMap& rhs) const))
 	TEST_FALSE(empty == edit)
 
     edit = empty;
-	edit.getProteinIdentifications().resize(10);
+	edit.getIdentificationData() = id_data;
     TEST_FALSE(edit == empty)
-
-	edit = empty;
-	edit.getUnassignedPeptideIdentifications().resize(10);
-	TEST_FALSE(empty == edit)
 
 
 	edit = empty;
@@ -363,14 +322,13 @@ START_SECTION((FeatureMap& operator+= (const FeatureMap& rhs)))
 	// test basic classes
 	m1.setIdentifier ("123");
 	m1.getDataProcessing().resize(1);
-	m1.getProteinIdentifications().resize(1);
-	m1.getUnassignedPeptideIdentifications().resize(1);
+	m1.getIdentificationData().addRun("a");
 	m1.ensureUniqueId();
 
 	m2.setIdentifier ("321");
 	m2.getDataProcessing().resize(2);
-	m2.getProteinIdentifications().resize(2);
-	m2.getUnassignedPeptideIdentifications().resize(2);
+	m2.getIdentificationData().addRun("b");
+	m2.getIdentificationData().addRun("c");
 	m2.push_back(Feature());
 	m2.push_back(Feature());
 
@@ -379,8 +337,7 @@ START_SECTION((FeatureMap& operator+= (const FeatureMap& rhs)))
 	TEST_EQUAL(m1.getIdentifier(), "")
 	TEST_EQUAL(UniqueIdInterface::isValid(m1.getUniqueId()), false)
 	TEST_EQUAL(m1.getDataProcessing().size(), 3)
-	TEST_EQUAL(m1.getProteinIdentifications().size(),3)
-	TEST_EQUAL(m1.getUnassignedPeptideIdentifications().size(),3)
+	TEST_EQUAL(m1.getIdentificationData().getRuns().size(), 3)
 	TEST_EQUAL(m1.size(),3);
 END_SECTION
 
@@ -492,8 +449,7 @@ START_SECTION((void swap(FeatureMap& from)))
   map1.push_back(feature2);
   map1.updateRanges();
   map1.getDataProcessing().resize(1);
-  map1.getProteinIdentifications().resize(1);
-  map1.getUnassignedPeptideIdentifications().resize(1);
+  map1.getIdentificationData() = id_data;
 
   map1.swap(map2);
 
@@ -501,15 +457,13 @@ START_SECTION((void swap(FeatureMap& from)))
   TEST_EQUAL(map1.size(),0)
   TEST_EQUAL(map1.hasRange() == HasRangeType::NONE, true)
   TEST_EQUAL(map1.getDataProcessing().size(),0)
-  TEST_EQUAL(map1.getProteinIdentifications().size(),0)
-  TEST_EQUAL(map1.getUnassignedPeptideIdentifications().size(),0)
+  TEST_EQUAL(map1.getIdentificationData().getRuns().size(), 0)
 
   TEST_EQUAL(map2.getIdentifier(),"stupid comment")
   TEST_EQUAL(map2.size(),2)
   TEST_REAL_SIMILAR(map2.getMinIntensity(),0.5)
   TEST_EQUAL(map2.getDataProcessing().size(),1)
-  TEST_EQUAL(map2.getProteinIdentifications().size(),1)
-  TEST_EQUAL(map2.getUnassignedPeptideIdentifications().size(),1)
+  TEST_EQUAL(map2.getIdentificationData().getRuns().size(), 1)
 }
 END_SECTION
 
@@ -521,8 +475,7 @@ START_SECTION((void swapFeaturesOnly(FeatureMap& from)))
   map1.push_back(feature2);
   map1.updateRanges();
   map1.getDataProcessing().resize(1);
-  map1.getProteinIdentifications().resize(1);
-  map1.getUnassignedPeptideIdentifications().resize(1);
+  map1.getIdentificationData() = id_data;
 
   map1.swapFeaturesOnly(map2);
 
@@ -530,15 +483,13 @@ START_SECTION((void swapFeaturesOnly(FeatureMap& from)))
   TEST_EQUAL(map1.size(),0)
   TEST_EQUAL(map1.hasRange() == HasRangeType::NONE, true)
   TEST_EQUAL(map1.getDataProcessing().size(),1)
-  TEST_EQUAL(map1.getProteinIdentifications().size(),1)
-  TEST_EQUAL(map1.getUnassignedPeptideIdentifications().size(),1)
+  TEST_EQUAL(map1.getIdentificationData().getRuns().size(), 1)
 
   TEST_EQUAL(map2.getIdentifier(),"")
   TEST_EQUAL(map2.size(),2)
   TEST_REAL_SIMILAR(map2.getMinIntensity(),0.5)
   TEST_EQUAL(map2.getDataProcessing().size(),0)
-  TEST_EQUAL(map2.getProteinIdentifications().size(),0)
-  TEST_EQUAL(map2.getUnassignedPeptideIdentifications().size(),0)
+  TEST_EQUAL(map2.getIdentificationData().getRuns().size(), 0)
 }
 END_SECTION
 
@@ -591,8 +542,7 @@ START_SECTION((void clear(bool clear_meta_data=true)))
 	map1.push_back(feature2);
 	map1.updateRanges();
 	map1.getDataProcessing().resize(1);
-	map1.getProteinIdentifications().resize(1);
-	map1.getUnassignedPeptideIdentifications().resize(1);
+	map1.getIdentificationData() = id_data;
 
 	map1.clear(false);
 	TEST_EQUAL(map1.size(),0)
@@ -696,6 +646,7 @@ END_SECTION
 
 START_SECTION((AnnotationStatistics getAnnotationStatistics() const))
   FeatureMap fm;
+  fm.getIdentificationData() = id_data; // the features link its matches
 
   AnnotationStatistics stats, res;
   stats = fm.getAnnotationStatistics();
@@ -742,6 +693,127 @@ START_SECTION([EXTRA] ExposedVector Ctor)
   FeatureMap fm2(10, f4);
   TEST_EQUAL(fm2.size(), 10)
   TEST_EQUAL(fm2[6].getPosition()[0], 5.25)
+END_SECTION
+
+START_SECTION((Size eraseMatches(...) and Size eraseIdentifications(...)))
+{
+  FeatureMap map;
+
+  using ID = IdentificationData;
+  auto& run = map.getIdentificationData().addRun("search");
+  ID::ScoreDefinition raw;
+  raw.name = "raw";
+  run.setPrimaryScore(run.addScore(raw));
+  const auto source = run.addSource({});
+  const auto query = run.addIdentification(source, {});
+  const auto other = run.addIdentification(source, {});
+  ID::MatchData data;
+  data.representation = "PEPTIDE";
+  const auto first = run.addMatch(query, data, {1.0});
+  data.representation = "PEPTIDER";
+  const auto second = run.addMatch(query, data, {2.0});
+  data.representation = "PEPTIDEK";
+  const auto third = run.addMatch(other, data, {3.0});
+  Feature feature;
+  feature.addIDMatch({run.getUuid(), first});
+  Feature subordinate;
+  subordinate.addIDMatch({run.getUuid(), third});
+  feature.getSubordinates().push_back(subordinate);
+  map.push_back(feature);
+  // Links of features and subordinates to erased matches become links to their identifications.
+  TEST_EQUAL(map.eraseMatches([&](const ID::Run&, const ID::Identification&, const ID::Match& match) { return match.getId() != second; }), 2)
+  TEST_TRUE(map[0].getIDMatches().empty())
+  TEST_TRUE(map[0].getIDQueries() == (std::set<ID::QueryReference> {{run.getUuid(), query}}))
+  TEST_TRUE(map[0].getSubordinates()[0].getIDQueries() == (std::set<ID::QueryReference> {{run.getUuid(), other}}))
+  TEST_EQUAL(map.eraseIdentifications([&](const ID::Run&, const ID::Identification& identification) { return identification.getId() == other; }), 1)
+  TEST_TRUE(map[0].getSubordinates()[0].getIDQueries().empty())
+  TEST_EQUAL(map[0].getIDQueries().size(), 1)
+  map.getIdentificationData().validate();
+}
+END_SECTION
+
+START_SECTION((Size eraseFeatures(const std::function<bool(const Feature&)>& remove)))
+{
+  FeatureMap map;
+  using ID = IdentificationData;
+  auto& run = map.getIdentificationData().addRun("search");
+  ID::ScoreDefinition raw;
+  raw.name = "raw";
+  run.setPrimaryScore(run.addScore(raw));
+  const auto source = run.addSource({});
+  const auto partly_assigned = run.addIdentification(source, {});
+  const auto shared = run.addIdentification(source, {});
+  const auto unassigned = run.addIdentification(source, {});
+  const auto without_matches = run.addIdentification(source, {});
+  ID::MatchData data;
+  data.representation = "PEPTIDE";
+  const auto linked = run.addMatch(partly_assigned, data, {1.0});
+  data.representation = "PEPTIDER";
+  run.addMatch(partly_assigned, data, {2.0});
+  data.representation = "PEPTIDEK";
+  const auto shared_match = run.addMatch(shared, data, {3.0});
+  run.addMatch(unassigned, data, {4.0});
+  const std::string uuid = run.getUuid();
+  map.resize(3);
+  map[0].addIDMatch({uuid, linked});
+  map[1].addIDMatch({uuid, shared_match});
+  map[2].addIDMatch({uuid, shared_match});
+  Feature subordinate;
+  subordinate.addIDQuery({uuid, without_matches});
+  map[2].getSubordinates().push_back(subordinate);
+  map[0].setMetaValue("erase", 1);
+  map[1].setMetaValue("erase", 1);
+
+  // A match that a kept feature links stays; one that only erased features link goes, its identification stays with
+  // its unassigned matches.
+  TEST_EQUAL(map.eraseFeatures([](const Feature& feature) { return feature.metaValueExists("erase"); }), 2)
+  ABORT_IF(map.size() != 1)
+  const auto& ids = map.getIdentificationData();
+  TEST_EQUAL(ids.getRuns()[0].getNumberOfIdentifications(), 4)
+  TEST_EQUAL(ids.getRuns()[0].getNumberOfMatches(), 3)
+  TEST_EQUAL(ids.getRuns()[0].getIdentification(partly_assigned).getMatches().size(), 1)
+  TEST_EQUAL(map[0].getLinkedIdentifications(ids).size(), 1)
+  TEST_EQUAL(map.getUnassignedIdentifications().size(), 2)
+
+  // Identifications that only erased features (or their subordinates) linked go when they have no matches left.
+  TEST_EQUAL(map.eraseFeatures([](const Feature&) { return true; }), 1)
+  TEST_EQUAL(map.size(), 0)
+  TEST_EQUAL(ids.getRuns()[0].getNumberOfIdentifications(), 2)
+  TEST_TRUE(ids.getRuns()[0].findIdentification(shared) == nullptr)
+  TEST_TRUE(ids.getRuns()[0].findIdentification(without_matches) == nullptr)
+  TEST_EQUAL(map.getUnassignedIdentifications().size(), 2)
+  map.getIdentificationData().validate();
+
+}
+END_SECTION
+
+START_SECTION((Size eraseUnassignedIdentifications()))
+{
+  FeatureMap map;
+  using ID = IdentificationData;
+  auto& run = map.getIdentificationData().addRun("search");
+  ID::ScoreDefinition raw;
+  raw.name = "raw";
+  run.setPrimaryScore(run.addScore(raw));
+  const auto source = run.addSource({});
+  const auto by_subordinate = run.addIdentification(source, {});
+  const auto unlinked = run.addIdentification(source, {});
+  ID::MatchData data;
+  data.representation = "PEPTIDE";
+  const auto subordinate_match = run.addMatch(by_subordinate, data, {1.0});
+  run.addMatch(unlinked, data, {2.0});
+  map.resize(1);
+  Feature subordinate;
+  subordinate.addIDMatch({run.getUuid(), subordinate_match});
+  map[0].getSubordinates().push_back(subordinate);
+  // the match a subordinate links stays with its identification
+  TEST_EQUAL(map.eraseUnassignedIdentifications(), 1)
+  TEST_EQUAL(map.getIdentificationData().getRuns()[0].getNumberOfIdentifications(), 1)
+  TEST_EQUAL(map.getIdentificationData().getRuns()[0].getNumberOfMatches(), 1)
+  TEST_EQUAL(map.getIdentificationData().getRuns()[0].findIdentification(by_subordinate) != nullptr, true)
+  TEST_TRUE(map.getUnassignedIdentifications().empty())
+  TEST_EQUAL(map.eraseUnassignedIdentifications(), 0)
+}
 END_SECTION
 
 START_SECTION((void setPrimaryMSRunPath(const StringList& s, MSExperiment& e)))

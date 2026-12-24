@@ -88,10 +88,25 @@ namespace OpenMS
   {
     FeatureMap filtered;
     static_cast<DocumentIdentifier&>(filtered) = features;
+    // the features link the identifications of their map
+    filtered.getIdentificationData() = features.getIdentificationData();
     for (const Feature& f : features)
     {
       if (inFAIMSCVGroup(f, target_cv, cv_tolerance)) filtered.push_back(f);
     }
+    return filtered;
+  }
+
+  IdentificationData FAIMSHelper::filterIdentificationsByFAIMSCV(
+    const IdentificationData& data,
+    double target_cv,
+    double cv_tolerance)
+  {
+    IdentificationData filtered = data;
+    filtered.eraseIdentifications([&](const IdentificationData::Run&, const IdentificationData::Identification& id)
+    {
+      return !inFAIMSCVGroup(id, target_cv, cv_tolerance);
+    });
     return filtered;
   }
 

@@ -115,13 +115,13 @@ namespace OpenMS
     return false;
   }
 
-  /// Sequences (with modifications) of the best hits of the identifications of @p f
-  std::set<std::string> identifiedSequences(const Feature& f)
+  /// Sequences (with modifications) of the first matches of the identifications that @p f links in @p data
+  std::set<std::string> identifiedSequences(const Feature& f, const IdentificationData& data)
   {
     std::set<std::string> sequences;
-    for (const auto& pep_id : f.getPeptideIdentifications())
+    for (const auto& id : f.getLinkedIdentifications(data))
     {
-      if (!pep_id.getHits().empty()) sequences.insert(pep_id.getHits()[0].getSequence().toString());
+      if (!id.matches.empty()) sequences.insert(id.matches[0]->representation);
     }
     return sequences;
   }
@@ -450,7 +450,9 @@ namespace OpenMS
       tolerances.require_same_im = false; // We handle IM check in callback
 
       // Custom callback that only merges features with DIFFERENT FAIMS CV values
-      auto merge_callback = [](Feature& best_in_cluster, Feature& f) -> bool
+      // the features link the identification data of the map, which stays there
+      const IdentificationData& data = feature_map.getIdentificationData();
+      auto merge_callback = [&data](Feature& best_in_cluster, Feature& f) -> bool
       {
         // f must be an unmerged feature (merged features carry merged_centroid_IMs instead of FAIMS_CV)
         if (!f.metaValueExists(Constants::UserParam::FAIMS_CV))
@@ -484,8 +486,8 @@ namespace OpenMS
 
         // Features identified as different peptides are different analytes, even within the tolerances
         // (features without identifications, e.g. from untargeted feature finders, are merged by position alone)
-        const std::set<std::string> best_sequences = identifiedSequences(best_in_cluster);
-        const std::set<std::string> f_sequences = identifiedSequences(f);
+        const std::set<std::string> best_sequences = identifiedSequences(best_in_cluster, data);
+        const std::set<std::string> f_sequences = identifiedSequences(f, data);
         if (!best_sequences.empty() && !f_sequences.empty() &&
             std::none_of(f_sequences.begin(), f_sequences.end(), [&](const std::string& seq) { return best_sequences.count(seq) > 0; }))
         {
@@ -496,18 +498,25 @@ namespace OpenMS
         double best_intensity = best_in_cluster.getIntensity();
         double f_intensity = f.getIntensity();
 
-        // keep the identifications of the merged feature, once: an identification without a FAIMS CV is given to the
-        // features of every CV (FAIMSHelper::filterPeptidesByFAIMSCV), so the features of a cluster can share copies
-        auto& best_ids = best_in_cluster.getPeptideIdentifications();
-        for (const PeptideIdentification& pep_id : f.getPeptideIdentifications())
+        // keep the links of the merged feature to its identifications, once: an identification without a FAIMS CV is given to
+        // the features of every CV (FAIMSHelper::filterIdentificationsByFAIMSCV), so the features of a cluster can link copies
+        // (the same spectrum and run)
+        const auto best_ids = best_in_cluster.getLinkedIdentifications(data);
+        for (const auto& id : f.getLinkedIdentifications(data))
         {
-          const bool known = std::any_of(best_ids.begin(), best_ids.end(), [&pep_id](const PeptideIdentification& other)
+          const bool known = std::any_of(best_ids.begin(), best_ids.end(), [&id](const IdentificationData::QueryMatches& other)
           {
-            const auto same = [](double a, double b) { return a == b || (std::isnan(a) && std::isnan(b)); }; // RT and m/z may be unset (NaN)
-            return other.getSpectrumReference() == pep_id.getSpectrumReference() && other.getIdentifier() == pep_id.getIdentifier()
-                   && same(other.getRT(), pep_id.getRT()) && same(other.getMZ(), pep_id.getMZ());
+            return other.query->data_id == id.query->data_id && other.run->getIdentifier() == id.run->getIdentifier()
+                   && other.query->rt == id.query->rt && other.query->mz == id.query->mz;
           });
-          if (!known) best_ids.push_back(pep_id);
+          if (known) continue;
+          const IdentificationData::QueryReference query {id.run->getUuid(), id.query->getId()};
+          if (f.getIDQueries().contains(query)) best_in_cluster.addIDQuery(query);
+          for (const auto* match : id.matches)
+          {
+            const IdentificationData::MatchReference reference {id.run->getUuid(), match->getId()};
+            if (f.getIDMatches().contains(reference)) best_in_cluster.addIDMatch(reference);
+          }
         }
 
         // Collect centroid RT positions
@@ -622,15 +631,16 @@ namespace OpenMS
         grouped[i] = true;
         if (feature_map[i].getIntensity() > feature_map[keep].getIntensity()) { keep = i; }
       }
-      auto& kept_ids = feature_map[keep].getPeptideIdentifications();
+      Feature& kept = feature_map[keep];
       for (Size i : group)
       {
         if (i == keep) { continue; }
-        for (auto& pep_id : feature_map[i].getPeptideIdentifications())
-        {
-          kept_ids.push_back(std::move(pep_id));
-        }
-        feature_map[i].getPeptideIdentifications().clear();
+        Feature& merged = feature_map[i];
+        // the kept feature links the identifications of the merged ones
+        for (const auto& query : merged.getIDQueries()) { kept.addIDQuery(query); }
+        for (const auto& match : merged.getIDMatches()) { kept.addIDMatch(match); }
+        merged.getIDQueries().clear();
+        merged.getIDMatches().clear();
         remove[i] = true;
         ++n_removed;
       }
@@ -638,15 +648,10 @@ namespace OpenMS
 
     if (n_removed == 0) { return 0; }
 
-    // compact in place, keeping the survivors in their original order
-    Size out = 0;
-    for (Size i = 0; i < feature_map.size(); ++i)
-    {
-      if (remove[i]) { continue; }
-      if (out != i) { feature_map[out] = std::move(feature_map[i]); }
-      ++out;
-    }
-    feature_map.resize(out);
+    // keeping the survivors in their original order; identifications that only the subordinates of removed features
+    // link go with them, as their peptide identifications do (eraseFeatures() asks for every feature in order)
+    Size index = 0;
+    feature_map.eraseFeatures([&](const Feature&) { return remove[index++]; });
     return n_removed;
   }
 

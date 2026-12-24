@@ -13,7 +13,6 @@
 #include <OpenMS/CONCEPT/UniqueIdInterface.h>
 #include <OpenMS/DATASTRUCTURES/ExposedVector.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
-#include <OpenMS/DATASTRUCTURES/Utils/MapUtilities.h>
 #include <OpenMS/KERNEL/ConsensusFeature.h>
 #include <OpenMS/KERNEL/RangeManager.h>
 #include <OpenMS/METADATA/DocumentIdentifier.h>
@@ -59,8 +58,7 @@ namespace OpenMS
     public DocumentIdentifier,
     public ExposedVector<ConsensusFeature>,
     public UniqueIdInterface,
-    public UniqueIdIndexer<ConsensusMap>,
-    public MapUtilities<ConsensusMap>
+    public UniqueIdIndexer<ConsensusMap>
   {
 public:
     EXPOSED_VECTOR_INTERFACE(ConsensusFeature)
@@ -209,9 +207,6 @@ public:
 
     /// Sorts with respect to the sets of maps covered by the consensus features (lexicographically).
     void sortByMaps();
-
-    /// Sorts PeptideIdentifications of consensus features with respect to their map index.
-    void sortPeptideIdentificationsByMapIndex();
     //@}
 
     // Docu in base class
@@ -219,33 +214,6 @@ public:
 
     /// Swaps the content of this map with the content of @p from
     void swap(ConsensusMap& from);
-
-    /// non-mutable access to the protein identifications
-    const std::vector<ProteinIdentification>& getProteinIdentifications() const;
-
-    /// mutable access to the protein identifications
-    std::vector<ProteinIdentification>& getProteinIdentifications();
-
-    /// sets the protein identifications
-    void setProteinIdentifications(const std::vector<ProteinIdentification>& protein_identifications);
-
-    /// sets the protein identifications by moving
-    void setProteinIdentifications(std::vector<ProteinIdentification>&& protein_identifications);
-
-    /// finds a protein identification by its identifier (returns nullptr if not found)
-    const ProteinIdentification* findProteinIdentification(const std::string& identifier) const;
-
-    /// finds a protein identification by its identifier (returns nullptr if not found)
-    ProteinIdentification* findProteinIdentification(const std::string& identifier);
-
-    /// non-mutable access to the unassigned peptide identifications
-    const PeptideIdentificationList& getUnassignedPeptideIdentifications() const;
-
-    /// mutable access to the unassigned peptide identifications
-    PeptideIdentificationList& getUnassignedPeptideIdentifications();
-
-    /// sets the unassigned peptide identifications
-    void setUnassignedPeptideIdentifications(const PeptideIdentificationList& unassigned_peptide_identifications);
 
     /// returns a const reference to the description of the applied data processing
     const std::vector<DataProcessing>& getDataProcessing() const;
@@ -331,8 +299,12 @@ public:
 
      If the ConsensusMap originated from some number of FeatureMaps, those are reconstructed with the information
      provided by the map index.
-     If the ConsensusMap originated from the IsobaricAnalyzer, only Features are separated. All PeptideIdentifications
-     (assigned and unassigned) are added to the first FeatureMap.
+     The identifications of a consensus feature (with the matches it links) go to its feature of the map index they
+     are annotated with ('map_index'), unassigned ones to the FeatureMap of their map index. Each FeatureMap holds its
+     identifications as identification data: the runs of its identifications (with only those) and the runs that an
+     inference result pools with them, with that inference result, so that its protein run is the one its
+     identifications refer to. If the ConsensusMap originated from the IsobaricAnalyzer, only Features are separated:
+     all identifications (assigned and unassigned) and all runs go to the first FeatureMap.
 
      MetaValues of ConsensusFeatures can be copied to all FeatureMaps, just to the first or they can be ignored.
 
@@ -343,12 +315,12 @@ public:
 
      @param[in] mode Decide what to do with the MetaValues annotated at the ConsensusFeatures.
      @return FeatureMaps, one per column header, in key order of the column headers
-     @throws Exception::ElementNotFound if a FeatureHandle or the 'map_index' meta value of a PeptideIdentification
+     @throws Exception::ElementNotFound if a FeatureHandle or the 'map_index' meta value of an identification
              refers to a map index which is not a column header of this ConsensusMap (see isMapConsistent()).
              Also thrown if there is no feature (or no column) with map index 0 although the data was processed by
              the IsobaricAnalyzer or @p mode is SplitMeta::COPY_FIRST.
-     @throws Exception::MissingInformation if the data was not processed by the IsobaricAnalyzer and a
-             PeptideIdentification has no 'map_index' meta value
+     @throws Exception::MissingInformation if the data was not processed by the IsobaricAnalyzer and an
+             identification has no 'map_index' meta value
     */
     std::vector<FeatureMap> split(SplitMeta mode = SplitMeta::DISCARD) const;
 
@@ -362,11 +334,55 @@ public:
     std::set<IdentificationData::MatchReference> getUnassignedIDMatches() const;
 
     /*!
-      @brief The identifications and matches that no feature links (the counterpart of getUnassignedPeptideIdentifications())
+      @brief The identifications and matches that no feature links (the unassigned peptide identifications of a format)
 
       @see IdentificationData::getUnlinked()
     */
     std::vector<IdentificationData::QueryMatches> getUnassignedIdentifications() const;
+
+    /*!
+      @brief Erase matches from the identification data, keeping the links of the features consistent
+
+      Identifications stay, also without matches. A feature that linked an erased match, and no other match
+      of its identification, links the identification instead: a peptide identification without hits stays assigned.
+
+      @return The number of erased matches
+    */
+    Size eraseMatches(const std::function<bool(const IdentificationData::Run&, const IdentificationData::Identification&,
+                                               const IdentificationData::Match&)>& remove);
+
+    /*!
+      @brief Erase identifications (with their matches) from the identification data, and the links of the features to them
+
+      @return The number of erased identifications
+    */
+    Size eraseIdentifications(const std::function<bool(const IdentificationData::Run&, const IdentificationData::Identification&)>& remove);
+
+    /*!
+      @brief Erase the consensus features for which @p remove returns true, with the identifications that only they link
+
+      As erasing consensus features with their peptide identifications: matches that erased features link and no other
+      feature does are erased, and so are identifications that only erased features linked and that are left without
+      matches. Unassigned identifications stay. The order of the other features is kept.
+
+      @return The number of erased features
+    */
+    Size eraseFeatures(const std::function<bool(const ConsensusFeature&)>& remove);
+
+    /**
+      @brief Erase the identifications and matches that no consensus feature links: the counterpart of clearing the
+      unassigned peptide identifications (see getUnassignedIdentifications())
+
+      An identification that no feature links goes with its matches if none of them is linked; of an identification
+      that a feature links (as a peptide identification without hits) or links through some of its matches, the
+      other matches go.
+
+      @return The number of erased identifications and matches
+    */
+    Size eraseUnassignedIdentifications();
+
+    /// Remove all identifications: the identification data and the links of the features to it
+    void clearIdentifications();
 
     /// Immutable access to the contained identification data
     const IdentificationData& getIdentificationData() const;
@@ -381,12 +397,6 @@ public:
 
     /// type of experiment (label-free, labeled_MS1, labeled_MS2)
     std::string experiment_type_ = "label-free";
-
-    /// protein identifications
-    std::vector<ProteinIdentification> protein_identifications_;
-
-    /// unassigned peptide identifications (without feature)
-    PeptideIdentificationList unassigned_peptide_identifications_;
 
     /// applied data processing
     std::vector<DataProcessing> data_processing_;

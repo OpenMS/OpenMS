@@ -11,6 +11,7 @@
 #include <OpenMS/CHEMISTRY/NASequence.h>
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/CONCEPT/LogStream.h>
+#include <OpenMS/CONCEPT/UniqueIdGenerator.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/KERNEL/ConsensusMap.h>
@@ -300,191 +301,101 @@ namespace
     imported.validate();
     return {std::move(imported), std::move(imported_queries)};
   }
-  template<class Map>
-  bool hasLegacyIDs(const Map& map)
+  /// Import peptide identifications with their locations in a map (parallel to @p queries); compound and RNA
+  /// identifications (meta value "molecule_type") as importIDs() imports them
+  Adapter::FeatureImportResult importLocations(const std::vector<ProteinIdentification>& proteins, const PeptideIdentificationList& queries,
+                                               std::vector<Adapter::FeatureAssociation> associations)
   {
-    if (! map.getProteinIdentifications().empty() || ! map.getUnassignedPeptideIdentifications().empty()) return true;
-    const auto any = [](const auto& self, const auto& feature) -> bool {
-      if (! feature.getPeptideIdentifications().empty()) return true;
-      if constexpr (std::is_same_v<std::remove_cvref_t<decltype(feature)>, Feature>)
-        for (const auto& subordinate : feature.getSubordinates())
-          if (self(self, subordinate)) return true;
-      return false;
-    };
-    return std::any_of(map.begin(), map.end(), [&](const auto& feature) { return any(any, feature); });
+    const bool generic = std::any_of(queries.begin(), queries.end(), [](const auto& query) {
+      return std::any_of(query.getHits().begin(), query.getHits().end(), [](const auto& hit) { return hit.metaValueExists("molecule_type"); });
+    });
+    if (! generic) return Adapter::importLegacyMap(proteins, queries, std::move(associations));
+    auto imported = importGeneric(proteins, queries);
+    for (Size i = 0; i < associations.size(); ++i)
+    {
+      auto& association = associations[i];
+      association.query = imported.queries.at(i);
+      const auto& run = *imported.data.findRunByUuid(association.query.run_uuid);
+      for (const auto& match : run.getIdentification(association.query.query).getMatches())
+        association.matches.push_back(match.getId());
+    }
+    return Adapter::FeatureImportResult {std::move(imported.data), std::move(associations)};
   }
+
+  /// Replace the links of the features of @p map (and their subordinates) by the associations
   template<class Map>
-  bool checkedLegacyIDs(const Map& map)
+  void applyLinks(Map& map, const std::vector<Adapter::FeatureAssociation>& associations)
   {
-    if (! hasLegacyIDs(map)) return false;
-    if (! map.getIdentificationData().empty())
-      invalid("The map has peptide identifications and identification data; it can hold its identifications in one of them only. "
-              "Convert the identification data into peptide identifications (IdentificationDataConverter::exportFeatureIDs() or "
-              "exportConsensusIDs() with clear_original = true), or clear one of the two");
-    return true;
-  }
-  template<class Map>
-  void importMap(Map& map, bool clear_original)
-  {
-    checkedLegacyIDs(map); // of a map that has both, the peptide identifications would be lost
-    auto converted = [&]() {
-      if (map.getIdentificationData().empty())
-      {
-        PeptideIdentificationList queries;
-        std::vector<Adapter::FeatureAssociation> associations;
-        const auto collect = [&](const auto& self, const auto& feature, std::vector<Size> path) -> void {
-          for (const auto& query : feature.getPeptideIdentifications())
-          {
-            queries.push_back(query);
-            Adapter::FeatureAssociation association;
-            association.feature_path = path;
-            associations.push_back(std::move(association));
-          }
-          if constexpr (std::is_same_v<std::remove_cvref_t<decltype(feature)>, Feature>)
-            for (Size i = 0; i < feature.getSubordinates().size(); ++i)
-            {
-              auto child = path;
-              child.push_back(i);
-              self(self, feature.getSubordinates()[i], std::move(child));
-            }
-        };
-        for (Size i = 0; i < map.size(); ++i)
-          collect(collect, map[i], {i});
-        for (const auto& query : map.getUnassignedPeptideIdentifications())
-        {
-          queries.push_back(query);
-          Adapter::FeatureAssociation association;
-          association.unassigned = true;
-          associations.push_back(std::move(association));
-        }
-        const bool generic = std::any_of(queries.begin(), queries.end(), [](const auto& query) {
-          return std::any_of(query.getHits().begin(), query.getHits().end(), [](const auto& hit) { return hit.metaValueExists("molecule_type"); });
-        });
-        if (generic)
-        {
-          auto imported = importGeneric(map.getProteinIdentifications(), queries);
-          for (Size i = 0; i < associations.size(); ++i)
-          {
-            auto& association = associations[i];
-            association.query = imported.queries.at(i);
-            const auto& run = *imported.data.findRunByUuid(association.query.run_uuid);
-            for (const auto& match : run.getIdentification(association.query.query).getMatches())
-              association.matches.push_back(match.getId());
-          }
-          return Adapter::FeatureImportResult {std::move(imported.data), std::move(associations)};
-        }
-      }
-      if constexpr (std::is_same_v<Map, FeatureMap>) return Adapter::fromFeatureMap(map);
-      else
-        return Adapter::fromConsensusMap(map);
-    }();
-    auto updated = map;
-    updated.getIdentificationData() = std::move(converted.data);
     const auto clear = [&](const auto& self, auto& feature) -> void {
       feature.getIDMatches().clear();
       feature.getIDQueries().clear();
-      if (clear_original) feature.getPeptideIdentifications().clear();
       if constexpr (std::is_same_v<std::remove_cvref_t<decltype(feature)>, Feature>)
         for (auto& child : feature.getSubordinates())
           self(self, child);
     };
-    for (auto& feature : updated)
+    for (auto& feature : map)
       clear(clear, feature);
-    for (const auto& association : converted.associations)
+    for (const auto& association : associations)
     {
       if (association.unassigned) continue;
-      if (association.feature_path.empty() || association.feature_path[0] >= updated.size()) invalid("Invalid feature association path");
-      auto* feature = &updated[association.feature_path[0]];
+      if (association.feature_path.empty() || association.feature_path[0] >= map.size()) invalid("Invalid feature association path");
+      auto* feature = &map[association.feature_path[0]];
       if constexpr (std::is_same_v<Map, FeatureMap>)
+      {
         for (Size i = 1; i < association.feature_path.size(); ++i)
-          feature = &feature->getSubordinates().at(association.feature_path[i]);
+        {
+          if (association.feature_path[i] >= feature->getSubordinates().size()) invalid("Invalid feature association path");
+          feature = &feature->getSubordinates()[association.feature_path[i]];
+        }
+      }
       else if (association.feature_path.size() != 1)
         invalid("Invalid consensus association path");
       feature->addIDQuery(association.query);
       for (auto match : association.matches)
         feature->addIDMatch({association.query.run_uuid, match});
     }
-    if (clear_original)
-    {
-      updated.getProteinIdentifications().clear();
-      updated.getUnassignedPeptideIdentifications().clear();
-    }
-    map = std::move(updated);
   }
-  template<class Map>
-  void exportMap(Map& map, bool clear_original)
+
+  /// The peptide identifications of the associations of a map's identification data (@p converted), in their order;
+  /// compound and RNA runs as exportIDs() exports them
+  std::vector<std::pair<Adapter::FeatureAssociation, PeptideIdentification>> exportLocations(const Adapter::FeatureImportResult& converted,
+                                                                                              std::vector<ProteinIdentification>& proteins)
   {
-    auto converted = [&]() {
-      if constexpr (std::is_same_v<Map, FeatureMap>) return Adapter::fromFeatureMap(map);
-      else
-        return Adapter::fromConsensusMap(map);
-    }();
-    auto updated = map;
     const bool generic = std::any_of(converted.data.getRuns().begin(), converted.data.getRuns().end(),
                                      [](const auto& run) { return run.getMoleculeKind() != ID::MoleculeKind::PEPTIDE; });
-    if (generic)
+    if (! generic)
     {
-      std::vector<ProteinIdentification> proteins;
-      PeptideIdentificationList queries;
-      IdentificationDataConverter::exportIDs(converted.data, proteins, queries, true);
-      std::map<ID::QueryReference, Size> indices;
-      Size index = 0;
-      for (const auto& run : converted.data.getRuns())
-        for (const auto& source : run.getSources())
-          for (const auto& query : source.identifications)
-            indices[{run.getUuid(), query.getId()}] = index++;
-      const auto clear = [&](const auto& self, auto& feature) -> void {
-        feature.getPeptideIdentifications().clear();
-        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(feature)>, Feature>)
-          for (auto& child : feature.getSubordinates())
-            self(self, child);
-      };
-      for (auto& feature : updated)
-        clear(clear, feature);
-      updated.getProteinIdentifications() = std::move(proteins);
-      updated.getUnassignedPeptideIdentifications().clear();
-      for (const auto& association : converted.associations)
-      {
-        auto query = queries.at(indices.at(association.query));
-        const auto& run = *converted.data.findRunByUuid(association.query.run_uuid);
-        const auto& matches = run.getIdentification(association.query.query).getMatches();
-        std::vector<PeptideHit> hits;
-        for (Size i = 0; i < matches.size(); ++i)
-          if (std::find(association.matches.begin(), association.matches.end(), matches[i].getId()) != association.matches.end())
-            hits.push_back(query.getHits().at(i));
-        query.setHits(hits);
-        if (association.unassigned) updated.getUnassignedPeptideIdentifications().push_back(std::move(query));
-        else
-        {
-          auto* feature = &updated.at(association.feature_path.at(0));
-          if constexpr (std::is_same_v<Map, FeatureMap>)
-            for (Size i = 1; i < association.feature_path.size(); ++i)
-              feature = &feature->getSubordinates().at(association.feature_path[i]);
-          feature->getPeptideIdentifications().push_back(std::move(query));
-        }
-      }
+      auto exported = Adapter::toLegacyMap(converted.data, converted.associations, legacyOptions(), Adapter::MissingLinkPolicy::REJECT);
+      reportLegacyLosses(exported.losses);
+      proteins = std::move(exported.proteins);
+      return std::move(exported.peptides);
     }
-    else if constexpr (std::is_same_v<Map, FeatureMap>)
-      reportLegacyLosses(
-        Adapter::applyToFeatureMap(converted.data, converted.associations, updated, legacyOptions(), Adapter::MissingLinkPolicy::REJECT));
-    else
-      reportLegacyLosses(
-        Adapter::applyToConsensusMap(converted.data, converted.associations, updated, legacyOptions(), Adapter::MissingLinkPolicy::REJECT));
-    if (clear_original)
+    PeptideIdentificationList queries;
+    proteins.clear();
+    IdentificationDataConverter::exportIDs(converted.data, proteins, queries, true);
+    std::map<ID::QueryReference, Size> indices;
+    Size index = 0;
+    for (const auto& run : converted.data.getRuns())
+      for (const auto& source : run.getSources())
+        for (const auto& query : source.identifications)
+          indices[{run.getUuid(), query.getId()}] = index++;
+    std::vector<std::pair<Adapter::FeatureAssociation, PeptideIdentification>> result;
+    result.reserve(converted.associations.size());
+    for (const auto& association : converted.associations)
     {
-      const auto clear = [&](const auto& self, auto& feature) -> void {
-        feature.getIDMatches().clear();
-        feature.getIDQueries().clear();
-        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(feature)>, Feature>)
-          for (auto& child : feature.getSubordinates())
-            self(self, child);
-      };
-      for (auto& feature : updated)
-        clear(clear, feature);
-      updated.getIdentificationData().clear();
+      auto query = queries.at(indices.at(association.query));
+      const auto& run = *converted.data.findRunByUuid(association.query.run_uuid);
+      const auto& matches = run.getIdentification(association.query.query).getMatches();
+      std::vector<PeptideHit> hits;
+      for (Size i = 0; i < matches.size(); ++i)
+        if (std::find(association.matches.begin(), association.matches.end(), matches[i].getId()) != association.matches.end())
+          hits.push_back(query.getHits().at(i));
+      query.setHits(hits);
+      result.emplace_back(association, std::move(query));
     }
-    map = std::move(updated);
+    return result;
   }
+
 } // namespace
 void IdentificationDataConverter::importIDs(ID& data, const std::vector<ProteinIdentification>& proteins, const PeptideIdentificationList& peptides)
 {
@@ -551,8 +462,9 @@ std::vector<std::string> IdentificationDataConverter::exportIDs(const ID& data,
       if (! database.isMetaEmpty()) loss("Legacy export cannot retain database metadata: " + run.getIdentifier());
     if (! run.getPrimaryScore() && run.getNumberOfMatches()) loss("Run has matches but no primary score: " + run.getIdentifier());
     if (run.getScoreDefinitions().size() > 1) loss("Legacy export cannot retain complete secondary score definitions: " + run.getIdentifier());
-    // Without an inference result, the legacy run takes the primary score as its score type, as search engines write it.
-    if (run.getPrimaryScore())
+    // Without an inference result, the legacy run takes the primary score as its score type, as search engines write it,
+    // unless the run records another one (see IdentificationDataAdapter::settingsToLegacy())
+    if (run.getPrimaryScore() && ! Adapter::recordsLegacyProteinScoreType(run))
     {
       processing.setScoreType(run.getScoreDefinition(*run.getPrimaryScore()).name);
       processing.setHigherScoreBetter(run.getScoreDefinition(*run.getPrimaryScore()).higher_better);
@@ -748,62 +660,224 @@ void IdentificationDataConverter::exportSequenceEvidence(const std::vector<ID::S
   }
   hit.setPeptideEvidences(evidence);
 }
-void IdentificationDataConverter::importFeatureIDs(FeatureMap& map, bool clear)
-{ importMap(map, clear); }
-void IdentificationDataConverter::exportFeatureIDs(FeatureMap& map, bool clear)
-{ exportMap(map, clear); }
-void IdentificationDataConverter::importConsensusIDs(ConsensusMap& map, bool clear)
-{ importMap(map, clear); }
-void IdentificationDataConverter::exportConsensusIDs(ConsensusMap& map, bool clear)
-{ exportMap(map, clear); }
-
 namespace
 {
   template<class Map>
-  const Map& withLegacyIDs(const Map& map, std::optional<Map>& converted)
+  IdentificationDataConverter::MapPeptideIdentifications exportIdentifications(const Map& map)
   {
-    if (map.getIdentificationData().empty()) return map;
-    checkedLegacyIDs(map); // rejects a map that has both
-    converted = map;
-    exportMap(*converted, true);
-    return *converted;
+    IdentificationDataConverter::MapPeptideIdentifications result;
+    if (map.getIdentificationData().empty()) return result;
+    const auto converted = [&]() {
+      if constexpr (std::is_same_v<Map, FeatureMap>) return Adapter::fromFeatureMap(map);
+      else
+        return Adapter::fromConsensusMap(map);
+    }();
+    for (auto& [association, peptide] : exportLocations(converted, result.proteins))
+    {
+      if (association.unassigned) result.unassigned.push_back(std::move(peptide));
+      else
+        result.features[association.feature_path].push_back(std::move(peptide));
+    }
+    return result;
+  }
+
+  template<class Map>
+  void importIdentifications(Map& map, const IdentificationDataConverter::MapPeptideIdentifications& identifications)
+  {
+    PeptideIdentificationList queries;
+    std::vector<Adapter::FeatureAssociation> associations;
+    for (const auto& [path, peptides] : identifications.features)
+    {
+      if (path.empty()) invalid("Invalid feature association path");
+      for (const auto& peptide : peptides)
+      {
+        queries.push_back(peptide);
+        Adapter::FeatureAssociation association;
+        association.feature_path = path;
+        associations.push_back(std::move(association));
+      }
+    }
+    for (const auto& peptide : identifications.unassigned)
+    {
+      queries.push_back(peptide);
+      Adapter::FeatureAssociation association;
+      association.unassigned = true;
+      associations.push_back(std::move(association));
+    }
+    auto converted = importLocations(identifications.proteins, queries, std::move(associations));
+    auto updated = map;
+    updated.getIdentificationData() = std::move(converted.data);
+    applyLinks(updated, converted.associations);
+    map = std::move(updated);
   }
 } // namespace
 
-bool IdentificationDataConverter::hasPeptideIdentifications(const FeatureMap& map)
-{ return hasLegacyIDs(map); }
-bool IdentificationDataConverter::hasPeptideIdentifications(const ConsensusMap& map)
-{ return hasLegacyIDs(map); }
-const FeatureMap& IdentificationDataConverter::withIdentificationData(const FeatureMap& map, std::optional<FeatureMap>& converted)
+IdentificationDataConverter::MapPeptideIdentifications IdentificationDataConverter::exportMapIdentifications(const FeatureMap& map)
+{ return exportIdentifications(map); }
+IdentificationDataConverter::MapPeptideIdentifications IdentificationDataConverter::exportMapIdentifications(const ConsensusMap& map)
+{ return exportIdentifications(map); }
+void IdentificationDataConverter::importMapIdentifications(FeatureMap& map, const MapPeptideIdentifications& identifications)
+{ importIdentifications(map, identifications); }
+void IdentificationDataConverter::importMapIdentifications(ConsensusMap& map, const MapPeptideIdentifications& identifications)
+{ importIdentifications(map, identifications); }
+
+namespace
 {
-  if (! checkedLegacyIDs(map)) return map;
-  converted = map;
-  importMap(*converted, true);
-  return *converted;
+  /// The protein runs of @p data as export writes them, without exporting its peptide identifications
+  std::vector<ProteinIdentification> proteinRuns(const IdentificationData& data)
+  {
+    if (data.empty()) return {};
+    auto options = legacyOptions();
+    options.include_peptides = false;
+    return Adapter::toLegacy(data, options).proteins;
+  }
 }
-const ConsensusMap& IdentificationDataConverter::withIdentificationData(const ConsensusMap& map, std::optional<ConsensusMap>& converted)
+std::vector<ProteinIdentification> IdentificationDataConverter::proteinIdentifications(const FeatureMap& map)
 {
-  if (! checkedLegacyIDs(map)) return map;
-  converted = map;
-  importMap(*converted, true);
-  return *converted;
+  return proteinRuns(map.getIdentificationData());
 }
-const FeatureMap& IdentificationDataConverter::withPeptideIdentifications(const FeatureMap& map, std::optional<FeatureMap>& converted)
-{ return withLegacyIDs(map, converted); }
-const ConsensusMap& IdentificationDataConverter::withPeptideIdentifications(const ConsensusMap& map, std::optional<ConsensusMap>& converted)
-{ return withLegacyIDs(map, converted); }
-bool IdentificationDataConverter::moveToIdentificationData(FeatureMap& map)
+std::vector<ProteinIdentification> IdentificationDataConverter::proteinIdentifications(const ConsensusMap& map)
 {
-  if (! checkedLegacyIDs(map)) return false;
-  importMap(map, true);
-  return true;
+  return proteinRuns(map.getIdentificationData());
 }
-bool IdentificationDataConverter::moveToIdentificationData(ConsensusMap& map)
+namespace
 {
-  if (! checkedLegacyIDs(map)) return false;
-  importMap(map, true);
-  return true;
+  template<class Map>
+  bool distinctRuns(Map& map, std::set<std::string>& taken)
+  {
+    auto& data = map.getIdentificationData();
+    std::set<std::string> own;
+    for (const auto& run : data.getRuns())
+      own.insert(run.getUuid());
+    std::map<std::string, std::string> renewed;
+    for (const auto& uuid : own)
+    {
+      if (! taken.contains(uuid)) continue;
+      auto fresh = UniqueIdGenerator::getUUID();
+      while (taken.contains(fresh) || own.contains(fresh))
+        fresh = UniqueIdGenerator::getUUID();
+      renewed.emplace(uuid, fresh);
+      own.insert(fresh);
+    }
+    if (renewed.empty())
+    {
+      taken.insert(own.begin(), own.end());
+      return false;
+    }
+    const auto uuid = [&](const std::string& current) -> const std::string& {
+      const auto found = renewed.find(current);
+      return found == renewed.end() ? current : found->second;
+    };
+    ID result;
+    for (const auto& run : data.getRuns())
+    {
+      auto copy = run;
+      if (renewed.contains(run.getUuid())) copy.restoreIdentity(uuid(run.getUuid()), copy.getNextQueryId(), copy.getNextMatchId());
+      taken.insert(copy.getUuid());
+      result.addRun(std::move(copy));
+    }
+    for (auto inference : data.getInferenceResults())
+    {
+      for (auto& input : inference.inputs)
+        input.run_uuid = uuid(input.run_uuid);
+      result.addInferenceResult(std::move(inference));
+    }
+    data = std::move(result);
+    const auto relink = [&](const auto& self, auto& feature) -> void {
+      std::set<ID::QueryReference> queries;
+      for (const auto& query : feature.getIDQueries())
+        queries.insert({uuid(query.run_uuid), query.query});
+      feature.getIDQueries() = std::move(queries);
+      std::set<ID::MatchReference> matches;
+      for (const auto& match : feature.getIDMatches())
+        matches.insert({uuid(match.run_uuid), match.match});
+      feature.getIDMatches() = std::move(matches);
+      if constexpr (std::is_same_v<std::remove_cvref_t<decltype(feature)>, Feature>)
+        for (auto& subordinate : feature.getSubordinates())
+          self(self, subordinate);
+    };
+    for (auto& feature : map)
+      relink(relink, feature);
+    return true;
+  }
+  template<class Map>
+  const std::vector<Map>& distinctMaps(const std::vector<Map>& maps, std::vector<Map>& converted)
+  {
+    // Decide first, so that maps are only copied if one changes.
+    std::set<std::string> taken;
+    bool change = false;
+    for (const auto& map : maps)
+    {
+      for (const auto& run : map.getIdentificationData().getRuns())
+        if (! taken.insert(run.getUuid()).second) change = true;
+    }
+    if (! change) return maps;
+    converted.clear();
+    converted.reserve(maps.size());
+    taken.clear();
+    for (const auto& map : maps)
+    {
+      converted.push_back(map);
+      distinctRuns(converted.back(), taken);
+    }
+    return converted;
+  }
+} // namespace
+
+void IdentificationDataConverter::appendFeatures(FeatureMap& target, const FeatureMap& source)
+{
+  // per run of the source: the run of the target and the new IDs (none if the run was added as it is)
+  std::map<std::string, std::pair<std::string, std::optional<ID::Run::AppendResult>>> appended;
+  auto& data = target.getIdentificationData();
+  for (const auto& run : source.getIdentificationData().getRuns())
+  {
+    const auto existing = std::find_if(data.getRuns().begin(), data.getRuns().end(),
+                                       [&](const ID::Run& item) { return item.getIdentifier() == run.getIdentifier(); });
+    if (existing == data.getRuns().end())
+    {
+      ID part;
+      part.addRun(ID::Run(run));
+      data.merge(part);
+      appended[run.getUuid()] = {run.getUuid(), std::nullopt};
+    }
+    else
+    {
+      appended[run.getUuid()] = {existing->getUuid(), data.getRun(run.getIdentifier()).append(run)};
+    }
+  }
+  const auto relink = [&](const auto& self, Feature& feature) -> void {
+    std::set<ID::QueryReference> queries;
+    for (const auto& query : feature.getIDQueries())
+    {
+      const auto& [uuid, ids] = appended.at(query.run_uuid);
+      queries.insert({uuid, ids ? ids->queries.at(query.query) : query.query});
+    }
+    std::set<ID::MatchReference> matches;
+    for (const auto& match : feature.getIDMatches())
+    {
+      const auto& [uuid, ids] = appended.at(match.run_uuid);
+      matches.insert({uuid, ids ? ids->matches.at(match.match) : match.match});
+    }
+    feature.getIDQueries() = std::move(queries);
+    feature.getIDMatches() = std::move(matches);
+    for (auto& child : feature.getSubordinates())
+      self(self, child);
+  };
+  for (const Feature& feature : source)
+  {
+    target.push_back(feature);
+    relink(relink, target.back());
+  }
 }
+
+bool IdentificationDataConverter::makeRunsDistinct(FeatureMap& map, std::set<std::string>& taken)
+{ return distinctRuns(map, taken); }
+bool IdentificationDataConverter::makeRunsDistinct(ConsensusMap& map, std::set<std::string>& taken)
+{ return distinctRuns(map, taken); }
+const std::vector<FeatureMap>& IdentificationDataConverter::withDistinctRuns(const std::vector<FeatureMap>& maps, std::vector<FeatureMap>& converted)
+{ return distinctMaps(maps, converted); }
+const std::vector<ConsensusMap>& IdentificationDataConverter::withDistinctRuns(const std::vector<ConsensusMap>& maps, std::vector<ConsensusMap>& converted)
+{ return distinctMaps(maps, converted); }
 
 MzTab IdentificationDataConverter::exportMzTab(const ID& data, const std::set<std::string>& observation_meta_keys,
                                                const std::set<std::string>& match_meta_keys)

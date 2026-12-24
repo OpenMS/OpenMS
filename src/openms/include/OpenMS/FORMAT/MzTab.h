@@ -16,6 +16,7 @@
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/METADATA/PeptideEvidence.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
+#include <OpenMS/METADATA/ID/MapPeptideIdentifications.h>
 
 #include <optional>
 
@@ -545,6 +546,9 @@ public:
 
     static MzTab exportFeatureMapToMzTab(const FeatureMap& feature_map, const std::string& filename);
 
+    /// Same as above, with the identifications of @p feature_map given as peptide and protein identifications (e.g. edited, see IdentificationDataConverter::exportMapIdentifications())
+    static MzTab exportFeatureMapToMzTab(const FeatureMap& feature_map, const MapPeptideIdentifications& identifications, const std::string& filename);
+
     /**
       * @brief Export peptide and protein identifications to mzTab
       *
@@ -681,6 +685,19 @@ public:
           const bool export_empty_pep_ids = false,
           const bool export_all_psms = false,
           const std::string& title = "ConsensusMap export from OpenMS");
+        /// Same as above, with the identifications @p ids of @p consensus_map (see
+        /// IdentificationDataConverter::exportMapIdentifications()), e.g. with the quantified protein run first
+        CMMzTabStream(
+          const ConsensusMap& consensus_map,
+          MapPeptideIdentifications ids,
+          const std::string& filename,
+          const bool first_run_inference_only,
+          const bool export_unidentified_features,
+          const bool export_unassigned_ids,
+          const bool export_subfeatures,
+          const bool export_empty_pep_ids = false,
+          const bool export_all_psms = false,
+          const std::string& title = "ConsensusMap export from OpenMS");
 
          const MzTabMetaData& getMetaData() const;
 
@@ -695,6 +712,8 @@ public:
        private:
          friend struct Internal::MzTabStreamHelper;
 
+         /// The identifications of the map as peptide identifications (IdentificationDataConverter::exportMapIdentifications())
+         MapPeptideIdentifications ids_;
          const ConsensusMap& consensus_map_;
          std::set<std::string> protein_hit_user_value_keys_;
          std::set<std::string> consensus_feature_user_value_keys_;
@@ -766,6 +785,8 @@ public:
     static MzTabPeptideSectionRow peptideSectionRowFromConsensusFeature_(
       const ConsensusFeature& c, 
       const ConsensusMap& consensus_map,
+      const PeptideIdentificationList& peptide_ids,
+      const std::vector<ProteinIdentification>& protein_ids,
       const StringList& ms_runs,
       const Size n_assays,
       const Size n_study_variables,
@@ -782,6 +803,7 @@ public:
 
     static MzTabPeptideSectionRow peptideSectionRowFromFeature_(
       const Feature& c, 
+      const PeptideIdentificationList& peptide_ids,
       const std::set<std::string>& feature_user_value_keys,
       const std::set<std::string>& peptide_identifications_user_value_keys,
       const std::set<std::string>& peptide_hit_user_value_keys,
@@ -822,11 +844,13 @@ public:
 
     // TODO: move to core classes?
     static void getConsensusMapMetaValues_(const ConsensusMap& consensus_map, 
+      const MapPeptideIdentifications& ids,
       std::set<std::string>& consensus_feature_user_value_keys,
       std::set<std::string>& peptide_identification_user_value_keys,
       std::set<std::string>& peptide_hit_user_value_keys);
 
     static void getFeatureMapMetaValues_(const FeatureMap& feature_map,
+      const MapPeptideIdentifications& ids,
       std::set<std::string>& feature_user_value_keys,
       std::set<std::string>& peptide_identification_user_value_keys,
       std::set<std::string>& peptide_hit_user_value_keys);

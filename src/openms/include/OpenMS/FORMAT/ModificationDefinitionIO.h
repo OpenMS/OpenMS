@@ -21,8 +21,6 @@
 
 namespace OpenMS
 {
-  class ConsensusMap;
-  class FeatureMap;
   class ResidueModification;
 
   /**
@@ -51,11 +49,10 @@ namespace OpenMS
       const std::vector<ProteinIdentification>& protein_ids,
       const PeptideIdentificationList& peptide_ids);
 
-    /// collect() over a FeatureMap: its runs, the identifications of every feature (subordinates included) and the unassigned ones
-    static std::map<std::string, std::set<const ResidueModification*>> collect(const FeatureMap& map);
-
-    /// collect() over a ConsensusMap: its runs, the identifications of every consensus feature and the unassigned ones
-    static std::map<std::string, std::set<const ResidueModification*>> collect(const ConsensusMap& map);
+    /// collect() over peptide identifications given by pointers (e.g. those of a map, see IdentificationDataConverter::exportMapIdentifications())
+    static std::map<std::string, std::set<const ResidueModification*>> collect(
+      const std::vector<ProteinIdentification>& protein_ids,
+      const std::vector<const PeptideIdentification*>& peptide_ids);
 
     /// Serialise @p defs into one ';'-joined string. Deterministic: records are sorted.
     static std::string encode(const std::set<const ResidueModification*>& defs);

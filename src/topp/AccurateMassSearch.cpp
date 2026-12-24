@@ -17,7 +17,6 @@
 #include <OpenMS/FORMAT/MzTabFile.h>
 #include <OpenMS/FORMAT/MzTabMFile.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
-#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 
 using namespace OpenMS;
 using namespace std;
@@ -47,6 +46,10 @@ using namespace std;
 
 Accurate mass search against a database (usually HMDB).
 For details see @ref OpenMS::AccurateMassSearchEngine "AccurateMassSearchEngine".
+
+All identifications of a map need the same scores. Therefore, use features without other identifications as input, e.g. those from
+before peptide identifications were mapped to them. To search a map more than once, e.g. for both ion modes, use @p -algorithm:id_format
+@p legacy for every search.
 
 @note Currently mzIdentML (mzid) is not directly supported as an input/output format of this tool. Convert mzid files to/from idXML using @ref TOPP_IDFileConverter if necessary.
 
@@ -104,23 +107,6 @@ protected:
     p.remove("positive_adducts");
     p.remove("negative_adducts");
     return p;
-  }
-
-  /// featureXML holds peptide identifications only: add the results (identification data) to those of the input.
-  static void addAsPeptideIdentifications_(FeatureMap& features)
-  {
-    FeatureMap results = features;
-    IdentificationDataConverter::exportFeatureIDs(results, true);
-    const auto append = [](auto& to, const auto& from) { to.insert(to.end(), from.begin(), from.end()); };
-    append(features.getProteinIdentifications(), results.getProteinIdentifications());
-    append(features.getUnassignedPeptideIdentifications(), results.getUnassignedPeptideIdentifications());
-    for (Size i = 0; i < features.size(); ++i) // the results belong to features, not to subordinates
-    {
-      append(features[i].getPeptideIdentifications(), results[i].getPeptideIdentifications());
-      features[i].getIDQueries().clear();
-      features[i].getIDMatches().clear();
-    }
-    features.getIdentificationData().clear();
   }
 
   ExitCodes main_(int, const char**) override
@@ -182,7 +168,6 @@ protected:
 
       if (StringUtils::hasSuffix(file_ann, "featureXML"))
       {
-        if (id_format) { addAsPeptideIdentifications_(ms_feat_map); }
         FileHandler().storeFeatures(file_ann, ms_feat_map, {FileTypes::FEATUREXML});
       }
       else if (StringUtils::hasSuffix(file_ann, "featureparquet"))

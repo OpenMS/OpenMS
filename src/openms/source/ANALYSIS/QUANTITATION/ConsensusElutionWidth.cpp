@@ -82,7 +82,7 @@ namespace OpenMS
           {
             fit.ok = true;
             fit.slope = slopeOf(m, fit.center);
-            if (!it->second->getPeptideIdentifications().empty()) widths.push_back(fit.sigma * fit.slope);
+            if (!it->second->getLinkedIdentifications(feature_maps[m].getIdentificationData()).empty()) widths.push_back(fit.sigma * fit.slope);
           }
         }
         fits.push_back(fit);

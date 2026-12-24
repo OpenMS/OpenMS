@@ -58,7 +58,10 @@ namespace OpenMS
     The identifications must carry the map index of the feature handle they were mapped to in the meta
     value @c map_index (IDMapper with @c annotate_ids_with_subelements). When a multiplet is completed,
     the new map index of the identified feature is recorded in the meta value @c map_index of the first
-    peptide hit.
+    match (peptide hit) of its identification.
+
+    The algorithm works on the identifications of the map as identification data (the first identification
+    of a consensus feature is the first that it links).
 
     Parameters: section @c algorithm holds the label specification and tolerances, section @c labels the
     mass shift of every known label (see MultiplexDeltaMassesGenerator).
@@ -78,7 +81,8 @@ namespace OpenMS
 
       @p map_out and @p map_conflicts inherit the meta data of @p map_in (column headers, protein
       identifications, unassigned peptide identifications, data processing) and receive the
-      consensus features that could resp. could not be matched to a theoretical mass-shift pattern.
+      consensus features that could resp. could not be matched to a theoretical mass-shift pattern,
+      with the identifications they link.
       Both output maps get fresh unique ids for their features, and the column header sizes of
       @p map_out are set to its number of features.
 
@@ -89,26 +93,34 @@ namespace OpenMS
                  Used to decide whether a dummy feature is absent (intensity 0) or not quantifiable (NaN). May be empty.
                  If its owners are used (@c algorithm:use_blacklist_owners and hasBlacklistOwners()), the feature handles of
                  @p map_in must carry the unique ids of their features, as FeatureFinderMultiplexAlgorithm::getConsensusMap() does.
+      @param[in] keep_conflicting_identifications Whether @p map_out keeps the identifications of the consensus features
+                 of @p map_conflicts, as unassigned ones (e.g. as evidence for protein inference, without quantification).
+                 By default, an output keeps only the identifications of its own consensus features and the unassigned
+                 ones of @p map_in.
 
       @throws Exception::MissingInformation if an identified feature lacks the @c map_index meta value
       @throws Exception::InvalidValue if the @c map_index does not name a feature handle of the consensus feature
     */
     void resolve(const ConsensusMap& map_in, ConsensusMap& map_out, ConsensusMap& map_conflicts,
-                 const MSExperiment& blacklist = MSExperiment()) const;
+                 const MSExperiment& blacklist = MSExperiment(), bool keep_conflicting_identifications = false) const;
 
     /**
-      @brief Which peptide identifications of @p consensus agree with its detected mass shifts?
+      @brief Which identifications of @p consensus agree with its detected mass shifts?
 
       This is the check resolve() applies to the (first) identification of a multiplet, for every
-      identification: the label set of its first peptide hit has to occur in a theoretical pattern whose
+      identification: the label set of its first match has to occur in a theoretical pattern whose
       mass shifts explain every detected feature, relative to the feature named by the identification's
       @c map_index. Use it to choose, among several identifications mapped onto one multiplet, one that
       does not turn the multiplet into a conflict.
 
-      @return One flag per peptide identification of @p consensus, in order. Identifications without
-              hits, without @c map_index, or whose @c map_index names no feature handle are not consistent.
+      @param[in] consensus Multiplet
+      @param[in] data Identification data that the links of @p consensus refer to
+
+      @return One flag per identification of @p consensus, in the order of ConsensusFeature::getLinkedIdentifications().
+              Identifications without matches, without @c map_index, or whose @c map_index names no feature handle are
+              not consistent.
     */
-    std::vector<bool> checkIdentifications(const ConsensusFeature& consensus) const;
+    std::vector<bool> checkIdentifications(const ConsensusFeature& consensus, const IdentificationData& data) const;
 
     /**
       @brief Where the peptide of @p sequence appears in every channel.
@@ -179,8 +191,9 @@ namespace OpenMS
     */
     OwnerPeptides ownerPeptides(const ConsensusMap& multiplets) const;
 
-    /// The peptide of @p hit at charge @p charge, as ownerPeptides() names it (the sequence without the labels, and the charge)
-    std::string peptideKey(const PeptideHit& hit, int charge) const;
+    /// The peptide of @p sequence (a peptidoform as AASequence::toString() writes it, e.g. the representation of a match) at
+    /// charge @p charge, as ownerPeptides() names it (the sequence without the labels, and the charge)
+    std::string peptideKey(const std::string& sequence, int charge) const;
 
     /**
       @brief How the feature @p owner, which reserved a blacklisted peak, relates to the multiplet @p consensus
@@ -329,10 +342,11 @@ namespace OpenMS
     /**
       @brief Complete an incomplete multiplet with dummy features
 
+      The complete multiplet links the identifications of @p consensus.
+
       @param[in] consensus Possibly incomplete multiplet
       @param[in] pattern Matching theoretical pattern
       @param[in] delta_mass_matched Which delta masses of the pattern were matched
-      @param[in] index_label_set Index within the pattern at which the label set was matched
       @param[in] blacklist Blacklisted spectral peaks (may be empty)
       @param[in] peptides If not null, the owners of the blacklisted peaks are used and these are the ownerPeptides() of the
                  map: owner-aware check of dummy features and of channels added for an identification
@@ -340,7 +354,7 @@ namespace OpenMS
       @return The complete multiplet
     */
     ConsensusFeature completeConsensus_(const ConsensusFeature& consensus, const std::vector<MultiplexDeltaMasses::DeltaMass>& pattern,
-                                        const std::vector<bool>& delta_mass_matched, int index_label_set,
+                                        const std::vector<bool>& delta_mass_matched,
                                         const MSExperiment& blacklist, const OwnerPeptides* peptides = nullptr,
                                         OwnerCheckCounts_* counts = nullptr) const;
 

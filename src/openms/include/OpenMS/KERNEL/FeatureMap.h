@@ -12,7 +12,6 @@
 #include <OpenMS/CONCEPT/UniqueIdIndexer.h>
 #include <OpenMS/CONCEPT/UniqueIdInterface.h>
 #include <OpenMS/DATASTRUCTURES/ExposedVector.h>
-#include <OpenMS/DATASTRUCTURES/Utils/MapUtilities.h>
 #include <OpenMS/KERNEL/BaseFeature.h>
 #include <OpenMS/KERNEL/Feature.h>
 #include <OpenMS/KERNEL/RangeManager.h>
@@ -70,8 +69,7 @@ namespace OpenMS
       public DocumentIdentifier,
       public ExposedVector<Feature>,
       public UniqueIdInterface,
-      public UniqueIdIndexer<FeatureMap>,
-      public MapUtilities<FeatureMap>
+      public UniqueIdIndexer<FeatureMap>
   {
   public:
     EXPOSED_VECTOR_INTERFACE(Feature)
@@ -126,7 +124,7 @@ namespace OpenMS
       @brief Add one feature map to another.
 
       Features are merged into one container, simply by appending.
-      UnassignedPeptides and ProteinIdentifications are appended.
+      The identification data is merged (see IdentificationData::merge()).
       Information on DocumentIdentifier, UniqueIdInterface (of container only)
       are reset to default.
 
@@ -166,33 +164,6 @@ namespace OpenMS
     void swapFeaturesOnly(FeatureMap& from);
 
     void swap(FeatureMap& from);
-
-    /// @name Functions for dealing with identifications in legacy format
-    ///@{
-    /// non-mutable access to the protein identifications
-    const std::vector<ProteinIdentification>& getProteinIdentifications() const;
-
-    /// mutable access to the protein identifications
-    std::vector<ProteinIdentification>& getProteinIdentifications();
-
-    /// sets the protein identifications
-    void setProteinIdentifications(const std::vector<ProteinIdentification>& protein_identifications);
-
-    /// finds a protein identification by its identifier (returns nullptr if not found)
-    const ProteinIdentification* findProteinIdentification(const std::string& identifier) const;
-
-    /// finds a protein identification by its identifier (returns nullptr if not found)
-    ProteinIdentification* findProteinIdentification(const std::string& identifier);
-
-    /// non-mutable access to the unassigned peptide identifications
-    const PeptideIdentificationList& getUnassignedPeptideIdentifications() const;
-
-    /// mutable access to the unassigned peptide identifications
-    PeptideIdentificationList& getUnassignedPeptideIdentifications();
-
-    /// sets the unassigned peptide identifications
-    void setUnassignedPeptideIdentifications(const PeptideIdentificationList& unassigned_peptide_identifications);
-    ///@}
 
     /// returns a const reference to the description of the applied data processing
     const std::vector<DataProcessing>& getDataProcessing() const;
@@ -271,11 +242,55 @@ namespace OpenMS
     std::set<IdentificationData::MatchReference> getUnassignedIDMatches() const;
 
     /*!
-      @brief The identifications and matches that no feature (or a subordinate) links (the counterpart of getUnassignedPeptideIdentifications())
+      @brief The identifications and matches that no feature (or a subordinate) links (the unassigned peptide identifications of a format)
 
       @see IdentificationData::getUnlinked()
     */
     std::vector<IdentificationData::QueryMatches> getUnassignedIdentifications() const;
+
+    /*!
+      @brief Erase matches from the identification data, keeping the links of the features consistent
+
+      Identifications stay, also without matches. A feature (or a subordinate) that linked an erased match, and no other match
+      of its identification, links the identification instead: a peptide identification without hits stays assigned.
+
+      @return The number of erased matches
+    */
+    Size eraseMatches(const std::function<bool(const IdentificationData::Run&, const IdentificationData::Identification&,
+                                               const IdentificationData::Match&)>& remove);
+
+    /*!
+      @brief Erase identifications (with their matches) from the identification data, and the links of the features to them
+
+      @return The number of erased identifications
+    */
+    Size eraseIdentifications(const std::function<bool(const IdentificationData::Run&, const IdentificationData::Identification&)>& remove);
+
+    /*!
+      @brief Erase the features for which @p remove returns true, with the identifications that only they link
+
+      As erasing features with their peptide identifications: matches that erased features (or their subordinates) link
+      and no other feature does are erased, and so are identifications that only erased features linked and that are
+      left without matches. Unassigned identifications stay. The order of the other features is kept.
+
+      @return The number of erased features
+    */
+    Size eraseFeatures(const std::function<bool(const Feature&)>& remove);
+
+    /**
+      @brief Erase the identifications and matches that no feature (or subordinate) links: the counterpart of clearing
+      the unassigned peptide identifications (see getUnassignedIdentifications())
+
+      An identification that no feature links goes with its matches if none of them is linked; of an identification
+      that a feature links (as a peptide identification without hits) or links through some of its matches, the
+      other matches go.
+
+      @return The number of erased identifications and matches
+    */
+    Size eraseUnassignedIdentifications();
+
+    /// Remove all identifications: the identification data and the links of the features (and subordinates) to it
+    void clearIdentifications();
 
     /// Immutable access to the contained identification data
     const IdentificationData& getIdentificationData() const;
@@ -285,12 +300,6 @@ namespace OpenMS
     ///@}
 
 protected:
-    /// protein identifications
-    std::vector<ProteinIdentification> protein_identifications_;
-
-    /// peptide identifications not matched to a specific feature
-    PeptideIdentificationList unassigned_peptide_identifications_;
-
     /// applied data processing
     std::vector<DataProcessing> data_processing_;
 

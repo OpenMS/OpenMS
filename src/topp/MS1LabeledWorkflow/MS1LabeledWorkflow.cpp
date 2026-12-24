@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include "MS1LabeledFAIMS.h"
+#include "MS1LabeledIdentifications.h"
 #include "MS1LabeledRatioQuantifier.h"
 #include "MS1LabeledSpectra.h"
 
@@ -59,6 +60,8 @@
 #include <OpenMS/KERNEL/MassTrace.h>
 #include <OpenMS/MATH/StatisticFunctions.h>
 #include <OpenMS/METADATA/ExperimentalDesign.h>
+#include <OpenMS/METADATA/ID/IdentificationDataAdapter.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/METADATA/MS1LabelState.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
@@ -485,6 +488,7 @@ protected:
       "region of one of its channels' mass traces (plus the tolerances), not only near its apex.");
     idm_defaults.addTag("mz_reference", "advanced");
     idm_defaults.addTag("ignore_charge", "advanced");
+    idm_defaults.remove("match_meta_value"); // set to the FAIMS CV (see MS1LabeledFAIMS::annotate())
 
     Param ma_defaults = MapAlignmentAlgorithmIdentification().getDefaults();
     ma_defaults.setValue("max_rt_shift", 0.1);
@@ -1139,7 +1143,7 @@ protected:
     (MultiplexResolverAlgorithm::expectedChannelMZs(), within the detection's m/z tolerance, which its own channels have to
     meet as well): of the same charge and CV, eluting at the identification (within 'id_mapping:rt_tolerance'), with all their
     channels among the missing ones and identifications (if any) of the same peptide only (the sequence without labels, at the
-    same charge). The identifications have to be settled before (keepMultiAssignedOnClosest_): a spectrum match that the
+    same charge). The identifications have to be settled before (MS1LabeledIdentifications::keepMultiAssignedOnClosest()): a spectrum match that the
     mapping attached to several multiplets would let each of them take up the partner.
 
     The partial multiplets were quantified over different spectra and numbers of isotopes, so their intensities are not
@@ -1198,12 +1202,14 @@ protected:
       }
       return std::nullopt;
     };
-    // the expected channel m/z of an identification (empty if its labels fit no pattern)
-    auto expected_mzs = [&](const PeptideIdentification& id, Size& own) -> vector<double>
+    // the expected channel m/z of an identification (its first match; empty if its labels fit no pattern)
+    auto expected_mzs = [&](const IdentificationData::QueryMatches& id, Size& own) -> vector<double>
     {
-      if (id.getHits().empty() || id.getHits()[0].getCharge() == 0) { return {}; }
-      return resolver.expectedChannelMZs(id.getHits()[0].getSequence(), id.getHits()[0].getCharge(), own);
+      if (id.matches.empty() || id.matches[0]->charge == 0) { return {}; }
+      return resolver.expectedChannelMZs(AASequence::fromString(id.matches[0]->representation), id.matches[0]->charge, own);
     };
+    const IdentificationData& data = multiplets.getIdentificationData();
+    vector<MS1LabeledIdentifications::Move> moves; // the identifications of the partners, to the multiplet they join
 
     const Size none = std::numeric_limits<Size>::max();
     vector<bool> taken(multiplets.size(), false);    // took part in a join
@@ -1213,24 +1219,30 @@ protected:
     for (Size m = 0; m < multiplets.size(); ++m)
     {
       ConsensusFeature& target = multiplets[m];
-      if (taken[m] || target.getPeptideIdentifications().empty() || detected(target) >= multiplicity_) { continue; }
+      const auto linked = target.getLinkedIdentifications(data);
+      if (taken[m] || linked.empty() || detected(target) >= multiplicity_) { continue; }
 
-      // the best identification is the one the multiplet will be quantified under
-      const PeptideIdentification* best = nullptr;
-      for (const PeptideIdentification& id : target.getPeptideIdentifications())
+      // the best identification (by the primary score of its first match) is the one the multiplet will be quantified under
+      const IdentificationData::QueryMatches* best = nullptr;
+      double best_score = 0.0;
+      for (const auto& id : linked)
       {
-        if (id.getHits().empty() || id.getHits()[0].getCharge() == 0) { continue; }
-        const double score = id.getHits()[0].getScore();
-        if (best == nullptr || (id.isHigherScoreBetter() ? score > best->getHits()[0].getScore() : score < best->getHits()[0].getScore())) { best = &id; }
+        if (id.matches.empty() || id.matches[0]->charge == 0) { continue; }
+        const auto [score, higher_better] = primaryScore_(id);
+        if (best == nullptr || (higher_better ? score > best_score : score < best_score))
+        {
+          best = &id;
+          best_score = score;
+        }
       }
       if (best == nullptr) { continue; }
       Size own = 0;
       const vector<double> mzs = expected_mzs(*best, own);
       if (mzs.empty()) { continue; }
-      const vector<double> lower_bounds = lowerIsotopeBounds_(resolver, best->getHits()[0]);
-      const int charge = best->getHits()[0].getCharge();
-      const double rt = best->getRT();
-      const AASequence peptide = unlabelled_(best->getHits()[0]);
+      const vector<double> lower_bounds = lowerIsotopeBounds_(resolver, *best->matches[0]);
+      const int charge = best->matches[0]->charge;
+      const double rt = best->query->rt.value_or(std::numeric_limits<double>::quiet_NaN());
+      const AASequence peptide = unlabelled_(*best->matches[0]);
       const std::optional<double> cv = compensationVoltage_(target);
 
       // every channel of the multiplet lies at the m/z of the peptide in one of its channels
@@ -1245,11 +1257,11 @@ protected:
       if (!fits) { continue; }
 
       // the same peptide (sequence and other modifications, in another channel) at the same charge
-      auto same_peptide = [&](const PeptideIdentification& id)
+      auto same_peptide = [&](const IdentificationData::QueryMatches& id)
       {
         Size id_own = 0;
         const vector<double> id_mzs = expected_mzs(id, id_own);
-        if (id_mzs.size() != mzs.size() || id.getHits()[0].getCharge() != charge || !(unlabelled_(id.getHits()[0]) == peptide)) { return false; }
+        if (id_mzs.size() != mzs.size() || id.matches[0]->charge != charge || !(unlabelled_(*id.matches[0]) == peptide)) { return false; }
         for (Size j = 0; j < mzs.size(); ++j)
         {
           if (std::abs(id_mzs[j] - mzs[j]) > detectionMZTolerance_(mzs[j])) { return false; }
@@ -1283,7 +1295,8 @@ protected:
           {
             continue;
           }
-          if (!std::all_of(candidate.getPeptideIdentifications().begin(), candidate.getPeptideIdentifications().end(), same_peptide)) { continue; }
+          const auto candidate_ids = candidate.getLinkedIdentifications(data);
+          if (!std::all_of(candidate_ids.begin(), candidate_ids.end(), same_peptide)) { continue; }
           const double error = std::abs(channel.getMZ() - mzs[j]);
           if (error < partner_error)
           {
@@ -1358,12 +1371,11 @@ protected:
       for (Size partner : partners)
       {
         handles.insert(handles.end(), multiplets[partner].getFeatures().begin(), multiplets[partner].getFeatures().end());
-        for (PeptideIdentification& id : multiplets[partner].getPeptideIdentifications())
+        for (const auto& id : multiplets[partner].getLinkedIdentifications(data))
         {
-          id.setMetaValue("map_index", 0); // the channel is settled by keepMultiAssignedOnClosest_
-          target.getPeptideIdentifications().push_back(std::move(id));
+          // the channel is settled by keepMultiAssignedOnClosest
+          moves.push_back({{id.run->getUuid(), id.query->getId()}, m, Size(0)});
         }
-        multiplets[partner].getPeptideIdentifications().clear();
         taken[partner] = absorbed[partner] = true;
         ++n_joined;
       }
@@ -1385,6 +1397,8 @@ protected:
       target.setIntensity(handles.front().getIntensity());
     }
 
+    // (before the absorbed multiplets go, which link them until then)
+    MS1LabeledIdentifications::moveIdentifications(multiplets, moves);
     if (n_joined > 0)
     {
       vector<ConsensusFeature> kept;
@@ -1406,248 +1420,6 @@ protected:
       OPENMS_LOG_INFO << n_joined << " partial multiplet(s) were found to be other channels of an identified partial multiplet and were "
                       << "joined to it, re-measured over common spectra; " << rejected.size() << " such candidate(s) were not joined (fewer than "
                       << min_join_paired_spectra_ << " spectra with paired peaks, or a re-measured channel without a value)." << endl;
-    }
-  }
-
-  /**
-    @brief Attach identifications of channels the detection did not find to the multiplet of their peptide.
-
-    An identification maps onto a multiplet through its own channel. When that channel was too weak to be detected (e.g. the
-    minor channel of a mixture, which DDA fragments all the same), the multiplet can still be there, detected in the other
-    channels of the peptide. So an identification that stayed unassigned is looked up at the m/z its peptide has in the other
-    channels (MultiplexResolverAlgorithm::expectedChannelMZs()): if a partial multiplet of the same charge and CV has a channel
-    there that elutes at the identification (within the 'id_mapping' tolerances), the identification is attached to it, and its
-    own channel is added to the multiplet as a feature of intensity 0 for the re-quantification to measure. The resolver then
-    checks the result like any other identified multiplet.
-  */
-  void attachToUndetectedChannels_(ConsensusMap& multiplets, const FeatureMap& channels, const MultiplexResolverAlgorithm& resolver) const
-  {
-    std::unordered_map<UInt64, Size> multiplet_of;
-    for (Size m = 0; m < multiplets.size(); ++m)
-    {
-      for (const FeatureHandle& handle : multiplets[m].getFeatures()) { multiplet_of.emplace(handle.getUniqueId(), m); }
-    }
-    vector<std::pair<double, const Feature*>> by_mz;
-    by_mz.reserve(channels.size());
-    for (const Feature& channel : channels) { by_mz.emplace_back(channel.getMZ(), &channel); }
-    std::sort(by_mz.begin(), by_mz.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-
-    const double rt_tolerance = getParam_().getValue("id_mapping:rt_tolerance");
-    const double mz_tolerance = getParam_().getValue("id_mapping:mz_tolerance");
-    const bool ppm = getParam_().getValue("id_mapping:mz_measure").toString() == "ppm";
-    auto tolerance_at = [&](double mz) { return ppm ? mz * mz_tolerance * 1e-6 : mz_tolerance; };
-
-    PeptideIdentificationList unassigned;
-    Size attached = 0;
-    for (PeptideIdentification& id : multiplets.getUnassignedPeptideIdentifications())
-    {
-      if (id.getHits().empty() || id.getHits()[0].getCharge() == 0)
-      {
-        unassigned.push_back(std::move(id));
-        continue;
-      }
-      const PeptideHit& hit = id.getHits()[0];
-      Size own = 0;
-      const vector<double> mzs = resolver.expectedChannelMZs(hit.getSequence(), hit.getCharge(), own);
-      const std::optional<double> cv = compensationVoltage_(id);
-
-      // the closest channel feature at the m/z of the peptide in another channel
-      const Feature* best = nullptr;
-      double best_error = std::numeric_limits<double>::max();
-      for (Size j = 0; j < mzs.size(); ++j)
-      {
-        if (j == own) { continue; }
-        const double tolerance = tolerance_at(mzs[j]);
-        auto it = std::lower_bound(by_mz.begin(), by_mz.end(), mzs[j] - tolerance, [](const auto& a, double mz) { return a.first < mz; });
-        for (; it != by_mz.end() && it->first <= mzs[j] + tolerance; ++it)
-        {
-          const Feature& channel = *it->second;
-          if (channel.getCharge() != hit.getCharge() || compensationVoltage_(channel) != cv) { continue; }
-          const DBoundingBox<2> box = channel.getConvexHull().getBoundingBox();
-          if (id.getRT() < box.minX() - rt_tolerance || id.getRT() > box.maxX() + rt_tolerance) { continue; }
-          // in a complete multiplet the identification's channel was detected and did not match it (placeholders added
-          // below for earlier identifications have no unique id and do not count)
-          const auto& handles = multiplets[multiplet_of.at(channel.getUniqueId())].getFeatures();
-          if (static_cast<Size>(std::count_if(handles.begin(), handles.end(), [](const FeatureHandle& h) { return h.hasValidUniqueId(); })) >= multiplicity_)
-          {
-            continue;
-          }
-          const double error = std::abs(channel.getMZ() - mzs[j]);
-          if (error < best_error)
-          {
-            best = &channel;
-            best_error = error;
-          }
-        }
-      }
-      if (best == nullptr)
-      {
-        unassigned.push_back(std::move(id));
-        continue;
-      }
-
-      // the identification's own channel joins the multiplet (unless an earlier identification added it already)
-      ConsensusFeature& multiplet = multiplets[multiplet_of.at(best->getUniqueId())];
-      const double own_mz = mzs[own];
-      vector<FeatureHandle> handles(multiplet.getFeatures().begin(), multiplet.getFeatures().end());
-      if (std::none_of(handles.begin(), handles.end(), [&](const FeatureHandle& h) { return std::abs(h.getMZ() - own_mz) <= tolerance_at(own_mz); }))
-      {
-        FeatureHandle placeholder;
-        placeholder.setMZ(own_mz);
-        placeholder.setRT(multiplet.getRT());
-        placeholder.setCharge(hit.getCharge());
-        placeholder.setIntensity(0.0);
-        handles.push_back(placeholder);
-        // channels in m/z order, numbered from 0 like a detected (partial) pattern; the lightest is the anchor
-        std::sort(handles.begin(), handles.end(), [](const FeatureHandle& a, const FeatureHandle& b) { return a.getMZ() < b.getMZ(); });
-        ConsensusFeature::HandleSetType renumbered;
-        for (Size i = 0; i < handles.size(); ++i)
-        {
-          handles[i].setMapIndex(i);
-          renumbered.insert(handles[i]);
-        }
-        multiplet.setFeatures(std::move(renumbered));
-        multiplet.setMZ(handles.front().getMZ());
-      }
-      // the channel is settled by keepMultiAssignedOnClosest_
-      id.setMetaValue("map_index", 0);
-      multiplet.getPeptideIdentifications().push_back(std::move(id));
-      ++attached;
-    }
-    multiplets.getUnassignedPeptideIdentifications() = std::move(unassigned);
-
-    if (attached > 0)
-    {
-      OPENMS_LOG_INFO << attached << " identification(s) of channels the detection did not find were attached to the multiplet of their "
-                      << "peptide, detected in another channel." << endl;
-    }
-  }
-
-  /**
-    @brief Attach every spectrum match to the closest channel, and to the closest multiplet only.
-
-    The mapping attaches an identification to every multiplet within its tolerances and records the
-    channel it matched as its 'map_index'. The resolver reads that index as the channel the spectrum
-    belongs to, so it is set to the channel closest to the identification's m/z here: the theoretical
-    m/z of the identified peptidoform, whose labels name its channel (the precursor m/z can be off by
-    isotopes and then lie closer to another channel, e.g. Lys4 at charge 3). One spectrum is evidence
-    for one multiplet, too (and a QPX PSM may reference one feature): it stays with the multiplet whose
-    closest channel is closest to the identification in m/z, then in RT. This runs before the best-scoring
-    match is chosen per multiplet, so that a multiplet does not first take a neighbour's
-    better-scoring spectrum and then lose it, ending up without its own. Distinct spectra of the same
-    peptide on distinct multiplets are not touched: both multiplets are quantified and their channel
-    values add up per peptide.
-  */
-  void keepMultiAssignedOnClosest_(ConsensusMap& multiplets) const
-  {
-    struct Candidate
-    {
-      Size feature;
-      Size id_index;
-      double mz_ppm;
-      double rt_diff;
-    };
-    std::map<std::string, vector<Candidate>> by_spectrum_match; // (spectrum, peptidoform, charge) -> where it sits
-
-    for (Size f = 0; f < multiplets.size(); ++f)
-    {
-      ConsensusFeature& cf = multiplets[f];
-      auto& ids = cf.getPeptideIdentifications();
-      for (Size i = 0; i < ids.size(); ++i)
-      {
-        PeptideIdentification& id = ids[i];
-        if (id.getHits().empty()) { continue; }
-
-        // the channel closest to the identified peptidoform is the one the spectrum belongs to
-        const PeptideHit& hit = id.getHits()[0];
-        const double id_mz = hit.getCharge() != 0 ? hit.getSequence().getMZ(hit.getCharge()) : id.getMZ();
-        double best_ppm = std::numeric_limits<double>::infinity(), best_rt = 0.0;
-        Size best_map_index = 0;
-        for (const FeatureHandle& handle : cf.getFeatures())
-        {
-          const double ppm = std::abs(handle.getMZ() - id_mz) / handle.getMZ() * 1e6;
-          if (ppm < best_ppm)
-          {
-            best_ppm = ppm;
-            best_rt = std::abs(handle.getRT() - id.getRT());
-            best_map_index = handle.getMapIndex();
-          }
-        }
-        if (!cf.getFeatures().empty()) { id.setMetaValue("map_index", best_map_index); }
-
-        const std::string reference = id.getSpectrumReference();
-        if (reference.empty()) { continue; }
-        const std::string key = reference + '\t' + id.getHits()[0].getSequence().toString() + '\t' + StringUtils::toStr(id.getHits()[0].getCharge());
-        by_spectrum_match[key].push_back({f, i, best_ppm, best_rt});
-      }
-    }
-
-    vector<std::set<Size>> to_remove(multiplets.size()); // per multiplet: indices of the copies to drop
-    Size shared = 0;
-    for (auto& [key, candidates] : by_spectrum_match)
-    {
-      if (candidates.size() < 2) { continue; }
-      ++shared;
-      const auto closest = std::min_element(candidates.begin(), candidates.end(),
-                                            [](const Candidate& a, const Candidate& b)
-                                            { return std::tie(a.mz_ppm, a.rt_diff) < std::tie(b.mz_ppm, b.rt_diff); });
-      for (auto it = candidates.begin(); it != candidates.end(); ++it)
-      {
-        if (it != closest) { to_remove[it->feature].insert(it->id_index); }
-      }
-    }
-    for (Size f = 0; f < multiplets.size(); ++f)
-    {
-      if (to_remove[f].empty()) { continue; }
-      auto& ids = multiplets[f].getPeptideIdentifications().getData();
-      // highest index first, so that the remaining indices stay valid
-      for (auto it = to_remove[f].rbegin(); it != to_remove[f].rend(); ++it)
-      {
-        ids.erase(ids.begin() + static_cast<std::ptrdiff_t>(*it));
-      }
-    }
-    if (shared > 0)
-    {
-      OPENMS_LOG_INFO << shared << " spectrum match(es) were mapped onto several multiplets; each stays with the closest one." << endl;
-    }
-  }
-
-  /**
-    @brief Of several identifications on one multiplet, keep those whose labels agree with its mass shifts.
-
-    The best-scoring identification is the one a multiplet is quantified under, and if its labels contradict the detected mass
-    shifts, the multiplet is a quant/ID conflict - even when another identification on it fits (e.g. the best one comes from
-    a co-isolated peptide). So the identifications that fit are preferred: those that do not are moved to the unassigned ones
-    (they remain PSMs for protein inference). A multiplet that none of its identifications fits stays a conflict.
-  */
-  static void keepConsistentIdentifications_(ConsensusMap& multiplets, const MultiplexResolverAlgorithm& resolver)
-  {
-    Size moved = 0;
-    for (auto& cf : multiplets)
-    {
-      PeptideIdentificationList& ids = cf.getPeptideIdentifications();
-      if (ids.size() < 2) { continue; }
-      const vector<bool> consistent = resolver.checkIdentifications(cf);
-      if (std::none_of(consistent.begin(), consistent.end(), [](bool c) { return c; })) { continue; }
-      if (std::all_of(consistent.begin(), consistent.end(), [](bool c) { return c; })) { continue; }
-      PeptideIdentificationList kept;
-      for (Size i = 0; i < ids.size(); ++i)
-      {
-        if (consistent[i])
-        {
-          kept.push_back(std::move(ids[i]));
-          continue;
-        }
-        ids[i].removeMetaValue("map_index");
-        multiplets.getUnassignedPeptideIdentifications().push_back(std::move(ids[i]));
-        ++moved;
-      }
-      ids = std::move(kept);
-    }
-    if (moved > 0)
-    {
-      OPENMS_LOG_INFO << moved << " identification(s) contradict the labels of the multiplet they were mapped onto, which another "
-                      << "identification on it fits; they are not used for quantification." << endl;
     }
   }
 
@@ -1724,22 +1496,23 @@ protected:
   }
 
   /**
-    @brief Per channel of the peptide of @p hit: the bound, relative to the channel's monoisotopic peak, above which the peak one
+    @brief Per channel of the peptide of @p match: the bound, relative to the channel's monoisotopic peak, above which the peak one
     isotope below it belongs to another envelope
 
     lower_isotope_fraction_, plus for a channel whose labels carry deuterium the part that its own molecules one 2H short are
     expected to make there, capped below the ratio a pattern one isotope too high would show (MultiplexFiltering::deuteriumAllowance()
     at 'algorithm:deuterium_enrichment_silac' or '_chemical', with the isotope distribution of the identified peptidoform), as in the
     detection (MultiplexFiltering::setDeuteriumLabels()). The channels
-    and their labels are those of the theoretical pattern of @p hit (MultiplexResolverAlgorithm::expectedChannelMZs()); empty
+    and their labels are those of the theoretical pattern of @p match (MultiplexResolverAlgorithm::expectedChannelMZs()); empty
     if its labels fit no pattern.
   */
-  vector<double> lowerIsotopeBounds_(const MultiplexResolverAlgorithm& resolver, const PeptideHit& hit) const
+  vector<double> lowerIsotopeBounds_(const MultiplexResolverAlgorithm& resolver, const IdentificationData::MatchData& match) const
   {
-    if (hit.getCharge() == 0) { return {}; }
+    if (match.charge == 0) { return {}; }
+    const AASequence sequence = AASequence::fromString(match.representation);
     Size own = 0;
     vector<MultiplexDeltaMasses::LabelSet> label_sets;
-    if (resolver.expectedChannelMZs(hit.getSequence(), hit.getCharge(), own, label_sets).empty()) { return {}; }
+    if (resolver.expectedChannelMZs(sequence, match.charge, own, label_sets).empty()) { return {}; }
     vector<double> bounds(label_sets.size(), lower_isotope_fraction_);
     std::optional<IsotopeDistribution> isotopes;
     for (Size c = 0; c < label_sets.size(); ++c)
@@ -1755,7 +1528,7 @@ protected:
         }
       }
       if (channel.deuterium == 0) { continue; }
-      if (!isotopes) { isotopes = hit.getSequence().getFormula().getIsotopeDistribution(CoarseIsotopePatternGenerator(maxIsotope_() + 1)); }
+      if (!isotopes) { isotopes = sequence.getFormula().getIsotopeDistribution(CoarseIsotopePatternGenerator(maxIsotope_() + 1)); }
       bounds[c] += MultiplexFiltering::deuteriumAllowance(channel.deuterium, channel.enrichment, *isotopes);
     }
     return bounds;
@@ -1768,7 +1541,7 @@ protected:
     MultiplexResolverAlgorithm::expectedChannelMZs()). A 13C or 15N label replaces natural atoms, so the channels' natural isotope
     distributions differ. Empty if a label has no known composition (e.g. a plain mass shift).
   */
-  vector<EmpiricalFormula> channelFormulas_(const PeptideHit& hit, Size own, const vector<MultiplexDeltaMasses::LabelSet>& label_sets) const
+  vector<EmpiricalFormula> channelFormulas_(const AASequence& sequence, Size own, const vector<MultiplexDeltaMasses::LabelSet>& label_sets) const
   {
     auto sum = [&](const MultiplexDeltaMasses::LabelSet& labels, EmpiricalFormula& formula)
     {
@@ -1782,7 +1555,7 @@ protected:
     };
     EmpiricalFormula own_labels;
     if (own >= label_sets.size() || !sum(label_sets[own], own_labels)) { return {}; }
-    const EmpiricalFormula unlabelled = hit.getSequence().getFormula() - own_labels;
+    const EmpiricalFormula unlabelled = sequence.getFormula() - own_labels;
     vector<EmpiricalFormula> formulas;
     for (const MultiplexDeltaMasses::LabelSet& labels : label_sets)
     {
@@ -2002,7 +1775,7 @@ protected:
     std::unordered_map<UInt64, const ConsensusFeature*> unidentified;
     for (const ConsensusFeature& cf : multiplets)
     {
-      if (!cf.getPeptideIdentifications().empty()) { continue; }
+      if (!cf.getLinkedIdentifications(multiplets.getIdentificationData()).empty()) { continue; }
       for (const FeatureHandle& handle : cf.getFeatures())
       {
         if (handle.hasValidUniqueId()) { unidentified.emplace(handle.getUniqueId(), &cf); }
@@ -2183,14 +1956,15 @@ protected:
       vector<double> channel_mzs; // all channels of the multiplet, the missing ones included
       for (const FeatureHandle& handle : cf.getFeatures()) { channel_mzs.push_back(handle.getMZ()); }
       // the channels are the positions of the pattern the resolver completed the multiplet with (map index), for its identification
-      const bool identified = !cf.getPeptideIdentifications().empty() && !cf.getPeptideIdentifications()[0].getHits().empty();
-      const vector<double> lower_bounds = identified ? lowerIsotopeBounds_(resolver, cf.getPeptideIdentifications()[0].getHits()[0]) : vector<double>();
+      const auto identifications = cf.getLinkedIdentifications(resolved.getIdentificationData());
+      const bool identified = !identifications.empty() && !identifications[0].matches.empty();
+      const vector<double> lower_bounds = identified ? lowerIsotopeBounds_(resolver, *identifications[0].matches[0]) : vector<double>();
       vector<double> peptide_mzs; // the m/z of the identified peptide per channel, for vetoed channels
       if (vetoed && identified)
       {
-        const PeptideHit& hit = cf.getPeptideIdentifications()[0].getHits()[0];
+        const IdentificationData::MatchData& hit = *identifications[0].matches[0];
         Size own = 0;
-        if (hit.getCharge() != 0) { peptide_mzs = resolver.expectedChannelMZs(hit.getSequence(), hit.getCharge(), own); }
+        if (hit.charge != 0) { peptide_mzs = resolver.expectedChannelMZs(AASequence::fromString(hit.representation), hit.charge, own); }
       }
       std::unordered_set<UInt64> allowed;
       ConsensusFeature::HandleSetType handles;
@@ -2233,7 +2007,12 @@ protected:
       // the handles lose their run in linking, the identifications keep it (map_index): see markRequantified_()
       if (!requantified_channels.empty())
       {
-        for (PeptideIdentification& id : cf.getPeptideIdentifications()) { id.setMetaValue(requantified_channels_meta_, requantified_channels); }
+        for (const auto& id : identifications)
+        {
+          IdentificationData::Observation observation = id.query->getObservation();
+          observation.setMetaValue(requantified_channels_meta_, requantified_channels);
+          resolved.getIdentificationData().findRunByUuid(id.run->getUuid())->replaceObservation(id.query->getId(), observation);
+        }
       }
     }
     if (requantified + absent + occupied + no_pattern + not_coeluting > 0)
@@ -2283,12 +2062,18 @@ protected:
         handles.insert(handle);
       }
       cf.setFeatures(std::move(handles));
-      for (PeptideIdentification& id : cf.getPeptideIdentifications())
+      // as for the other re-quantified channels: on the identifications, see markRequantified_()
+      for (const auto& id : cf.getLinkedIdentifications(resolved.getIdentificationData()))
       {
-        IntList channels;
-        if (id.metaValueExists(requantified_channels_meta_)) { channels = id.getMetaValue(requantified_channels_meta_).toIntList(); }
-        channels.push_back(static_cast<Int>(value.map_index));
-        id.setMetaValue(requantified_channels_meta_, channels);
+        IdentificationData::Observation observation = id.query->getObservation();
+        IntList requantified_channels;
+        if (observation.metaValueExists(requantified_channels_meta_))
+        {
+          requantified_channels = observation.getMetaValue(requantified_channels_meta_).toIntList();
+        }
+        requantified_channels.push_back(static_cast<Int>(value.map_index));
+        observation.setMetaValue(requantified_channels_meta_, requantified_channels);
+        resolved.getIdentificationData().findRunByUuid(id.run->getUuid())->replaceObservation(id.query->getId(), observation);
       }
       vetoed_owners_read.insert(value.read.begin(), value.read.end());
       ++vetoed_requantified;
@@ -2301,7 +2086,7 @@ protected:
       const Size before = resolved.size();
       resolved.erase(std::remove_if(resolved.begin(), resolved.end(), [&](const ConsensusFeature& cf)
                                     {
-                                      return cf.getPeptideIdentifications().empty()
+                                      return cf.getLinkedIdentifications(resolved.getIdentificationData()).empty()
                                              && std::any_of(cf.getFeatures().begin(), cf.getFeatures().end(), [&](const FeatureHandle& h)
                                                             { return h.hasValidUniqueId() && vetoed_owners_read.contains(h.getUniqueId()); });
                                     }),
@@ -2353,6 +2138,15 @@ protected:
   /// make up at least this fraction of it, i.e. if no more of it is left than is subtracted
   static constexpr double targeted_other_isotope_fraction_ = 0.5;
 
+  /// The primary score of the first match of @p id, and whether higher is better (NaN without one)
+  static std::pair<double, bool> primaryScore_(const IdentificationData::QueryMatches& id)
+  {
+    const auto primary = id.run->getPrimaryScore();
+    if (!primary || id.matches.empty()) { return {std::numeric_limits<double>::quiet_NaN(), true}; }
+    return {id.run->getScore(id.matches[0]->getId(), *primary).value_or(std::numeric_limits<double>::quiet_NaN()),
+            id.run->getScoreDefinition(*primary).higher_better};
+  }
+
   /// An unassigned identification that the targeted quantification may measure
   struct TargetedCandidate_
   {
@@ -2382,12 +2176,12 @@ protected:
   enum class TargetedOutcome_ { MEASURED, NO_SIGNAL, FEW_REFERENCE_SPECTRA, ISOTOPE_PATTERN };
 
   /**
-    @brief Measure the peptide of @p candidate (identified as @p hit) in the MS1 peaks around its identification.
+    @brief Measure the peptide of @p candidate (identified as @p sequence) in the MS1 peaks around its identification.
 
     See quantifyTargeted_(). @p occupied tells whether a reserved peak (blacklist spectrum, index) belongs to another peptide;
     @p min_reference_spectra is the number of spectra in which the identified channel needs its first two isotopes.
   */
-  TargetedOutcome_ measureTargeted_(const TargetedCandidate_& candidate, const PeptideHit& hit, const MSExperiment& centroided,
+  TargetedOutcome_ measureTargeted_(const TargetedCandidate_& candidate, const AASequence& sequence, const MSExperiment& centroided,
                                     const MSExperiment& blacklist, const std::function<bool(const MSSpectrum&, Size)>& occupied,
                                     ElutionPeakDetection& elution, const PeakIntegrator& integrator, Size min_reference_spectra,
                                     TargetedPeak_& peak) const
@@ -2413,7 +2207,7 @@ protected:
     vector<IsotopeDistribution> channel_isotopes(n_channels);
     for (Size c = 0; c < n_channels; ++c)
     {
-      channel_isotopes[c] = (candidate.formulas.size() == n_channels ? candidate.formulas[c] : hit.getSequence().getFormula()).getIsotopeDistribution(isotope_generator);
+      channel_isotopes[c] = (candidate.formulas.size() == n_channels ? candidate.formulas[c] : sequence.getFormula()).getIsotopeDistribution(isotope_generator);
     }
     const IsotopeDistribution& theoretical = channel_isotopes[own];
     vector<Size> ascending_mz(n_channels);
@@ -2755,7 +2549,8 @@ protected:
     vector<QuantifiedChannel> quantified_channels; // sorted by m/z
     for (const auto& cf : resolved)
     {
-      if (cf.getPeptideIdentifications().empty() || cf.getPeptideIdentifications()[0].getHits().empty()) { continue; }
+      const auto linked = cf.getLinkedIdentifications(resolved.getIdentificationData());
+      if (linked.empty() || linked[0].matches.empty()) { continue; }
       double rt_lo = cf.getRT(), rt_hi = cf.getRT();
       for (const FeatureHandle& handle : cf.getFeatures())
       {
@@ -2766,7 +2561,7 @@ protected:
           rt_hi = std::max(rt_hi, box.maxX());
         }
       }
-      Key key{resolver.peptideKey(cf.getPeptideIdentifications()[0].getHits()[0], cf.getCharge()), compensationVoltage_(cf)};
+      Key key{resolver.peptideKey(linked[0].matches[0]->representation, cf.getCharge()), compensationVoltage_(cf)};
       for (const FeatureHandle& handle : cf.getFeatures())
       {
         if (handle.getIntensity() > 0.0) { quantified_channels.push_back({handle.getMZ(), key, cf.getCharge(), rt_lo, rt_hi}); }
@@ -2775,26 +2570,28 @@ protected:
     }
     std::sort(quantified_channels.begin(), quantified_channels.end(), [](const auto& a, const auto& b) { return a.mz < b.mz; });
 
-    PeptideIdentificationList& unassigned = resolved.getUnassignedPeptideIdentifications();
+    // (valid until the identification data change below)
+    const vector<IdentificationData::QueryMatches> unassigned = resolved.getUnassignedIdentifications();
     Size decoys = 0, no_pattern = 0, already = 0, other_multiplet = 0;
     std::map<Key, vector<TargetedCandidate_>> groups;
     for (Size i = 0; i < unassigned.size(); ++i)
     {
-      const PeptideIdentification& id = unassigned[i];
-      if (id.getHits().empty() || id.getHits()[0].getCharge() == 0) { ++no_pattern; continue; }
-      const PeptideHit& hit = id.getHits()[0];
-      if (hit.isDecoy()) { ++decoys; continue; }
+      const IdentificationData::QueryMatches& id = unassigned[i];
+      if (id.matches.empty() || id.matches[0]->charge == 0) { ++no_pattern; continue; }
+      const IdentificationData::Match& hit = *id.matches[0];
+      if (hit.target_decoy == IdentificationData::TargetDecoy::DECOY) { ++decoys; continue; }
       TargetedCandidate_ candidate;
+      const AASequence sequence = AASequence::fromString(hit.representation);
       vector<MultiplexDeltaMasses::LabelSet> label_sets;
-      candidate.mzs = resolver.expectedChannelMZs(hit.getSequence(), hit.getCharge(), candidate.own, label_sets);
+      candidate.mzs = resolver.expectedChannelMZs(sequence, hit.charge, candidate.own, label_sets);
       if (candidate.mzs.empty()) { ++no_pattern; continue; }
       candidate.lower_bounds = lowerIsotopeBounds_(resolver, hit);
-      candidate.formulas = channelFormulas_(hit, candidate.own, label_sets);
+      candidate.formulas = channelFormulas_(sequence, candidate.own, label_sets);
       candidate.index = i;
-      candidate.charge = hit.getCharge();
-      candidate.rt = id.getRT();
-      candidate.cv = compensationVoltage_(id);
-      candidate.peptide = resolver.peptideKey(hit, candidate.charge);
+      candidate.charge = hit.charge;
+      candidate.rt = id.query->rt.value_or(std::numeric_limits<double>::quiet_NaN());
+      candidate.cv = compensationVoltage_(*id.query);
+      candidate.peptide = resolver.peptideKey(hit.representation, candidate.charge);
       Key key{candidate.peptide, candidate.cv};
       auto near = [&](double lo, double hi) { return candidate.rt >= lo - rt_typical && candidate.rt <= hi + rt_typical; };
       if (const auto it = quantified.find(key); it != quantified.end()
@@ -2883,8 +2680,8 @@ protected:
           return it != unidentified.end() && !mayBePeptide_(*it->second, candidate.mzs, candidate.charge, candidate.cv);
         };
         TargetedPeak_ peak;
-        outcome[g] = measureTargeted_(candidate, unassigned[candidate.index].getHits()[0], centroided, blacklist, occupied, elution, integrator,
-                                      min_reference_spectra, peak);
+        outcome[g] = measureTargeted_(candidate, AASequence::fromString(unassigned[candidate.index].matches[0]->representation), centroided, blacklist,
+                                      occupied, elution, integrator, min_reference_spectra, peak);
         if (outcome[g] != TargetedOutcome_::MEASURED) { return; }
         auto it = std::find_if(found.begin(), found.end(), [&](const auto& f) { return peak.rt_lo <= f.first.rt_hi && peak.rt_hi >= f.first.rt_lo; });
         if (it != found.end()) { it->second.push_back(g); }
@@ -2929,8 +2726,8 @@ protected:
     {
       for (Size g : measured[i].members)
       {
-        const PeptideIdentification& id = unassigned[(*measured[i].group)[g].index];
-        badness[i] = std::min(badness[i], id.isHigherScoreBetter() ? -id.getHits()[0].getScore() : id.getHits()[0].getScore());
+        const auto [score, higher_better] = primaryScore_(unassigned[(*measured[i].group)[g].index]);
+        badness[i] = std::min(badness[i], higher_better ? -score : score);
       }
     }
     vector<Size> order(measured.size());
@@ -2981,7 +2778,8 @@ protected:
 
     Size used = 0, measured_channels = 0, absent_channels = 0, not_quantifiable = 0, identified_not_quantifiable = 0;
     vector<ConsensusFeature> features;
-    vector<bool> moved(unassigned.size(), false);
+    // the identifications of each feature (position in features), with the map index of their own channel
+    vector<std::tuple<Size, Size, Size>> moved; // feature, position among the unassigned identifications, map index
     std::unordered_set<UInt64> read_owners; // features whose reserved peaks entered the targeted features
     for (Size i = 0; i < measured.size(); ++i)
     {
@@ -3023,12 +2821,7 @@ protected:
       std::sort(members.begin(), members.end());
       for (Size g : members)
       {
-        PeptideIdentification& id = unassigned[group[g].index];
-        id.setMetaValue("map_index", group[g].own);
-        id.getHits()[0].setMetaValue("map_index", group[g].own);
-        id.setMetaValue("quantification_method", "targeted");
-        cf.getPeptideIdentifications().push_back(std::move(id));
-        moved[group[g].index] = true;
+        moved.emplace_back(features.size(), group[g].index, group[g].own);
         ++used;
       }
       cf.setUniqueId();
@@ -3044,7 +2837,7 @@ protected:
       const Size before = resolved.size();
       resolved.erase(std::remove_if(resolved.begin(), resolved.end(), [&](const ConsensusFeature& cf)
                                     {
-                                      return cf.getPeptideIdentifications().empty()
+                                      return cf.getLinkedIdentifications(resolved.getIdentificationData()).empty()
                                              && std::any_of(cf.getFeatures().begin(), cf.getFeatures().end(), [&](const FeatureHandle& h)
                                                             { return h.hasValidUniqueId() && read_owners.contains(h.getUniqueId()); });
                                     }),
@@ -3054,14 +2847,24 @@ protected:
 
     if (!features.empty())
     {
-      // a spectrum match belongs to one feature only: the moved identifications leave the unassigned ones
-      PeptideIdentificationList kept;
-      for (Size i = 0; i < unassigned.size(); ++i)
-      {
-        if (!moved[i]) { kept.push_back(std::move(unassigned[i])); }
-      }
-      unassigned = std::move(kept);
+      // a spectrum match belongs to one feature only: the identifications of a feature move there from the unassigned ones, marked
+      // as targeted, with the map index of their own channel on the identification and its first match
+      const Size first = resolved.size();
       for (ConsensusFeature& cf : features) { resolved.push_back(std::move(cf)); }
+      vector<MS1LabeledIdentifications::Move> moves;
+      for (const auto& [feature, index, map_index] : moved)
+      {
+        const IdentificationData::QueryMatches& id = unassigned[index];
+        IdentificationData::Run& run = resolved.getIdentificationData().getRun(id.run->getIdentifier());
+        IdentificationData::Observation observation = id.query->getObservation();
+        observation.setMetaValue("quantification_method", "targeted");
+        IdentificationData::MatchData first_match = id.matches[0]->getData();
+        first_match.setMetaValue("map_index", map_index);
+        run.replaceMatch(id.matches[0]->getId(), first_match);
+        run.replaceObservation(id.query->getId(), observation);
+        moves.push_back({{run.getUuid(), id.query->getId()}, first + feature, map_index});
+      }
+      MS1LabeledIdentifications::moveIdentifications(resolved, moves);
       resolved.sortByPosition();
     }
     OPENMS_LOG_INFO << "Targeted quantification: " << features.size() << " feature(s) for " << used << " identification(s) of peptides without a "
@@ -3128,6 +2931,11 @@ protected:
     ExitCodes e = loadAndCleanupIDFile_(id_file_abs_path, mz_file, in_db, fraction_group, fraction, protein_ids, peptide_ids,
                                         fixed_modifications, variable_modifications, ms1);
     if (e != EXECUTION_OK) { return e; }
+    // From here on, the identifications of the run are identification data: mapping, conflict resolution, alignment,
+    // linking, inference and quantification work on it, and the outputs are written from it.
+    const IdentificationData identifications = IdentificationDataAdapter::fromLegacy(protein_ids, peptide_ids);
+    protein_ids.clear();
+    peptide_ids.clear();
 
     ConsensusMap multiplets;
     MSExperiment blacklist, centroided;
@@ -3150,7 +2958,7 @@ protected:
       Param idm_param = getParam_().copy("id_mapping:", true);
       writeDebug_("Parameters passed to IDMapper", idm_param, 3);
       mapper.setParameters(idm_param);
-      MS1LabeledFAIMS::annotate(mapper, multiplets, channels, peptide_ids, protein_ids);
+      MS1LabeledFAIMS::annotate(mapper, multiplets, channels, identifications);
     }
 
     MultiplexResolverAlgorithm resolver;
@@ -3166,6 +2974,14 @@ protected:
       resolver.setParameters(res_param);
     }
 
+    // a spectrum match that landed on several multiplets stays on the closest one only
+    const auto keepMultiAssignedOnClosest = [&multiplets]()
+    {
+      if (const Size shared = MS1LabeledIdentifications::keepMultiAssignedOnClosest(multiplets); shared > 0)
+      {
+        OPENMS_LOG_INFO << shared << " spectrum match(es) were mapped onto several multiplets; each stays with the closest one." << endl;
+      }
+    };
     std::set<std::pair<UInt64, UInt64>> join_rejected; // channels of candidates the join examined and did not join, with the identified multiplet's
     if (knock_out_)
     {
@@ -3173,36 +2989,51 @@ protected:
       {
         // the channels of an identified peptide that were detected separately form one multiplet (with every spectrum match on
         // its closest multiplet only, so that a match the mapping attached to several does not join the wrong one)
-        keepMultiAssignedOnClosest_(multiplets);
+        keepMultiAssignedOnClosest();
         joinChannelsOfIdentifiedPeptides_(multiplets, channels, resolver, centroided, blacklist, join_rejected);
       }
       // an identification of a channel the detection missed joins the multiplet detected in the peptide's other channels
-      attachToUndetectedChannels_(multiplets, channels, resolver);
+      const MS1LabeledIdentifications::Tolerances tolerances {getParam_().getValue("id_mapping:rt_tolerance"),
+                                                              getParam_().getValue("id_mapping:mz_tolerance"),
+                                                              getParam_().getValue("id_mapping:mz_measure").toString() == "ppm"};
+      const Size attached = MS1LabeledIdentifications::attachToUndetectedChannels(multiplets, channels, resolver, multiplicity_, tolerances);
+      if (attached > 0)
+      {
+        OPENMS_LOG_INFO << attached << " identification(s) of channels the detection did not find were attached to the multiplet of their "
+                        << "peptide, detected in another channel." << endl;
+      }
     }
 
-    // a spectrum match that landed on several multiplets stays on the closest one only
-    keepMultiAssignedOnClosest_(multiplets);
+    keepMultiAssignedOnClosest();
 
     // identifications whose labels fit the multiplet are preferred over better-scoring ones that do not
-    keepConsistentIdentifications_(multiplets, resolver);
+    if (const Size moved = MS1LabeledIdentifications::keepConsistentIdentifications(multiplets, resolver); moved > 0)
+    {
+      OPENMS_LOG_INFO << moved << " identification(s) contradict the labels of the multiplet they were mapped onto, which another "
+                      << "identification on it fits; they are not used for quantification." << endl;
+    }
 
     // one identification (the best) per multiplet
     IDConflictResolverAlgorithm::resolve(multiplets);
 
     Size identified = 0;
-    for (const auto& cf : multiplets) { identified += !cf.getPeptideIdentifications().empty(); }
+    for (const auto& cf : multiplets) { identified += !cf.getIDQueries().empty() || !cf.getIDMatches().empty(); }
     OPENMS_LOG_INFO << "Mapped identifications onto " << identified << " of " << multiplets.size() << " multiplet(s)." << endl;
 
     // remove quant/ID conflicts and complete the multiplets
     {
+      // the identifications of conflicting multiplets are still valid PSMs: they stay (unassigned) for inference,
+      // without quantification
       ConsensusMap conflicts;
-      resolver.resolve(multiplets, resolved, conflicts, blacklist);
+      resolver.resolve(multiplets, resolved, conflicts, blacklist, true);
       const Size n_resolved = resolved.size();
 
+      IdentificationData& data = resolved.getIdentificationData();
       Size conflicts_with_id = 0, unidentified = 0, kept_for_mbr = 0;
       for (auto& cf : conflicts)
       {
-        if (cf.getPeptideIdentifications().empty())
+        const auto conflicting = cf.getLinkedIdentifications(conflicts.getIdentificationData());
+        if (conflicting.empty())
         {
           ++unidentified;
           // With match between runs, a complete unidentified multiplet is kept: linking can hand it the
@@ -3219,11 +3050,13 @@ protected:
           }
           continue;
         }
-        // identifications of conflicting multiplets are still valid PSMs: keep them for inference, without quantification
-        for (auto& id : cf.getPeptideIdentifications())
+        // as unassigned identifications, they belong to no channel
+        for (const auto& entry : conflicting)
         {
-          id.removeMetaValue("map_index");
-          resolved.getUnassignedPeptideIdentifications().push_back(std::move(id));
+          auto& run = data.getRun(entry.run->getIdentifier());
+          IdentificationData::Observation observation = run.getIdentification(entry.query->getId());
+          observation.removeMetaValue("map_index");
+          run.replaceObservation(entry.query->getId(), observation);
           ++conflicts_with_id;
         }
       }
@@ -3288,27 +3121,42 @@ protected:
     // match between runs, inference and quantification. The resolver above has used the labels; from
     // here on every identification (quantified or not) is reduced to the peptide and carries its
     // label state as meta values.
-    for (auto& cf : resolved)
     {
-      for (auto& id : cf.getPeptideIdentifications())
+      IdentificationData& data = resolved.getIdentificationData();
+      for (const auto& current : data.getRuns())
       {
-        for (auto& hit : id.getHits()) { stripLabels_(hit); }
+        auto& run = data.getRun(current.getIdentifier());
+        std::vector<std::tuple<IdentificationData::MatchId, IdentificationData::MatchData, std::vector<std::optional<double>>>> stripped;
+        for (const auto& source : run.getSources())
+        {
+          for (const auto& identification : source.identifications)
+          {
+            for (const auto& match : identification.getMatches())
+            {
+              IdentificationData::MatchData edited = match.getData();
+              stripLabels_(edited);
+              stripped.emplace_back(match.getId(), std::move(edited), run.getScores(match));
+            }
+          }
+        }
+        // a new sequence is a new hypothesis, with the scores of the match
+        for (const auto& [match, edited, scores] : stripped) { run.replaceMatch(match, edited, scores); }
       }
     }
-    for (auto& id : resolved.getUnassignedPeptideIdentifications())
-    {
-      for (auto& hit : id.getHits()) { stripLabels_(hit); }
-    }
 
-    // the resolver records the channel of the identified feature of a completed multiplet on its hit;
+    // the resolver records the channel of the identified feature of a completed multiplet on its match;
     // make the identification's map index agree with it so that linking carries the right channel forward
-    for (auto& cf : resolved)
     {
-      for (auto& id : cf.getPeptideIdentifications())
+      IdentificationData& data = resolved.getIdentificationData();
+      for (const auto& cf : resolved)
       {
-        if (!id.getHits().empty() && id.getHits()[0].metaValueExists("map_index"))
+        for (const auto& entry : cf.getLinkedIdentifications(data))
         {
-          id.setMetaValue("map_index", id.getHits()[0].getMetaValue("map_index"));
+          if (entry.matches.empty() || !entry.matches[0]->metaValueExists("map_index")) { continue; }
+          auto& run = data.getRun(entry.run->getIdentifier());
+          IdentificationData::Observation observation = *entry.query;
+          observation.setMetaValue("map_index", entry.matches[0]->getMetaValue("map_index"));
+          run.replaceObservation(entry.query->getId(), observation);
         }
       }
     }
@@ -3406,12 +3254,21 @@ protected:
     // the linker re-indexes the identifications by input map; remember the channel so that it can be restored below
     for (auto& map : maps)
     {
-      map.applyFunctionOnPeptideIDs(
-        [](PeptideIdentification& p)
+      auto& data = map.getIdentificationData();
+      for (const auto& current : data.getRuns())
+      {
+        auto& run = data.getRun(current.getIdentifier());
+        for (const auto& source : run.getSources())
         {
-          if (p.metaValueExists("map_index")) { p.setMetaValue("old_map_index", p.getMetaValue("map_index")); }
-        },
-        true);
+          for (const auto& query : source.identifications)
+          {
+            if (!query.metaValueExists("map_index")) { continue; }
+            IdentificationData::Observation observation = query;
+            observation.setMetaValue("old_map_index", query.getMetaValue("map_index"));
+            run.replaceObservation(query.getId(), observation);
+          }
+        }
+      }
       map.updateRanges();
     }
 
@@ -3422,7 +3279,7 @@ protected:
     MS1LabeledFAIMS::group(linker, maps, consensus_fraction);
 
     consensus_fraction.applyMemberFunction(&UniqueIdInterface::setUniqueId);
-    consensus_fraction.sortPeptideIdentificationsByMapIndex();
+    // (The identifications of a consensus multiplet are in the order of their runs, as the linked maps' runs are.)
     OPENMS_LOG_INFO << "Linked " << maps.size() << " run(s) into " << consensus_fraction.size() << " " << what << "." << endl;
   }
 
@@ -3439,12 +3296,15 @@ protected:
   static void markTargetedRuns_(ConsensusMap& fraction)
   {
     const auto& headers = fraction.getColumnHeaders();
+    const IdentificationData& data = fraction.getIdentificationData();
     for (ConsensusFeature& cf : fraction)
     {
       std::set<std::string> runs;
-      bool only_targeted = !cf.getPeptideIdentifications().empty();
-      for (const PeptideIdentification& id : cf.getPeptideIdentifications())
+      const auto identifications = cf.getLinkedIdentifications(data);
+      bool only_targeted = !identifications.empty();
+      for (const auto& identification : identifications)
       {
+        const IdentificationData::Observation& id = *identification.query;
         if (id.getMetaValue("quantification_method", DataValue("")).toString() != "targeted")
         {
           only_targeted = false;
@@ -3484,14 +3344,15 @@ protected:
   static void markRequantified_(ConsensusMap& fraction)
   {
     const auto& headers = fraction.getColumnHeaders();
+    IdentificationData& data = fraction.getIdentificationData();
     for (ConsensusFeature& cf : fraction)
     {
       std::set<std::pair<std::string, Int>> requantified; // (run, label)
-      for (PeptideIdentification& id : cf.getPeptideIdentifications())
+      for (const auto& identification : cf.getLinkedIdentifications(data))
       {
+        const IdentificationData::Observation& id = *identification.query;
         if (!id.metaValueExists(requantified_channels_meta_)) { continue; }
         const IntList channels = id.getMetaValue(requantified_channels_meta_);
-        id.removeMetaValue(requantified_channels_meta_);
         if (!id.metaValueExists("map_index")) { continue; }
         const auto header = headers.find(static_cast<UInt64>(id.getMetaValue("map_index")));
         if (header == headers.end()) { continue; }
@@ -3509,7 +3370,22 @@ protected:
       cf.setMetaValue(MS1LabeledRatioQuantifier::REQUANTIFIED_RUNS, runs);
       cf.setMetaValue(MS1LabeledRatioQuantifier::REQUANTIFIED_LABELS, labels);
     }
-    for (PeptideIdentification& id : fraction.getUnassignedPeptideIdentifications()) { id.removeMetaValue(requantified_channels_meta_); }
+    // the record leaves every identification (also the unassigned ones)
+    for (const auto& current : data.getRuns())
+    {
+      IdentificationData::Run& run = *data.findRunByUuid(current.getUuid());
+      std::vector<std::pair<IdentificationData::QueryId, IdentificationData::Observation>> edited;
+      for (const auto& source : run.getSources())
+      {
+        for (const auto& query : source.identifications)
+        {
+          if (!query.metaValueExists(requantified_channels_meta_)) { continue; }
+          edited.emplace_back(query.getId(), query.getObservation());
+          edited.back().second.removeMetaValue(requantified_channels_meta_);
+        }
+      }
+      for (const auto& [query, observation] : edited) { run.replaceObservation(query, observation); }
+    }
   }
 
   /**
@@ -3586,7 +3462,8 @@ protected:
   /**
     @brief Move the features of targeted quantification out of @p maps
 
-    @return One map per run with the targeted features of that run, the same columns and protein runs and no unassigned identifications
+    @return One map per run with the targeted features of that run, the same columns and the same identification data (so that the
+            identifications of the targeted features are unassigned ones of @p maps until the parts are appended, see MS1LabeledFAIMS::append())
   */
   static vector<ConsensusMap> splitOffTargeted_(vector<ConsensusMap>& maps)
   {
@@ -3597,7 +3474,6 @@ protected:
       ConsensusMap& part = targeted[i];
       part = map;
       part.resize(0);
-      part.getUnassignedPeptideIdentifications().clear();
       for (auto& [index, header] : part.getColumnHeaders()) { header.size = 0; }
       ConsensusMap::iterator kept = map.begin();
       for (ConsensusMap::iterator it = map.begin(); it != map.end(); ++it)
@@ -3684,25 +3560,36 @@ protected:
     const bool groups = getStringOption_("protein_quantification") != "strictly_unique_peptides";
     const bool greedy_group_resolution = getStringOption_("protein_quantification") == "shared_peptides";
 
-    // study-wide inference operates on a single merged ID run
+    // study-wide inference operates on all identification runs at once, in a single inference result (protein run)
     ConsensusMapMergerAlgorithm cmerge;
     cmerge.mergeAllIDRuns(consensus);
+    IdentificationData& data = consensus.getIdentificationData();
+    // The protein run of that inference result, which the protein-level steps below work on
+    const auto editProteins = [&data](const std::function<void(ProteinIdentification&)>& edit) {
+      IdentificationDataAdapter::editPooledProteins(data, edit);
+    };
+    const auto updateGroups = [](ProteinIdentification& proteins) {
+      IDFilter::updateProteinGroups(proteins.getIndistinguishableProteins(), proteins.getHits());
+      IDFilter::updateProteinGroups(proteins.getProteinGroups(), proteins.getHits());
+    };
+    const auto noProteins = [&data]() { return IdentificationDataAdapter::pooledInferenceResult(data)->proteins.getHits().empty(); };
 
     BasicProteinInferenceAlgorithm bpia;
     Param bpiaparams = bpia.getParameters();
     bpiaparams.setValue("annotate_indistinguishable_groups", groups ? "true" : "false");
     bpiaparams.setValue("greedy_group_resolution", greedy_group_resolution ? "true" : "false");
     bpia.setParameters(bpiaparams);
-    bpia.run(consensus, consensus.getProteinIdentifications()[0], true);
+    bpia.run(consensus, true);
 
     const double max_fdr = getDoubleOption_("proteinFDR");
     const bool picked = getStringOption_("picked_proteinFDR") == "true";
     const double max_psm_fdr = getDoubleOption_("psmFDR");
     FalseDiscoveryRate fdr;
 
-    auto& overall_proteins = consensus.getProteinIdentifications()[0];
-    if (!picked) { fdr.applyBasic(overall_proteins); }
-    else { fdr.applyPickedProteinFDR(overall_proteins, picked_decoy_string_, picked_decoy_prefix_); }
+    editProteins([&](ProteinIdentification& overall_proteins) {
+      if (!picked) { fdr.applyBasic(overall_proteins); }
+      else { fdr.applyPickedProteinFDR(overall_proteins, picked_decoy_string_, picked_decoy_prefix_); }
+    });
 
     const bool pepFDR = getStringOption_("FDR_type") == "PSM+peptide";
     if (pepFDR) { fdr.applyBasicPeptideLevel(consensus, true); }
@@ -3711,27 +3598,21 @@ protected:
     // FDR filtering removed all decoy proteins -> update references and remove all unreferenced (decoy) PSMs
     IDFilter::removeDanglingProteinReferences(consensus, true);
     IDFilter::removeUnreferencedProteins(consensus, true);
-    IDFilter::updateProteinGroups(overall_proteins.getIndistinguishableProteins(), overall_proteins.getHits());
-    IDFilter::updateProteinGroups(overall_proteins.getProteinGroups(), overall_proteins.getHits());
+    editProteins(updateGroups);
 
-    if (max_psm_fdr < 1.0)
+    if (max_psm_fdr < 1.0) // of the identifications of the multiplets and the unassigned ones
     {
-      for (auto& f : consensus)
-      {
-        IDFilter::filterHitsByScore(f.getPeptideIdentifications(), max_psm_fdr);
-      }
-      IDFilter::filterHitsByScore(consensus.getUnassignedPeptideIdentifications(), max_psm_fdr);
+      IDFilter::filterHitsByScore(consensus, max_psm_fdr);
     }
     if (max_fdr < 1.0)
     {
-      IDFilter::filterHitsByScore(overall_proteins, max_fdr);
+      editProteins([&](ProteinIdentification& overall_proteins) { IDFilter::filterHitsByScore(overall_proteins, max_fdr); });
     }
     IDFilter::removeDanglingProteinReferences(consensus, true);
     if (max_psm_fdr < 1.0) { IDFilter::removeUnreferencedProteins(consensus, true); }
-    IDFilter::updateProteinGroups(overall_proteins.getIndistinguishableProteins(), overall_proteins.getHits());
-    IDFilter::updateProteinGroups(overall_proteins.getProteinGroups(), overall_proteins.getHits());
+    editProteins(updateGroups);
 
-    if (overall_proteins.getHits().empty())
+    if (noProteins())
     {
       throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
                                           "No proteins left after FDR filtering. Please check the log and adjust your settings.");
@@ -3740,14 +3621,10 @@ protected:
     // strictly unique peptides: filter for the theoretical uniqueness annotated during peptide indexing
     if (!greedy_group_resolution && !groups)
     {
-      for (auto& f : consensus)
-      {
-        IDFilter::keepUniquePeptidesPerProtein(f.getPeptideIdentifications());
-      }
-      IDFilter::keepUniquePeptidesPerProtein(consensus.getUnassignedPeptideIdentifications());
+      IDFilter::keepUniquePeptidesPerProtein(consensus);
       IDFilter::removeUnreferencedProteins(consensus, true);
 
-      if (overall_proteins.getHits().empty())
+      if (noProteins())
       {
         throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
                                             "No protein is supported by a strictly unique peptide. Note that "
@@ -3755,23 +3632,25 @@ protected:
                                             "theoretical uniqueness annotated during peptide indexing (see '-fasta').");
       }
       // quantification and every exporter report abundances on protein groups
-      overall_proteins.fillIndistinguishableGroupsWithSingletons();
+      editProteins([](ProteinIdentification& overall_proteins) { overall_proteins.fillIndistinguishableGroupsWithSingletons(); });
     }
 
-    // coverage needs the protein sequences, which only peptide indexing ('-fasta') or an indexed input provides
-    const bool sequences_known = std::all_of(overall_proteins.getHits().begin(), overall_proteins.getHits().end(),
-                                             [](const ProteinHit& h) { return !h.getSequence().empty(); });
-    if (sequences_known)
-    {
-      overall_proteins.computeCoverage(consensus, true);
-    }
-    else
-    {
-      OPENMS_LOG_INFO << "Protein sequences are not available (no '-fasta'), skipping the coverage computation." << endl;
-    }
+    editProteins([&](ProteinIdentification& overall_proteins) {
+      // coverage needs the protein sequences, which only peptide indexing ('-fasta') or an indexed input provides
+      const bool sequences_known = std::all_of(overall_proteins.getHits().begin(), overall_proteins.getHits().end(),
+                                               [](const ProteinHit& h) { return !h.getSequence().empty(); });
+      if (sequences_known)
+      {
+        overall_proteins.computeCoverage(consensus, true);
+      }
+      else
+      {
+        OPENMS_LOG_INFO << "Protein sequences are not available (no '-fasta'), skipping the coverage computation." << endl;
+      }
 
-    // determine observed modifications (exclude fixed mods)
-    overall_proteins.computeModifications(consensus, StringList(fixed_modifications.begin(), fixed_modifications.end()), true);
+      // determine observed modifications (exclude fixed mods)
+      overall_proteins.computeModifications(consensus, StringList(fixed_modifications.begin(), fixed_modifications.end()), true);
+    });
 
     return EXECUTION_OK;
   }
@@ -3938,26 +3817,26 @@ protected:
     return channel;
   }
 
-  /// The sequence of @p hit without its labels (other modifications kept), see stripLabels_
-  AASequence unlabelled_(const PeptideHit& hit) const
+  /// The sequence of @p match without its labels (other modifications kept), see stripLabels_
+  AASequence unlabelled_(const IdentificationData::MatchData& match) const
   {
-    PeptideHit copy = hit;
+    IdentificationData::MatchData copy = match;
     stripLabels_(copy);
-    return copy.getSequence();
+    return AASequence::fromString(copy.representation);
   }
 
   /**
-    @brief Reduce the hit's sequence to the peptide identity and record its label state.
+    @brief Reduce the match's sequence to the peptide identity and record its label state.
 
     The label modifications of '-labels' are removed from the sequence (the channel, not the
-    peptide, carries the label), and the hit is annotated with 'labeled_sequence' (as searched),
+    peptide, carries the label), and the match is annotated with 'labeled_sequence' (as searched),
     'removed_labels' (short names, or 'none') and 'channel' (1-based; the 'Label' of the
     experimental design; 0 if unknown). These are exported as opt_ columns by mzTab and as
     cv_params by the QPX feature and psm views.
   */
-  void stripLabels_(PeptideHit& hit) const
+  void stripLabels_(IdentificationData::MatchData& match) const
   {
-    const AASequence original = hit.getSequence();
+    const AASequence original = AASequence::fromString(match.representation);
     AASequence stripped = original;
     vector<std::string> removed;
 
@@ -3991,10 +3870,10 @@ protected:
       }
     }
 
-    hit.setSequence(stripped);
-    hit.setMetaValue(MS1LabelState::LABELED_SEQUENCE, original.toString());
-    hit.setMetaValue(MS1LabelState::REMOVED_LABELS, removed.empty() ? std::string("none") : ListUtils::concatenate(removed, ","));
-    hit.setMetaValue(MS1LabelState::CHANNEL, channelOfLabels_(removed));
+    match.representation = stripped.toString();
+    match.setMetaValue(MS1LabelState::LABELED_SEQUENCE, original.toString());
+    match.setMetaValue(MS1LabelState::REMOVED_LABELS, removed.empty() ? std::string("none") : ListUtils::concatenate(removed, ","));
+    match.setMetaValue(MS1LabelState::CHANNEL, channelOfLabels_(removed));
   }
 
   /// QPX names channels with a fixed vocabulary; refuse '-out_qpx' up front for labels outside of it
@@ -4233,7 +4112,6 @@ protected:
       consensus.setPrimaryMSRunPath(ms_runs);
     }
     consensus.sortByPosition();
-    consensus.sortPeptideIdentificationsByMapIndex();
 
     // the fraction structure lives in the design; put it on the columns for the exporters
     if (const Size unannotated = design_.annotateColumnHeaders(consensus); unannotated > 0)
@@ -4256,15 +4134,19 @@ protected:
     if (e != EXECUTION_OK) { return e; }
 
     IDFilter::removeUnreferencedProteins(consensus, true);
-    IDConflictResolverAlgorithm::resolve(consensus);
+    // the channels of a run share its identification run: of equally scoring identifications of a multiplet, the one of
+    // the lightest channel (lowest map index) is kept
+    IDConflictResolverAlgorithm::resolve(consensus, false, true);
 
     // The label state of the identification a multiplet is quantified under, at feature level as well:
     // consensusXML and the mzTab peptide section report feature meta values, the hit's own stay with
     // the PSM. After linking this identification may come from another run (match between runs).
     for (auto& cf : consensus)
     {
-      if (cf.getPeptideIdentifications().empty() || cf.getPeptideIdentifications()[0].getHits().empty()) { continue; }
-      const PeptideHit& hit = cf.getPeptideIdentifications()[0].getHits()[0];
+      // the first match of the first identification, as the first hit of the first peptide identification
+      const auto identifications = cf.getLinkedIdentifications(consensus.getIdentificationData());
+      if (identifications.empty() || identifications[0].matches.empty()) { continue; }
+      const MetaInfoInterface& hit = identifications[0].matches[0]->getData();
       for (const std::string& key : MS1LabelState::keys())
       {
         if (hit.metaValueExists(key)) { cf.setMetaValue(key, hit.getMetaValue(key)); }
@@ -4282,27 +4164,27 @@ protected:
     }
     quantifier.quantifyPeptides();
 
-    ProteinIdentification& inferred_proteins = consensus.getProteinIdentifications()[0];
-    if (inferred_proteins.getIndistinguishableProteins().empty())
-    {
-      throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "No information on indistinguishable protein groups found.");
-    }
-    quantifier.quantifyProteins(inferred_proteins);
-    const auto& protein_quants = quantifier.getProteinResults();
-    if (protein_quants.empty()) { OPENMS_LOG_WARN << "Warning: No proteins were quantified." << endl; }
-    // keep protein groups that have not been quantified, as the sibling workflows do
-    quantifier.annotateQuantificationsToProteins(protein_quants, inferred_proteins, false);
+    // The protein run of the inference result (see inferProteinGroups_())
+    IdentificationDataAdapter::editPooledProteins(consensus.getIdentificationData(), [&](ProteinIdentification& inferred_proteins) {
+      if (inferred_proteins.getIndistinguishableProteins().empty())
+      {
+        throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "No information on indistinguishable protein groups found.");
+      }
+      quantifier.quantifyProteins(inferred_proteins);
+      const auto& protein_quants = quantifier.getProteinResults();
+      if (protein_quants.empty()) { OPENMS_LOG_WARN << "Warning: No proteins were quantified." << endl; }
+      // keep protein groups that have not been quantified, as the sibling workflows do
+      quantifier.annotateQuantificationsToProteins(protein_quants, inferred_proteins, false);
 
-    // The quantity of a labeled experiment is the channel ratio, aggregated as a median of ratios
-    // rather than as a ratio of aggregated intensities (see MS1LabeledRatioQuantifier). Runs after
-    // the abundances above, so that both sit next to each other on the same protein groups.
-    {
+      // The quantity of a labeled experiment is the channel ratio, aggregated as a median of ratios
+      // rather than as a ratio of aggregated intensities (see MS1LabeledRatioQuantifier). Runs after
+      // the abundances above, so that both sit next to each other on the same protein groups.
       MS1LabeledRatioQuantifier ratio_quantifier;
       Param ratio_param = getParam_().copy("ratios:", true);
       writeDebug_("Parameters passed to MS1LabeledRatioQuantifier", ratio_param, 3);
       ratio_quantifier.setParameters(ratio_param);
       ratio_quantifier.run(consensus, design_, inferred_proteins);
-    }
+    });
     // the targeted runs and re-quantified columns were bookkeeping for the abundances and ratios; the identifications keep 'quantification_method'
     for (auto& cf : consensus)
     {
@@ -4318,12 +4200,15 @@ protected:
     //-------------------------------------------------------------
     // output
     //-------------------------------------------------------------
+    // The QPX views and mzTab hold peptide identifications: export the identifications once rather than per view.
+    auto ids = IdentificationDataConverter::exportMapIdentifications(consensus);
+
     if (!out_qpx.empty())
     {
       OPENMS_LOG_INFO << "Exporting QPX Parquet files to: " << out_qpx << endl;
 
       // every deterministic refusal of the three views, before the first file is written
-      if (!QPXCollectionExport::requireExportable(consensus, design_))
+      if (!QPXCollectionExport::requireExportable(consensus, ids, design_))
       {
         return CANNOT_WRITE_OUTPUT_FILE; // already logged
       }
@@ -4331,27 +4216,21 @@ protected:
       QPXCollectionExport::Transaction qpx_collection(out_qpx);
 
       QPXIdentity::FeatureLinks feature_links;
-      if (!ConsensusMapArrowExport::exportToParquet(consensus, out_qpx + "/quantms.feature.parquet", ParquetWriteConfig{}, &feature_links))
+      if (!ConsensusMapArrowExport::exportToParquet(consensus, ids, out_qpx + "/quantms.feature.parquet", ParquetWriteConfig{}, &feature_links))
       {
         OPENMS_LOG_ERROR << "Failed to write features Parquet file" << endl;
         return CANNOT_WRITE_OUTPUT_FILE;
       }
 
-      PeptideIdentificationList all_pepids;
-      for (const auto& feature : consensus)
-      {
-        for (const auto& pepid : feature.getPeptideIdentifications()) { all_pepids.push_back(pepid); }
-      }
-      for (const auto& pepid : consensus.getUnassignedPeptideIdentifications()) { all_pepids.push_back(pepid); }
-
-      if (!QPXFile::exportToParquet(consensus.getProteinIdentifications(), all_pepids, out_qpx + "/quantms.psm.parquet",
+      // PSM-level export: the identifications of the multiplets and the unassigned ones
+      if (!QPXFile::exportToParquet(ids, out_qpx + "/quantms.psm.parquet",
                                     /*export_all_psms=*/false, ParquetWriteConfig{}, &feature_links))
       {
         OPENMS_LOG_ERROR << "Failed to write PSM Parquet file" << endl;
         return CANNOT_WRITE_OUTPUT_FILE;
       }
 
-      if (!ProteinGroupArrowExport::exportToParquet(consensus, design_, out_qpx + "/quantms.pg.parquet"))
+      if (!ProteinGroupArrowExport::exportToParquet(consensus, ids, design_, out_qpx + "/quantms.pg.parquet"))
       {
         OPENMS_LOG_ERROR << "Failed to write protein groups Parquet file" << endl;
         return CANNOT_WRITE_OUTPUT_FILE;
@@ -4372,7 +4251,7 @@ protected:
       const bool report_subfeatures(false);
       const bool report_unidentified_spectra(false);
       const bool report_not_only_best_psm_per_spectrum(false);
-      MzTabFile().store(out, consensus, false, report_unidentified_features, report_unmapped, report_subfeatures,
+      MzTabFile().store(out, consensus, std::move(ids), false, report_unidentified_features, report_unmapped, report_subfeatures,
                         report_unidentified_spectra, report_not_only_best_psm_per_spectrum);
     }
 

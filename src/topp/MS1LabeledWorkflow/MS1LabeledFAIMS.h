@@ -33,18 +33,24 @@ public:
 
     @p channels holds one feature per (multiplet, channel) of @p map, with the unique id of the channel's
     feature handle and its convex hulls (see the workflow). The IDs are matched against these hulls
-    (IDMapper's feature map mode, i.e. against where the channel elutes rather than its apex) and every
-    match is attached to the channel's multiplet, with the channel as @c map_index. An ID matching
-    several channels of one multiplet is attached once. IDs without match become unassigned. @p map
-    receives @p proteins and the data processing IDMapper records.
+    (IDMapper's feature map mode, i.e. against where the channel elutes rather than its apex), as @p mapper
+    does with the parameter 'match_meta_value' set to the CV, and every match is attached to the channel's
+    multiplet: as an identification of its own, with the channel as meta value @c map_index (like IDMapper's
+    'annotate_ids_with_subelements'). An ID matching several channels of one multiplet is attached once. IDs
+    without match stay unassigned. The identification data of @p map receives the runs of @p ids, and @p map
+    the data processing IDMapper records.
   */
-  static void annotate(IDMapper& mapper, ConsensusMap& map, const FeatureMap& channels, const PeptideIdentificationList& ids,
-                       const std::vector<ProteinIdentification>& proteins);
+  static void annotate(const IDMapper& mapper, ConsensusMap& map, const FeatureMap& channels, const IdentificationData& ids);
 
   /// Link only within a CV, preserving the input maps' channel subelements.
   static void group(FeatureGroupingAlgorithmQT& linker, const std::vector<ConsensusMap>& maps, ConsensusMap& result);
 
-  /// Append the rows of @p part, which was linked from the same columns and protein runs, to @p result
+  /**
+    @brief Append the rows of @p part to @p result
+
+    Both were linked from maps with the same columns, protein runs and identification data (e.g. the targeted and the
+    detected features of the same runs), so that @p result has the identifications that the features of @p part link.
+  */
   static void append(ConsensusMap& result, ConsensusMap&& part);
 
 private:

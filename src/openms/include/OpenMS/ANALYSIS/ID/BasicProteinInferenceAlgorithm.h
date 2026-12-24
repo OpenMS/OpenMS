@@ -15,6 +15,9 @@
 #include <OpenMS/ANALYSIS/ID/IDScoreSwitcherAlgorithm.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 
+#include <set>
+#include <vector>
+
 namespace OpenMS
 {
 
@@ -62,7 +65,18 @@ namespace OpenMS
   {
     public:
 
-    typedef std::unordered_map<std::string, std::map<Int, PeptideHit*>> SequenceToChargeToPSM;
+    /// The best PSM of a spectrum, with what aggregation reads of it
+    struct PeptideCandidate
+    {
+      double score = 0.0;
+      std::string sequence;            ///< the (modified) sequence
+      std::string unmodified_sequence; ///< the sequence without modifications
+      Int charge = 0;
+      std::string protein_references;  ///< the meta value "protein_references" of PeptideIndexer, empty if not set
+      std::set<std::string> accessions;
+    };
+
+    typedef std::unordered_map<std::string, std::map<Int, const PeptideCandidate*>> SequenceToChargeToPSM;
 
     /**
      * @brief The aggregation method
@@ -112,13 +126,33 @@ namespace OpenMS
       optionally in the unassigned list, see @p include_unassigned) is used. @p prot_id is
       expected to be the union of the proteins of all runs in @p cmap.
 
+      Works on identification data (see run(ConsensusMap&, bool)); @p prot_id gets the proteins of the result.
+
       @param[in,out] cmap                Consensus map providing the peptide identifications; PSMs may be sorted/filtered in place.
       @param[in,out] prot_id             Protein-identification run to annotate with aggregated scores.
-      @param[in]     include_unassigned  If true, also include @ref ConsensusMap::getUnassignedPeptideIdentifications.
+      @param[in]     include_unassigned  If true, also include the unassigned identifications (see
+                                         ConsensusMap::getUnassignedIdentifications()).
       @throws Exception::InvalidParameter If PSMs of a peptide carry different score types.
-      @todo JuliaP Allow checking that peptide / protein IDs reference the same run identifier.
     */
     void run(ConsensusMap& cmap, ProteinIdentification& prot_id, bool include_unassigned) const;
+
+    /**
+      @brief Run inference over the identifications of a @ref ConsensusMap, as identification data
+
+      The identifications of the map must be in one protein run (as export writes it): one run, or the runs that an
+      inference result pools (see ConsensusMapMergerAlgorithm::mergeAllIDRuns()). The proteins of that protein run (of
+      the inference result, else the database sequences of the run) are scored, and the result (an inference result
+      with them, whose inputs are the runs) replaces the inference result that pooled the runs. The identifications
+      that features link count once per feature, the unassigned ones if @p include_unassigned. Matches are reduced to
+      the best one per identification; dropped proteins (parameter @p min_peptides_per_protein, or group resolution)
+      are removed from the sequence evidence of the matches, with the matches that are left without any.
+
+      @param[in,out] cmap                Consensus map with the identifications
+      @param[in]     include_unassigned  If true, also use the unassigned identifications
+      @throws Exception::InvalidParameter If the identifications are not in one protein run, or PSMs of a peptide carry
+              different score types.
+    */
+    void run(ConsensusMap& cmap, bool include_unassigned) const;
 
     /**
       @brief Computes the indistinguishable protein groups of one run, without scoring anything.
@@ -142,12 +176,15 @@ namespace OpenMS
 
   private:
 
+    /// run(ConsensusMap&, bool) on a map with identification data
+    void runNative_(ConsensusMap& cmap, bool include_unassigned) const;
+
     /**
      * @brief Performs simple aggregation-based inference on one protein run.
      * @param[in,out] acc_to_protein_hitP_and_count Maps Accessions to a pair of ProteinHit pointers
      *  and number of peptidoforms encountered
      * @param[in,out] best_pep Maps (un)modified peptide sequence to a map from charge (0 when unconsidered) to the
-     *  best PeptideHit pointer
+     *  best PSM
      * @param[in,out] prot_run The current run to process
      * @param[in,out] pep_ids Peptides for the current run to process
      */
@@ -158,19 +195,26 @@ namespace OpenMS
       PeptideIdentificationList& pep_ids) const;
 
     /**
-     * @brief fills and updates the map of best peptide scores @p best_pep (by sequence or modified sequence, depending on algorithm settings)
-     * @param[in,out] best_pep (mod.) sequence to charge to pointer of best PSM (PeptideHit*)
+     * @brief The best PSM of each spectrum of @p pep_ids (sorted to be the first hit)
      * @param[in,out] pep_ids the spectra with PSMs
      * @param[in] overall_score_type the pre-determined type name to raise an error if mixed types occur
-     * @param[in] higher_better if for this score type higher is better
      * @param[in] run_id only process peptides associated with this run_id (e.g. proteinID run getIdentifier())
+     */
+    static std::vector<PeptideCandidate> candidates_(
+        PeptideIdentificationList& pep_ids,
+        const std::string& overall_score_type,
+        const std::string& run_id);
+
+    /**
+     * @brief fills and updates the map of best peptide scores @p best_pep (by sequence or modified sequence, depending on algorithm settings)
+     * @param[in,out] best_pep (mod.) sequence to charge to pointer of best PSM
+     * @param[in] candidates the best PSM of each spectrum; must outlive @p best_pep
+     * @param[in] higher_better if for this score type higher is better
      */
     void aggregatePeptideScores_(
         SequenceToChargeToPSM& best_pep,
-        PeptideIdentificationList& pep_ids,
-        const std::string& overall_score_type,
-        bool higher_better,
-        const std::string& run_id) const;
+        const std::vector<PeptideCandidate>& candidates,
+        bool higher_better) const;
 
     /**
      * @brief aggregates and updates protein scores based on aggregation settings and aggregated peptide level results in

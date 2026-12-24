@@ -80,6 +80,20 @@ different engines or engine versions, normalize the scores first, for example:
 - compute posterior error probabilities with IDPosteriorErrorProbability, or
 - select a common score with IDScoreSwitcher.
 
+The contract also holds for the identification data of a feature or consensus map:
+
+- The tools above read search results, not maps. Normalize the scores first, then assign the results
+  with IDMapper to features that have no identifications yet.
+- A featureXML or consensusXML file whose identifications have different scores (or the same score from
+  two versions of a tool) cannot be loaded. Repeat the assignment as above to get a map that can.
+- The feature linkers compare the scores of all maps before they start.
+- AccurateMassSearch needs features without other identifications. A map can be searched more than once
+  (e.g. for both ion modes) with `-algorithm:id_format legacy` for every search. With `ID`, a run has
+  more scores than a featureXML file can declare, so a stored result cannot be searched again.
+
+Violations throw `Exception::IncompatibleScores` (an `Exception::InvalidValue`), and tools exit with
+`INCOMPATIBLE_INPUT_DATA`.
+
 A derived score belongs to the tool that computed it, not to the search engine.
 IDPosteriorErrorProbability and FalseDiscoveryRate record themselves with
 `ProteinIdentification::setScoreSoftware()` (search parameters `ScoreSoftware:<score type>`),
@@ -315,19 +329,11 @@ existing bundle of the same kind or an empty directory is replaced (other files 
 other existing path is left alone. Maps without native identification data write neither part.
 
 AccurateMassSearch writes its ID-format annotations (`-out_annotation *.featureparquet`) this way;
-unmatched masses are queries without candidates. Repeated searches of one map add a run each. TextExporter and
-MzTabExporter convert the native identifications of a map bundle for their output. Tools that work on the peptide
-identifications of a map do not change native ones: IDFilter and IDConflictResolver stop with an error for a map
-that has them, and the FeatureLinker tools warn and write the linked features without them. Convert such a bundle
-to featureXML or consensusXML with FileConverter first.
+unmatched masses are queries without candidates. Repeated searches of one map add a run each.
 
-featureXML and consensusXML hold legacy identifications only. A map with native identification data
-and no legacy identifications is written with the native ones converted
-(`IdentificationDataConverter::exportFeatureIDs`/`exportConsensusIDs`) instead of losing them. A map
-with both is rejected (`Exception::InvalidParameter`), as its legacy identifications may be stale:
-convert it with `exportFeatureIDs`/`exportConsensusIDs` (`clear_original = true`), or clear one of the
-two. Legacy identifications here are peptide identifications of features, subordinates or consensus
-features, unassigned peptide identifications and protein identifications.
+featureXML and consensusXML hold peptide and protein identifications: the identification data of a
+map is written converted (`IdentificationDataConverter::exportMapIdentifications`), and loading
+imports them into the identification data of the map (`importMapIdentifications`).
 
 ## Conversion to and from the established classes
 
@@ -371,15 +377,16 @@ definitions of the inference result (protein, group and input score) are stored 
 `identification:inference:*` metadata of the protein run, and import restores them.
 
 `IdentificationDataConverter` keeps the RNA and compound conventions of idXML and mzTab, and
-converts feature annotations (`importFeatureIDs`, `exportFeatureIDs`). A compound hit without the
-`identification:name`, `identification:formula` or `identification:adduct_formula` values that
-export writes gets that detail from the AccurateMassSearch meta values (`description`,
-`chemical_formula`, `adduct`), which OpenMS 3.6 wrote for compound runs and AccurateMassSearch
-still writes next to the details; a formula or adduct that does not parse, or an adduct of another
-charge than the hit, stays metadata only. A hit of AccurateMassSearch's legacy annotation stands for
-all database entries of its formula and adduct and lists one name per entry; with several entries it
-gets formula and adduct but no name. `exportIDs` writes peptide
-runs through `toLegacy`, and oligonucleotide and compound runs in the idXML convention. With a
+converts the identifications of feature and consensus maps (`importMapIdentifications`,
+`exportMapIdentifications`). A compound hit without the `identification:name`,
+`identification:formula` or `identification:adduct_formula` values that export writes gets that
+detail from the AccurateMassSearch meta values (`description`, `chemical_formula`, `adduct`), which
+OpenMS 3.6 wrote for compound runs and AccurateMassSearch still writes next to the details; a
+formula or adduct that does not parse, or an adduct of another charge than the hit, stays metadata
+only. A hit of AccurateMassSearch's legacy annotation stands for all database entries of its
+formula and adduct and lists one name per entry; with several entries it gets formula and adduct
+but no name. `exportIDs` writes peptide runs through `toLegacy`, and oligonucleotide and compound
+runs in the idXML convention. With a
 `LossPolicy` it is strict in the same way: what the legacy classes cannot hold (e.g. the definition
 of a second score such as a q-value, whose values stay meta values of the hits; source identifiers;
 database metadata; a second database of a run) is rejected, or with `LossPolicy::ALLOW` returned as
@@ -393,6 +400,10 @@ of idXML in their convention (`molecule_type`, `label`).
 and other formats through strict export. Reading a bundle into protein and peptide identifications, as most TOPP
 tools do, is strict as well: if they cannot hold everything, the error lists what would be lost, and
 `IDFileConverter -allow_loss` converts the bundle without it.
+
+Import needs the score type of every peptide identification with hits, because it names the primary
+score of the run; identifications without one (e.g. a hand-written idXML file) are rejected. TOPPView
+loads identification files through this import and reports such a file as not loadable.
 
 TOPP tools using the owning model: IDMerger merges native bundles (its options `add_to`, `pepxml_protxml` and
 `merge_proteins_add_PSMs` work on peptide identifications), and MapAlignerIdentification aligns them; NucleicAcidSearchEngine writes its digest and results as native
@@ -434,9 +445,8 @@ losses; with the flag `-allow_loss` it converts and reports each loss as a warni
     ```
 
     For a consensus map, use `ConsensusMap`, `exportConsensusIDs()` and `ConsensusXMLFile`. In this
-    version, load the featureXML (consensusXML) with `FeatureXMLFile` (`ConsensusXMLFile`) and move its
-    identifications into the identification data of the map with
-    `IdentificationDataConverter::importFeatureIDs()` (`importConsensusIDs()`); `.featureparquet`
+    version, loading the featureXML (consensusXML) with `FeatureXMLFile` (`ConsensusXMLFile`) imports
+    its identifications into the identification data of the map; `.featureparquet`
     (`.consensusparquet`) then stores them natively. `IdentificationDataMigration_test` checks a
     feature map with compound identifications converted this way. Their representation is the
     database identifier. Import takes name, formula and adduct from the meta values that

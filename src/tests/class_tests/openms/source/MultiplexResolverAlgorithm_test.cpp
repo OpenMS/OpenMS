@@ -8,12 +8,15 @@
 
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CONCEPT/ClassTest.h>
+#include <set>
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/FEATUREFINDER/MultiplexResolverAlgorithm.h>
 #include <OpenMS/FORMAT/MzMLFile.h>
 #include <OpenMS/KERNEL/ConsensusMap.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
+#include <OpenMS/NativeIdentificationTest.h>
 #include <OpenMS/test_config.h>
 #include <algorithm>
 #include <cmath>
@@ -55,6 +58,19 @@ PeptideIdentification makeId(const std::string& sequence, int charge, Size map_i
   return id;
 }
 
+/// Give the consensus features of @p map the identifications @p ids (index of the feature, identification) as its
+/// native identification data
+void identify(ConsensusMap& map, const std::vector<std::pair<Size, PeptideIdentification>>& ids)
+{
+  MapPeptideIdentifications mapped;
+  for (const auto& [index, id] : ids)
+  {
+    mapped.features[{index}].push_back(id);
+  }
+  Internal::ClassTest::addSearchRun(mapped);
+  Internal::ClassTest::setIdentifications(map, mapped);
+}
+
 ConsensusMap makeDuplexMap()
 {
   ConsensusMap map;
@@ -65,6 +81,7 @@ ConsensusMap makeDuplexMap()
   map.getColumnHeaders()[1].filename = "run.mzML";
   map.getColumnHeaders()[1].label = "Lys8Arg10";
   map.getColumnHeaders()[1].setMetaValue("channel_id", 1);
+  MapPeptideIdentifications ids;
 
   // A: complete doublet (Lys8 shift), heavy peptide identified
   {
@@ -75,7 +92,7 @@ ConsensusMap makeDuplexMap()
     cf.setIntensity(300.0);
     cf.insert(makeHandle(0, 100.0, 500.0, 2, 100.0));
     cf.insert(makeHandle(1, 100.0, 500.0 + LYS8 / 2, 2, 200.0));
-    cf.getPeptideIdentifications().push_back(makeId("PEPTIDEK(Label:13C(6)15N(2))", 2, 1));
+    ids.features[{map.size()}].push_back(makeId("PEPTIDEK(Label:13C(6)15N(2))", 2, 1));
     map.push_back(cf);
   }
   // B: only the heavy partner was detected; nothing blacklisted around the light position
@@ -86,7 +103,7 @@ ConsensusMap makeDuplexMap()
     cf.setCharge(2);
     cf.setIntensity(50.0);
     cf.insert(makeHandle(0, 200.0, 600.0, 2, 50.0));
-    cf.getPeptideIdentifications().push_back(makeId("AAAAK(Label:13C(6)15N(2))", 2, 0));
+    ids.features[{map.size()}].push_back(makeId("AAAAK(Label:13C(6)15N(2))", 2, 0));
     map.push_back(cf);
   }
   // C: doublet with an Arg10 shift, but the sequence carries a Lys8 label -> conflict
@@ -98,7 +115,7 @@ ConsensusMap makeDuplexMap()
     cf.setIntensity(300.0);
     cf.insert(makeHandle(0, 300.0, 700.0, 2, 100.0));
     cf.insert(makeHandle(1, 300.0, 700.0 + ARG10 / 2, 2, 200.0));
-    cf.getPeptideIdentifications().push_back(makeId("AAAAK(Label:13C(6)15N(2))", 2, 1));
+    ids.features[{map.size()}].push_back(makeId("AAAAK(Label:13C(6)15N(2))", 2, 1));
     map.push_back(cf);
   }
   // D: no identification -> conflict output, unchanged
@@ -120,10 +137,12 @@ ConsensusMap makeDuplexMap()
     cf.setCharge(2);
     cf.setIntensity(50.0);
     cf.insert(makeHandle(0, 500.0, 900.0, 2, 50.0));
-    cf.getPeptideIdentifications().push_back(makeId("AAAAR(Label:13C(6)15N(4))", 2, 0));
+    ids.features[{map.size()}].push_back(makeId("AAAAR(Label:13C(6)15N(4))", 2, 0));
     map.push_back(cf);
   }
   map.applyMemberFunction(&UniqueIdInterface::setUniqueId);
+  Internal::ClassTest::addSearchRun(ids);
+  Internal::ClassTest::setIdentifications(map, ids);
   return map;
 }
 
@@ -143,7 +162,7 @@ START_SECTION(MultiplexResolverAlgorithm())
   delete ptr;
 END_SECTION
 
-START_SECTION((void resolve(const ConsensusMap& map_in, ConsensusMap& map_out, ConsensusMap& map_conflicts, const MSExperiment& blacklist = MSExperiment()) const))
+START_SECTION((void resolve(const ConsensusMap& map_in, ConsensusMap& map_out, ConsensusMap& map_conflicts, const MSExperiment& blacklist = MSExperiment(), bool keep_conflicting_identifications = false) const))
 {
   MultiplexResolverAlgorithm resolver;
 
@@ -175,7 +194,7 @@ START_SECTION((void resolve(const ConsensusMap& map_in, ConsensusMap& map_out, C
   // A: unchanged
   TEST_EQUAL(out[0].size(), 2)
   TEST_REAL_SIMILAR(out[0].getMZ(), 500.0)
-  TEST_EQUAL(out[0].getPeptideIdentifications().size(), 1)
+  TEST_EQUAL(Internal::ClassTest::peptidesOf(out, {0}).size(), 1)
 
   // B: completed with a zero-intensity light dummy; the detected feature moved to column 1
   {
@@ -193,7 +212,7 @@ START_SECTION((void resolve(const ConsensusMap& map_in, ConsensusMap& map_out, C
     TEST_REAL_SIMILAR(it->getMZ(), 600.0)
     TEST_REAL_SIMILAR(it->getIntensity(), 50.0)
     // the new map index of the identified feature is recorded on the hit
-    TEST_EQUAL((int)cf.getPeptideIdentifications()[0].getHits()[0].getMetaValue("map_index"), 1)
+    TEST_EQUAL((int)Internal::ClassTest::peptidesOf(out, {1})[0].getHits()[0].getMetaValue("map_index"), 1)
   }
 
   // E: completed, but the light dummy is not quantifiable because its region was blacklisted
@@ -211,9 +230,9 @@ START_SECTION((void resolve(const ConsensusMap& map_in, ConsensusMap& map_out, C
 
   // C and D went to the conflicts, unchanged
   TEST_REAL_SIMILAR(conflicts[0].getMZ(), 700.0)
-  TEST_EQUAL(conflicts[0].getPeptideIdentifications().size(), 1)
+  TEST_EQUAL(Internal::ClassTest::peptidesOf(conflicts, {0}).size(), 1)
   TEST_REAL_SIMILAR(conflicts[1].getMZ(), 800.0)
-  TEST_EQUAL(conflicts[1].getPeptideIdentifications().size(), 0)
+  TEST_EQUAL(Internal::ClassTest::peptidesOf(conflicts, {1}).size(), 0)
 
   // without a blacklist, E's dummy is reported as absent (0) instead of not quantifiable (NaN)
   ConsensusMap out2, conflicts2;
@@ -236,8 +255,11 @@ START_SECTION((void resolve(const ConsensusMap& map_in, ConsensusMap& map_out, C
     cf.setCharge(2);
     cf.insert(makeHandle(0, 100.0, 500.0, 2, 100.0));
     cf.insert(makeHandle(1, 100.0, 500.0 + (LYS8 + ARG10) / 2, 2, 200.0));
-    cf.getPeptideIdentifications().push_back(makeId("PEPTIDEK(Label:13C(6)15N(2))AAR(Label:13C(6)15N(4))", 2, 1));
+    MapPeptideIdentifications ids2;
+    ids2.features[{0}].push_back(makeId("PEPTIDEK(Label:13C(6)15N(2))AAR(Label:13C(6)15N(4))", 2, 1));
     in2.push_back(cf);
+    Internal::ClassTest::addSearchRun(ids2);
+    Internal::ClassTest::setIdentifications(in2, ids2);
 
     ConsensusMap out3, conflicts3;
     resolver.resolve(in2, out3, conflicts3);
@@ -268,13 +290,13 @@ START_SECTION((void resolve(const ConsensusMap& map_in, ConsensusMap& map_out, C
     singlet.setMZ(500.0);
     singlet.setCharge(2);
     singlet.insert(makeHandle(0, 100.0, 500.0, 2, 100.0));
-    singlet.getPeptideIdentifications().push_back(makeId("PEPTIDEKAAR", 2, 0));
     in_kr.push_back(singlet);
     // a doublet at the Lys8 shift cannot be this peptide
     ConsensusFeature lys8_doublet = singlet;
     lys8_doublet.setRT(200.0);
     lys8_doublet.insert(makeHandle(1, 200.0, 500.0 + LYS8 / 2, 2, 100.0));
     in_kr.push_back(lys8_doublet);
+    identify(in_kr, {{0, makeId("PEPTIDEKAAR", 2, 0)}, {1, makeId("PEPTIDEKAAR", 2, 0)}});
 
     ConsensusMap out_kr, conflicts_kr;
     resolver_kr.resolve(in_kr, out_kr, conflicts_kr);
@@ -295,40 +317,133 @@ START_SECTION((void resolve(const ConsensusMap& map_in, ConsensusMap& map_out, C
   // an identification without the 'map_index' annotation cannot be resolved
   {
     ConsensusMap in3 = makeDuplexMap();
-    in3[0].getPeptideIdentifications()[0].removeMetaValue("map_index");
+    auto ids3 = Internal::ClassTest::identificationsOf(in3);
+    ids3.features[{0}][0].removeMetaValue("map_index");
+    Internal::ClassTest::setIdentifications(in3, ids3);
     ConsensusMap out4, conflicts4;
     TEST_EXCEPTION(Exception::MissingInformation, resolver.resolve(in3, out4, conflicts4))
   }
 }
 END_SECTION
 
-START_SECTION((std::vector<bool> checkIdentifications(const ConsensusFeature& consensus) const))
+START_SECTION(([EXTRA] resolve() on identification data))
+{
+  // the outputs get the identification data of the input
+  ConsensusMap in = makeDuplexMap();
+  auto ids = Internal::ClassTest::identificationsOf(in);
+  ids.unassigned.push_back(makeId("AAAAK", 2, 0));
+  Internal::ClassTest::addSearchRun(ids);
+  Internal::ClassTest::setIdentifications(in, ids);
+  MultiplexResolverAlgorithm resolver;
+  ConsensusMap out, conflicts;
+  resolver.resolve(in, out, conflicts);
+  ABORT_IF(out.size() != 3 || conflicts.size() != 2)
+
+  // each output keeps the identifications of its consensus features and the unassigned one of the input
+  TEST_EQUAL(out.getIdentificationData().getRuns()[0].getNumberOfIdentifications(), 4)
+  TEST_EQUAL(conflicts.getIdentificationData().getRuns()[0].getNumberOfIdentifications(), 2)
+  TEST_EQUAL(out.getUnassignedIdentifications().size(), 1)
+  TEST_EQUAL(conflicts.getUnassignedIdentifications().size(), 1)
+
+  // the new map index of the identified feature of a completed multiplet is recorded on its match
+  const auto completed = out[1].getLinkedIdentifications(out.getIdentificationData());
+  ABORT_IF(completed.size() != 1 || completed[0].matches.empty())
+  TEST_EQUAL((int)completed[0].matches[0]->getMetaValue("map_index"), 1)
+  const auto unchanged = out[0].getLinkedIdentifications(out.getIdentificationData());
+  ABORT_IF(unchanged.size() != 1 || unchanged[0].matches.empty())
+  TEST_EQUAL(unchanged[0].matches[0]->metaValueExists("map_index"), false)
+  // the input is not changed
+  TEST_EQUAL(in[1].getLinkedIdentifications(in.getIdentificationData())[0].matches[0]->metaValueExists("map_index"), false)
+
+  // with keep_conflicting_identifications, the resolved output keeps those of the conflicting multiplets as unassigned ones
+  ConsensusMap kept_out, kept_conflicts;
+  resolver.resolve(in, kept_out, kept_conflicts, MSExperiment(), true);
+  TEST_EQUAL(kept_out.size(), 3)
+  TEST_EQUAL(kept_out.getIdentificationData().getRuns()[0].getNumberOfIdentifications(), 5)
+  TEST_EQUAL(kept_out.getUnassignedIdentifications().size(), 2)
+  TEST_EQUAL(kept_conflicts.getIdentificationData().getRuns()[0].getNumberOfIdentifications(), 2)
+  // the identifications of the conflicting multiplets are those that the conflict output links
+  std::set<IdentificationData::QueryReference> conflicting;
+  for (const auto& cf : kept_conflicts)
+  {
+    for (const auto& entry : cf.getLinkedIdentifications(kept_conflicts.getIdentificationData()))
+    {
+      conflicting.insert({entry.run->getUuid(), entry.query->getId()});
+    }
+  }
+  TEST_EQUAL(conflicting.size(), 1)
+  Size found = 0;
+  for (const auto& entry : kept_out.getUnassignedIdentifications())
+  {
+    found += conflicting.count({entry.run->getUuid(), entry.query->getId()});
+  }
+  TEST_EQUAL(found, 1)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] resolve() keeps the identifications of conflicting multiplets on request (as peptide identifications)))
+{
+  using namespace Internal::ClassTest;
+  ConsensusMap in = makeDuplexMap();
+  MultiplexResolverAlgorithm resolver;
+  ConsensusMap out, conflicts;
+  resolver.resolve(in, out, conflicts);
+  const Size unassigned = unassignedOf(out).size();
+  Size conflicting = 0;
+  for (Size i = 0; i < conflicts.size(); ++i) { conflicting += peptidesOf(conflicts, {i}).size(); }
+  TEST_EQUAL(conflicting > 0, true)
+  resolver.resolve(in, out, conflicts, MSExperiment(), true);
+  TEST_EQUAL(unassignedOf(out).size(), unassigned + conflicting)
+  TEST_EQUAL(out.size(), 3)
+}
+END_SECTION
+
+START_SECTION((std::vector<bool> checkIdentifications(const ConsensusFeature& consensus, const IdentificationData& data) const))
 {
   MultiplexResolverAlgorithm resolver;
   // a Lys8 doublet carrying: the light peptide on the light feature (consistent), a better-scoring
   // Arg10-labelled peptide on the light feature (its heavy partner would sit at the Arg10 shift),
   // the heavy peptide on the heavy feature (consistent), an identification naming no handle,
-  // one without map index and one without hits
+  // one without map index and one without matches
   ConsensusFeature cf;
   cf.setRT(100.0);
   cf.setMZ(500.0);
   cf.setCharge(2);
   cf.insert(makeHandle(0, 100.0, 500.0, 2, 100.0));
   cf.insert(makeHandle(1, 100.0, 500.0 + LYS8 / 2, 2, 200.0));
-  cf.getPeptideIdentifications().push_back(makeId("PEPTIDEK", 2, 0));
+  // a duplex map with the multiplet, which links @p peptides
+  const auto map_with = [&cf](const PeptideIdentificationList& peptides)
+  {
+    ConsensusMap map;
+    map.setExperimentType("labeled_MS1");
+    map.getColumnHeaders() = makeDuplexMap().getColumnHeaders();
+    map.push_back(cf);
+    map.applyMemberFunction(&UniqueIdInterface::setUniqueId);
+    MapPeptideIdentifications ids;
+    ids.features[{0}] = peptides;
+    Internal::ClassTest::addSearchRun(ids);
+    Internal::ClassTest::setIdentifications(map, ids);
+    return map;
+  };
+  PeptideIdentificationList peptides;
+  peptides.push_back(makeId("PEPTIDEK", 2, 0));
   PeptideIdentification wrong = makeId("PEPTIDER(Label:13C(6)15N(4))", 2, 0);
   wrong.getHits()[0].setScore(0.001);
-  cf.getPeptideIdentifications().push_back(wrong);
-  cf.getPeptideIdentifications().push_back(makeId("PEPTIDEK(Label:13C(6)15N(2))", 2, 1));
-  cf.getPeptideIdentifications().push_back(makeId("PEPTIDEK", 2, 5));
+  peptides.push_back(wrong);
+  peptides.push_back(makeId("PEPTIDEK(Label:13C(6)15N(2))", 2, 1));
+  peptides.push_back(makeId("PEPTIDEK", 2, 5));
   PeptideIdentification no_index = makeId("PEPTIDEK", 2, 0);
   no_index.removeMetaValue("map_index");
-  cf.getPeptideIdentifications().push_back(no_index);
-  PeptideIdentification no_hits;
-  no_hits.setMetaValue("map_index", 0);
-  cf.getPeptideIdentifications().push_back(no_hits);
+  peptides.push_back(no_index);
+  PeptideIdentification no_hits = makeId("PEPTIDEK", 2, 0);
+  no_hits.setHits({});
+  peptides.push_back(no_hits);
+  const ConsensusMap map = map_with(peptides);
+  // in the order of the peptide identifications
+  ABORT_IF(Internal::ClassTest::peptidesOf(map, {0}).size() != 6)
+  TEST_EQUAL(Internal::ClassTest::peptidesOf(map, {0})[1].getHits()[0].getSequence().toString(), "PEPTIDER(Label:13C(6)15N(4))")
 
-  const std::vector<bool> consistent = resolver.checkIdentifications(cf);
+  const std::vector<bool> consistent = resolver.checkIdentifications(map[0], map.getIdentificationData());
   TEST_EQUAL(consistent.size(), 6)
   TEST_TRUE(consistent[0])
   TEST_FALSE(consistent[1])
@@ -338,34 +453,27 @@ START_SECTION((std::vector<bool> checkIdentifications(const ConsensusFeature& co
   TEST_FALSE(consistent[5])
 
   // the same verdict as resolve() reaches for the first identification
-  ConsensusMap in;
-  in.setExperimentType("labeled_MS1");
-  in.getColumnHeaders() = makeDuplexMap().getColumnHeaders();
-  ConsensusFeature only_wrong = cf;
-  only_wrong.getPeptideIdentifications().clear();
-  only_wrong.getPeptideIdentifications().push_back(wrong);
-  in.push_back(only_wrong);
   ConsensusMap out, conflicts;
-  resolver.resolve(in, out, conflicts);
+  resolver.resolve(map_with({wrong}), out, conflicts);
   TEST_EQUAL(out.size(), 0)
   TEST_EQUAL(conflicts.size(), 1)
 
   // a multiplet without features has nothing to agree with
-  TEST_EQUAL(resolver.checkIdentifications(ConsensusFeature()).size(), 0)
+  TEST_EQUAL(resolver.checkIdentifications(ConsensusFeature(), map.getIdentificationData()).size(), 0)
 
   // a light peptide with K and R fits the doublet at the Lys8 + Arg10 shift, not the one at the Lys8 shift
   {
     Param p = resolver.getParameters();
     p.setValue("algorithm:max_nr_labelled_aas", 1);
     resolver.setParameters(p);
+    ConsensusMap doublets;
     ConsensusFeature lys8_doublet;
     lys8_doublet.setRT(100.0);
     lys8_doublet.setMZ(500.0);
     lys8_doublet.setCharge(2);
     lys8_doublet.insert(makeHandle(0, 100.0, 500.0, 2, 100.0));
     lys8_doublet.insert(makeHandle(1, 100.0, 500.0 + LYS8 / 2, 2, 200.0));
-    lys8_doublet.getPeptideIdentifications().push_back(makeId("PEPTIDEKAAR", 2, 0));
-    TEST_FALSE(resolver.checkIdentifications(lys8_doublet)[0])
+    doublets.push_back(lys8_doublet);
 
     ConsensusFeature kr_doublet;
     kr_doublet.setRT(100.0);
@@ -373,8 +481,10 @@ START_SECTION((std::vector<bool> checkIdentifications(const ConsensusFeature& co
     kr_doublet.setCharge(2);
     kr_doublet.insert(makeHandle(0, 100.0, 500.0, 2, 100.0));
     kr_doublet.insert(makeHandle(1, 100.0, 500.0 + (LYS8 + ARG10) / 2, 2, 200.0));
-    kr_doublet.getPeptideIdentifications().push_back(makeId("PEPTIDEKAAR", 2, 0));
-    TEST_TRUE(resolver.checkIdentifications(kr_doublet)[0])
+    doublets.push_back(kr_doublet);
+    identify(doublets, {{0, makeId("PEPTIDEKAAR", 2, 0)}, {1, makeId("PEPTIDEKAAR", 2, 0)}});
+    TEST_FALSE(resolver.checkIdentifications(doublets[0], doublets.getIdentificationData())[0])
+    TEST_TRUE(resolver.checkIdentifications(doublets[1], doublets.getIdentificationData())[0])
   }
 }
 END_SECTION
@@ -580,17 +690,19 @@ END_SECTION
 START_SECTION((static OwnerRelation classifyBlacklistOwner(UInt64 owner, const ConsensusFeature& consensus, const OwnerPeptides& peptides)))
 {
   using Relation = MultiplexResolverAlgorithm::OwnerRelation;
-  auto multiplet = [](UInt64 id, int charge, const std::string& sequence)
+  ConsensusMap map;
+  std::vector<std::pair<Size, PeptideIdentification>> ids;
+  // a multiplet, to be added to the map next
+  auto multiplet = [&](UInt64 id, int charge, const std::string& sequence)
   {
     ConsensusFeature cf;
     cf.setCharge(charge);
     FeatureHandle h = makeHandle(0, 100.0, 500.0, charge, 100.0);
     h.setUniqueId(id);
     cf.insert(h);
-    if (!sequence.empty()) { cf.getPeptideIdentifications().push_back(makeId(sequence, charge, 0)); }
+    if (!sequence.empty()) { ids.emplace_back(map.size(), makeId(sequence, charge, 0)); }
     return cf;
   };
-  ConsensusMap map;
   ConsensusFeature own = multiplet(11, 2, "PEPTIDEK");
   own.insert(makeHandle(1, 100.0, 500.0 + LYS8 / 2, 2, 0.0)); // a dummy (no unique id) changes nothing
   map.push_back(own);
@@ -599,6 +711,7 @@ START_SECTION((static OwnerRelation classifyBlacklistOwner(UInt64 owner, const C
   map.push_back(multiplet(14, 2, "EPPTIDEK"));                     // same composition, other sequence
   map.push_back(multiplet(15, 2, "PEPTM(Oxidation)IDEK"));         // other modification state
   map.push_back(multiplet(16, 2, ""));                             // unidentified
+  identify(map, ids);
 
   MultiplexResolverAlgorithm resolver;
   const MultiplexResolverAlgorithm::OwnerPeptides peptides = resolver.ownerPeptides(map);
@@ -623,10 +736,10 @@ START_SECTION((static OwnerRelation classifyBlacklistOwner(UInt64 owner, const C
 }
 END_SECTION
 
-START_SECTION((std::string peptideKey(const PeptideHit& hit, int charge) const))
+START_SECTION((std::string peptideKey(const std::string& sequence, int charge) const))
 {
   MultiplexResolverAlgorithm resolver; // [][Lys8,Arg10]
-  auto key = [&](const std::string& sequence, int charge) { return resolver.peptideKey(makeId(sequence, charge, 0).getHits()[0], charge); };
+  auto key = [&](const std::string& sequence, int charge) { return resolver.peptideKey(AASequence::fromString(sequence).toString(), charge); };
   TEST_EQUAL(key("PEPTIDEK", 2), "PEPTIDEK/2")
   TEST_EQUAL(key("PEPTIDEK(Label:13C(6)15N(2))", 2), "PEPTIDEK/2")              // the label states of a peptide share it
   TEST_EQUAL(key("PEPTIDEKR(Label:13C(6)15N(4))", 2), key("PEPTIDEKR", 2))
@@ -642,8 +755,8 @@ START_SECTION((std::string peptideKey(const PeptideHit& hit, int charge) const))
   FeatureHandle h = makeHandle(0, 100.0, 500.0, 2, 100.0);
   h.setUniqueId(21);
   cf.insert(h);
-  cf.getPeptideIdentifications().push_back(makeId("PEPTIDEK(Label:13C(6)15N(2))", 2, 0));
   map.push_back(cf);
+  identify(map, {{0, makeId("PEPTIDEK(Label:13C(6)15N(2))", 2, 0)}});
   TEST_EQUAL(resolver.ownerPeptides(map).at(21), key("PEPTIDEK", 2))
 
   // labels of other configurations: Dimethyl sits on the N-terminus as well
@@ -651,9 +764,9 @@ START_SECTION((std::string peptideKey(const PeptideHit& hit, int charge) const))
   Param p = dimethyl.getParameters();
   p.setValue("algorithm:labels", "[Dimethyl0][Dimethyl6]");
   dimethyl.setParameters(p);
-  const PeptideHit light = makeId(".(Dimethyl)PEPTIDEK(Dimethyl)", 2, 0).getHits()[0];
-  const PeptideHit heavy = makeId(".(Dimethyl:2H(4)13C(2))PEPTIDEK(Dimethyl:2H(4)13C(2))", 2, 0).getHits()[0];
-  const PeptideHit other = makeId(".(Dimethyl)EPPTIDEK(Dimethyl)", 2, 0).getHits()[0];
+  const std::string light = AASequence::fromString(".(Dimethyl)PEPTIDEK(Dimethyl)").toString();
+  const std::string heavy = AASequence::fromString(".(Dimethyl:2H(4)13C(2))PEPTIDEK(Dimethyl:2H(4)13C(2))").toString();
+  const std::string other = AASequence::fromString(".(Dimethyl)EPPTIDEK(Dimethyl)").toString();
   TEST_EQUAL(dimethyl.peptideKey(light, 2), dimethyl.peptideKey(heavy, 2))
   TEST_NOT_EQUAL(dimethyl.peptideKey(light, 2), dimethyl.peptideKey(other, 2))
 }
@@ -664,6 +777,7 @@ START_SECTION((static OwnerRelation classifyBlacklistOwner(UInt64 owner, const s
   using Relation = MultiplexResolverAlgorithm::OwnerRelation;
   MultiplexResolverAlgorithm resolver;
   ConsensusMap map;
+  std::vector<std::pair<Size, PeptideIdentification>> ids;
   auto add = [&](UInt64 id, const std::string& sequence)
   {
     ConsensusFeature cf;
@@ -671,15 +785,16 @@ START_SECTION((static OwnerRelation classifyBlacklistOwner(UInt64 owner, const s
     FeatureHandle h = makeHandle(0, 100.0, 500.0, 2, 100.0);
     h.setUniqueId(id);
     cf.insert(h);
-    if (!sequence.empty()) { cf.getPeptideIdentifications().push_back(makeId(sequence, 2, 0)); }
+    if (!sequence.empty()) { ids.emplace_back(map.size(), makeId(sequence, 2, 0)); }
     map.push_back(cf);
   };
   add(31, "PEPTIDEK(Label:13C(6)15N(2))"); // the peptide, in another label state
   add(32, "EPPTIDEK");                     // another peptide
   add(33, "");                             // unidentified
+  identify(map, ids);
   const MultiplexResolverAlgorithm::OwnerPeptides peptides = resolver.ownerPeptides(map);
   // a peptide without a multiplet of its own, e.g. an identification that mapped onto none
-  const std::string peptide = resolver.peptideKey(makeId("PEPTIDEK", 2, 0).getHits()[0], 2);
+  const std::string peptide = resolver.peptideKey("PEPTIDEK", 2);
   auto classify = [&](UInt64 owner) { return MultiplexResolverAlgorithm::classifyBlacklistOwner(owner, peptide, peptides); };
   TEST_TRUE(classify(UniqueIdInterface::INVALID) == Relation::ORPHAN)
   TEST_TRUE(classify(31) == Relation::SAME_PEPTIDE)
@@ -693,7 +808,11 @@ START_SECTION(([EXTRA] resolve with a blacklist that records owners))
 {
   // E: only the heavy channel of AAAAR (Arg10) detected at RT 500; its light channel is missing at 900 - ARG10/2.
   // S: the light channel of the same peptide, detected on its own; F: another peptide; U: an unidentified multiplet.
-  auto multiplet = [](UInt64 id, double rt, double mz, const std::string& sequence)
+  ConsensusMap in = makeDuplexMap();
+  in.clear(false);
+  std::vector<std::pair<Size, PeptideIdentification>> ids;
+  // a multiplet, to be added to the map next
+  auto multiplet = [&](UInt64 id, double rt, double mz, const std::string& sequence)
   {
     ConsensusFeature cf;
     cf.setRT(rt);
@@ -703,17 +822,16 @@ START_SECTION(([EXTRA] resolve with a blacklist that records owners))
     FeatureHandle h = makeHandle(0, rt, mz, 2, 50.0);
     h.setUniqueId(id);
     cf.insert(h);
-    if (!sequence.empty()) { cf.getPeptideIdentifications().push_back(makeId(sequence, 2, 0)); }
+    if (!sequence.empty()) { ids.emplace_back(in.size(), makeId(sequence, 2, 0)); }
     return cf;
   };
   const UInt64 E = 101, S = 201, F = 301, U = 401;
   const double dummy_mz = 900.0 - ARG10 / 2;
-  ConsensusMap in = makeDuplexMap();
-  in.clear(false);
   in.push_back(multiplet(E, 500.0, 900.0, "AAAAR(Label:13C(6)15N(4))"));
   in.push_back(multiplet(S, 520.0, dummy_mz, "AAAAR"));
   in.push_back(multiplet(F, 300.0, 700.0, "CCCCK"));
   in.push_back(multiplet(U, 400.0, 800.0, ""));
+  identify(in, ids);
 
   auto blacklistAt = [](double rt, double mz, UInt64 owner)
   {
@@ -783,15 +901,18 @@ START_SECTION(([EXTRA] resolve with a blacklist that records owners))
 
   // a channel added for an identification (intensity 0, no unique id) is checked with owners only, also in a complete multiplet
   {
-    ConsensusFeature added = multiplet(E, 500.0, dummy_mz, "AAAAR(Label:13C(6)15N(4))");
+    // E with its heavy channel detected and the light one added (the identification stays linked)
+    ConsensusMap in2 = in;
+    ConsensusFeature& added = in2[0];
+    added.setMZ(dummy_mz);
     added.setFeatures(ConsensusFeature::HandleSetType());
     FeatureHandle heavy = makeHandle(1, 500.0, 900.0, 2, 50.0);
     heavy.setUniqueId(E);
     added.insert(heavy);
     added.insert(makeHandle(0, 500.0, dummy_mz, 2, 0.0));
-    added.getPeptideIdentifications()[0].setMetaValue("map_index", 1);
-    ConsensusMap in2 = in;
-    in2[0] = added;
+    auto ids2 = Internal::ClassTest::identificationsOf(in2);
+    ids2.features[{0}][0].setMetaValue("map_index", 1);
+    Internal::ClassTest::setIdentifications(in2, ids2);
     auto addedChannel = [&](const MSExperiment& blacklist) -> double
     {
       ConsensusMap out, conflicts;

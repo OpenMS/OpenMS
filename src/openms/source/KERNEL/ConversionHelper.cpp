@@ -8,15 +8,18 @@
 
 #include <OpenMS/KERNEL/ConversionHelper.h>
 
+#include <OpenMS/CONCEPT/Exception.h>
+
 #include <algorithm>
+#include <numeric>
 
 namespace OpenMS
 {
   namespace
   {
-    /// The native counterpart of the legacy conversion: the identifications of the converted features are kept and
+    /// The identifications of the converted features are kept and
     /// marked with the map index, those of the other features and of subordinates are dropped, unassigned ones are kept.
-    void convertIdentifications(UInt64 map_index, const FeatureMap& input, Size n, ConsensusMap& output)
+    void convertIdentifications(UInt64 map_index, const FeatureMap& input, const std::vector<Size>& selected, ConsensusMap& output)
     {
       using ID = IdentificationData;
       auto data = input.getIdentificationData();
@@ -28,14 +31,14 @@ namespace OpenMS
         for (const auto& subordinate : feature.getSubordinates())
           self(self, subordinate);
       };
-      for (Size i = 0; i < input.size(); ++i)
+      for (const Feature& feature : input)
       {
-        collect(collect, input[i]);
-        if (i < n)
-        {
-          const auto queries = input[i].getLinkedIDQueries(data);
-          kept.insert(queries.begin(), queries.end());
-        }
+        collect(collect, feature);
+      }
+      for (Size i : selected)
+      {
+        const auto queries = input[i].getLinkedIDQueries(data);
+        kept.insert(queries.begin(), queries.end());
       }
       for (const auto& current : data.getRuns())
       {
@@ -73,8 +76,6 @@ namespace OpenMS
     {
       output_map.setUniqueId();
     }
-    output_map.setProteinIdentifications(input_map.getProteinIdentifications());
-    output_map.setUnassignedPeptideIdentifications(input_map.getUnassignedPeptideIdentifications());
     output_map.getIdentificationData() = input_map.getIdentificationData();
 
     for (Size i = 0; i < input_map.size(); ++i)
@@ -97,21 +98,36 @@ namespace OpenMS
                               Size n)
   {
     n = std::min(n, input_map.size());
+    std::vector<Size> selected(n);
+    std::iota(selected.begin(), selected.end(), Size(0));
+    convert(input_map_index, input_map, output_map, selected);
+  }
+
+  void MapConversion::convert(UInt64 const input_map_index,
+                              FeatureMap const& input_map,
+                              ConsensusMap& output_map,
+                              const std::vector<Size>& selected)
+  {
+    for (Size index : selected)
+    {
+      if (index >= input_map.size())
+      {
+        throw Exception::IndexOverflow(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, index, input_map.size());
+      }
+    }
 
     output_map.clear(true);
-    output_map.reserve(n);
+    output_map.reserve(selected.size());
 
     // An arguable design decision, see above.
     output_map.setUniqueId(input_map.getUniqueId());
 
-    for (UInt64 element_index = 0; element_index < n; ++element_index)
+    for (Size index : selected)
     {
-      output_map.emplace_back(input_map_index, input_map[element_index]);
+      output_map.emplace_back(input_map_index, input_map[index]);
     }
     output_map.getColumnHeaders()[input_map_index].size = static_cast<Size>(input_map.size());
-    output_map.setProteinIdentifications(input_map.getProteinIdentifications());
-    output_map.setUnassignedPeptideIdentifications(input_map.getUnassignedPeptideIdentifications());
-    convertIdentifications(input_map_index, input_map, n, output_map);
+    convertIdentifications(input_map_index, input_map, selected, output_map);
     output_map.updateRanges();
   }
 

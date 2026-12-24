@@ -11,8 +11,12 @@
 #include <OpenMS/FORMAT/MzTab.h>
 #include <OpenMS/METADATA/ID/IdentificationData.h>
 #include <OpenMS/METADATA/ID/IdentificationDataAdapter.h>
+#include <OpenMS/METADATA/ID/MapPeptideIdentifications.h>
+#include <functional>
 #include <optional>
 #include <set>
+#include <string>
+#include <vector>
 namespace OpenMS
 {
 class FeatureMap;
@@ -75,51 +79,65 @@ public:
   static IdentificationData::DatabaseId importSequences(IdentificationData::Run& run, const IdentificationData::Database& database,
                                                         const std::vector<FASTAFile::FASTAEntry>& fasta, const std::string& decoy_pattern = "");
   static void exportSequenceEvidence(const std::vector<IdentificationData::SequenceEvidence>& evidence, PeptideHit& hit);
+  /// The identifications of a map as peptide and protein identifications, apart from the map (see exportMapIdentifications())
+  using MapPeptideIdentifications = OpenMS::MapPeptideIdentifications;
   /**
-    @brief Turn the peptide identifications of a map into links to its identification data
-
-    With @p clear_original, the peptide identifications (also the unassigned ones) and the protein runs are removed.
-    @throw Exception::InvalidParameter if the map has peptide identifications and identification data; it is unchanged then
+    @brief The identifications of @p map (its identification data and the links of its features) as peptide and
+    protein identifications, as a writer of a format holding those writes them
   */
-  static void importFeatureIDs(FeatureMap& features, bool clear_original = true);
-  static void exportFeatureIDs(FeatureMap& features, bool clear_original = true);
-  /// importFeatureIDs() for a consensus map
-  static void importConsensusIDs(ConsensusMap& consensus, bool clear_original = true);
-  static void exportConsensusIDs(ConsensusMap& consensus, bool clear_original = true);
+  static MapPeptideIdentifications exportMapIdentifications(const FeatureMap& map);
+  static MapPeptideIdentifications exportMapIdentifications(const ConsensusMap& map);
+  /**
+    @brief Set the identification data of @p map and the links of its features (and subordinates) from peptide and
+    protein identifications (e.g. those of a file), replacing the identifications of @p map
+
+    @throw Exception::InvalidParameter if a path refers to no feature of @p map, or for identifications that
+    identification data cannot hold (see IdentificationDataAdapter::importLegacyMap())
+  */
+  static void importMapIdentifications(FeatureMap& map, const MapPeptideIdentifications& identifications);
+  static void importMapIdentifications(ConsensusMap& map, const MapPeptideIdentifications& identifications);
 
   /// @name Maps for code that works on identification data
   ///@{
-  /// Whether @p map has peptide or protein identifications (of features, subordinates or unassigned)
-  static bool hasPeptideIdentifications(const FeatureMap& map);
-  static bool hasPeptideIdentifications(const ConsensusMap& map);
   /**
-    @brief Read access to the identifications of a map as identification data
-
-    @return @p map if it has no peptide identifications, else @p converted: a copy of @p map with its peptide
-    identifications moved into its identification data (importFeatureIDs())
-
-    @throw Exception::InvalidParameter if @p map has peptide identifications and identification data
+    @brief The protein identifications of a map, as export writes them (exportMapIdentifications()), e.g. the protein
+    run of an inference result; its peptide identifications are not exported
   */
-  static const FeatureMap& withIdentificationData(const FeatureMap& map, std::optional<FeatureMap>& converted);
-  static const ConsensusMap& withIdentificationData(const ConsensusMap& map, std::optional<ConsensusMap>& converted);
+  static std::vector<ProteinIdentification> proteinIdentifications(const FeatureMap& map);
+  static std::vector<ProteinIdentification> proteinIdentifications(const ConsensusMap& map);
   /**
-    @brief Move the peptide identifications of a map into its identification data, for code that edits identification data
+    @brief Append the features of @p source to @p target with the identifications they link, e.g. the parts of a map
+    that parallel producers built separately
 
-    @return Whether @p map had peptide identifications, i.e. whether to move them back afterwards (exportFeatureIDs())
-    @throw Exception::InvalidParameter if @p map has peptide identifications and identification data
+    A run of @p source is appended to the run of @p target with the same identifier (see IdentificationData::Run::append()),
+    or added if @p target has none; the links of the appended features (and their subordinates) follow. Identifications
+    of @p source that no feature links are appended as well. Inference results of @p source are not.
+
+    @throw Exception::InvalidValue if runs with the same identifier differ in molecule kind or score definitions
   */
-  static bool moveToIdentificationData(FeatureMap& map);
-  static bool moveToIdentificationData(ConsensusMap& map);
+  static void appendFeatures(FeatureMap& target, const FeatureMap& source);
   /**
-    @brief Read access to the identifications of a map as peptide identifications, for code that writes them (e.g. featureXML)
+    @brief Give the identification runs of @p map that are in @p taken new UUIDs, so that its identifications stay apart
+    from those of the maps that took them when they are combined (e.g. when grouping features)
 
-    @return @p map if it has no identification data, else @p converted: a copy of @p map with its identification data
-    moved into peptide identifications (exportFeatureIDs())
+    The links of the features (and subordinates) and the inputs of inference results follow the new UUIDs. The UUIDs of
+    the runs of @p map are added to @p taken.
 
-    @throw Exception::InvalidParameter if @p map has peptide identifications and identification data
+    @return Whether a run got a new UUID
   */
-  static const FeatureMap& withPeptideIdentifications(const FeatureMap& map, std::optional<FeatureMap>& converted);
-  static const ConsensusMap& withPeptideIdentifications(const ConsensusMap& map, std::optional<ConsensusMap>& converted);
+  static bool makeRunsDistinct(FeatureMap& map, std::set<std::string>& taken);
+  static bool makeRunsDistinct(ConsensusMap& map, std::set<std::string>& taken);
+  /**
+    @brief The maps with each identification run in one map only (to combine their identifications, e.g. when
+    grouping features)
+
+    A run that is also in an earlier map gets a new UUID (see makeRunsDistinct()). Maps are copied only if one needs
+    to change.
+
+    @return @p maps, or @p converted holding all maps
+  */
+  static const std::vector<FeatureMap>& withDistinctRuns(const std::vector<FeatureMap>& maps, std::vector<FeatureMap>& converted);
+  static const std::vector<ConsensusMap>& withDistinctRuns(const std::vector<ConsensusMap>& maps, std::vector<ConsensusMap>& converted);
   ///@}
 };
 }

@@ -11,8 +11,13 @@
 
 #include <OpenMS/ANALYSIS/MAPMATCHING/MapAlignmentAlgorithmIdentification.h>
 #include <OpenMS/FORMAT/IdXMLFile.h>
+#include <OpenMS/DATASTRUCTURES/ListUtils.h>
+#include <OpenMS/DATASTRUCTURES/StringUtils.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 
+#include <functional>
 #include <iostream>
+#include <tuple>
 
 using namespace std;
 using namespace OpenMS;
@@ -389,7 +394,83 @@ START_SECTION([EXTRA] other references or a consensus if the automatic reference
 END_SECTION
 
 
-START_SECTION(([EXTRA] 'score_cutoff' filters peptide identifications in their score direction))
+START_SECTION([EXTRA] align() of feature and consensus maps uses their identifications as identification data)
+{
+  vector<vector<ProteinIdentification>> runs(2);
+  vector<PeptideIdentificationList> ids(2);
+  IdXMLFile().load(OPENMS_GET_TEST_DATA_PATH("MapAlignmentAlgorithmIdentification_test_1.idXML"), runs[0], ids[0]);
+  IdXMLFile().load(OPENMS_GET_TEST_DATA_PATH("MapAlignmentAlgorithmIdentification_test_2.idXML"), runs[1], ids[1]);
+  vector<TransformationDescription> expected;
+  aligner.align(ids, expected, 0);
+  ABORT_IF(expected.size() != 2 || expected[1].getDataPoints().empty())
+  // the data points of the second map, as "sequence:RT->reference RT" (shifted by @p offset)
+  auto points = [](const TransformationDescription& transform, double offset) {
+    vector<std::string> result;
+    for (const auto& point : transform.getDataPoints())
+      result.push_back(point.note + ":" + StringUtils::toStr(point.first + offset) + "->" + StringUtils::toStr(point.second + offset));
+    return ListUtils::concatenate(result, ",");
+  };
+
+  // the identifications unassigned: same data points as with the peptide identifications
+  // (a map needs a feature, else it counts as empty, see setReference())
+  vector<FeatureMap> maps(2);
+  vector<ConsensusMap> consensus(2);
+  for (Size i = 0; i < 2; ++i)
+  {
+    MapPeptideIdentifications unassigned;
+    unassigned.proteins = runs[i];
+    unassigned.unassigned = ids[i];
+    maps[i].push_back(Feature());
+    IdentificationDataConverter::importMapIdentifications(maps[i], unassigned);
+    consensus[i].push_back(ConsensusFeature());
+    IdentificationDataConverter::importMapIdentifications(consensus[i], unassigned);
+  }
+  TEST_FALSE(maps[0].getIdentificationData().empty())
+  vector<TransformationDescription> transforms;
+  aligner.align(maps, transforms, 0);
+  TEST_EQUAL(points(transforms[1], 0), points(expected[1], 0))
+  transforms.clear();
+  aligner.align(consensus, transforms, 0);
+  TEST_EQUAL(points(transforms[1], 0), points(expected[1], 0))
+  // the map as reference:
+  aligner.setReference(maps[0]);
+  transforms.clear();
+  aligner.align(vector<FeatureMap>(1, maps[1]), transforms);
+  TEST_EQUAL(points(transforms[0], 0), points(expected[1], 0))
+  aligner.setReference(FeatureMap());
+
+  // each identification on a feature 10 s later: with feature RTs, the data points move by 10 s
+  for (Size i = 0; i < 2; ++i)
+  {
+    maps[i] = FeatureMap();
+    MapPeptideIdentifications on_features;
+    on_features.proteins = runs[i];
+    for (const auto& id : ids[i])
+    {
+      Feature feature;
+      feature.setRT(id.getRT() + 10);
+      feature.setUniqueId();
+      on_features.features[{maps[i].size()}].push_back(id);
+      maps[i].push_back(feature);
+    }
+    IdentificationDataConverter::importMapIdentifications(maps[i], on_features);
+  }
+  Param feature_rt = params;
+  feature_rt.setValue("use_feature_rt", "true");
+  aligner.setParameters(feature_rt);
+  transforms.clear();
+  aligner.align(maps, transforms, 0);
+  TEST_EQUAL(points(transforms[1], 0), points(expected[1], 10))
+  // without feature RTs, the identification RTs count
+  aligner.setParameters(params);
+  transforms.clear();
+  aligner.align(maps, transforms, 0);
+  TEST_EQUAL(points(transforms[1], 0), points(expected[1], 0))
+}
+END_SECTION
+
+
+START_SECTION(([EXTRA] 'score_cutoff' filters identifications in their score direction))
 {
   const std::vector<std::string> sequences = {"PEPTIDEK", "PEPTIDER", "ELVISLIVESK", "DLGEEHFK", "LVNELTEFAK",
                                               "YLYEIAR", "AEFVEVTK", "QTALVELLK", "HLVDEPQNLIK", "GACLLPK"};
@@ -400,6 +481,7 @@ START_SECTION(([EXTRA] 'score_cutoff' filters peptide identifications in their s
     peptide.setMZ(500.0);
     peptide.setScoreType(score_type);
     peptide.setHigherScoreBetter(higher_better);
+    peptide.setIdentifier("search");
     peptide.insertHit(PeptideHit(score, 1, 2, AASequence::fromString(sequence)));
     return peptide;
   };
@@ -427,11 +509,14 @@ START_SECTION(([EXTRA] 'score_cutoff' filters peptide identifications in their s
     TEST_REAL_SIMILAR(point.first - point.second, 10.0)
   }
 
-  // feature maps: the first feature has a (higher-is-better) hyperscore, the others (lower-is-better) PEPs, and the
-  // first feature of the second map has no identification at all
-  const auto feature_map = [&](double shift, bool unidentified_first)
+  // feature maps: their identifications are identification data, whose runs share one primary score, so its
+  // direction applies to all of them; the first feature of the second map has no identification at all
+  const auto feature_map = [&](double shift, bool unidentified_first, const std::function<PeptideIdentification(Size, double)>& identify)
   {
     FeatureMap map;
+    MapPeptideIdentifications identifications;
+    identifications.proteins.resize(1);
+    identifications.proteins[0].setIdentifier("search");
     if (unidentified_first)
     {
       Feature unidentified;
@@ -444,42 +529,48 @@ START_SECTION(([EXTRA] 'score_cutoff' filters peptide identifications in their s
       Feature feature;
       feature.setRT(100.0 * double(i + 1) + shift);
       feature.setMZ(500.0 + double(i));
-      feature.getPeptideIdentifications().push_back(i == 0 ? identification(sequences[i], feature.getRT(), "hyperscore", true, 30.0)
-                                                           : identification(sequences[i], feature.getRT(), "Posterior Error Probability", false, 0.01));
+      feature.setUniqueId();
+      identifications.features[{map.size()}].push_back(identify(i, feature.getRT()));
       map.push_back(feature);
     }
+    IdentificationDataConverter::importMapIdentifications(map, identifications);
     return map;
   };
-  std::vector<FeatureMap> maps = {feature_map(0.0, false), feature_map(10.0, true)};
-  cutoff_aligner.align(maps, transforms, 0);
-  ABORT_IF(transforms.size() != 2)
-  // all identifications pass the cut-off in their own score direction (the score direction of the first
-  // identification of each map applied to all of them, and an unidentified first feature was read out of bounds)
-  TEST_EQUAL(transforms[1].getDataPoints().size(), sequences.size())
-  for (const auto& point : transforms[1].getDataPoints())
+  // in either direction, all identifications pass the cut-off (none would in the other direction)
+  for (const auto& [score_type, higher_better, score] : std::vector<std::tuple<std::string, bool, double>>{
+         {"Posterior Error Probability", false, 0.01}, {"hyperscore", true, 30.0}})
   {
-    TEST_REAL_SIMILAR(point.first - point.second, 10.0)
+    // init-captures: Clang cannot capture a structured binding with OpenMP enabled
+    const auto identify = [&, &type = score_type, higher = higher_better, cutoff = score](Size i, double rt)
+    {
+      return identification(sequences[i], rt, type, higher, cutoff);
+    };
+    std::vector<FeatureMap> maps = {feature_map(0.0, false, identify), feature_map(10.0, true, identify)};
+    cutoff_aligner.align(maps, transforms, 0);
+    ABORT_IF(transforms.size() != 2)
+    TEST_EQUAL(transforms[1].getDataPoints().size(), sequences.size())
+    for (const auto& point : transforms[1].getDataPoints())
+    {
+      TEST_REAL_SIMILAR(point.first - point.second, 10.0)
+    }
   }
+  // a map cannot mix score directions: the import rejects identifications whose scores differ (cf. the score contract)
+  const auto mixed = [&](Size i, double rt)
+  {
+    return i == 0 ? identification(sequences[i], rt, "hyperscore", true, 30.0)
+                  : identification(sequences[i], rt, "Posterior Error Probability", false, 0.01);
+  };
+  TEST_EXCEPTION(Exception::InvalidValue, feature_map(0.0, false, mixed))
 
   // with 'use_feature_rt', a feature whose identifications all fail the cut-off is no alignment point (its RT was
   // stored under an empty sequence, which such features of the other maps shared)
   cutoff_params.setValue("use_feature_rt", "true");
   cutoff_aligner.setParameters(cutoff_params);
-  const auto failing_last = [&](double shift)
+  const auto failing_last = [&](Size i, double rt)
   {
-    FeatureMap map;
-    for (Size i = 0; i < sequences.size(); ++i)
-    {
-      Feature feature;
-      feature.setRT(100.0 * double(i + 1) + shift);
-      feature.setMZ(500.0 + double(i));
-      feature.getPeptideIdentifications().push_back(
-        identification(sequences[i], feature.getRT(), "Posterior Error Probability", false, i + 1 == sequences.size() ? 0.5 : 0.01));
-      map.push_back(feature);
-    }
-    return map;
+    return identification(sequences[i], rt, "Posterior Error Probability", false, i + 1 == sequences.size() ? 0.5 : 0.01);
   };
-  maps = {failing_last(0.0), failing_last(10.0)};
+  std::vector<FeatureMap> maps = {feature_map(0.0, false, failing_last), feature_map(10.0, false, failing_last)};
   cutoff_aligner.align(maps, transforms, 0);
   ABORT_IF(transforms.size() != 2)
   TEST_EQUAL(transforms[1].getDataPoints().size(), sequences.size() - 1)
@@ -515,20 +606,26 @@ START_SECTION(([EXTRA] setReference() filters the reference with 'min_score', as
                                               "YLYEIAR", "AEFVEVTK", "QTALVELLK", "HLVDEPQNLIK", "GACLLPK"};
   const auto feature_map = [&](double shift, double last_score) {
     FeatureMap map;
+    MapPeptideIdentifications identifications;
+    identifications.proteins.resize(1);
+    identifications.proteins[0].setIdentifier("search");
     for (Size i = 0; i < sequences.size(); ++i)
     {
       Feature feature;
       feature.setRT(100.0 * double(i + 1) + shift);
       feature.setMZ(500.0 + double(i));
+      feature.setUniqueId();
       PeptideIdentification peptide;
+      peptide.setIdentifier("search");
       peptide.setRT(feature.getRT());
       peptide.setMZ(feature.getMZ());
       peptide.setScoreType("Posterior Error Probability");
       peptide.setHigherScoreBetter(false);
       peptide.insertHit(PeptideHit(i + 1 == sequences.size() ? last_score : 0.01, 1, 2, AASequence::fromString(sequences[i])));
-      feature.getPeptideIdentifications().push_back(peptide);
+      identifications.features[{i}].push_back(peptide);
       map.push_back(feature);
     }
+    IdentificationDataConverter::importMapIdentifications(map, identifications);
     return map;
   };
   MapAlignmentAlgorithmIdentification cutoff_aligner;

@@ -19,14 +19,22 @@
 #include <OpenMS/METADATA/PeptideHit.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 #include <OpenMS/KERNEL/FeatureHandle.h>
+#include <OpenMS/FORMAT/ConsensusXMLFile.h>
+#include <OpenMS/FORMAT/FeatureXMLFile.h>
+#include <OpenMS/FORMAT/MzTabFile.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/KERNEL/ConsensusMap.h>
+
+#include <fstream>
+#include <iterator>
 
 using namespace OpenMS;
 using namespace std;
 
-// Builds a label-free consensus map with one feature per map and a PSM of run "run_0" on that feature;
-// @p run_files is the primary MS run path of run_0 (left unset when empty).
-static ConsensusMap consensusMapForMzTabExport(const vector<string>& map_files, const StringList& run_files)
+// Builds a label-free consensus map with one feature per map and a PSM on that feature; the PSM belongs to run
+// @p psm_run. Run "run_0" has the primary MS run path @p run_files (left unset when empty); another @p psm_run has none.
+static ConsensusMap consensusMapForMzTabExport(const vector<string>& map_files, const StringList& run_files,
+                                              const std::string& psm_run = "run_0")
 {
   ConsensusMap consensus_map;
   consensus_map.setExperimentType("label-free");
@@ -41,20 +49,29 @@ static ConsensusMap consensusMapForMzTabExport(const vector<string>& map_files, 
     feature.insert(FeatureHandle(i, Peak2D({10.0 + i, 500.0}, 1.0), i + 1));
   }
   consensus_map.setColumnHeaders(headers);
+  consensus_map.push_back(feature);
 
   PeptideIdentification pep;
-  pep.setIdentifier("run_0");
+  pep.setIdentifier(psm_run);
+  pep.setScoreType("score");
   pep.setRT(10.0);
   pep.setMZ(500.0);
   pep.setSpectrumReference("scan=1");
   pep.setHits({PeptideHit(1.0, 1, 2, AASequence::fromString("PEPTIDE"))});
-  feature.getPeptideIdentifications().push_back(pep);
-  consensus_map.push_back(feature);
+  MapPeptideIdentifications ids;
+  ids.features[{0}] = {pep};
 
   ProteinIdentification protein_id;
   protein_id.setIdentifier("run_0");
   if (!run_files.empty()) protein_id.setPrimaryMSRunPath(run_files);
-  consensus_map.setProteinIdentifications({protein_id});
+  ids.proteins = {protein_id};
+  if (psm_run != "run_0")
+  {
+    ProteinIdentification unannotated_run;
+    unannotated_run.setIdentifier(psm_run);
+    ids.proteins.push_back(unannotated_run);
+  }
+  IdentificationDataConverter::importMapIdentifications(consensus_map, ids);
   return consensus_map;
 }
 
@@ -332,7 +349,9 @@ START_SECTION([EXTRA] consensus-map assays use fraction-group/label grain and sa
   group.getIntegerDataArrays()[1].push_back(1);
   group.getIntegerDataArrays()[1].push_back(1);
   protein_id.insertIndistinguishableProteins(group);
-  consensus_map.setProteinIdentifications({protein_id});
+  MapPeptideIdentifications ids;
+  ids.proteins = {protein_id};
+  IdentificationDataConverter::importMapIdentifications(consensus_map, ids);
 
   const MzTab mz_tab = MzTab::exportConsensusMapToMzTab(
     consensus_map,
@@ -377,6 +396,29 @@ START_SECTION([EXTRA] consensus-map assays use fraction-group/label grain and sa
     TEST_REAL_SIMILAR(peptide_row.peptide_abundance_assay.at(2).get(), 7.0)
   }
   TEST_TRUE(peptide_row.peptide_abundance_study_variable.at(1).isNull())
+}
+END_SECTION
+
+START_SECTION([EXTRA] maps export their identification data as peptide identifications)
+{
+  // The mzTab file a map is exported to
+  const auto exported = [](const MzTab& mz_tab) {
+    std::string filename;
+    NEW_TMP_FILE(filename);
+    MzTabFile().store(filename, mz_tab);
+    std::ifstream in(filename);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  };
+
+  ConsensusMap consensus;
+  ConsensusXMLFile().load(OPENMS_GET_TEST_DATA_PATH("BSA.consensusXML"), consensus);
+  TEST_FALSE(consensus.getIdentificationData().empty())
+  TEST_EQUAL(exported(MzTab::exportConsensusMapToMzTab(consensus, "BSA.consensusXML", true, true, true, true, true, true)).find("PSM\t") != std::string::npos, true)
+
+  FeatureMap features;
+  FeatureXMLFile().load(OPENMS_GET_TEST_DATA_PATH("MQEvidence_1.featureXML"), features);
+  TEST_FALSE(features.getIdentificationData().empty())
+  TEST_EQUAL(exported(MzTab::exportFeatureMapToMzTab(features, "MQEvidence_1.featureXML")).find("PEP\t") != std::string::npos, true)
 }
 END_SECTION
 
@@ -433,11 +475,7 @@ START_SECTION([EXTRA] consensus-map export names the ID run that has no primary 
 
   // A run without a path after an annotated one: its placeholder index equals the first file's ms_run,
   // so the PSM must not be credited to that file.
-  ConsensusMap second_run_no_path = consensusMapForMzTabExport({"a.mzML", "b.mzML"}, {"a.mzML", "b.mzML"});
-  ProteinIdentification unannotated_run;
-  unannotated_run.setIdentifier("run_1");
-  second_run_no_path.getProteinIdentifications().push_back(unannotated_run);
-  second_run_no_path[0].getPeptideIdentifications()[0].setIdentifier("run_1");
+  ConsensusMap second_run_no_path = consensusMapForMzTabExport({"a.mzML", "b.mzML"}, {"a.mzML", "b.mzML"}, "run_1");
   TEST_EXCEPTION_WITH_MESSAGE(Exception::MissingInformation,
     MzTab::exportConsensusMapToMzTab(second_run_no_path, "test.consensusXML", false, true, false, false),
     "PSM scan=1 belongs to identification run 'run_1', which has no primary MS run path ('spectra_data'), "
@@ -542,19 +580,21 @@ START_SECTION([EXTRA] exportConsensusMapToMzTab with a peptide identification wi
   ProteinIdentification protein_id;
   protein_id.setIdentifier("run_0");
   protein_id.setPrimaryMSRunPath(StringList{"a.mzML"});
-  consensus_map.setProteinIdentifications({protein_id});
 
   ConsensusFeature feature;
   feature.insert(FeatureHandle(0, Peak2D({10.0, 500.0}, 2.0), 1));
+  consensus_map.push_back(feature);
   PeptideIdentification unidentified;
   unidentified.setIdentifier("run_0");
+  unidentified.setScoreType("score");
   unidentified.setRT(10.0);
   unidentified.setMZ(500.0);
   PeptideIdentification identified = unidentified;
   identified.setHits({PeptideHit(1.0, 1, 2, AASequence::fromString("PEPTIDE"))});
-  feature.getPeptideIdentifications().push_back(unidentified);
-  feature.getPeptideIdentifications().push_back(identified);
-  consensus_map.push_back(feature);
+  MapPeptideIdentifications ids;
+  ids.proteins = {protein_id};
+  ids.features[{0}] = {unidentified, identified};
+  IdentificationDataConverter::importMapIdentifications(consensus_map, ids);
 
   const MzTab mz_tab = MzTab::exportConsensusMapToMzTab(
     consensus_map, "test.consensusXML",
@@ -580,21 +620,25 @@ START_SECTION([EXTRA] exportConsensusMapToMzTab skips unidentified features (als
   ProteinIdentification protein_id;
   protein_id.setIdentifier("run_0");
   protein_id.setPrimaryMSRunPath(StringList{"a.mzML"});
-  consensus_map.setProteinIdentifications({protein_id});
+  MapPeptideIdentifications ids;
+  ids.proteins = {protein_id};
 
-  // features: unidentified, identified, unidentified, unidentified (with a hit-less peptide identification)
+  // features: unidentified (hit-less peptide identification), identified, unidentified (no identification),
+  // unidentified (hit-less peptide identification)
   for (Size i = 0; i < 4; ++i)
   {
     ConsensusFeature feature;
     feature.insert(FeatureHandle(0, Peak2D({10.0 + i, 500.0}, 2.0), i));
+    consensus_map.push_back(feature);
     PeptideIdentification pep;
     pep.setIdentifier("run_0");
+    pep.setScoreType("score");
     pep.setRT(10.0 + i);
     pep.setMZ(500.0);
     if (i == 1) { pep.setHits({PeptideHit(1.0, 1, 2, AASequence::fromString("PEPTIDE"))}); }
-    if (i != 2) { feature.getPeptideIdentifications().push_back(pep); }
-    consensus_map.push_back(feature);
+    if (i != 2) { ids.features[{i}] = {pep}; }
   }
+  IdentificationDataConverter::importMapIdentifications(consensus_map, ids);
 
   const MzTab identified_only = MzTab::exportConsensusMapToMzTab(consensus_map, "test.consensusXML", false,
     /* export_unidentified_features */ false, false, false);

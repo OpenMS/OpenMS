@@ -114,28 +114,8 @@
 			</ProteinHit>
 			<UserParam type="stringList" name="spectra_data" value="[N:\UK\UK181-209_Urinary_biomarkers_individual_samples_labelfree\UK184.mzML]"/>
 		</ProteinIdentification>
-		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="755.648742675781023" RT="1420.245300000000043" spectrum_reference="controllerType=0 controllerNumber=1 scan=9335" >
-			<PeptideHit score="0.506499" sequence="SC(Carbamidomethyl)ESNSPFPVHPGTAEC(Carbamidomethyl)C(Carbamidomethyl)TK" charge="3" aa_before="K" aa_after="E" start="94" end="113" protein_refs="PH_6" >
-				<UserParam type="int" name="best_per_peptide" value="1"/>
-			</PeptideHit>
-		</PeptideIdentification>
 		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="964.157531738281023" RT="3262.244819999999891" spectrum_reference="controllerType=0 controllerNumber=1 scan=24468" >
 			<PeptideHit score="0.525011" sequence="FAIQTDPNSNDGLVTVVKPIDFETNR" charge="3" aa_before="R" aa_after="M" start="430" end="455" protein_refs="PH_12" >
-				<UserParam type="int" name="best_per_peptide" value="1"/>
-			</PeptideHit>
-		</PeptideIdentification>
-		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="1117.970581054690001" RT="1812.286499999999933" spectrum_reference="controllerType=0 controllerNumber=1 scan=12533" >
-			<PeptideHit score="0.526536" sequence="KEDSC(Carbamidomethyl)QLGYSAGPC(Carbamidomethyl)MGMTSR" charge="2" aa_before="K" aa_after="Y" start="226" end="245" protein_refs="PH_4" >
-				<UserParam type="int" name="best_per_peptide" value="1"/>
-			</PeptideHit>
-		</PeptideIdentification>
-		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="971.772888183593977" RT="3166.194599999999809" spectrum_reference="controllerType=0 controllerNumber=1 scan=23677" >
-			<PeptideHit score="0.529797" sequence="AAFGQGSGPIMLDEVQC(Carbamidomethyl)TGTEASLADC(Carbamidomethyl)K" charge="3" aa_before="R" aa_after="S" start="76" end="103" protein_refs="PH_13" >
-				<UserParam type="int" name="best_per_peptide" value="1"/>
-			</PeptideHit>
-		</PeptideIdentification>
-		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="581.957763671875" RT="3091.813680000000204" spectrum_reference="controllerType=0 controllerNumber=1 scan=23066" >
-			<PeptideHit score="0.563528" sequence="YAASSYLSLTPEQWK" charge="3" aa_before="K K K K K K" aa_after="S S S S S S" start="65 65 65 173 65 65" end="79 79 79 187 79 79" protein_refs="PH_1 PH_2 PH_8 PH_9 PH_10 PH_11" >
 				<UserParam type="int" name="best_per_peptide" value="1"/>
 			</PeptideHit>
 		</PeptideIdentification>
@@ -144,13 +124,18 @@
 				<UserParam type="int" name="best_per_peptide" value="1"/>
 			</PeptideHit>
 		</PeptideIdentification>
-		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="587.318359375" RT="2900.426100000000133" spectrum_reference="controllerType=0 controllerNumber=1 scan=21491" >
-			<PeptideHit score="0.611552" sequence="IQIPGIMNDEKFNLK" charge="3" aa_before="R" aa_after="L" start="111" end="125" protein_refs="PH_14" >
+		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="971.772888183593977" RT="3166.194599999999809" spectrum_reference="controllerType=0 controllerNumber=1 scan=23677" >
+			<PeptideHit score="0.529797" sequence="AAFGQGSGPIMLDEVQC(Carbamidomethyl)TGTEASLADC(Carbamidomethyl)K" charge="3" aa_before="R" aa_after="S" start="76" end="103" protein_refs="PH_13" >
 				<UserParam type="int" name="best_per_peptide" value="1"/>
 			</PeptideHit>
 		</PeptideIdentification>
-		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="1019.04736328125" RT="3680.937179999999898" spectrum_reference="controllerType=0 controllerNumber=1 scan=27849" >
-			<PeptideHit score="0.671139" sequence="TLDLGENQLETLPPDLLR" charge="2" aa_before="R" aa_after="G" start="191" end="208" protein_refs="PH_3" >
+		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="1136.548461914059999" RT="3469.09421999999995" spectrum_reference="controllerType=0 controllerNumber=1 scan=26133" >
+			<PeptideHit score="0.718638" sequence="AQPVQVAEGSEPDGFWEALGGK" charge="2" aa_before="R" aa_after="A" start="626" end="647" protein_refs="PH_7" >
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="1117.970581054690001" RT="1812.286499999999933" spectrum_reference="controllerType=0 controllerNumber=1 scan=12533" >
+			<PeptideHit score="0.526536" sequence="KEDSC(Carbamidomethyl)QLGYSAGPC(Carbamidomethyl)MGMTSR" charge="2" aa_before="K" aa_after="Y" start="226" end="245" protein_refs="PH_4" >
 				<UserParam type="int" name="best_per_peptide" value="1"/>
 			</PeptideHit>
 		</PeptideIdentification>
@@ -159,8 +144,23 @@
 				<UserParam type="int" name="best_per_peptide" value="1"/>
 			</PeptideHit>
 		</PeptideIdentification>
-		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="1136.548461914059999" RT="3469.09421999999995" spectrum_reference="controllerType=0 controllerNumber=1 scan=26133" >
-			<PeptideHit score="0.718638" sequence="AQPVQVAEGSEPDGFWEALGGK" charge="2" aa_before="R" aa_after="A" start="626" end="647" protein_refs="PH_7" >
+		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="755.648742675781023" RT="1420.245300000000043" spectrum_reference="controllerType=0 controllerNumber=1 scan=9335" >
+			<PeptideHit score="0.506499" sequence="SC(Carbamidomethyl)ESNSPFPVHPGTAEC(Carbamidomethyl)C(Carbamidomethyl)TK" charge="3" aa_before="K" aa_after="E" start="94" end="113" protein_refs="PH_6" >
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="1019.04736328125" RT="3680.937179999999898" spectrum_reference="controllerType=0 controllerNumber=1 scan=27849" >
+			<PeptideHit score="0.671139" sequence="TLDLGENQLETLPPDLLR" charge="2" aa_before="R" aa_after="G" start="191" end="208" protein_refs="PH_3" >
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="581.957763671875" RT="3091.813680000000204" spectrum_reference="controllerType=0 controllerNumber=1 scan=23066" >
+			<PeptideHit score="0.563528" sequence="YAASSYLSLTPEQWK" charge="3" aa_before="K K K K K K" aa_after="S S S S S S" start="65 65 65 173 65 65" end="79 79 79 187 79 79" protein_refs="PH_1 PH_2 PH_8 PH_9 PH_10 PH_11" >
+				<UserParam type="int" name="best_per_peptide" value="1"/>
+			</PeptideHit>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0.0" MZ="587.318359375" RT="2900.426100000000133" spectrum_reference="controllerType=0 controllerNumber=1 scan=21491" >
+			<PeptideHit score="0.611552" sequence="IQIPGIMNDEKFNLK" charge="3" aa_before="R" aa_after="L" start="111" end="125" protein_refs="PH_14" >
 				<UserParam type="int" name="best_per_peptide" value="1"/>
 			</PeptideHit>
 		</PeptideIdentification>

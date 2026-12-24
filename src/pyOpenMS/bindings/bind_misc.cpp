@@ -657,9 +657,9 @@ If there are no MS1 scans in the MSData, features will be returned unchanged.
 Algorithm class for FeatureFinderIdentification
 Optional seeds from e.g. untargeted FeatureFinders can be added with
 seeds.
-Results will be written to features .
-Caution: peptide IDs will be shrunk to best hit, FFid metavalues added
-and potential seed IDs added.
+Results will be written to features, which link their identifications
+in the identification data of features (getIdentificationData()).
+Caution: identifications keep their best match and get FFid metavalues.
 
 Usage:
 
@@ -697,13 +697,21 @@ Usage:
   # 6 peptides without features
 )doc")
         .def(nb::init<>())
-        .def("run", [](OpenMS::FeatureFinderIdentificationAlgorithm& self, OpenMS::PeptideIdentificationList peptides, const std::vector<OpenMS::ProteinIdentification>& proteins, OpenMS::FeatureMap& features, const OpenMS::FeatureMap& seeds, const std::string& spectra_file) { return self.run(peptides, proteins, features, seeds, spectra_file); }, "peptides"_a, "proteins"_a, "features"_a, "seeds"_a = OpenMS::FeatureMap(), "spectra_file"_a = "", 
+        .def("run", [](OpenMS::FeatureFinderIdentificationAlgorithm& self, const OpenMS::IdentificationData& identifications, OpenMS::FeatureMap& features, const OpenMS::FeatureMap& seeds, const std::string& spectra_file) { return self.run(identifications, features, seeds, spectra_file); }, "identifications"_a, "features"_a, "seeds"_a = OpenMS::FeatureMap(), "spectra_file"_a = "",
+            R"doc(
+Run feature detection
+
+:param identifications: Identified peptides (identification data)
+:param features: Feature detection results will be added here, with the identifications as identification data
+:param seeds: Optional seeds for feature detection from e.g. untargeted FeatureFinders
+)doc")
+        .def("run", [](OpenMS::FeatureFinderIdentificationAlgorithm& self, const OpenMS::PeptideIdentificationList& peptides, const std::vector<OpenMS::ProteinIdentification>& proteins, OpenMS::FeatureMap& features, const OpenMS::FeatureMap& seeds, const std::string& spectra_file) { return self.run(peptides, proteins, features, seeds, spectra_file); }, "peptides"_a, "proteins"_a, "features"_a, "seeds"_a = OpenMS::FeatureMap(), "spectra_file"_a = "", 
             R"doc(
 Run feature detection
 
 :param peptides: Vector of identified peptides
 :param proteins: Vector of identified proteins
-:param features: Feature detection results will be added here
+:param features: Feature detection results will be added here, with the identifications as identification data
 :param seeds: Optional seeds for feature detection from e.g. untargeted FeatureFinders
 :param spectra_file: Path will be stored in features in case the MSExperiment has no proper primaryMSRunPath
 )doc")
@@ -1014,6 +1022,20 @@ corresponding spectrum
 :param clear_ids: Reset peptide and protein identifications of each scan before annotating
 :param map_ms1: Attach Ids to MS1 spectra using RT mapping only (without precursor, without m/z)
 )doc")
+        .def("annotate", [](OpenMS::IDMapper& self, OpenMS::AnnotatedMSRun& map, const OpenMS::IdentificationData& ids, bool clear_ids, bool map_ms1) { self.annotate(map, ids, clear_ids, map_ms1); }, "map"_a, "ids"_a, "clear_ids"_a = false, "map_ms1"_a = false,
+            R"doc(
+Mapping method for peak maps with identification data
+
+The runs of 'ids' are added to the identification data of 'map' with the identifications that map to a spectrum, which links them
+(by the spectrum that an identification refers to, else by RT and precursor m/z).
+
+:param map: AnnotatedMSRun to receive the identifications
+:param ids: Identifications to map
+:param clear_ids: Remove the identifications of 'map' before annotating
+:param map_ms1: Attach Ids to MS1 spectra using RT mapping only (without precursor, without m/z)
+:raises:
+  Exception: MissingInformation is thrown if an identification of 'ids' has no RT or m/z
+)doc")
         .def("annotate", [](OpenMS::IDMapper& self, OpenMS::AnnotatedMSRun& map, const OpenMS::FeatureMap& fmap, bool clear_ids, bool map_ms1) { return self.annotate(map, fmap, clear_ids, map_ms1); }, "map"_a, "fmap"_a, "clear_ids"_a = false, "map_ms1"_a = false, 
             R"doc(
 Mapping method for peak maps
@@ -1067,6 +1089,38 @@ If several features (incl. tolerance) overlap the position of a peptide identifi
 :raises:
   Exception: MissingInformation is thrown if entries of 'ids' do not contain 'MZ' and 'RT' information
 )doc")
+        .def("annotate", [](OpenMS::IDMapper& self, OpenMS::FeatureMap& map, const OpenMS::IdentificationData& ids, bool use_centroid_rt, bool use_centroid_mz, const OpenMS::MSExperiment& spectra) { self.annotate(map, ids, use_centroid_rt, use_centroid_mz, spectra); }, "map"_a, "ids"_a, "use_centroid_rt"_a = false, "use_centroid_mz"_a = false, "spectra"_a = OpenMS::MSExperiment(),
+            R"doc(
+Mapping method for feature maps with identification data
+
+The runs of 'ids' are added to the identification data of 'map', and every feature that an identification maps to links it with its matches.
+An identification that maps to several features is linked by all of them; one that maps to none stays unassigned (unlinked).
+With 'spectra', precursors without identification that map to a feature become identifications without matches, which the feature links.
+
+:param map: FeatureMap (with its identifications as identification data) to receive the identifications
+:param ids: Identifications to map
+:param use_centroid_rt: Whether to use the RT value of feature centroids even if convex hulls are present
+:param use_centroid_mz: Whether to use the m/z value of feature centroids even if convex hulls are present
+:param spectra: [Optional] The underlying mass spectra, for precursors without identification
+:raises:
+  Exception: MissingInformation is thrown if an identification of 'ids' has no RT or m/z
+)doc")
+        .def("annotate", [](OpenMS::IDMapper& self, OpenMS::ConsensusMap& map, const OpenMS::IdentificationData& ids, bool measure_from_subelements, bool annotate_ids_with_subelements, const OpenMS::MSExperiment& spectra) { self.annotate(map, ids, measure_from_subelements, annotate_ids_with_subelements, spectra); }, "map"_a, "ids"_a, "measure_from_subelements"_a = false, "annotate_ids_with_subelements"_a = false, "spectra"_a = OpenMS::MSExperiment(),
+            R"doc(
+Mapping method for consensus maps with identification data
+
+As for feature maps; with 'annotate_ids_with_subelements', every assignment is an identification of its own with the map index of the matching subelement as meta value "map_index".
+
+:param map: ConsensusMap (with its identifications as identification data) to receive the identifications
+:param ids: Identifications to map
+:param measure_from_subelements: Do distance estimate from FeatureHandles instead of Centroid
+:param annotate_ids_with_subelements: Store map index of FeatureHandle in the identification
+:param spectra: [Optional] The underlying mass spectra, for precursors without identification
+:raises:
+  Exception: MissingInformation is thrown if an identification of 'ids' has no RT or m/z
+)doc")
+        .def_static("mapPrecursorsToIdentifications", [](const OpenMS::MSExperiment& spectra, const OpenMS::IdentificationData& ids, double mz_tol, double rt_tol) { return OpenMS::IDMapper::mapPrecursorsToIdentifications(spectra, ids, mz_tol, rt_tol); }, "spectra"_a, "ids"_a, "mz_tol"_a = 0.001, "rt_tol"_a = 0.001,
+            "Partition the spectra by identification state of their precursors, for the identifications of 'ids' (identifications without matches do not identify a spectrum)")
         .def_static("mapPrecursorsToIdentifications", [](const OpenMS::MSExperiment& spectra, const OpenMS::PeptideIdentificationList& ids, double mz_tol, double rt_tol) { return OpenMS::IDMapper::mapPrecursorsToIdentifications(spectra, ids, mz_tol, rt_tol); }, "spectra"_a, "ids"_a, "mz_tol"_a, "rt_tol"_a, 
             R"doc(
 Mapping of peptide identifications to spectra
@@ -1363,6 +1417,12 @@ allows them learn this
             },
             "peptides"_a, "target_cv"_a, "cv_tolerance"_a = 0.01,
             "Filters peptide identifications by FAIMS compensation voltage. IDs without FAIMS_CV annotation are kept for backward compatibility.")
+        .def_static("filterIdentificationsByFAIMSCV",
+            [](const OpenMS::IdentificationData& data, double target_cv, double cv_tolerance) {
+                return OpenMS::FAIMSHelper::filterIdentificationsByFAIMSCV(data, target_cv, cv_tolerance);
+            },
+            "data"_a, "target_cv"_a, "cv_tolerance"_a = 0.01,
+            "Filters identifications (identification data) by FAIMS compensation voltage. IDs without FAIMS_CV annotation are kept for backward compatibility.")
         ;
 
     // -----------------------------------------------------------------------
@@ -2403,16 +2463,14 @@ Performs basic aggregation-based inference on single ProteinIdentification run. 
 :param prot_id: ProteinIdentification run with possible proteins. Scores will be overwritten and groups added.
 :return: Writes its results into prot_ids
 )doc")
-        .def("run", [](const OpenMS::BasicProteinInferenceAlgorithm& self, OpenMS::ConsensusMap& cmap, OpenMS::ProteinIdentification& prot_id, bool include_unassigned) { return self.run(cmap, prot_id, include_unassigned); }, "cmap"_a, "prot_id"_a, "include_unassigned"_a, 
+        .def("run", [](const OpenMS::BasicProteinInferenceAlgorithm& self, OpenMS::ConsensusMap& cmap, bool include_unassigned) { self.run(cmap, include_unassigned); }, "cmap"_a, "include_unassigned"_a,
             R"doc(
-Performs basic aggregation-based inference on identifications in a ConsensusMap. See class help.
+Performs basic aggregation-based inference over the identifications of a consensus map, as identification data.
 
-`prot_id` should contain the union of all proteins in the map. E.g. use ConsensusMapMergerAlgorithm and
-then pass the first=merged run.
+The identifications must be in one protein run (merge runs first, see ConsensusMapMergerAlgorithm.mergeAllIDRuns).
 
-:param cmap: ConsensusMap = Consensus features with metadata and peptide identifications
-:param prot_id: ProteinIdentification run with possible proteins. Scores will be overwritten and groups added.
-:return: Writes its results into prot_ids
+:param cmap: Consensus map with the identifications; its inference result holds the scored proteins
+:param include_unassigned: Whether to also use the unassigned identifications
 )doc")
         ;
     def_ProgressLogger<OpenMS::BasicProteinInferenceAlgorithm>(basicproteininferencealgorithm_class);
@@ -2919,7 +2977,7 @@ DefaultParamHandler
         .def("__deepcopy__", [](const OpenMS::MultiplexResolverAlgorithm& self, nb::dict) { return OpenMS::MultiplexResolverAlgorithm(self); }, "memo"_a)
         .def("resolve", [](const OpenMS::MultiplexResolverAlgorithm& self, const OpenMS::ConsensusMap& map_in, OpenMS::ConsensusMap& map_out, OpenMS::ConsensusMap& map_conflicts, const OpenMS::MSExperiment& blacklist) { nb::gil_scoped_release release; self.resolve(map_in, map_out, map_conflicts, blacklist); }, "map_in"_a, "map_out"_a, "map_conflicts"_a, "blacklist"_a, "Split map_in into resolved multiplets (map_out) and conflicts (map_conflicts); blacklist may be an empty MSExperiment")
         .def("resolve", [](const OpenMS::MultiplexResolverAlgorithm& self, const OpenMS::ConsensusMap& map_in, OpenMS::ConsensusMap& map_out, OpenMS::ConsensusMap& map_conflicts) { nb::gil_scoped_release release; self.resolve(map_in, map_out, map_conflicts); }, "map_in"_a, "map_out"_a, "map_conflicts"_a, "Split map_in into resolved multiplets (map_out) and conflicts (map_conflicts) without a blacklist")
-        .def("checkIdentifications", [](const OpenMS::MultiplexResolverAlgorithm& self, const OpenMS::ConsensusFeature& consensus) { return self.checkIdentifications(consensus); }, "consensus"_a, "One flag per peptide identification of the multiplet: whether its labels agree with the detected mass shifts (the check resolve() applies)")
+        .def("checkIdentifications", [](const OpenMS::MultiplexResolverAlgorithm& self, const OpenMS::ConsensusFeature& consensus, const OpenMS::IdentificationData& data) { return self.checkIdentifications(consensus, data); }, "consensus"_a, "data"_a, "One flag per identification of the multiplet (in the order of its linked identifications in data, the identification data of its map): whether its labels agree with the detected mass shifts (the check resolve() applies)")
         .def("expectedChannelMZs", [](const OpenMS::MultiplexResolverAlgorithm& self, const OpenMS::AASequence& sequence, int charge) { OpenMS::Size position = 0; std::vector<double> mzs = self.expectedChannelMZs(sequence, charge, position); return nb::make_tuple(mzs, position); }, "sequence"_a, "charge"_a, "Returns (m/z of each channel, channel of the sequence itself) for the label set that fits the sequence; an empty list if none fits")
         ;
 
@@ -6122,7 +6180,7 @@ Function for for wrapping in Python, only uses OpenMS datastructures and does no
         .def_static("addProteinIdentificationRun", [](const OpenSwath::LightTargetedExperiment& transition_exp, OpenMS::FeatureMap& output) {
             OpenMS::MRMFeatureFinderScoring::addProteinIdentificationRun(transition_exp, output);
         }, "transition_exp"_a, "output"_a,
-           "Adds the protein identification run (search run) that the peptide identifications of the features reference, with the proteins of the transition list; merges them into the run if the output already has it (pickExperiment() adds it; call this after scorePeakgroups())")
+           "Adds the identification run of the transition list (whose identifications the scored features link) to the identification data of the output, with the proteins of the transition list; merges them into the run if the output already has it (pickExperiment() adds it)")
         ;
     def_ProgressLogger<OpenMS::MRMFeatureFinderScoring>(mrmfeaturefinderscoring_class);
 

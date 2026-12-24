@@ -40,12 +40,10 @@ namespace OpenMS
     return options_;
   }
 
-  void ConsensusXMLFile::store(const std::string& filename, const ConsensusMap& map)
+  void ConsensusXMLFile::store(const std::string& filename, const ConsensusMap& consensus_map)
   {
-    // consensusXML holds legacy identifications: native identification data is written converted. A map with both is
-    // rejected, as its legacy identifications may be stale.
-    std::optional<ConsensusMap> converted;
-    const ConsensusMap& consensus_map = IdentificationDataConverter::withPeptideIdentifications(map, converted);
+    // consensusXML holds peptide and protein identifications: those of the map, or its identification data exported
+    const MapPeptideIdentifications identifications = IdentificationDataConverter::exportMapIdentifications(consensus_map);
     if (!FileHandler::hasValidExtension(filename, FileTypes::CONSENSUSXML))
     {
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, "invalid file extension, expected '" + FileTypes::typeToName(FileTypes::CONSENSUSXML) + "'");
@@ -53,7 +51,7 @@ namespace OpenMS
 
     // every peptide identification needs its protein identification run, and the proteins of its peptide evidences need
     // to be protein hits of that run (they are referenced there): fail before the file is opened (one pass for both)
-    ProteinRunReferences::checkProteinAccessions(consensus_map);
+    ProteinRunReferences::checkProteinAccessions(identifications.proteins, identifications.peptides());
 
     if (!consensus_map.isMapConsistent(&getGlobalLogWarn()))
     {
@@ -84,7 +82,7 @@ namespace OpenMS
     }
 
 
-    Internal::ConsensusXMLHandler handler(consensus_map, filename);
+    Internal::ConsensusXMLHandler handler(consensus_map, identifications, filename);
     handler.setOptions(options_);
     handler.setLogType(getLogType());
     save_(filename, &handler);
@@ -102,6 +100,16 @@ namespace OpenMS
     handler.setOptions(options_);
     handler.setLogType(getLogType());
     parse_(filename, &handler);
+    // the identifications of the file as identification data
+    try
+    {
+      IdentificationDataConverter::importMapIdentifications(consensus_map, handler.getIdentifications());
+    }
+    catch (const Exception::IncompatibleScores& e) // name the file
+    {
+      throw Exception::IncompatibleScores(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                          "'" + filename + "' has identifications with different scores. " + e.getReason());
+    }
 
     if (!consensus_map.isMapConsistent(&getGlobalLogWarn())) // a warning is printed to LOG_WARN during isMapConsistent()
     {

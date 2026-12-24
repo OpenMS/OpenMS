@@ -38,6 +38,8 @@
 #include <OpenMS/FORMAT/SVOutStream.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/ANALYSIS/ID/IDConflictResolverAlgorithm.h>
+#include <OpenMS/METADATA/ID/IdentificationDataAdapter.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/PROCESSING/ID/IDFilter.h>
 #include <cmath>
 #include <map>
@@ -391,7 +393,7 @@ protected:
    * @brief Fills an existing ConsensusFeature with all kinds of information of an identified and isobarically quantified spectrum.
    *
    * @param[out] cf the ConsensusFeature to fill
-   * @param[in] peps all identifications of the spectrum (will be moved)
+   * @param[in,out] peps all identifications of the spectrum (they get the run and the input file index of the consensus feature)
    * @param[in] exp the MSExperiment to extract information about spectra
    * @param[in] id_spec_idx index of the identifying spectrum
    * @param[in] quant_spec_idx index of the quantifying spectrum
@@ -483,7 +485,6 @@ protected:
         // This is required for proper mzTab export when multiple files are merged into a single ID run.
         pep.setMetaValue(Constants::UserParam::ID_MERGE_INDEX, file_idx);
       }
-      cf.getPeptideIdentifications() = std::move(peps);
   }
 
   /**
@@ -533,62 +534,75 @@ protected:
   }
 
   /**
-   * @brief Credits each consensus feature to its first identification with a hit.
+   * @brief Credits each consensus feature to its first identification with a match.
    *
-   * The identifications of a feature are sorted best first by the input score of their best target
-   * hit (see sortBestFirst_). The FDR removes the decoy hits and filtering only removes hits, so the
-   * first identification with a hit is the best-scoring survivor and is credited with that hit.
-   * Reporter intensities can only be attributed to one peptidoform at one charge: identifications that
-   * agree with it on both are kept, the others and those without hits are moved to the unassigned
-   * peptide identifications. A feature without any hit is left unchanged.
+   * The identifications of a feature are in the order of sortBestFirst_ (the identification data numbers them in the
+   * order of their import), so the first one with a match is the best-scoring survivor of the FDR and filtering, and is
+   * credited with its best match. Reporter intensities can only be attributed to one peptidoform at one charge:
+   * identifications whose best match agrees with it on both stay linked, the others and those without matches are
+   * unlinked (they become unassigned identifications, with all their matches). A feature without any match is left
+   * unchanged.
    *
-   * Scores after filtering are not compared: q-values tie heavily, and a peptide-level q-value rates
-   * the peptide's best match in any spectrum, not its match to this one.
+   * Scores after filtering are not compared: q-values tie heavily, and a peptide-level q-value rates the peptide's best
+   * match in any spectrum, not its match to this one.
    *
    * @param[in,out] cmap the consensus map
    * @return the number of features whose identifications differed in peptidoform or charge
    */
   static Size creditBestPeptidoform_(ConsensusMap& cmap)
   {
+    const IdentificationData& data = cmap.getIdentificationData();
     Size conflicting_features = 0;
-    auto& unassigned = cmap.getUnassignedPeptideIdentifications();
     for (auto& cf : cmap)
     {
-      auto& peps = cf.getPeptideIdentifications();
-      if (peps.size() < 2) { continue; }
+      const auto identifications = cf.getLinkedIdentifications(data);
+      if (identifications.size() < 2) { continue; }
 
-      const auto best = std::find_if(peps.begin(), peps.end(),
-                                     [](const PeptideIdentification& pep) { return !pep.getHits().empty(); });
-      if (best == peps.end()) { continue; } // no hits at all: nothing to credit
+      const auto best = std::find_if(identifications.begin(), identifications.end(),
+                                     [](const IdentificationData::QueryMatches& id) { return id.getBestMatch() != nullptr; });
+      if (best == identifications.end()) { continue; } // no matches at all: nothing to credit
 
       // Same sequence comparison (AASequence::operator==) as MzTab and PeptideAndProteinQuant downstream.
-      const AASequence best_sequence = best->getHits()[0].getSequence();
-      const int best_charge = best->getHits()[0].getCharge();
-      PeptideIdentificationList kept;
+      const AASequence best_sequence = AASequence::fromString(best->getBestMatch()->representation);
+      const int best_charge = best->getBestMatch()->charge;
       bool conflicting = false;
-      for (auto& pep : peps)
+      for (const auto& id : identifications)
       {
-        if (!pep.getHits().empty() && pep.getHits()[0].getSequence() == best_sequence
-            && pep.getHits()[0].getCharge() == best_charge)
+        const auto* match = id.getBestMatch();
+        if (match != nullptr && match->charge == best_charge && AASequence::fromString(match->representation) == best_sequence)
         {
-          kept.push_back(std::move(pep));
+          continue;
         }
-        else
+        conflicting = conflicting || match != nullptr;
+        cf.getIDQueries().erase({id.run->getUuid(), id.query->getId()});
+        for (const auto& query_match : id.query->getMatches())
         {
-          conflicting = conflicting || !pep.getHits().empty();
-          unassigned.push_back(std::move(pep));
+          cf.getIDMatches().erase({id.run->getUuid(), query_match.getId()});
         }
       }
-      peps = std::move(kept);
       if (conflicting) { ++conflicting_features; }
     }
     return conflicting_features;
   }
 
-  /// Temporary meta values that link the identifications and hits of the map to those of its PSM-level FDR population
-  /// (snapshotPSMs_(), applyPSMFDR_())
-  static constexpr const char* PSM_FDR_ID_INDEX_ = "IsobaricWorkflow:psm_fdr_id";
-  static constexpr const char* PSM_FDR_HIT_INDEX_ = "IsobaricWorkflow:psm_fdr_hit";
+  /// Erases the consensus features of @p map that @p remove selects, with their peptide identifications in @p peptides (by index)
+  template <class Predicate>
+  static void eraseWithPeptides_(ConsensusMap& map, std::vector<PeptideIdentificationList>& peptides, Predicate remove)
+  {
+    Size kept = 0;
+    for (Size k = 0; k < map.size(); ++k)
+    {
+      if (remove(map[k])) continue;
+      if (kept != k)
+      {
+        map[kept] = std::move(map[k]);
+        peptides[kept] = std::move(peptides[k]);
+      }
+      ++kept;
+    }
+    map.erase(map.begin() + kept, map.end());
+    peptides.resize(kept);
+  }
 
   /**
    * @brief The population of the PSM-level FDR: a copy of the identifications of @p cmap (those of the features and
@@ -596,43 +610,28 @@ protected:
    * protein inference.
    *
    * Dropping a feature without reporter signal drops its identifications, a decoy's too. Protein inference removes
-   * hits: those of the proteins it drops (e.g. the hit of an unassigned decoy identification, the only one of its
+   * matches: those of the proteins it drops (e.g. the match of an unassigned decoy identification, the only one of its
    * protein, as it counts the peptides of the features only) or whose peptides it assigns to other proteins. A
    * PSM-level FDR after either would be calibrated on the targets and decoys left, not on all of them. Its q-values are
-   * therefore computed on this copy (applyPSMFDR_()); identifications no longer in @p cmap get none. The
-   * identifications and hits of @p cmap and of the copy are numbered with temporary meta values for that.
+   * therefore computed on this copy (applyPSMFDR_()), whose identifications and matches have the IDs of those of
+   * @p cmap.
    *
-   * @param[in,out] cmap the consensus map (its identifications and hits get the numbers)
-   * @return a map with the protein identifications of @p cmap, a feature with the identifications of each of its
-   *         features that has some, and its unassigned identifications, in the order of
-   *         ConsensusMap::applyFunctionOnPeptideIDs(). As in @p cmap, the FDR takes the score orientation from the
-   *         identifications of the features.
+   * @param[in] cmap the consensus map
+   * @return a map with a copy of the identification data of @p cmap and a feature for each of its features that links
+   *         identifications, with the same links, in the same order. As in @p cmap, the FDR takes the identifications
+   *         of the features (and the unassigned ones).
    */
-  static ConsensusMap snapshotPSMs_(ConsensusMap& cmap)
+  static ConsensusMap snapshotPSMs_(const ConsensusMap& cmap)
   {
     ConsensusMap population;
-    population.setProteinIdentifications(cmap.getProteinIdentifications());
-    unsigned long long id_index = 0, hit_index = 0;
-    const auto number = [&](PeptideIdentification& id)
+    population.getIdentificationData() = cmap.getIdentificationData();
+    for (const auto& cf : cmap)
     {
-      id.setMetaValue(PSM_FDR_ID_INDEX_, id_index++);
-      for (auto& hit : id.getHits()) { hit.setMetaValue(PSM_FDR_HIT_INDEX_, hit_index++); }
-    };
-    for (auto& cf : cmap)
-    {
-      if (cf.getPeptideIdentifications().empty()) { continue; }
-      ConsensusFeature copy;
-      for (auto& id : cf.getPeptideIdentifications())
-      {
-        number(id);
-        copy.getPeptideIdentifications().push_back(id);
-      }
-      population.push_back(std::move(copy));
-    }
-    for (auto& id : cmap.getUnassignedPeptideIdentifications())
-    {
-      number(id);
-      population.getUnassignedPeptideIdentifications().push_back(id);
+      if (cf.getIDQueries().empty() && cf.getIDMatches().empty()) { continue; }
+      ConsensusFeature links;
+      links.getIDQueries() = cf.getIDQueries();
+      links.getIDMatches() = cf.getIDMatches();
+      population.push_back(std::move(links));
     }
     return population;
   }
@@ -642,11 +641,10 @@ protected:
    * unassigned identifications) of the identifications of @p cmap, computed on @p population (snapshotPSMs_() of
    * @p cmap before protein inference)
    *
-   * The identifications of @p cmap get the score type of theirs in @p population if the FDR set it (the peptide-level
-   * FDR leaves an identification without hits, or whose hits it removes, as it is), and their hits the score (FDR or
-   * q-value), in the order of the FDR, and keep their score before as a meta value (as the FDR names it). A hit the FDR
-   * removed (a decoy hit without 'add_decoy_peptides'; with the peptide-level FDR, the hits that are not the best one)
-   * is removed, and the hits that protein inference removed stay removed. The temporary numbers are removed.
+   * The matches of @p cmap get their score in @p population (FDR or q-value) as their primary score, and keep their
+   * score before as a meta value (as the FDR names it). A match the FDR removed (a decoy match without
+   * 'add_decoy_peptides'; with the peptide-level FDR, the matches that are not the best one) is removed, and the
+   * matches that protein inference removed stay removed.
    *
    * @param[in,out] cmap the consensus map after protein inference
    * @param[in] population its PSMs before protein inference (taken by value: moved in, it is freed on return)
@@ -655,57 +653,40 @@ protected:
    */
   static void applyPSMFDR_(ConsensusMap& cmap, ConsensusMap population, FalseDiscoveryRate& fdr, bool peptide_level)
   {
-    // the score types before the FDR, by number: an identification whose score type the FDR leaves as it is (the
-    // peptide-level FDR skips one without hits, and one whose hits it removes) keeps its own in the map, as with an FDR
-    // run on the map
-    std::vector<std::string> score_types_before;
-    population.applyFunctionOnPeptideIDs([&](const PeptideIdentification& id) { score_types_before.push_back(id.getScoreType()); }, true);
+    using ID = IdentificationData;
     if (peptide_level) { fdr.applyBasicPeptideLevel(population, true); }
     else { fdr.applyBasic(population, true); }
 
-    // the identifications of the population by number
-    std::vector<const PeptideIdentification*> population_ids;
-    population.applyFunctionOnPeptideIDs([&](const PeptideIdentification& id) { population_ids.push_back(&id); }, true);
-    cmap.applyFunctionOnPeptideIDs([&](PeptideIdentification& id)
+    const ID& scored = population.getIdentificationData();
+    const auto definition = scored.getPrimaryScoreDefinition();
+    if (!definition) { return; } // no identifications with matches
+    // the scores of the matches of the population, by reference (the IDs are those of the map)
+    std::map<ID::MatchReference, double> scores;
+    for (const auto& run : scored.getRuns())
     {
-      if (!id.metaValueExists(PSM_FDR_ID_INDEX_))
+      if (!run.getPrimaryScore()) { continue; }
+      const auto value = run.bindScore(*run.getPrimaryScore());
+      for (const auto& source : run.getSources())
       {
-        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                      "A peptide identification is not in the population of the PSM-level FDR.", "");
+        for (const auto& query : source.identifications)
+        {
+          for (const auto& match : query.getMatches())
+          {
+            if (const auto score = value(match)) { scores.emplace(ID::MatchReference {run.getUuid(), match.getId()}, *score); }
+          }
+        }
       }
-      const Size index = static_cast<Size>(static_cast<unsigned long long>(id.getMetaValue(PSM_FDR_ID_INDEX_)));
-      const PeptideIdentification& scored = *population_ids.at(index);
-      id.removeMetaValue(PSM_FDR_ID_INDEX_);
-      // The FDR keeps the score a hit had before as a meta value named after that score type (applyBasic(): with
-      // '_score' appended): as an FDR run on this map would have, keep the score of the hit here.
-      const std::string old_score_type = id.getScoreType();
-      const std::string old_score_key = peptide_level ? old_score_type : old_score_type + "_score";
-      if (scored.getScoreType() != score_types_before.at(index))
-      {
-        id.setScoreType(scored.getScoreType());
-        id.setHigherScoreBetter(scored.isHigherScoreBetter());
-      }
-
-      // the hits that are left (after protein inference), by number
-      std::map<unsigned long long, PeptideHit*> left;
-      for (auto& hit : id.getHits())
-      {
-        left.emplace(static_cast<unsigned long long>(hit.getMetaValue(PSM_FDR_HIT_INDEX_)), &hit);
-      }
-      std::vector<PeptideHit> hits;
-      hits.reserve(left.size());
-      for (const auto& scored_hit : scored.getHits())
-      {
-        const auto it = left.find(static_cast<unsigned long long>(scored_hit.getMetaValue(PSM_FDR_HIT_INDEX_)));
-        if (it == left.end()) { continue; }
-        PeptideHit hit = std::move(*it->second);
-        hit.removeMetaValue(PSM_FDR_HIT_INDEX_);
-        hit.setMetaValue(old_score_key, hit.getScore());
-        hit.setScore(scored_hit.getScore());
-        hits.push_back(std::move(hit));
-      }
-      id.setHits(std::move(hits));
-    }, true);
+    }
+    // the matches that the FDR removed
+    cmap.eraseMatches([&scores](const ID::Run& run, const ID::Identification&, const ID::Match& match)
+    {
+      return !scores.contains({run.getUuid(), match.getId()});
+    });
+    // The FDR keeps the score a match had before as a meta value named after that score (applyBasic(): with '_score'
+    // appended): as an FDR run on this map would have, keep the score of the match here.
+    IdentificationDataAdapter::replacePrimaryScore(cmap.getIdentificationData(), *definition,
+      [&scores](const ID::Run& run, const ID::Match& match, double) { return scores.at({run.getUuid(), match.getId()}); },
+      peptide_level ? "" : "_score");
   }
 
   std::string addTimeStamp_(std::string& s) const
@@ -752,7 +733,7 @@ protected:
    * @throws Exception::UnableToCreateFile if writing to @p os fails (e.g. a full disk)
    */
   void writeReporterTable_(std::ostream& os, const std::string& filename, const ConsensusMap& cmap,
-                           const IsobaricQuantitationMethod& quant_method) const
+                           const MapPeptideIdentifications& ids, const IsobaricQuantitationMethod& quant_method) const
   {
     const auto& channels = quant_method.getChannelInformation();
     const Size n_channels = channels.size();
@@ -772,12 +753,14 @@ protected:
       return cf.metaValueExists(name) ? cf.getMetaValue(name).toDoubleList() : DoubleList();
     };
     const double na = std::numeric_limits<double>::quiet_NaN();
-    for (const ConsensusFeature& cf : cmap)
+    for (Size k = 0; k < cmap.size(); ++k)
     {
-      // the peptidoform credited with the spectrum: the first identification with a hit
+      const ConsensusFeature& cf = cmap[k];
+      // the peptidoform credited with the spectrum: the first identification with a hit (of the identifications of
+      // the feature as they are exported, @p ids)
       const PeptideHit* hit = nullptr;
       const PeptideIdentification* pep = nullptr;
-      for (const auto& id : cf.getPeptideIdentifications())
+      for (const auto& id : ids.at({k}))
       {
         if (!id.getHits().empty()) { pep = &id; hit = &id.getHits()[0]; break; }
       }
@@ -917,6 +900,10 @@ protected:
     //const std::string& exp_design = getStringOption_("exp_design");
     IDMergerAlgorithm merger(ID_RUN_NAME_, false);
     ConsensusMap cmap;
+    // The peptide identification of each consensus feature of cmap (by index) and the unassigned ones: they become
+    // the identification data of cmap once all input files are processed.
+    std::vector<PeptideIdentificationList> cmap_peptides;
+    PeptideIdentificationList cmap_unassigned;
 
     //-------------------------------------------------------------
     // calculations
@@ -1084,6 +1071,7 @@ protected:
       }
 
       cur_cmap.resize(ids_per_spectrum.size());
+      std::vector<PeptideIdentificationList> cur_peptides(ids_per_spectrum.size());
 
       channel_extractor.registerChannelsInOutputMap(cmap, mz_file);
 
@@ -1231,6 +1219,7 @@ protected:
         // fragment of the identified peptide (opt-in 'count_sps_matches', meta value 'sps_matched_ions').
         fillConsensusFeature_(cur_cmap[spec_idx], peps, exp, quant.id_index, quant.quant_index, quant, quant_method, use_sn,
                               keep_reporter_values, i);
+        cur_peptides[spec_idx] = std::move(peps);
         if (sps_matched_ions >= 0)
         {
           cur_cmap[spec_idx].setMetaValue("sps_matched_ions", sps_matched_ions);
@@ -1251,9 +1240,8 @@ protected:
       {
         OPENMS_LOG_INFO << "Adding " << unassigned_pep_ids.size()
                         << " peptide identifications that could not be quantified to unassigned IDs." << std::endl;
-        auto& cmap_unassigned = cmap.getUnassignedPeptideIdentifications();
-        cmap_unassigned.insert(cmap_unassigned.end(), 
-                               std::make_move_iterator(unassigned_pep_ids.begin()), 
+        cmap_unassigned.insert(cmap_unassigned.end(),
+                               std::make_move_iterator(unassigned_pep_ids.begin()),
                                std::make_move_iterator(unassigned_pep_ids.end()));
       }
 
@@ -1265,9 +1253,7 @@ protected:
       // mzML) left an empty default-constructed feature. Drop those; their identifications are kept in
       // the unassigned peptide IDs.
       const Size before_prune = cur_cmap.size();
-      cur_cmap.erase(remove_if(cur_cmap.begin(), cur_cmap.end(),
-                               [](const ConsensusFeature& cf) { return cf.empty(); }),
-                     cur_cmap.end());
+      eraseWithPeptides_(cur_cmap, cur_peptides, [](const ConsensusFeature& cf) { return cf.empty(); });
       if (const Size pruned = before_prune - cur_cmap.size(); pruned > 0)
       {
         OPENMS_LOG_INFO << "Removed " << pruned << " unquantified consensus feature(s) without reporter "
@@ -1290,6 +1276,7 @@ protected:
       // Move assignment would lose column headers if early files have no peptide IDs after filtering.
       cmap.reserve(cmap.size() + cur_cmap.size());
       cmap.insert(cmap.end(), std::make_move_iterator(cur_cmap.begin()), std::make_move_iterator(cur_cmap.end()));
+      cmap_peptides.insert(cmap_peptides.end(), std::make_move_iterator(cur_peptides.begin()), std::make_move_iterator(cur_peptides.end()));
 
       // TODO If we do the parquet export, we can export the feature file here already. Then, if prot. inference and quant are disabled,
       //  the tool could be run on a single file and distributed over multiple nodes. We could use a parquet partitioned over raw_files
@@ -1346,7 +1333,25 @@ protected:
     PeptideIdentificationList _;
     merger.returnResultsAndClear(merged_prot_ids[0], _);
     std::cout << "Merged " << merged_prot_ids[0].getHits().size() << " proteins." << std::endl;
-    cmap.setProteinIdentifications(merged_prot_ids);
+
+    // From here on, the identifications are identification data: inference, FDR, filtering and quantification work
+    // on it, and it is exported once for the output formats.
+    {
+      MapPeptideIdentifications identifications;
+      identifications.proteins = std::move(merged_prot_ids);
+      for (Size k = 0; k < cmap.size(); ++k)
+      {
+        if (!cmap_peptides[k].empty()) identifications.features[{k}] = std::move(cmap_peptides[k]);
+      }
+      identifications.unassigned = std::move(cmap_unassigned);
+      cmap_peptides.clear();
+      IdentificationDataConverter::importMapIdentifications(cmap, identifications);
+    }
+    IdentificationData& data = cmap.getIdentificationData();
+    // The protein run of the inference result over all identifications, which the protein-level steps work on
+    const auto editProteins = [&data](const std::function<void(ProteinIdentification&)>& edit) {
+      IdentificationDataAdapter::editPooledProteins(data, edit);
+    };
 
     // the population of the PSM-level FDR: all targets and decoys, before the features without reporter signal and
     // the hits protein inference removes are gone
@@ -1358,7 +1363,7 @@ protected:
     // Their identifications still count in the PSM-level FDR (psm_population).
     // TODO expose this as a proper min-intensity filtering setting.
     const auto empty_feat = [](const ConsensusFeature& c){return c.getIntensity() <= 0.;};
-    cmap.erase(remove_if(cmap.begin(), cmap.end(), empty_feat), cmap.end());
+    cmap.eraseFeatures(empty_feat);
 
     // Only fall back to deriving a design from the map when none was supplied. Calling
     // fromConsensusMap() unconditionally logged "No fractions annotated in consensusXML.
@@ -1387,19 +1392,25 @@ protected:
     bpi_param.setValue("greedy_group_resolution", greedy_group_resolution ? "true" : "false");
     writeDebug_("Parameters passed to BasicProteinInference algorithm", bpi_param, 3);
     prot_inference.setParameters(bpi_param);
-    prot_inference.run(cmap, cmap.getProteinIdentifications()[0], false);
+    prot_inference.run(cmap, false);
 
     FalseDiscoveryRate fdr;
-    auto& proteins = cmap.getProteinIdentifications()[0];
+    const auto updateGroups = [](ProteinIdentification& proteins) {
+      IDFilter::updateProteinGroups(proteins.getIndistinguishableProteins(), proteins.getHits());
+      IDFilter::updateProteinGroups(proteins.getProteinGroups(), proteins.getHits());
+    };
+    const auto noProteins = [&data]() { return IdentificationDataAdapter::pooledInferenceResult(data)->proteins.getHits().empty(); };
 
-    if (getStringOption_("picked_fdr") == "true") 
-    {
-      fdr.applyPickedProteinFDR(proteins, getStringOption_("picked_decoy_string"), getStringOption_("picked_decoy_prefix") == "prefix");
-    }
-    else 
-    {
-      fdr.applyBasic(proteins);
-    }
+    editProteins([&](ProteinIdentification& proteins) {
+      if (getStringOption_("picked_fdr") == "true")
+      {
+        fdr.applyPickedProteinFDR(proteins, getStringOption_("picked_decoy_string"), getStringOption_("picked_decoy_prefix") == "prefix");
+      }
+      else
+      {
+        fdr.applyBasic(proteins);
+      }
+    });
     
     // Unassigned identifications (e.g. of an MS2 without MS3) are PSMs too: -psmFDR filters them below
     // and they are exported, so they get FDRs/q-values like the others (as in ProteomicsLFQ). The FDR is
@@ -1417,25 +1428,20 @@ protected:
 
     IDFilter::removeDanglingProteinReferences(cmap, rm_pep);
     IDFilter::removeUnreferencedProteins(cmap, true);
-    IDFilter::updateProteinGroups(proteins.getIndistinguishableProteins(), proteins.getHits());
-    IDFilter::updateProteinGroups(proteins.getProteinGroups(), proteins.getHits());
+    editProteins(updateGroups);
 
     const double max_pro_fdr = getDoubleOption_("proteinFDR");
     const double max_psm_fdr = getDoubleOption_("psmFDR");
 
     // FDR filtering
-    if (max_psm_fdr < 1.0) 
-    { 
-      for (auto& f : cmap) 
-      {
-        IDFilter::filterHitsByScore(f.getPeptideIdentifications(), max_psm_fdr);
-      }
-      IDFilter::filterHitsByScore(cmap.getUnassignedPeptideIdentifications(), max_psm_fdr);
+    if (max_psm_fdr < 1.0) // of the identifications of the features and the unassigned ones
+    {
+      IDFilter::filterHitsByScore(cmap, max_psm_fdr);
     }
 
     if (max_pro_fdr < 1.0)
     {
-      IDFilter::filterHitsByScore(proteins, max_pro_fdr);
+      editProteins([&](ProteinIdentification& proteins) { IDFilter::filterHitsByScore(proteins, max_pro_fdr); });
       IDFilter::removeDanglingProteinReferences(cmap, rm_pep);
     }
 
@@ -1446,11 +1452,10 @@ protected:
 
     if (max_pro_fdr < 1.0 || max_psm_fdr < 1.0)
     {
-      IDFilter::updateProteinGroups(proteins.getIndistinguishableProteins(), proteins.getHits());
-      IDFilter::updateProteinGroups(proteins.getProteinGroups(), proteins.getHits());
+      editProteins(updateGroups);
     }
 
-    if (proteins.getHits().empty())
+    if (noProteins())
     {
       throw Exception::MissingInformation(
         __FILE__, 
@@ -1464,16 +1469,12 @@ protected:
       // Filters for the theoretical uniqueness annotated as the 'protein_references' meta value during
       // peptide indexing. This tool does not index (it has no '-fasta'), so the identifications passed
       // to '-in_id' have to come from an indexed search (e.g. through PeptideIndexer).
-      for (auto& f : cmap)
-      {
-        IDFilter::keepUniquePeptidesPerProtein(f.getPeptideIdentifications());
-      }
-      IDFilter::keepUniquePeptidesPerProtein(cmap.getUnassignedPeptideIdentifications());
+      IDFilter::keepUniquePeptidesPerProtein(cmap);
 
       // Proteins whose peptides were all shared have no evidence left; drop them before grouping.
       IDFilter::removeUnreferencedProteins(cmap, true);
 
-      if (proteins.getHits().empty())
+      if (noProteins())
       {
         throw Exception::MissingInformation(
           __FILE__,
@@ -1488,7 +1489,7 @@ protected:
       // quantification and every exporter report abundances on protein groups. Give each remaining
       // protein its own singleton group so a protein quantified from its strictly unique peptides is
       // actually reported instead of failing the "no indistinguishable protein groups" check below.
-      proteins.fillIndistinguishableGroupsWithSingletons();
+      editProteins([](ProteinIdentification& proteins) { proteins.fillIndistinguishableGroupsWithSingletons(); });
     }
 
     // Inference and FDR used every identification of a spectrum; quantification and the exporters
@@ -1507,30 +1508,35 @@ protected:
        cmap,
        design);
     prot_quantifier.quantifyPeptides();
-    ProteinIdentification& inferred_proteins = cmap.getProteinIdentifications()[0];
-    if (inferred_proteins.getIndistinguishableProteins().empty())
-    {
-      throw Exception::MissingInformation(
-       __FILE__,
-       __LINE__,
-       OPENMS_PRETTY_FUNCTION,
-       "No information on indistinguishable protein groups found.");
-    }
+    // The protein run of the inference result
+    editProteins([&](ProteinIdentification& inferred_proteins) {
+      if (inferred_proteins.getIndistinguishableProteins().empty())
+      {
+        throw Exception::MissingInformation(
+         __FILE__,
+         __LINE__,
+         OPENMS_PRETTY_FUNCTION,
+         "No information on indistinguishable protein groups found.");
+      }
 
-    prot_quantifier.quantifyProteins(inferred_proteins);
+      prot_quantifier.quantifyProteins(inferred_proteins);
 
-    auto const & protein_quants = prot_quantifier.getProteinResults();
-    if (protein_quants.empty())
-    {
-     OPENMS_LOG_WARN << "Warning: No proteins were quantified." << endl;
-    }
+      auto const & protein_quants = prot_quantifier.getProteinResults();
+      if (protein_quants.empty())
+      {
+       OPENMS_LOG_WARN << "Warning: No proteins were quantified." << endl;
+      }
 
-    // Annotate quants to protein(groups) for easier export in mzTab
-    // Note: we keep protein groups that have not been quantified. They are part of the inference
-    // result: a peptide shared with such a group is not unique to the other group, and removing
-    // the group would make it look unique to anything that quantifies the written file again.
-    prot_quantifier.annotateQuantificationsToProteins(
-      protein_quants, inferred_proteins, false);
+      // Annotate quants to protein(groups) for easier export in mzTab
+      // Note: we keep protein groups that have not been quantified. They are part of the inference
+      // result: a peptide shared with such a group is not unique to the other group, and removing
+      // the group would make it look unique to anything that quantifies the written file again.
+      prot_quantifier.annotateQuantificationsToProteins(
+        protein_quants, inferred_proteins, false);
+    });
+
+    // The QPX views and mzTab hold peptide identifications: export the identifications once rather than per view.
+    auto ids = IdentificationDataConverter::exportMapIdentifications(cmap);
 
     // The table is written here, while the features still carry the reporter values. Once created, it is removed again
     // if writing it or a later output fails (as the QPX export removes its files), so no complete-looking or truncated
@@ -1557,7 +1563,7 @@ protected:
         throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, out_tsv);
       }
       tsv_guard.file = out_tsv;
-      writeReporterTable_(tsv, out_tsv, cmap, *quant_method);
+      writeReporterTable_(tsv, out_tsv, cmap, ids, *quant_method);
       tsv.close(); // flushes what is left in the buffer: a failure shows up here
       if (tsv.fail())
       {
@@ -1581,7 +1587,7 @@ protected:
         // Validate the whole collection before the first write. This tool streams millions of
         // feature and PSM rows before the pg view is even reached, so a design-level refusal
         // there would otherwise land after two very large files are already on disk.
-        if (!QPXCollectionExport::requireExportable(cmap, design))
+        if (!QPXCollectionExport::requireExportable(cmap, ids, design))
         {
           return CANNOT_WRITE_OUTPUT_FILE; // already logged
         }
@@ -1603,7 +1609,7 @@ protected:
         // or S/N, which a reader must not combine
         ParquetWriteConfig quantity_config;
         quantity_config.qpx_metadata["intensity_quantity"] = use_sn ? "reporter_signal_to_noise" : "reporter_intensity";
-        if (!ConsensusMapArrowExport::exportToParquetStreaming(cmap, out_qpx + "/quantms.feature.parquet",
+        if (!ConsensusMapArrowExport::exportToParquetStreaming(cmap, ids, out_qpx + "/quantms.feature.parquet",
                                                                /*batch_size=*/1000000,
                                                                quantity_config,
                                                                /*n_threads=*/0,
@@ -1613,29 +1619,12 @@ protected:
           return CANNOT_WRITE_OUTPUT_FILE;
         }
 
-        // PSM-level export: collect non-owning pointers to all peptide IDs in the
-        // consensus map (assigned per feature, then unassigned). Avoids deep-copying
-        // millions of PeptideIdentifications; pointers reference into `cmap`, which
-        // outlives the streaming export below.
-        std::vector<const PeptideIdentification*> all_pepid_ptrs;
-        size_t n_pep = cmap.getUnassignedPeptideIdentifications().size();
-        for (const auto& feature : cmap) { n_pep += feature.getPeptideIdentifications().size(); }
-        all_pepid_ptrs.reserve(n_pep);
-        for (const auto& feature : cmap)
-        {
-          for (const auto& pepid : feature.getPeptideIdentifications())
-          {
-            all_pepid_ptrs.push_back(&pepid);
-          }
-        }
-        for (const auto& pepid : cmap.getUnassignedPeptideIdentifications())
-        {
-          all_pepid_ptrs.push_back(&pepid);
-        }
-
+        // PSM-level export of all peptide IDs in the consensus map (assigned per feature, then
+        // unassigned), without deep-copying millions of PeptideIdentifications.
         // Streaming/batched write keeps peak memory bounded for very large PSM counts;
         // n_threads=0 builds each batch's partitions in parallel across all available cores.
-        if (!QPXFile::exportToParquetStreaming(cmap.getProteinIdentifications(), all_pepid_ptrs,
+        if (!QPXFile::exportToParquetStreaming(ids.proteins,
+                                               ids.peptides(),
                                                out_qpx + "/quantms.psm.parquet",
                                                /*export_all_psms=*/false,
                                                /*batch_size=*/1000000,
@@ -1651,7 +1640,7 @@ protected:
         // Pass the design that drove quantification: QPX 1.1 keys the pg view on the set of
         // files aggregated into one quantity, and the design is what defines that grouping and
         // the sample numbering the protein abundances are stored under.
-        if (!ProteinGroupArrowExport::exportToParquet(cmap, design, out_qpx + "/quantms.pg.parquet", quantity_config))
+        if (!ProteinGroupArrowExport::exportToParquet(cmap, ids, design, out_qpx + "/quantms.pg.parquet", quantity_config))
         {
           OPENMS_LOG_ERROR << "Failed to write protein groups Parquet file" << std::endl;
           return CANNOT_WRITE_OUTPUT_FILE;
@@ -1676,6 +1665,7 @@ protected:
 
       MzTabFile().store(out_mzTab, 
                         cmap, 
+                        std::move(ids),
                         false,
                         report_unidentified_features, 
                         report_unmapped, 

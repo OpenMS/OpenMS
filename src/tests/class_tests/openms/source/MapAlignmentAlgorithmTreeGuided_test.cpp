@@ -11,6 +11,7 @@
 
 #include <OpenMS/ANALYSIS/MAPMATCHING/MapAlignmentAlgorithmTreeGuided.h>
 #include <OpenMS/FORMAT/FeatureXMLFile.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/MATH/StatisticFunctions.h>
 
 #include <algorithm>
@@ -135,12 +136,14 @@ START_SECTION((void computeTrafosByOriginalRT(std::vector<FeatureMap>& feature_m
   auto median_feature_rt_per_seq = [](const FeatureMap& fm)
   {
     std::map<std::string, std::vector<double>> rts;
-    for (const auto& feat : fm)
+    const auto ids = IdentificationDataConverter::exportMapIdentifications(fm);
+    for (Size i = 0; i < fm.size(); ++i)
     {
+      const auto& feat = fm[i];
       std::string best_seq;
       double best_distance = std::numeric_limits<double>::max();
       bool any_hit = false;
-      for (const auto& pid : feat.getPeptideIdentifications())
+      for (const auto& pid : ids.at({i}))
       {
         if (!pid.getHits().empty())
         {
