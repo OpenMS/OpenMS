@@ -44,9 +44,9 @@ Major additions:
     database, and annotate the matches on the raw spectra (#11281, #11295)
 
 Major changes:
-  - ProSE: Percolator rescoring, automatic mass tolerances and m/z recalibration are on by default; chimeric
-    spectra, raw-spectrum candidate retrieval, faster searches. BREAKING: low_memory replaces snes_enabled, and
-    precursor:isotopes is removed (#10399, #10491, #10578, #10638, #10740, #10804, #10805, #11229, #11256, #11279)
+  - ProSE: on by default: Percolator rescoring, automatic mass tolerances, m/z recalibration; chimeric spectra;
+    PSM q-values are always (decoys + 1) / targets. BREAKING: low_memory replaces snes_enabled, no precursor:isotopes
+    (#10399, #10491, #10578, #10638, #10740, #10804, #10805, #11229, #11256, #11279, #11300)
   - Percolator in OpenMS: exact parallel rescoring, a Newton solver and RESET; PIP-ECHO scores its transfers with it,
     about 100x faster than with libsvm (#10674, #10772, #10931, #10932)
   - OpenNuXL: built-in Percolator by default, self-trained fragment ion likelihoods, RNA-SDA and NHS-ester presets,
@@ -112,8 +112,6 @@ Known issues:
   - As in 3.6.0, three search engines that the installers bundle from THIRDPARTY contain outdated library code: Comet
     embeds zlib 1.2.11 and expat 2.2.9, MaRaCluster zlib 1.2.3, and Sage SQLite 3.41.2. Run these engines only on
     files you trust.
-  - ProSE: with few identifications in a file, the PSM q-values of a file searched alone are too low; the same file
-    searched together with others gets higher ones (#11298)
   - OpenDIA: the calibration fails on some SCIEX TripleTOF SWATH runs, which then give no result (#11212)
 
 
