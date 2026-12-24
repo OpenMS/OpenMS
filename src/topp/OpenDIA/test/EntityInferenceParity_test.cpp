@@ -141,6 +141,9 @@ int main()
           ++compared;
         }
         if (entity.runs.empty()) continue;
+        // A protein score is the sum of its best peptide run PEPs. A merged run gives other PEPs, so the merged
+        // analysis is a reference for peptides only.
+        if (level == 1) continue;
         const auto* other = all.at({entity.decoy, entity.id});
         require(other->runs.size() == 1 && other->runs[0].score == global_score, "Global score is the maximum over runs");
         require(same(entity.global_p_value, other->global_p_value) && same(entity.global_q_value, other->global_q_value)
