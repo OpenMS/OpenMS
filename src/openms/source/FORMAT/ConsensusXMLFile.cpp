@@ -97,6 +97,19 @@ namespace OpenMS
     handler.setLogType(getLogType());
     parse_(filename, &handler);
 
+    // !!! Hack: set feature FWHM from meta info entries as
+    // long as consensusXML doesn't support a width entry.
+    // See also FeatureXMLFile::load() and the hack in BaseFeature::setWidth().
+    for (auto& feature : consensus_map)
+    {
+      const DataValue fwhm = feature.getMetaValue("FWHM");
+      if (fwhm.valueType() == DataValue::DOUBLE_VALUE || fwhm.valueType() == DataValue::INT_VALUE)
+      {
+        feature.setWidth((double)fwhm);
+        feature.setMetaValue("FWHM", fwhm); // setWidth() rounds it to float: keep the value of the file
+      }
+    }
+
     if (!consensus_map.isMapConsistent(&getGlobalLogWarn())) // a warning is printed to LOG_WARN during isMapConsistent()
     {
       // don't throw exception for now, since this would prevent us from reading old files...

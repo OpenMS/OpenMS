@@ -29,6 +29,7 @@
 #include <sstream>
 #include <OpenMS/DATASTRUCTURES/ConvexHull2D.h>
 #include <OpenMS/DATASTRUCTURES/DateTime.h>
+#include <OpenMS/FORMAT/FeatureXMLFile.h>
 #include <OpenMS/FORMAT/FileTypes.h>
 #include <OpenMS/KERNEL/Feature.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
@@ -208,7 +209,7 @@ START_SECTION(exportFeaturesToArrow - single feature with convex hulls and metav
 
   // Verify metavalues (list<struct{name, value, value_type}>)
   auto col_mv = std::static_pointer_cast<arrow::ListArray>(table->GetColumnByName("metavalues")->chunk(0));
-  TEST_EQUAL(col_mv->value_length(0), 3) // 3 metavalues (my_int, my_float, my_string; FWHM is excluded)
+  TEST_EQUAL(col_mv->value_length(0), 4) // 4 metavalues (my_int, my_float, my_string, FWHM)
 }
 END_SECTION
 
@@ -1711,6 +1712,111 @@ START_SECTION(exportToParquet - duplicate ProteinIdentification identifiers thro
 }
 END_SECTION
 
+
+START_SECTION([EXTRA] FWHM and width of subordinates survive featureXML -> featureparquet -> featureXML)
+{
+  auto make_feature = [](UInt64 id, float width)
+  {
+    Feature f;
+    f.setUniqueId(id);
+    f.setRT(100.0);
+    f.setMZ(500.0);
+    f.setIntensity(1000.0f);
+    if (width > 0.0f) { f.setWidth(width); }
+    return f;
+  };
+
+  // feature (21.5) -> subordinates (7.5, unset) -> sub-subordinate of the first one (3.25)
+  Feature sub = make_feature(1002, 7.5f);
+  sub.getSubordinates().push_back(make_feature(1004, 3.25f));
+  Feature top = make_feature(1001, 21.5f);
+  top.getSubordinates().push_back(sub);
+  top.getSubordinates().push_back(make_feature(1003, 0.0f));
+  FeatureMap fmap;
+  fmap.setUniqueId(4711);
+  fmap.push_back(top);
+
+  // a width is present both as member and as meta value, or not at all
+  auto check_width = [](const Feature& f, double width)
+  {
+    TEST_REAL_SIMILAR(f.getWidth(), width)
+    TEST_EQUAL(f.metaValueExists("FWHM"), width > 0.0)
+    TEST_REAL_SIMILAR(double(f.getMetaValue("FWHM", 0.0)), width)
+  };
+  auto check = [&check_width](const FeatureMap& map)
+  {
+    TEST_EQUAL(map.size(), 1)
+    if (map.size() != 1) { return; }
+    check_width(map[0], 21.5);
+    const std::vector<Feature>& subs = map[0].getSubordinates();
+    TEST_EQUAL(subs.size(), 2)
+    if (subs.size() != 2) { return; }
+    check_width(subs[0], 7.5);
+    check_width(subs[1], 0.0);
+    TEST_EQUAL(subs[0].getSubordinates().size(), 1)
+    if (subs[0].getSubordinates().size() != 1) { return; }
+    check_width(subs[0].getSubordinates()[0], 3.25);
+  };
+
+  // featureXML has no width element: only the UserParam "FWHM" carries it
+  std::string xml_in;
+  NEW_TMP_FILE(xml_in)
+  FeatureXMLFile().store(xml_in, fmap);
+  FeatureMap from_xml;
+  FeatureXMLFile().load(xml_in, from_xml);
+  check(from_xml);
+
+  // featureparquet has a width column, which replaces the meta value
+  std::string parquet_dir;
+  NEW_TMP_FILE(parquet_dir)
+  parquet_dir += ".fmd";
+  TEST_TRUE(FeatureMapArrowIO::exportToParquet(from_xml, parquet_dir))
+  FeatureMap from_parquet;
+  TEST_TRUE(FeatureMapArrowIO::importFromParquet(parquet_dir, from_parquet))
+  check(from_parquet);
+
+  std::string xml_out;
+  NEW_TMP_FILE(xml_out)
+  FeatureXMLFile().store(xml_out, from_parquet);
+  FeatureMap back;
+  FeatureXMLFile().load(xml_out, back);
+  check(back);
+}
+END_SECTION
+
+START_SECTION([EXTRA] exportToParquet - FWHM is kept as a meta value next to the width column)
+{
+  // zero is stored as null, 0.1 is rounded to float, and the others have no width at all
+  const std::vector<DataValue> values = {DataValue(0.0), DataValue(0.1), DataValue(7), DataValue("n/a")};
+  FeatureMap map;
+  map.setUniqueId(4712);
+  for (const DataValue& value : values)
+  {
+    Feature f;
+    f.setUniqueId(map.size() + 1);
+    if (value.valueType() == DataValue::DOUBLE_VALUE) { f.setWidth(double(value)); }
+    f.setMetaValue("FWHM", value);
+    map.push_back(f);
+  }
+
+  std::string parquet_dir;
+  NEW_TMP_FILE(parquet_dir)
+  parquet_dir += ".fmd";
+  TEST_TRUE(FeatureMapArrowIO::exportToParquet(map, parquet_dir))
+  FeatureMap back;
+  TEST_TRUE(FeatureMapArrowIO::importFromParquet(parquet_dir, back))
+  TEST_EQUAL(back.size(), values.size())
+  ABORT_IF(back.size() != values.size())
+  for (Size i = 0; i < values.size(); ++i)
+  {
+    TEST_TRUE(back[i].metaValueExists("FWHM"))
+    const DataValue value = back[i].getMetaValue("FWHM");
+    TEST_EQUAL(value.valueType(), values[i].valueType())
+    TEST_EQUAL(value.toString(), values[i].toString()) // not operator==, which tolerates the rounding to float
+    TEST_REAL_SIMILAR(back[i].getWidth(), map[i].getWidth())
+  }
+}
+END_SECTION
 
 START_SECTION(([EXTRA] a failed write leaves no partial .parquet behind))
 {

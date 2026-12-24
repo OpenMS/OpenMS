@@ -31,6 +31,7 @@
 #include <fstream>
 #include <sstream>
 #include <OpenMS/DATASTRUCTURES/DateTime.h>
+#include <OpenMS/FORMAT/ConsensusXMLFile.h>
 #include <OpenMS/FORMAT/FileTypes.h>
 #include <OpenMS/METADATA/DataProcessing.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
@@ -230,7 +231,7 @@ START_SECTION(exportFeaturesToArrow - single feature with handles and metavalues
   auto mv_chunked = table->GetColumnByName("metavalues");
   TEST_NOT_EQUAL(mv_chunked, nullptr)
   auto mv_list = std::static_pointer_cast<arrow::ListArray>(mv_chunked->chunk(0));
-  TEST_EQUAL(mv_list->value_length(0), 3)
+  TEST_EQUAL(mv_list->value_length(0), 4) // my_int, my_float, my_string, FWHM
 }
 END_SECTION
 
@@ -1036,6 +1037,99 @@ START_SECTION(exportToParquet / importFromParquet - ConsensusMap-level list-type
 }
 END_SECTION
 
+
+START_SECTION([EXTRA] FWHM and width survive consensusXML -> consensusparquet -> consensusXML)
+{
+  ConsensusMap cmap;
+  cmap.setUniqueId(4711);
+  cmap.getColumnHeaders()[0].filename = "sample1.mzML";
+
+  ConsensusFeature with_width;
+  with_width.setRT(100.0);
+  with_width.setMZ(500.0);
+  with_width.setIntensity(1000.0f);
+  with_width.setUniqueId(1001);
+  with_width.setWidth(21.5f);
+  cmap.push_back(with_width);
+
+  ConsensusFeature without_width;
+  without_width.setRT(200.0);
+  without_width.setMZ(600.0);
+  without_width.setIntensity(2000.0f);
+  without_width.setUniqueId(1002);
+  cmap.push_back(without_width);
+
+  // the first feature has its width both as member and as meta value, the second one has neither
+  auto check = [](const ConsensusMap& map)
+  {
+    TEST_EQUAL(map.size(), 2)
+    if (map.size() != 2) { return; }
+    TEST_REAL_SIMILAR(map[0].getWidth(), 21.5)
+    TEST_TRUE(map[0].metaValueExists("FWHM"))
+    TEST_REAL_SIMILAR(double(map[0].getMetaValue("FWHM", 0.0)), 21.5)
+    TEST_REAL_SIMILAR(map[1].getWidth(), 0.0)
+    TEST_FALSE(map[1].metaValueExists("FWHM"))
+  };
+
+  // consensusXML has no width attribute: only the UserParam "FWHM" carries it
+  std::string xml_in;
+  NEW_TMP_FILE(xml_in)
+  ConsensusXMLFile().store(xml_in, cmap);
+  ConsensusMap from_xml;
+  ConsensusXMLFile().load(xml_in, from_xml);
+  check(from_xml);
+
+  // consensusparquet has a width column, which replaces the meta value
+  std::string parquet_dir;
+  NEW_TMP_FILE(parquet_dir)
+  parquet_dir += ".cmd";
+  TEST_TRUE(ConsensusMapArrowIO::exportToParquet(from_xml, parquet_dir))
+  ConsensusMap from_parquet;
+  TEST_TRUE(ConsensusMapArrowIO::importFromParquet(parquet_dir, from_parquet))
+  check(from_parquet);
+
+  std::string xml_out;
+  NEW_TMP_FILE(xml_out)
+  ConsensusXMLFile().store(xml_out, from_parquet);
+  ConsensusMap back;
+  ConsensusXMLFile().load(xml_out, back);
+  check(back);
+}
+END_SECTION
+
+START_SECTION([EXTRA] exportToParquet - FWHM is kept as a meta value next to the width column)
+{
+  // zero is stored as null, 0.1 is rounded to float, and the others have no width at all
+  const std::vector<DataValue> values = {DataValue(0.0), DataValue(0.1), DataValue(7), DataValue("n/a")};
+  ConsensusMap map;
+  map.setUniqueId(4712);
+  for (const DataValue& value : values)
+  {
+    ConsensusFeature f;
+    f.setUniqueId(map.size() + 1);
+    if (value.valueType() == DataValue::DOUBLE_VALUE) { f.setWidth(double(value)); }
+    f.setMetaValue("FWHM", value);
+    map.push_back(f);
+  }
+
+  std::string parquet_dir;
+  NEW_TMP_FILE(parquet_dir)
+  parquet_dir += ".cmd";
+  TEST_TRUE(ConsensusMapArrowIO::exportToParquet(map, parquet_dir))
+  ConsensusMap back;
+  TEST_TRUE(ConsensusMapArrowIO::importFromParquet(parquet_dir, back))
+  TEST_EQUAL(back.size(), values.size())
+  ABORT_IF(back.size() != values.size())
+  for (Size i = 0; i < values.size(); ++i)
+  {
+    TEST_TRUE(back[i].metaValueExists("FWHM"))
+    const DataValue value = back[i].getMetaValue("FWHM");
+    TEST_EQUAL(value.valueType(), values[i].valueType())
+    TEST_EQUAL(value.toString(), values[i].toString()) // not operator==, which tolerates the rounding to float
+    TEST_REAL_SIMILAR(back[i].getWidth(), map[i].getWidth())
+  }
+}
+END_SECTION
 
 START_SECTION(([EXTRA] a failed write leaves no partial .parquet behind))
 {
