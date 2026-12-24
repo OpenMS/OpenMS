@@ -20,14 +20,6 @@ namespace OpenMS::OpenDIA::Preparation
     ProgressLogger::LogType log_type{ProgressLogger::NONE};
   };
 
-  /**
-    @brief Add pseudo-reversed, independently predicted decoys to a target library.
-
-    Estimates instrument and collision energy from target intensities and maps predicted RT and mobility
-    to the target library's scale. Retains the historical annotation exclusions, stable fragment ordering,
-    short-assay policy and 80% compound/protein coverage requirement. No file I/O or analysis state is owned here.
-    Requires WITH_ONNX. Targets are passed by value so callers can transfer their storage with std::move.
-  */
   /// Cache-key token for the predicted-decoy fragment-charge cap policy; bump whenever the rule changes.
   inline constexpr const char* DECOY_FRAGMENT_CHARGE_CAP_KEY = "target_by_1pct_v1";
 
@@ -41,5 +33,13 @@ namespace OpenMS::OpenDIA::Preparation
   /// OpenDIA's FASTA rule max(1, min(2, z - 1)) when @p caps has no entry for that charge.
   int decoyFragmentChargeCap(const std::map<int, int>& caps, int precursor_charge);
 
+  /**
+    @brief Add pseudo-reversed, independently predicted decoys to a target library.
+
+    Estimates instrument and collision energy from target intensities and maps predicted RT and mobility
+    to the target library's scale. Retains the historical annotation exclusions, stable fragment ordering,
+    short-assay policy and 80% compound/protein coverage requirement. No file I/O or analysis state is owned here.
+    Requires WITH_ONNX. Targets are passed by value so callers can transfer their storage with std::move.
+  */
   Assays predictDecoys(Assays targets, const PredictionOptions& options = {});
 }
