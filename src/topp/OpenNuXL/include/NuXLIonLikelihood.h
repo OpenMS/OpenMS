@@ -66,7 +66,7 @@ namespace OpenMS
       double top_predicted_observed = 0.0; ///< fraction of the 6 ions with the highest P(present) that matched
     };
 
-    /// @param tolerance fragment tolerance, @param ppm whether it is in ppm, @param max_fragment_charge highest fragment charge
+    /// @param[in] tolerance fragment tolerance, @param[in] ppm whether it is in ppm, @param[in] max_fragment_charge highest fragment charge
     NuXLIonLikelihood(double tolerance, bool ppm, int max_fragment_charge = 2);
 
     /// Compact copies of the spectra the hits refer to (by scan index)
@@ -75,11 +75,11 @@ namespace OpenMS
     /**
       @brief Match the ions of a hit and of its reversed sequence.
 
-      @param scan Scan index of the hit's spectrum.
-      @param peptide The peptide, with fixed and variable modifications but without nucleic acid adduct.
-      @param precursor_charge Precursor charge of the hit.
-      @param shifts Masses of the fragment adducts of the cross-linked nucleotide; empty for hits without cross-link.
-      @param site Position of the cross-linked residue, -1 if not localized (ignored without @p shifts).
+      @param[in] scan Scan index of the hit's spectrum.
+      @param[in] peptide The peptide, with fixed and variable modifications but without nucleic acid adduct.
+      @param[in] precursor_charge Precursor charge of the hit.
+      @param[in] shifts Masses of the fragment adducts of the cross-linked nucleotide; empty for hits without cross-link.
+      @param[in] site Position of the cross-linked residue, -1 if not localized (ignored without @p shifts).
     */
     Evidence match(Size scan, const AASequence& peptide, int precursor_charge, const std::vector<double>& shifts, int site) const;
 
