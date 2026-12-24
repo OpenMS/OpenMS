@@ -96,5 +96,9 @@ namespace OpenMS::OpenDIA
 
     /// The size of a run input in bytes: a file, or the sum of the files in a directory (a Bruker .d). 0 if unknown.
     static std::uint64_t inputSize(const std::string& path);
+
+    /// The threads the run on the calling pool worker may use from now on, at least @p current: more than its share
+    /// once no run waits and fewer runs are running (a lone last run gets every thread). @p current outside a pool.
+    static int threadBudget(int current);
   };
 }
