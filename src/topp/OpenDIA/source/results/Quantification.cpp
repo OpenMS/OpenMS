@@ -354,8 +354,9 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
       const auto g = family_group[f];
       if (g == missing) continue;
       if (g >= out.protein_groups.size()) throw std::logic_error("Peptide family maps outside protein groups");
-      if (const auto* row = findRow(out.peptides[f], r); row && std::isfinite(row->pep))
-        peptide_scores[g].push_back(-std::log10(std::clamp(row->pep, 1e-6, 1.0)));
+      // A peptide without an estimable PEP gives no support (the same as PEP = 1). The group keeps its evidence row.
+      if (const auto* row = findRow(out.peptides[f], r))
+        peptide_scores[g].push_back(std::isfinite(row->pep) ? -std::log10(std::clamp(row->pep, 1e-6, 1.0)) : 0.0);
     }
     for (auto& [g, scores] : peptide_scores)
     {

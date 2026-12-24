@@ -162,7 +162,7 @@ int main()
   check(std::isnan(peptide(result, 0).runs.back().q_value) && std::isnan(peptide(result, 0).runs.back().p_value)
           && std::isnan(peptide(result, 0).runs.back().pep),
         "unestimable run has NA statistics");
-  check(! result.inference_warnings.empty(), "one explicit warning per unestimable level/run");
+  check(result.inference_warnings.size() == 2, "one explicit warning per unestimable level/run");
   check(result.inference_warnings.front().find("run-specific run 2") != std::string::npos, "warning identifies failed context and run");
   check(peptide(result, 1).runs.empty() && std::isnan(peptide(result, 1).global_q_value), "unobserved entity stays sparse and NA");
   auto selected = quantify(stable, runs, {1, 1, 1, "experiment-wide"});
@@ -200,9 +200,11 @@ int main()
         "protein groups retain target and decoy classes");
   near(peptide(result, 0).runs[0].score, 14, "entity winner across charge states before q cuts");
   near(peptide(result, 0).runs[0].area, 4, "sum raw eligible areas with repeated candidates counted once");
-  check(! protein(result, 0).runs.empty() || result.inference_warnings.size() > 0, "razor protein evidence is sparse when inference is unavailable");
+  check(result.precursor_protein_group[6] == result.precursor_protein_group[0], "shared peptide goes to the razor group with more library peptides");
+  near(protein(result, 0).runs[0].area, 8, "protein area includes its razor peptide");
+  near(protein(result, 2).runs[0].area, 2, "modified sequence independently maps to protein");
   auto strict = quantify(mapping, mapped, {1, 0, 0});
-  check(! protein(strict, 0).runs.empty() || strict.inference_warnings.size() > 0, "strict razor protein evidence is sparse when inference is unavailable");
+  near(protein(strict, 0).runs[0].area, 8, "entity q cuts do not alter raw area eligibility");
   auto run_filtered = mapped;
   for (auto& w : run_filtered[0].windows)
     w.q_value = .9;
@@ -431,7 +433,7 @@ int main()
     const auto strict = quantify(lib, runs, ReportingOptions {0.004, 0.004, 0.004});
     near(loose.global_precursor_q[398], 0.005, "area window: the earlier target wins its pair in the statistics");
     check(peptide(loose, 398).runs[0].has_area && peptide(loose, 398).runs[0].area == 7
-            && (! protein(loose, 398).runs.empty() ? protein(loose, 398).runs[0].area == 7 : true),
+            && protein(loose, 398).runs[0].area == 7,
           "area window: the reported transferred window gives the entity area");
     check(std::memcmp(&peptide(loose, 398).runs[0].q_value, &peptide(standard, 398).runs[0].q_value, sizeof(double)) == 0,
           "area window: entity q unchanged by the cut");
@@ -447,12 +449,12 @@ int main()
   check(std::isnan(peptide(result, 0).global_q_value) && std::isnan(peptide(result, 0).global_p_value) && std::isnan(peptide(result, 0).global_pep),
         "unestimable global fields all NA");
   check(std::isnan(peptide(result, 0).runs[0].experiment_q_value), "unestimable experiment fields NA");
-  check(result.inference_warnings.size() >= 1, "tiny target-only input warns for failed inference contexts");
+  check(result.inference_warnings.size() == 6, "tiny target-only input warns for every failed level/context");
   check(peptide(result, 0).runs[0].has_area && peptide(result, 0).runs[0].area == 0, "zero raw area present despite inference unavailable");
 
   hit(tiny[0], 1, 0);
   const auto singleton = quantify(collisions, tiny, permissive);
-  check(singleton.inference_warnings.size() >= 1 && std::isnan(peptide(singleton, 0).runs[0].q_value),
+  check(singleton.inference_warnings.size() == 6 && std::isnan(peptide(singleton, 0).runs[0].q_value),
         "one target and one decoy are unestimable for local-FDR KDE, not a crash or fallback");
   check(singleton.inference_warnings.front().find("fewer than two target scores") != std::string::npos,
         "singleton warning explains KDE prerequisite");
@@ -466,12 +468,12 @@ int main()
     hit(tie_runs[0], 2 * i + 1, 5);
   }
   const auto tied = quantify(ties, tie_runs, permissive);
-  check(tied.inference_warnings.size() >= 1, "all-tie scores warn in failed inference contexts");
+  check(tied.inference_warnings.size() == 6, "all-tie scores warn in every level/context like upstream pi0 <= 0 error");
   check(! tied.inference_warnings.empty() && tied.inference_warnings.front().find("pi0 <= 0") != std::string::npos,
         "all-tie warning names pi0 failure");
   check(std::isnan(peptide(tied, 0).global_q_value) && std::isnan(peptide(tied, 0).global_pep) && std::isnan(peptide(tied, 0).runs[0].q_value)
           && std::isnan(peptide(tied, 0).runs[0].experiment_pep)
-          && (protein(tied, 1).runs.empty() || std::isnan(protein(tied, 1).runs[0].p_value)),
+          && std::isnan(protein(tied, 1).runs[0].p_value),
         "all-tie statistics remain NA, not zero");
 
   for (double bad : {-0.1, 1.1, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()})
