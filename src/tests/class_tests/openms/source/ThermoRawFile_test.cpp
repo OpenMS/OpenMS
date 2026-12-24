@@ -200,7 +200,8 @@ START_SECTION(round-trip load raw -> mzML -> reload MSExperiment)
   TEST_TRUE(original.getSample().metaValueExists("Thermo injection volume"))
   TEST_EQUAL(reloaded.getSample().getMetaValue("Thermo injection volume"), original.getSample().getMetaValue("Thermo injection volume"))
   bool saw_supplemental = false;
-  Size normalized_energies = 0, normalized_energies_reloaded = 0, hcd_in_ev = 0;
+  Size normalized_energies = 0, normalized_energies_reloaded = 0, energies_in_ev = 0;
+  std::map<int, Size> reaction_times; // precursor charge -> ETD precursors with the reaction time of that charge
   for (Size i = 0; i < original.size(); ++i)
   {
     TEST_EQUAL(original[i].getNativeID(), reloaded[i].getNativeID())
@@ -224,10 +225,21 @@ START_SECTION(round-trip load raw -> mzML -> reload MSExperiment)
         TEST_EQUAL(energy.getUnit(), 187) // percent
         TEST_EQUAL(energy, after.getMetaValue("supplemental normalized collision energy"))
       }
+      if (before.metaValueExists("collision energy") || after.metaValueExists("collision energy")) { ++energies_in_ev; }
+      // the value of ETD is the reaction time in ms, which the method scales with 1/z^2 ('calibrated charge dependent
+      // ETD parameters'), with or without supplemental activation
+      if (before.getActivationMethods().count(Precursor::ActivationMethod::ETD) != 0)
+      {
+        TEST_FALSE(before.metaValueExists("normalized collision energy"))
+        const DataValue time = before.getMetaValue("ETD reaction time");
+        TEST_EQUAL(time.getUnit(), 28) // millisecond
+        TEST_EQUAL(time, after.getMetaValue("ETD reaction time"))
+        const int charge = before.getCharge();
+        if (charge > 0 && std::abs(double(time) - 485.8706 / (charge * charge)) < 0.01) { ++reaction_times[charge]; }
+      }
       // the method sets 'Collision Energy (%) = 30' for HCD: a normalized collision energy, not eV
       if (before.getActivationMethods().count(Precursor::ActivationMethod::HCD) != 0)
       {
-        if (before.metaValueExists("collision energy")) { ++hcd_in_ev; }
         const DataValue energy = before.getMetaValue("normalized collision energy"), energy_after = after.getMetaValue("normalized collision energy");
         if (! energy.isEmpty() && double(energy) == 30.0 && energy.getUnit() == 187) { ++normalized_energies; }
         if (! energy_after.isEmpty() && double(energy_after) == 30.0 && energy_after.getUnit() == 187) { ++normalized_energies_reloaded; }
@@ -237,7 +249,10 @@ START_SECTION(round-trip load raw -> mzML -> reload MSExperiment)
   TEST_TRUE(saw_supplemental)
   TEST_EQUAL(normalized_energies, 422)
   TEST_EQUAL(normalized_energies_reloaded, 422)
-  TEST_EQUAL(hcd_in_ev, 0)
+  TEST_EQUAL(energies_in_ev, 0)
+  TEST_EQUAL(reaction_times.size(), 2)
+  TEST_EQUAL(reaction_times[2], 756)
+  TEST_EQUAL(reaction_times[3], 510)
 
   TEST_EQUAL(original.size(), reloaded.size())
   TEST_EQUAL(original.getSourceFiles().size(), reloaded.getSourceFiles().size())

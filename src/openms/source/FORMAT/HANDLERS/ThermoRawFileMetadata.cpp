@@ -132,6 +132,11 @@ bool ThermoRawFileMetadata::hasNormalizedEnergy(const ThermoReaction& reaction, 
          && analyzer != "MassAnalyzerTQMS" && analyzer != "MassAnalyzerSQMS";
 }
 
+bool ThermoRawFileMetadata::hasReactionTime(const ThermoReaction& reaction)
+{
+  return reaction.activation == "ElectronTransferDissociation" || reaction.activation == "NegativeElectronTransferDissociation";
+}
+
 double ThermoRawFileMetadata::selectedIon(double target, std::optional<double> mono, double width)
 {
   if (! mono || *mono <= 1e-8) { return target; }

@@ -74,6 +74,7 @@ order over all scans read, so they are the same whichever scans are selected.
 | Isolation target versus monoisotopic selection | `Precursor.getMZ()` is the selected ion; `isolation window target m/z` metadata preserves the target |
 | MSn hierarchy and SPS | Ordered precursor list with each precursor's `spectrum_ref`; ancestor descriptors retain their own references |
 | Collision energy | `normalized collision energy` precursor metadata in percent (`MS:1000138`) for HCD, CID and PQD; `collision energy` in eV (`MS:1000045`) on quadrupole instruments |
+| ETD reaction time | `ETD reaction time` precursor metadata in ms (an mzML userParam, PSI-MS has no term for it); such precursors have no collision energy |
 | Supplemental activation | Separate supplemental CID/HCD and `supplemental normalized collision energy` metadata (an mzML userParam, PSI-MS has no term for it); main activation remains distinct |
 | Full trailer | Acquisition `Thermo trailer extra`, JSON label/value pairs |
 | Embedded methods | Experiment `Thermo instrument methods`, JSON string array |
@@ -88,6 +89,11 @@ instruments. ThermoRawFileParser and msconvert write the same number as `MS:1000
 eV. If a method sets absolute energies instead, the vendor library does not tell, and
 they are reported as normalized collision energies, too. The voltage that was applied
 is part of the full trailer on some instruments (`HCD Energy V:`).
+
+For ETD, the vendor library returns the reaction time in ms in place of the energy
+(`etd53.99` in the filter string). msconvert reports no collision energy for ETD
+scans, but writes this time as collision energy in eV if the scan has a supplemental
+activation (EThcD, ETciD). ThermoRawFileParser reports the supplemental activation only.
 
 Sampled noise is deliberately separate from peak annotations. Its point count
 and mass grid can differ from the spectrum; sorting or restricting spectrum

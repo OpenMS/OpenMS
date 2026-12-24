@@ -127,6 +127,22 @@ START_SECTION((static bool hasNormalizedEnergy(const ThermoReaction& reaction, c
 }
 END_SECTION
 
+START_SECTION((static bool hasReactionTime(const ThermoReaction& reaction)))
+{
+  ThermoReaction reaction;
+  for (const char* type : {"ElectronTransferDissociation", "NegativeElectronTransferDissociation"})
+  {
+    reaction.activation = type;
+    TEST_TRUE(ThermoRawFileMetadata::hasReactionTime(reaction))
+  }
+  for (const char* type : {"HigherEnergyCollisionalDissociation", "CollisionInducedDissociation", "ElectronCaptureDissociation"})
+  {
+    reaction.activation = type;
+    TEST_FALSE(ThermoRawFileMetadata::hasReactionTime(reaction))
+  }
+}
+END_SECTION
+
 START_SECTION([EXTRA] ThermoTrailerIndex learns and re-learns label positions)
 {
   ThermoTrailerIndex index;

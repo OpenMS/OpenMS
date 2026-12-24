@@ -325,6 +325,11 @@ namespace
         precursor.setMetaValue(supplemental ? "supplemental normalized collision energy" : "normalized collision energy",
                                unitValue(*reaction.collision_energy, 187));
       }
+      else if (ThermoRawFileMetadata::hasReactionTime(reaction))
+      {
+        // in ms (UO:0000028); PSI-MS has no term for it, so mzML files hold it as userParam
+        precursor.setMetaValue(supplemental ? "supplemental ETD reaction time" : "ETD reaction time", unitValue(*reaction.collision_energy, 28));
+      }
       else
       {
         precursor.setMetaValue(supplemental ? "supplemental collision energy" : "collision energy", unitValue(*reaction.collision_energy, 266));

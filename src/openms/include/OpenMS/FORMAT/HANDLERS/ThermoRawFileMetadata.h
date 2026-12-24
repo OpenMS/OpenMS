@@ -32,7 +32,7 @@ struct OPENMS_DLLAPI ThermoReaction
   std::optional<double> isolation_width;  ///< isolation window width (Th)
   std::optional<double> isolation_offset; ///< isolation window offset from the target (Th)
   std::string activation;                 ///< vendor activation type name, e.g. "HigherEnergyCollisionalDissociation"
-  std::optional<double> collision_energy; ///< vendor value; meaningful only if collision_energy_valid, see hasNormalizedEnergy() for its unit
+  std::optional<double> collision_energy; ///< vendor value; meaningful only if collision_energy_valid, see hasNormalizedEnergy() and hasReactionTime() for its meaning
   bool collision_energy_valid = false;    ///< vendor flag for collision_energy
 };
 
@@ -137,7 +137,7 @@ public:
 
     RawFileReader reports the energy of a reaction without a unit. For collisional activation (HCD, CID, PQD) it is the
     setting of the instrument method, as in the filter string ("hcd30.00"): NCE on ion trap and Orbitrap instruments,
-    but volts on quadrupole instruments. For other activation types (e.g. ETD) it is not an NCE.
+    but volts on quadrupole instruments. For electron transfer it is no energy at all, see hasReactionTime().
 
     @note RawFileReader does not tell if a method sets an absolute instead of a normalized energy, so the energies of
           such (rare) methods are taken as NCE, too.
@@ -145,6 +145,14 @@ public:
     @param[in] analyzer vendor mass analyzer name of the scan, e.g. "MassAnalyzerFTMS"
   */
   static bool hasNormalizedEnergy(const ThermoReaction& reaction, const std::string& analyzer);
+
+  /**
+    @brief Whether the vendor's "collision energy" of @p reaction is the reaction time of an electron transfer, in ms.
+
+    For ETD and negative ETD, RawFileReader (and the filter string, e.g. "etd53.99") reports the time the ions react
+    with the reagent. With calibrated parameters it is proportional to 1/z^2 of the precursor charge z.
+  */
+  static bool hasReactionTime(const ThermoReaction& reaction);
 
   /**
     @brief Selected ion m/z of a precursor (ThermoRawFileParser rule).
