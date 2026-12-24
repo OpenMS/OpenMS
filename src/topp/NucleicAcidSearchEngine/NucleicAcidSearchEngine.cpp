@@ -149,6 +149,16 @@ With @p background:enable, a background of known RNAs (by default the built-in h
 alongside the database, and spectra best explained by a background sequence are left out of the results and the
 FDR calculation. See @ref TOPP_NASE_Background.
 
+The q-values of @p fdr:cutoff are per spectrum. When a molecule produces many spectra (several charge states, long
+elution), they understate the FDR of the reported oligos: a wrong match to an abundant molecule brings all its spectra.
+With @p fdr:oligo_level, NASE also calculates q-values per unmodified oligo sequence (each sequence represented by its
+best-scoring spectrum; exact per-spectrum target/decoy ties favor the decoy before sequence aggregation) and reports
+an "oligo-level q-value" for every hit;
+@p fdr:oligo_cutoff removes hits of sequences above it (combine it with @p fdr:cutoff to also FDR-control the spectra
+that are listed). Use them for claims about which oligos are present. They count one decoy more, (decoys + 1) /
+targets, as needed for FDR control with the few sequences of RNA samples: with n target sequences no q-value is below
+1/n, so q <= 0.01 needs at least 100 sequences.
+
 Optional @p fdr:max_decoy_reshuffle_attempts repairs digested decoys that share an oligo with a target.
 Repairs preserve composition and cleavage positions and record the actual synthetic parent.
 The default of zero keeps shared products. A cached digest without a recorded repair policy
@@ -514,6 +524,18 @@ protected:
     setMinFloat_("fdr:cutoff", 0.0);
     setMaxFloat_("fdr:cutoff", 1.0);
     registerFlag_("fdr:remove_decoys", "Do not score hits to decoy sequences and remove them when filtering");
+    registerFlag_("fdr:oligo_level",
+                  "Also estimate the FDR per oligonucleotide sequence (unmodified): each spectrum's best hit competes, every sequence "
+                  "is represented by its best-scoring spectrum, and targets compete with decoys by these scores (q-value = "
+                  "(decoys + 1) / targets at or above a score; the +1 is needed for FDR control with few sequences, so with n "
+                  "target sequences no q-value is below 1 / n). Every hit gets the 'oligo-level q-value' of its sequence. Many "
+                  "spectra of one molecule count once, so this is the FDR of the reported sequences; the spectrum-level FDR "
+                  "understates it when molecules produce many spectra.", false);
+    registerDoubleOption_("fdr:oligo_cutoff", "<value>", 1.0,
+                          "With 'fdr:oligo_level': remove hits whose sequence has a higher oligo-level q-value. This does not "
+                          "FDR-control the spectra of the remaining sequences; combine it with 'fdr:cutoff' for that.", false);
+    setMinFloat_("fdr:oligo_cutoff", 0.0);
+    setMaxFloat_("fdr:oligo_cutoff", 1.0);
 
     registerTOPPSubsection_("background", "Background RNAs: known RNAs that the database lacks, searched so that their spectra do not match decoys or false targets");
     registerFlag_("background:enable",
@@ -2252,7 +2274,10 @@ protected:
     fdr.setParameters(fdr_params);
     IdentificationData::ScoreTypeRef fdr_ref =
     fdr.applyToObservationMatches(id_data, score_ref);
+    std::optional<IdentificationData::ScoreTypeRef> oligo_ref;
+    if (getFlag_("fdr:oligo_level")) oligo_ref = calculateOligoFDR_(id_data, score_ref);
     double fdr_cutoff = getDoubleOption_("fdr:cutoff");
+    const double oligo_cutoff = getDoubleOption_("fdr:oligo_cutoff");
     if (remove_decoys) // remove references to decoys from shared oligos
     {
       IDFilter::removeDecoys(id_data);
@@ -2260,11 +2285,110 @@ protected:
     if (fdr_cutoff < 1.0)
     {
       IDFilter::filterObservationMatchesByScore(id_data, fdr_ref, fdr_cutoff);
+    }
+    if (oligo_ref && (oligo_cutoff < 1.0))
+    {
+      IDFilter::filterObservationMatchesByScore(id_data, *oligo_ref, oligo_cutoff);
+    }
+    if ((fdr_cutoff < 1.0) || (oligo_ref && (oligo_cutoff < 1.0)))
+    {
       OPENMS_LOG_INFO << "Search hits after FDR filtering: "
                       << id_data.getObservationMatches().size()
                       << "\nIdentified spectra after FDR filtering: "
                       << id_data.getObservations().size() << endl;
     }
+  }
+
+  /// The unmodified sequence of an oligo: the origins of its nucleotides
+  static std::string unmodifiedSequence_(const NASequence& sequence)
+  {
+    std::string result;
+    for (const auto* ribo : sequence.getSequence()) result += ribo->getOrigin();
+    return result;
+  }
+
+  /**
+    @brief Oligo-level q-values ('fdr:oligo_level'), from target-decoy competition of unmodified oligo sequences
+
+    Each spectrum contributes its best hit (by @p score_ref); on an exact target/decoy score tie within the spectrum the
+    decoy wins, other ties follow IdentificationData::observationMatchLess. A sequence (with its target/decoy status) is
+    represented by the best score of its spectra. The q-value of a sequence is the minimum of (decoys + 1) / targets over
+    its score and all worse scores, counting the sequences with at least that score (ties count for the decoys). Every RNA
+    observation match gets the q-value of its sequence, or 1 if no spectrum's best hit has that sequence.
+
+    @param[in,out] id_data Search results; the q-values are added as scores of the observation matches
+    @param[in] score_ref Score by which spectra and sequences compete
+    @return The score type of the oligo-level q-values
+  */
+  IdentificationData::ScoreTypeRef calculateOligoFDR_(IdentificationData& id_data, IdentificationData::ScoreTypeRef score_ref)
+  {
+    using Key = std::pair<std::string, bool>; // unmodified sequence, decoy
+    auto is_decoy = [](const IdentificationData::ObservationMatch& match) {
+      return match.identified_molecule_var.getIdentifiedOligoRef()->allParentsAreDecoys();
+    };
+    auto key_of = [&](const IdentificationData::ObservationMatch& match) {
+      return Key(unmodifiedSequence_(match.identified_molecule_var.getIdentifiedOligoRef()->sequence), is_decoy(match));
+    };
+    std::map<Key, double> best; // best score of each sequence
+    for (auto match_ref : id_data.getBestMatchPerObservation(score_ref, true))
+    {
+      if (match_ref->identified_molecule_var.getMoleculeType() != IdentificationData::MoleculeType::RNA) { continue; }
+      const auto score = match_ref->getScore(score_ref);
+      if (!score.second) { continue; }
+      // An exact target/decoy tie within the spectrum counts for the decoy (getBestMatchPerObservation does not prefer
+      // decoys), before the spectra are reduced to sequences
+      const auto [first, last] = id_data.getMatchesForObservation(match_ref->observation_ref);
+      for (auto tied_ref = first; tied_ref != last; ++tied_ref)
+      {
+        if ((tied_ref->identified_molecule_var.getMoleculeType() != IdentificationData::MoleculeType::RNA) || !is_decoy(*tied_ref)) { continue; }
+        const auto tied_score = tied_ref->getScore(score_ref);
+        if (!tied_score.second || (tied_score.first != score.first)) { continue; }
+        if (!is_decoy(*match_ref) || IdentificationData::observationMatchLess(*tied_ref, *match_ref)) { match_ref = tied_ref; }
+      }
+      auto [pos, inserted] = best.emplace(key_of(*match_ref), score.first);
+      if (!inserted && score_ref->isBetterScore(score.first, pos->second)) { pos->second = score.first; }
+    }
+    std::vector<std::pair<double, const Key*>> ranked; // (best score, sequence), best first
+    Size targets = 0, decoys = 0;
+    for (const auto& [key, score] : best)
+    {
+      ranked.emplace_back(score, &key);
+      key.second ? ++decoys : ++targets;
+    }
+    std::sort(ranked.begin(), ranked.end(), [&](const auto& a, const auto& b) { return score_ref->isBetterScore(a.first, b.first); });
+    // from the worst score up; 'targets' and 'decoys' count the sequences with at least the current score
+    std::map<Key, double> q_of;
+    double q = 1.0;
+    for (Size end = ranked.size(); end > 0;)
+    {
+      Size begin = end;
+      while ((begin > 0) && (ranked[begin - 1].first == ranked[end - 1].first)) { --begin; } // tie group [begin, end)
+      if (targets > 0) { q = std::min(q, (double(decoys) + 1.0) / double(targets)); }
+      for (Size k = begin; k < end; ++k)
+      {
+        q_of[*ranked[k].second] = q;
+        ranked[k].second->second ? --decoys : --targets;
+      }
+      end = begin;
+    }
+
+    IdentificationData::ScoreTypeRef oligo_ref = id_data.registerScoreType(IdentificationData::ScoreType("oligo-level q-value", false));
+    Size target_1 = 0, target_5 = 0;
+    for (const auto& [key, q] : q_of)
+    {
+      if (key.second) continue;
+      target_1 += (q <= 0.01);
+      target_5 += (q <= 0.05);
+    }
+    for (auto it = id_data.getObservationMatches().begin(); it != id_data.getObservationMatches().end(); ++it)
+    {
+      if (it->identified_molecule_var.getMoleculeType() != IdentificationData::MoleculeType::RNA) continue;
+      auto pos = q_of.find(key_of(*it));
+      id_data.addScore(it, oligo_ref, (pos == q_of.end()) ? 1.0 : pos->second);
+    }
+    OPENMS_LOG_INFO << "Oligo-level FDR: " << best.size() << " sequences (targets and decoys); target sequences at q <= 0.01: "
+                    << target_1 << ", at q <= 0.05: " << target_5 << endl;
+    return oligo_ref;
   }
 
   void generateLFQInput_(IdentificationData& id_data, const std::string& out_file)
@@ -2573,6 +2697,22 @@ protected:
       OPENMS_LOG_ERROR << "Error: 'rescoring:enable' requires decoy sequences ('fdr:decoy_pattern')." << endl;
       return ILLEGAL_PARAMETERS;
     }
+    if (getFlag_("fdr:oligo_level") && getStringOption_("fdr:decoy_pattern").empty())
+    {
+      OPENMS_LOG_ERROR << "Error: 'fdr:oligo_level' requires decoy sequences ('fdr:decoy_pattern')." << endl;
+      return ILLEGAL_PARAMETERS;
+    }
+    if (!getFlag_("fdr:oligo_level") && (getDoubleOption_("fdr:oligo_cutoff") < 1.0))
+    {
+      OPENMS_LOG_ERROR << "Error: 'fdr:oligo_cutoff' requires 'fdr:oligo_level'." << endl;
+      return ILLEGAL_PARAMETERS;
+    }
+    if (rescoring_enabled && getFlag_("fdr:oligo_level"))
+    {
+      OPENMS_LOG_WARN << "Warning: with 'rescoring:enable', the oligo-level q-values use the Percolator score. Spectra of one "
+                         "oligo can be in both the training and the test folds, so these q-values can be too optimistic; for "
+                         "claims about which oligos are present, prefer a search without rescoring." << endl;
+    }
     const bool native_labile_scaffolds = getFlag_("scoring:labile_scaffolds");
     if (native_labile_scaffolds && (! route_generation || scoring_method == "route"))
     {
@@ -2774,8 +2914,8 @@ protected:
     // @TODO: which should be the "primary" (first) score?
     software.assigned_scores.push_back(search_score_ref);
     // The mzTab export numbers score columns in the order of the first match that has them, following this list.
-    // The scores of every match are a subsequence of it (q-values come last: tied hits that the FDR calculation did
-    // not pick have none), so the column order does not depend on which match is exported first.
+    // The scores of every match are a prefix of it (the PSM-level q-value comes last: tied hits that the FDR
+    // calculation did not pick have none), so the column order does not depend on which match is exported first.
     std::optional<RescoringScores> rescoring_scores;
     if (rescoring_enabled)
     {
@@ -2785,6 +2925,10 @@ protected:
       software.assigned_scores.push_back(refs.score_ref);
       software.assigned_scores.push_back(refs.pep_ref);
       rescoring_scores = refs;
+    }
+    if (getFlag_("fdr:oligo_level")) // every RNA match gets one, so it goes before the PSM-level q-value
+    {
+      software.assigned_scores.push_back(id_data.registerScoreType(IdentificationData::ScoreType("oligo-level q-value", false)));
     }
     software.assigned_scores.push_back(qvalue_ref);
     IdentificationData::ProcessingSoftwareRef software_ref =
