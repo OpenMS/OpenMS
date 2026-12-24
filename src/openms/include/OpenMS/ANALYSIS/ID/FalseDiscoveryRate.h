@@ -91,10 +91,33 @@ public:
     */
     void apply(std::vector<ProteinIdentification>& ids) const;
 
-    /// simpler reimplementation of the apply function above for PSMs. With charge and identifier info from @p run_info
+    /**
+      @brief Replaces the search scores of the PSMs in @p ids with FDRs or q-values; run identifiers and charge ranges from @p run_info.
+
+      With "treat_runs_separately", the FDRs of each run of @p run_info are calculated from the PSMs of that run only.
+      With "split_charge_variants", the FDRs of every charge of the charge range of the search parameters (of each run,
+      or the range over all runs) are calculated from the PSMs of that charge only, all before any hit is converted.
+      A hit of a charge without FDRs (no PSM of that charge, or a charge outside the range) gets the FDR 1, so it passes
+      no FDR cutoff; an identification without any hit of a charge with FDRs keeps its search scores.
+      The search score is kept as meta value "<search score type>_score". Does nothing if @p ids is empty.
+
+      @throw Exception::MissingInformation without "split_charge_variants" if no PSM (of a run, with
+      "treat_runs_separately") is found for the calculation
+    */
     void applyBasic(const std::vector<ProteinIdentification> & run_info, PeptideIdentificationList & ids);
 
-    /// simpler reimplementation of the apply function above for PSMs or peptides.
+    /**
+      @brief Replaces the search scores of the PSMs in @p ids with FDRs or q-values.
+
+      The FDRs are calculated from the PSMs of the run @p identifier (empty: all runs) with charge @p charge (0: all
+      charges), and with @p only_best_per_pep from the PSMs annotated with the meta value "best_per_peptide" only.
+      Only the identifications of that run are converted. For a charge other than 0, only those with a hit of that
+      charge are converted, and their hits of other charges get the FDR 1. To calculate the FDRs of several charges,
+      use applyBasic(run_info, ids) with "split_charge_variants": a later call of this function would read and convert
+      the hits that an earlier call converted.
+
+      @throw Exception::MissingInformation if no PSM is selected for the calculation
+    */
     void applyBasic(PeptideIdentificationList & ids, bool higher_score_better, int charge = 0, std::string identifier = "", bool only_best_per_pep = false);
     /// like applyBasic with "only_best_per_peptide" but it assigns a score to EVERY PSM sharing the peptide sequence with the
     /// best representative. Useful if all hits need to have a peptide score (e.g., for mzTab report). No support for specific charges, runs etc. yet
@@ -104,7 +127,14 @@ public:
     /// best representative. Useful if all hits need to have a peptide score (e.g., for mzTab report). No support for specific charges, runs etc. yet
     /// The best hit of each identification is scored, and so are hits tied with it whose peptide has a score; other hits are removed.
     void applyBasicPeptideLevel(ConsensusMap & ids, bool use_unassigned_peptides = true);
-    /// simpler reimplementation of the apply function above for peptides in ConsensusMaps.
+    /**
+      @brief Replaces the search scores of the PSMs in @p cmap (and its unassigned PSMs if @p use_unassigned_peptides) with FDRs or q-values.
+
+      With "treat_runs_separately" and more than one protein identification run, the FDRs of each run are calculated
+      from the PSMs of that run only, and with "split_charge_variants" also per charge of the charge range of the run,
+      with the FDR 1 for hits of a charge without FDRs, as in applyBasic(run_info, ids). A run without scored PSMs is
+      left unchanged. "split_charge_variants" is not applied without "treat_runs_separately".
+    */
     void applyBasic(ConsensusMap & cmap, bool use_unassigned_peptides = true);
     /// simpler reimplementation of the apply function above for proteins.
     /// @p groups_too also calculates an FDR for the indistinguishable protein groups, if there are any.
