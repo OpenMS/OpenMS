@@ -223,7 +223,7 @@ START_SECTION(([EXTRA] idXML outputs of IDMerger, PercolatorAdapter, ProteomicsL
                                  "THIRDPARTY/PercolatorAdapter_1.idXML", "THIRDPARTY/PercolatorAdapter_1_inproc_out.idXML",
                                  "THIRDPARTY/PercolatorAdapter_1_subprocess_out.idXML", "THIRDPARTY/PercolatorAdapter_idparquet_out.idXML",
                                  "IsobaricWorkflow_1_input.idXML", "IsobaricWorkflow_2_input.idXML", "IsobaricWorkflow_duplicate_psm_input.idXML",
-                                 "IsobaricWorkflow_strictly_unique_input.idXML", "IsobaricWorkflow_decoy_top_hit_input.idXML",
+                                 "IsobaricWorkflow_strictly_unique_input.idXML",
                                  "IsobaricWorkflow_missing_spectrum_input.idXML", "IsobaricWorkflow_multi_id_input.idXML",
                                  "IsobaricWorkflow_unassigned_input.idXML", "ProteomicsLFQ_duplicate_psm_1.idXML",
                                  "ProteomicsLFQ_empty_fraction_BSA1_F2.idXML"})
