@@ -304,7 +304,7 @@ namespace OpenMS
           id.setScoreType(svm_score);
           id.setHigherScoreBetter(true);
         }
-        if (!ids.empty()) { tdcQValues_(ids, true); }
+        if (!ids.empty()) { tdcQValues_(ids); }
       }
       for (PeptideIdentification& id : ids)
       {
@@ -339,6 +339,7 @@ namespace OpenMS
       }
       pf.inference_only_peptide_ids = PeptideIdentificationList();
       bool filtered = false;
+      pf.stats.lowest_psm_q_value = fdr_psm_ > 0.0 ? lowestScore_(ids) : -1.0;
       if (fdr_psm_ > 0.0)
       {
         if (fdr_protein_ > 0.0) { collectInferenceOnlyPsms_(ids, fdr_psm_, pf.inference_only_peptide_ids); }
