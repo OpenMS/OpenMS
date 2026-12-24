@@ -16,6 +16,7 @@
 #include <OpenMS/FORMAT/FileTypes.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/KERNEL/StandardTypes.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <algorithm>
 #include <fstream>
@@ -604,7 +605,7 @@ START_SECTION(([EXTRA] collisionEnergy of a normalized collision energy))
     std::string filename;
     NEW_TMP_FILE(filename)
     MzXMLFile().store(filename, exp);
-    std::ifstream in(filename.c_str());
+    std::ifstream in(to_path(filename));
     const std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     TEST_TRUE(content.find("collisionEnergy=\"30.0\"") != std::string::npos)
   }
