@@ -266,8 +266,105 @@ namespace
     require(!contains(cross_result, "second_target"), "decoy of a different target reused a decoy sequence");
   }
 
-#ifdef WITH_ONNX
+  void fragmentChargeCapTests()
+  {
+    auto addPeptide = [](P::Assays& assays, const std::string& id, int charge)
+    {
+      P::Compound c;
+      c.id = id;
+      c.sequence = "PEPTIDER";
+      c.charge = charge;
+      assays.compounds.push_back(std::move(c));
+    };
+    auto addTransition = [](P::Assays& assays, const std::string& ref, const std::string& type,
+                            int frag_charge, bool decoy = false, bool detecting = true)
+    {
+      P::Transition t;
+      t.peptide_ref = ref;
+      t.fragment_type = type;
+      t.fragment_charge = frag_charge;
+      t.fragment_nr = 3;
+      t.decoy = decoy;
+      t.detecting = detecting;
+      assays.transitions.push_back(std::move(t));
+    };
 
+    // Non-b/y ions (a^2, immonium), unsupported fragment charges (b^3, or b^2 on z=1),
+    // non-detecting transitions, and decoys must not raise the cap.
+    {
+      P::Assays assays;
+      addPeptide(assays, "p1", 1);
+      addPeptide(assays, "p2", 2);
+      addPeptide(assays, "p3", 3);
+      for (int i = 0; i < 10; ++i) addTransition(assays, "p1", "y", 1);
+      for (int i = 0; i < 5; ++i) addTransition(assays, "p1", "b", 2);
+      for (int i = 0; i < 10; ++i) addTransition(assays, "p2", "y", 1);
+      for (int i = 0; i < 5; ++i) addTransition(assays, "p2", "a", 2);
+      for (int i = 0; i < 5; ++i) addTransition(assays, "p2", "i", 2);
+      for (int i = 0; i < 5; ++i) addTransition(assays, "p2", "b", 3);
+      for (int i = 0; i < 5; ++i) addTransition(assays, "p2", "y", 2, false, false);
+      for (int i = 0; i < 5; ++i) addTransition(assays, "p2", "y", 2, true, true);
+      for (int i = 0; i < 10; ++i) addTransition(assays, "p3", "b", 1);
+      for (int i = 0; i < 5; ++i) addTransition(assays, "p3", "y", 3);
+
+      const auto caps = P::libraryFragmentChargeCaps(assays);
+      require(caps.at(1) == 1 && P::decoyFragmentChargeCap(caps, 1) == 1,
+              "z=1 unsupported b^2 must not raise cap");
+      require(caps.at(2) == 1 && P::decoyFragmentChargeCap(caps, 2) == 1,
+              "a^2, immonium, unsupported charge, non-detecting, and decoy transitions must not raise z=2 cap");
+      require(caps.at(3) == 1 && P::decoyFragmentChargeCap(caps, 3) == 1,
+              "z=3 unsupported y^3 must not raise cap");
+    }
+
+    // Strictly below 1% threshold (1 / 101 < 1%): cap remains 1.
+    {
+      P::Assays assays;
+      addPeptide(assays, "p2", 2);
+      for (int i = 0; i < 100; ++i) addTransition(assays, "p2", "y", 1);
+      addTransition(assays, "p2", "b", 2);
+
+      const auto caps = P::libraryFragmentChargeCaps(assays);
+      require(caps.at(2) == 1 && P::decoyFragmentChargeCap(caps, 2) == 1,
+              "2+ share below 1% (1/101) must keep cap at 1");
+    }
+
+    // Exactly at 1% threshold (1 / 100 == 1%): cap becomes 2, even when non-b/y ions are present.
+    {
+      P::Assays assays;
+      addPeptide(assays, "p2", 2);
+      for (int i = 0; i < 99; ++i) addTransition(assays, "p2", "y", 1);
+      addTransition(assays, "p2", "y", 2);
+      for (int i = 0; i < 50; ++i) addTransition(assays, "p2", "a", 1);
+      for (int i = 0; i < 50; ++i) addTransition(assays, "p2", "i", 1);
+
+      const auto caps = P::libraryFragmentChargeCaps(assays);
+      require(caps.at(2) == 2 && P::decoyFragmentChargeCap(caps, 2) == 2,
+              "2+ share at exactly 1% (1/100) of supported b/y transitions must raise cap to 2");
+    }
+
+    // No annotated supported b/y fragment charges: omitted from map and falls back to max(1, min(2, z - 1)).
+    {
+      P::Assays assays;
+      for (int z = 1; z <= 4; ++z)
+      {
+        const std::string id = "p" + std::to_string(z);
+        addPeptide(assays, id, z);
+        addTransition(assays, id, "y", 0);
+        addTransition(assays, id, "b", -1);
+      }
+      addTransition(assays, "p2", "a", 2);
+      addTransition(assays, "p2", "i", 2);
+
+      const auto caps = P::libraryFragmentChargeCaps(assays);
+      require(caps.empty(), "unannotated or non-b/y-only library must produce no derived caps");
+      require(P::decoyFragmentChargeCap(caps, 1) == 1, "unannotated fallback for z=1 must be 1");
+      require(P::decoyFragmentChargeCap(caps, 2) == 1, "unannotated fallback for z=2 must be 1");
+      require(P::decoyFragmentChargeCap(caps, 3) == 2, "unannotated fallback for z=3 must be 2");
+      require(P::decoyFragmentChargeCap(caps, 4) == 2, "unannotated fallback for z=4 must be 2");
+    }
+  }
+
+#ifdef WITH_ONNX
   void predictionTests(const std::filesystem::path& scratch, const std::string& models, bool predict_ccs)
   {
     std::filesystem::create_directories(scratch);
@@ -702,6 +799,7 @@ int main(int argc, char** argv)
     require(argc >= 2, "usage: Preparation_test SCRATCH [--prediction [MODEL_DIRECTORY]]");
     std::filesystem::create_directories(argv[1]);
     sequenceTests();
+    fragmentChargeCapTests();
     if (argc > 2)
     {
       require(std::string(argv[2]) == "--prediction", "unknown option");

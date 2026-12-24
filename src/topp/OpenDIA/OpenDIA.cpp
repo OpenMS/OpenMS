@@ -410,7 +410,7 @@ protected:
   /// -library:decoys predict: drop the library's decoys and give every target a pseudo-reversed decoy predicted like a target
   /// (library/preparation, settings estimated from the library). Returns the path of the target/decoy PQP it writes to
   /// @p cache_dir. The library is predicted once per input: the key holds the absolute input path, the SHA-1 of the input
-  /// library, the model directory and the OpenMS revision. The file name is \<stem\>.predicted_decoys.\<FNV-1a of the key\>.pqp,
+  /// library, the model directory, the fragment-charge cap policy and the OpenMS revision. The file name is \<stem\>.predicted_decoys.\<FNV-1a of the key\>.pqp,
   /// so two libraries with the same file name in different directories do not collide. A library with a matching .key is
   /// reused. The library and its key are written to unique temporary names (process ID and clock tick) and renamed, so a
   /// concurrent or interrupted call never leaves a partial library or key under the final name.
@@ -422,7 +422,8 @@ protected:
     std::filesystem::path absolute = std::filesystem::weakly_canonical(to_path(lib), path_error);
     if (path_error) absolute = std::filesystem::absolute(to_path(lib));
     const std::string key = "lib=" + from_path_generic(absolute) + "\nlib_sha1=" + FileHandler::computeFileHash(lib) + "\nmodel_dir=" +
-                            getStringOption_("library:decoy_model_dir") + "\nopenms=" + VersionInfo::getVersion() + " " +
+                            getStringOption_("library:decoy_model_dir") + "\nfrag_charge_cap=" +
+                            std::string(Preparation::DECOY_FRAGMENT_CHARGE_CAP_KEY) + "\nopenms=" + VersionInfo::getVersion() + " " +
                             VersionInfo::getRevision() + "\n";
     const std::string out = cache_dir + "/" + stem + ".predicted_decoys." + std::to_string(OpenDIA::CrossFitScorer::fnv1a(key)) + ".pqp";
     const std::string key_file = out + ".key";

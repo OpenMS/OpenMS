@@ -9,6 +9,7 @@
 
 #include <library/preparation/Assay.h>
 #include <OpenMS/CONCEPT/ProgressLogger.h>
+#include <map>
 
 namespace OpenMS::OpenDIA::Preparation
 {
@@ -27,5 +28,18 @@ namespace OpenMS::OpenDIA::Preparation
     short-assay policy and 80% compound/protein coverage requirement. No file I/O or analysis state is owned here.
     Requires WITH_ONNX. Targets are passed by value so callers can transfer their storage with std::move.
   */
+  /// Cache-key token for the predicted-decoy fragment-charge cap policy; bump whenever the rule changes.
+  inline constexpr const char* DECOY_FRAGMENT_CHARGE_CAP_KEY = "target_by_1pct_v1";
+
+  /// Derive the per-precursor-charge fragment-charge cap from annotated detecting target b/y transitions
+  /// with supported charges (1..min(2, max(1, z))). A charge c is allowed when at least 1% of that
+  /// precursor charge's counted transitions have charge >= c. Precursor charges with no counted
+  /// transitions are omitted so callers fall back via decoyFragmentChargeCap().
+  std::map<int, int> libraryFragmentChargeCaps(const Assays& targets);
+
+  /// Resolve the predicted-decoy fragment-charge cap for @p precursor_charge, falling back to
+  /// OpenDIA's FASTA rule max(1, min(2, z - 1)) when @p caps has no entry for that charge.
+  int decoyFragmentChargeCap(const std::map<int, int>& caps, int precursor_charge);
+
   Assays predictDecoys(Assays targets, const PredictionOptions& options = {});
 }

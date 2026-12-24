@@ -106,8 +106,9 @@ q-value. It does not use the target or decoy status. Thus targets and decoys com
 paired target-decoy competition stays valid.
 
 Decoys come from the library, or with `-library:decoys predict` (`-library:decoy_model_dir`, `-library:decoy_cache`) pseudo-reversed decoys are
-predicted like the targets, matching each precursor charge's fragment-charge cap from the library's annotated detecting targets (allowing a fragment
-charge present in at least 1% of transitions for that precursor charge, falling back to `max(1, min(2, z - 1))` when unannotated).
+predicted like the targets, matching each precursor charge's fragment-charge cap from the library's annotated detecting target `b`/`y` transitions
+of supported charge (allowing a fragment charge present in at least 1% of those transitions for that precursor charge, falling back to
+`max(1, min(2, z - 1))` when unannotated).
 
 **FASTA library** (`-fasta` instead of `-lib`; needs a WITH_ONNX build):
 
