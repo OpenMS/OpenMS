@@ -108,6 +108,25 @@ START_SECTION((static bool isSRM(const std::string& filter)))
 }
 END_SECTION
 
+START_SECTION((static bool hasNormalizedEnergy(const ThermoReaction& reaction, const std::string& analyzer)))
+{
+  ThermoReaction reaction;
+  for (const char* type : {"HigherEnergyCollisionalDissociation", "CollisionInducedDissociation", "PQD"})
+  {
+    reaction.activation = type;
+    for (const char* analyzer : {"MassAnalyzerFTMS", "MassAnalyzerITMS", "MassAnalyzerASTMS"})
+    {
+      TEST_TRUE(ThermoRawFileMetadata::hasNormalizedEnergy(reaction, analyzer))
+    }
+    // quadrupole instruments use volts
+    TEST_FALSE(ThermoRawFileMetadata::hasNormalizedEnergy(reaction, "MassAnalyzerTQMS"))
+    TEST_FALSE(ThermoRawFileMetadata::hasNormalizedEnergy(reaction, "MassAnalyzerSQMS"))
+  }
+  reaction.activation = "ElectronTransferDissociation";
+  TEST_FALSE(ThermoRawFileMetadata::hasNormalizedEnergy(reaction, "MassAnalyzerFTMS"))
+}
+END_SECTION
+
 START_SECTION([EXTRA] ThermoTrailerIndex learns and re-learns label positions)
 {
   ThermoTrailerIndex index;

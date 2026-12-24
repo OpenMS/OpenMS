@@ -125,6 +125,13 @@ bool ThermoRawFileMetadata::isSRM(const std::string& filter)
   return false;
 }
 
+bool ThermoRawFileMetadata::hasNormalizedEnergy(const ThermoReaction& reaction, const std::string& analyzer)
+{
+  const std::string& type = reaction.activation;
+  return (type == "HigherEnergyCollisionalDissociation" || type == "CollisionInducedDissociation" || type == "PQD")
+         && analyzer != "MassAnalyzerTQMS" && analyzer != "MassAnalyzerSQMS";
+}
+
 double ThermoRawFileMetadata::selectedIon(double target, std::optional<double> mono, double width)
 {
   if (! mono || *mono <= 1e-8) { return target; }

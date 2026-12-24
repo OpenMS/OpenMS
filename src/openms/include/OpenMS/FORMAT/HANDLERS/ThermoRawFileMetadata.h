@@ -32,7 +32,7 @@ struct OPENMS_DLLAPI ThermoReaction
   std::optional<double> isolation_width;  ///< isolation window width (Th)
   std::optional<double> isolation_offset; ///< isolation window offset from the target (Th)
   std::string activation;                 ///< vendor activation type name, e.g. "HigherEnergyCollisionalDissociation"
-  std::optional<double> collision_energy; ///< vendor value; meaningful only if collision_energy_valid
+  std::optional<double> collision_energy; ///< vendor value; meaningful only if collision_energy_valid, see hasNormalizedEnergy() for its unit
   bool collision_energy_valid = false;    ///< vendor flag for collision_energy
 };
 
@@ -131,6 +131,20 @@ public:
     e.g. "+ c NSI SRM ms2 549.272 [246.107-246.109, 529.776-529.778]" is an SRM scan.
   */
   static bool isSRM(const std::string& filter);
+
+  /**
+    @brief Whether the vendor's collision energy of @p reaction is a normalized collision energy (NCE, in percent).
+
+    RawFileReader reports the energy of a reaction without a unit. For collisional activation (HCD, CID, PQD) it is the
+    setting of the instrument method, as in the filter string ("hcd30.00"): NCE on ion trap and Orbitrap instruments,
+    but volts on quadrupole instruments. For other activation types (e.g. ETD) it is not an NCE.
+
+    @note RawFileReader does not tell if a method sets an absolute instead of a normalized energy, so the energies of
+          such (rare) methods are taken as NCE, too.
+    @param[in] reaction the reaction
+    @param[in] analyzer vendor mass analyzer name of the scan, e.g. "MassAnalyzerFTMS"
+  */
+  static bool hasNormalizedEnergy(const ThermoReaction& reaction, const std::string& analyzer);
 
   /**
     @brief Selected ion m/z of a precursor (ThermoRawFileParser rule).

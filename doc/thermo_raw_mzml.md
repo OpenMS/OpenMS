@@ -73,13 +73,21 @@ order over all scans read, so they are the same whichever scans are selected.
 | Other analyzer/source configurations | `getInstrumentConfigurations()`, referenced by acquisition `instrument_configuration_ref` |
 | Isolation target versus monoisotopic selection | `Precursor.getMZ()` is the selected ion; `isolation window target m/z` metadata preserves the target |
 | MSn hierarchy and SPS | Ordered precursor list with each precursor's `spectrum_ref`; ancestor descriptors retain their own references |
-| Supplemental activation | Separate supplemental CID/HCD and collision energy metadata; main activation remains distinct |
+| Collision energy | `normalized collision energy` precursor metadata in percent (`MS:1000138`) for HCD, CID and PQD; `collision energy` in eV (`MS:1000045`) on quadrupole instruments |
+| Supplemental activation | Separate supplemental CID/HCD and `supplemental normalized collision energy` metadata (an mzML userParam, PSI-MS has no term for it); main activation remains distinct |
 | Full trailer | Acquisition `Thermo trailer extra`, JSON label/value pairs |
 | Embedded methods | Experiment `Thermo instrument methods`, JSON string array |
 | Native peak charges | Integer data array named `charge array` |
 | Sampled noise | Double-list metadata named `sampled noise m/z array`, `sampled noise intensity array`, `sampled noise baseline array`; written as independent 64-bit mzML binary arrays |
 | PDA spectra | Wavelength coordinates in the peak position slot, absorption scan mode and `mzml coordinate array = wavelength` / `mzml intensity array = absorption` |
 | Detector signals | Chromatograms with original labels/units; pressure/flow/absorption CV array types retained |
+
+The vendor library reports collision energies without a unit. They are the setting of
+the instrument method, which is a normalized collision energy on ion trap and Orbitrap
+instruments. ThermoRawFileParser and msconvert write the same number as `MS:1000045` in
+eV. If a method sets absolute energies instead, the vendor library does not tell, and
+they are reported as normalized collision energies, too. The voltage that was applied
+is part of the full trailer on some instruments (`HCD Energy V:`).
 
 Sampled noise is deliberately separate from peak annotations. Its point count
 and mass grid can differ from the spectrum; sorting or restricting spectrum

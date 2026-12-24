@@ -723,7 +723,9 @@ START_SECTION([EXTRA] the NCE of each run is recorded on the run)
           spec.setMSLevel(2);
           spec.setNativeID(native_id);
           Precursor prec;
-          prec.setMetaValue("collision energy", run_a ? ce_a : ce_b);
+          // run_B records an NCE, as the Thermo RAW reader does; a "collision energy" in eV next to it is not used
+          if (!run_a) { prec.setMetaValue("normalized collision energy", ce_b); }
+          prec.setMetaValue("collision energy", run_a ? ce_a : 90.0);
           spec.setPrecursors({prec});
           exp.addSpectrum(spec);
         }

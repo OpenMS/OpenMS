@@ -587,6 +587,30 @@ START_SECTION((template<typename MapType> void store(const std::string& filename
 }
 END_SECTION
 
+START_SECTION(([EXTRA] collisionEnergy of a normalized collision energy))
+{
+  for (const char* energy : {"collision energy", "normalized collision energy"})
+  {
+    MSSpectrum spec;
+    spec.setMSLevel(2);
+    spec.setRT(1.0);
+    spec.setNativeID("scan=1");
+    Precursor precursor;
+    precursor.setMZ(500.0);
+    precursor.setMetaValue(energy, 30.0);
+    spec.setPrecursors({precursor});
+    PeakMap exp;
+    exp.addSpectrum(spec);
+    std::string filename;
+    NEW_TMP_FILE(filename)
+    MzXMLFile().store(filename, exp);
+    std::ifstream in(filename.c_str());
+    const std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    TEST_TRUE(content.find("collisionEnergy=\"30.0\"") != std::string::npos)
+  }
+}
+END_SECTION
+
 START_SECTION(([EXTRA] store/load of non-ASCII text is ASCII-only and round-trips))
 {
   // the file is declared ISO-8859-1, so non-ASCII text must be written as character references

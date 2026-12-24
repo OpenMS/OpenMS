@@ -336,8 +336,11 @@ namespace OpenMS
     {
       if (sp.getMSLevel() != 2 || sp.getPrecursors().empty()) { continue; }
       const Precursor& prec = sp.getPrecursors()[0];
-      if (!prec.metaValueExists("collision energy")) { continue; }
-      const double ce = static_cast<double>(prec.getMetaValue("collision energy"));
+      // Prefer an energy that is recorded as NCE. Converters such as ThermoRawFileParser and msconvert
+      // write the NCE of Thermo instruments as "collision energy" (in eV), so take that otherwise.
+      const char* energy = prec.metaValueExists("normalized collision energy") ? "normalized collision energy" : "collision energy";
+      if (!prec.metaValueExists(energy)) { continue; }
+      const double ce = static_cast<double>(prec.getMetaValue(energy));
       const auto [it, inserted] = collision_energies.emplace(sp.getNativeID(), ce);
       if (!inserted && std::abs(it->second - ce) > 1e-6) { ambiguous_ids.insert(sp.getNativeID()); }
     }

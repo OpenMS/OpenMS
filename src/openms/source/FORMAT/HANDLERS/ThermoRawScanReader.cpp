@@ -312,13 +312,23 @@ namespace
     return out;
   }
 
-  /// Annotate @p precursor with the activation of @p reaction.
-  void setActivation(Precursor& precursor, const ThermoReaction& reaction, bool supplemental)
+  /// Annotate @p precursor with the activation of @p reaction (of a scan with the vendor mass analyzer name @p analyzer).
+  void setActivation(Precursor& precursor, const ThermoReaction& reaction, const std::string& analyzer, bool supplemental)
   {
     const std::string& type = reaction.activation;
     if (reaction.collision_energy_valid && reaction.collision_energy)
     {
-      precursor.setMetaValue(supplemental ? "supplemental collision energy" : "collision energy", unitValue(*reaction.collision_energy, 266));
+      if (ThermoRawFileMetadata::hasNormalizedEnergy(reaction, analyzer))
+      {
+        // MS:1000138 in percent (UO:0000187). PSI-MS has no term for a supplemental NCE, and MS:1002680
+        // (supplemental collision energy) is in eV only, so mzML files hold the supplemental NCE as userParam.
+        precursor.setMetaValue(supplemental ? "supplemental normalized collision energy" : "normalized collision energy",
+                               unitValue(*reaction.collision_energy, 187));
+      }
+      else
+      {
+        precursor.setMetaValue(supplemental ? "supplemental collision energy" : "collision energy", unitValue(*reaction.collision_energy, 266));
+      }
     }
     if (supplemental)
     {
@@ -470,6 +480,7 @@ namespace
       }
       spectrum.getProducts().push_back(product);
     }
+    const std::string analyzer = tb::mass_analyzer_name(h.analyzer);
     for (const auto& descriptor : precursors)
     {
       Precursor precursor;
@@ -486,8 +497,8 @@ namespace
         if (upper <= 0) { precursor.setMetaValue("isolation window upper offset", upper); }
       }
       if (! descriptor.spectrum_ref.empty()) { precursor.setMetaValue("spectrum_ref", descriptor.spectrum_ref); }
-      setActivation(precursor, descriptor.activation, false);
-      if (descriptor.supplemental) { setActivation(precursor, *descriptor.supplemental, true); }
+      setActivation(precursor, descriptor.activation, analyzer, false);
+      if (descriptor.supplemental) { setActivation(precursor, *descriptor.supplemental, analyzer, true); }
       // Parents are scans whose header was read before this one.
       const bool known_parent = descriptor.parent_scan >= first_seen && descriptor.parent_scan < scan;
       if (data != nullptr && descriptor.estimate_intensity && known_parent && precursor.getMZ() > 0)
