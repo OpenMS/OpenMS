@@ -1649,7 +1649,7 @@ namespace OpenMS::OpenDIA
       const auto f = model.features(p.sequence, p.charge, p.mz);
       refine.correction[i] = refine.fit.predict(f.data());
     }
-    // Training targets get their cross-fitted prediction, so their own first-pass apex does not shift their RT. All
+    // Training targets get their cross-fitted prediction, so their own survey apex does not shift their RT. All
     // other precursors get the final model, which never saw them either (paired decoys of training targets excepted).
     for (std::size_t k = 0; k < train.size(); ++k) refine.correction[train[k]] = refine.out_of_fold[k];
     // The paired decoy of a training target gets the held-out model of that target's fold. The final model saw the
@@ -1768,7 +1768,7 @@ namespace OpenMS::OpenDIA
     // the grid profile is used by the interference features, computed inside the group.
     std::vector<FragmentGrid::Values> core_areas(n);
     std::vector<float> interference(n * InterferenceResolver::FEATURES, 0.0f);
-    // Claim competition (second pass only): per window its precursor's first-pass claimant rank (NaN = not a claimant)
+    // Claim competition: per window its precursor's claimant rank from the survey or the earlier pass (NaN = not a claimant)
     // and peptide family. A precursor's own rank is also the bar a claimant must beat.
     const bool claims_on = claim_rank != nullptr;
     std::vector<float> claim_block(claims_on ? n * InterferenceResolver::FEATURES : 0, 0.0f);
@@ -1784,7 +1784,7 @@ namespace OpenMS::OpenDIA
       {
         const auto pi = windows[i].precursor;
         const double rank = (*claim_rank)[2 * pi], apex = (*claim_rank)[2 * pi + 1];
-        // A precursor's own rank bars weaker claimants on all its windows; only its window at the first-pass apex
+        // A precursor's own rank bars weaker claimants on all its windows; only its window at the claiming apex
         // (within anchor_apex_s) claims. Non-claimants have own rank -inf, so any claimant outranks them.
         window_own[i] = std::isfinite(rank) ? rank : -std::numeric_limits<double>::infinity();
         window_rank[i] = std::isfinite(rank) && std::abs(windows[i].peak.rt_apex - apex) <= options_.anchor_apex_s

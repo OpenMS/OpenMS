@@ -53,7 +53,9 @@ namespace OpenMS::OpenDIA::SurveyModel
     STAGE2_FEATURES features in @p x. @p s1 is the stage-1 score of each row. 2 rounds starting from the stage-1
     score: positives are targets at pair q <= 1 % (their best row), negatives decoys (best row, at most
     max(3 x positives, 200,000), fixed seed), 3 folds by pair, each fold scored by the model of the other two.
-    Returns the best probability per precursor (0 without rows).
+    Returns the best probability per precursor (0 without rows). A round in which a fold has no positives or no negatives
+    is skipped and ends the learning: the scores of the round before (stage 1 before the first round) are kept.
+    @p row_score: if not null, gets the final score of each row.
   */
   std::vector<double> learnedSurvey(const AnalysisLibrary& lib, const std::vector<std::size_t>& pair_of, std::size_t pairs,
                                     const std::vector<std::uint32_t>& precursor, const std::vector<float>& x, const std::vector<float>& s1,
