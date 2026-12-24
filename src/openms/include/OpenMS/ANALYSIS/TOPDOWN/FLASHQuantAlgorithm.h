@@ -72,13 +72,13 @@ namespace OpenMS
       4 peaks gets NaN (and a trace count of 0): MassTraceDetection keeps no trace of fewer than 4 peaks (its min_trace_scans), and the
       elution peaks a trace is split into have at least 4 (min_nr_peaks_in_mtraces_), so the lower bound of 3 peaks that this mode sets for
       a trace (min_peaks_of_trace_()) is never reached. The ion mode is that of the masses (in negative mode, m/z = mass / charge - proton mass).
-      @param ms1_map the MS1 spectra as loaded (before FLASHDeconv's peak filtering), each sorted by m/z; with fewer than 3, no traces
+      @param[in] ms1_map the MS1 spectra as loaded (before FLASHDeconv's peak filtering), each sorted by m/z; with fewer than 3, no traces
       (every abundance NaN, with a warning)
-      @param deconvolved_spectra FLASHDeconv's deconvolved spectra; the MS1 ones are quantified
-      @param avg FLASHDeconv's averagine
-      @param mass_abundances out: per deconvolved spectrum (by position), per mass (by position): the abundance of its group
-      @param feature_abundances out: per FLASHDeconv feature index: the abundance of its group
-      @param mass_features FLASHDeconv's features: a feature without a raw abundance (no trace of at least 4 peaks, or none left by the
+      @param[in] deconvolved_spectra FLASHDeconv's deconvolved spectra; the MS1 ones are quantified
+      @param[in] avg FLASHDeconv's averagine
+      @param[out] mass_abundances out: per deconvolved spectrum (by position), per mass (by position): the abundance of its group
+      @param[out] feature_abundances out: per FLASHDeconv feature index: the abundance of its group
+      @param[in] mass_features FLASHDeconv's features: a feature without a raw abundance (no trace of at least 4 peaks, or none left by the
       resolution of shared traces) gets its FeatureQuantity times the median Abundance / FeatureQuantity of the run's features with both
       (trace count 0), and its masses with it
     */

@@ -104,10 +104,10 @@ public:
 
   /**
     @brief read a PEFF file and enumerate its entries
-    @param file the PEFF file (FASTA entries without PEFF keys are plain proteins of one entry)
-    @param max_mods at most this many modification units per entry (0: processed forms only)
-    @param mod_masses masses by accession that replace (or, "skip", leave out) those of ModificationsDB, e.g. "MOD:01819=100.016044"
-    @param fasta_entries output: per entry, the protein's identifier and description and the form's letters
+    @param[in] file the PEFF file (FASTA entries without PEFF keys are plain proteins of one entry)
+    @param[in] max_mods at most this many modification units per entry (0: processed forms only)
+    @param[in] mod_masses masses by accession that replace (or, "skip", leave out) those of ModificationsDB, e.g. "MOD:01819=100.016044"
+    @param[out] fasta_entries output: per entry, the protein's identifier and description and the form's letters
   */
   void loadPEFF(const std::string& file, int max_mods, const std::vector<std::string>& mod_masses, std::vector<FASTAFile::FASTAEntry>& fasta_entries);
 

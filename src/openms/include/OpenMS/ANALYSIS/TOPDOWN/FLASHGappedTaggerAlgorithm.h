@@ -65,9 +65,9 @@ public:
 
   /**
     @brief the gapped tags of a spectrum and where they land. Thread safe once the index is built.
-    @param dspec deconvolved spectrum
-    @param ppm mass tolerance of a deconvolved mass in ppm
-    @param landings output, one per protein position and series (the largest tag, then the highest Qscore sum)
+    @param[in] dspec deconvolved spectrum
+    @param[in] ppm mass tolerance of a deconvolved mass in ppm
+    @param[out] landings output, one per protein position and series (the largest tag, then the highest Qscore sum)
   */
   void search(const DeconvolvedSpectrum& dspec, double ppm, std::vector<Landing>& landings) const;
 
