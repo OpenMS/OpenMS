@@ -1692,6 +1692,7 @@ namespace OpenMS
 
     // PSM-level FDR, after Percolator rescoring with 'rescore' (see applyPsmFDR_)
     last_percolator_ = applyPsmFDR_(protein_ids, peptide_ids, has_decoys, last_run_stats_, nullptr, &inference_only_peptide_ids_);
+    if (pool_files_ == 0) { warnIfNoPsmPasses_(last_run_stats_); } // (a multi-file search warns at its end)
 
     restore_tolerances();
 

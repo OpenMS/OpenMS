@@ -28,12 +28,14 @@
 #include <cctype>
 #include <cmath>
 #include <exception>
+#include <iomanip>
 #include <limits>
 #include <numeric>
 #include <iterator>
 #include <map>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <thread>
 #include <tuple>
 #include <utility>
@@ -84,79 +86,96 @@ namespace OpenMS
   }
 
   // static
-  void ProSEAlgorithm::tdcQValues_(PeptideIdentificationList& peptide_ids, bool plus_one)
+  void ProSEAlgorithm::tdcQValues_(PeptideIdentificationList& peptide_ids)
   {
-    // With plus_one: the best hit of each PSM (its score, oriented higher-better, and whether it is a decoy), which
-    // FalseDiscoveryRate keeps, before it replaces the scores.
+    // The best hit of each PSM (its score, oriented higher-better, and whether it is a decoy), which FalseDiscoveryRate
+    // keeps, before it replaces the scores.
     std::vector<std::tuple<double, bool, Size>> best; // score, decoy, PSM
-    if (plus_one)
+    std::vector<Size> invalid; // PSMs with an invalid score (NaN or infinite): no part in the competition, q-value 1
+    Size targets = 0, decoys = 0;
+    for (Size i = 0; i < peptide_ids.size(); ++i)
     {
-      for (Size i = 0; i < peptide_ids.size(); ++i)
-      {
-        PeptideIdentification& id = peptide_ids[i];
-        if (id.getHits().empty()) { continue; }
-        id.sort();
-        const PeptideHit& hit = id.getHits()[0];
-        best.emplace_back(id.isHigherScoreBetter() ? hit.getScore() : -hit.getScore(), hit.isDecoy(), i);
-      }
+      PeptideIdentification& id = peptide_ids[i];
+      if (id.getHits().empty()) { continue; }
+      id.sort();
+      const PeptideHit& hit = id.getHits()[0];
+      if (!std::isfinite(hit.getScore())) { invalid.push_back(i); continue; }
+      best.emplace_back(id.isHigherScoreBetter() ? hit.getScore() : -hit.getScore(), hit.isDecoy(), i);
+      (hit.isDecoy() ? decoys : targets) += 1;
     }
     FalseDiscoveryRate fdr;
     Param fdr_params = fdr.getParameters();
     fdr_params.setValue("add_decoy_peptides", "true"); // keep decoys eligible (q-value filtered, but no decoy-specific stripping)
     fdr.setParameters(fdr_params);
-    // Without a decoy PSM, FalseDiscoveryRate's D/T is 0 for every PSM, which would let any threshold pass PSMs
-    // whose FDR nothing estimates. Use the +1-corrected estimate (D + 1) / T instead: 1/T for every PSM (the q-value
-    // of the best of T targets, and of all below it), so that a threshold below 1/T reports no PSM, as an
-    // unattainable protein FDR reports no protein.
-    fdr.apply(peptide_ids); // keeps the best hit of each PSM, decoys included (add_decoy_peptides)
-    Size targets = 0, decoys = 0;
-    for (const PeptideIdentification& id : peptide_ids)
-    {
-      if (!id.getHits().empty()) { (id.getHits()[0].isDecoy() ? decoys : targets) += 1; }
-    }
+    fdr.apply(peptide_ids); // keeps the best hit of each PSM, decoys included (add_decoy_peptides), and its score as meta value
     if (decoys == 0 && targets > 0)
     {
       OPENMS_LOG_WARN << "[ProSE] FDR:PSM: none of the " << targets << " PSMs matched a decoy; their q-value is the "
                       << "conservative estimate 1/" << targets << " = " << 1.0 / static_cast<double>(targets)
                       << " (no PSM passes a lower threshold)." << std::endl;
-      if (!plus_one)
-      {
-        for (PeptideIdentification& id : peptide_ids)
-        {
-          for (PeptideHit& hit : id.getHits()) { hit.setScore(1.0 / static_cast<double>(targets)); }
-        }
-      }
     }
-    if (plus_one)
+    // FalseDiscoveryRate's q-values are D/T, which is 0 above the first decoy: any threshold would pass these PSMs,
+    // however few they are. Instead (D + 1) / T of the PSMs scoring at least as well (ties together), the minimum of it
+    // at and below each score (Percolator's PosteriorEstimator::getQValues() without pi0), at most 1. Without a decoy,
+    // that is 1/T for every PSM.
+    std::stable_sort(best.begin(), best.end(), [](const auto& a, const auto& b) { return std::get<0>(a) > std::get<0>(b); });
+    std::vector<double> q(best.size());
+    Size d = 0, t = 0;
+    for (Size k = 0; k < best.size();)
     {
-      // (D + 1) / T of the PSMs scoring at least as well (ties together), the minimum of it at and below each score
-      // (Percolator's PosteriorEstimator::getQValues() without pi0), at most 1. Without a decoy, 1/T for every PSM.
-      std::stable_sort(best.begin(), best.end(), [](const auto& a, const auto& b) { return std::get<0>(a) > std::get<0>(b); });
-      std::vector<double> q(best.size());
-      Size d = 0, t = 0;
-      for (Size k = 0; k < best.size();)
-      {
-        Size end = k; // past the PSMs tied with PSM k
-        for (; end < best.size() && std::get<0>(best[end]) == std::get<0>(best[k]); ++end) { (std::get<1>(best[end]) ? d : t) += 1; }
-        std::fill(q.begin() + k, q.begin() + end, std::min(1.0, static_cast<double>(d + 1) / static_cast<double>(std::max<Size>(1, t))));
-        k = end;
-      }
-      for (Size k = best.size(); k-- > 1;) { q[k - 1] = std::min(q[k - 1], q[k]); }
-      for (Size k = 0; k < best.size(); ++k)
-      {
-        for (PeptideHit& hit : peptide_ids[std::get<2>(best[k])].getHits()) { hit.setScore(q[k]); }
-      }
+      Size end = k; // past the PSMs tied with PSM k
+      for (; end < best.size() && std::get<0>(best[end]) == std::get<0>(best[k]); ++end) { (std::get<1>(best[end]) ? d : t) += 1; }
+      std::fill(q.begin() + k, q.begin() + end, std::min(1.0, static_cast<double>(d + 1) / static_cast<double>(std::max<Size>(1, t))));
+      k = end;
     }
+    for (Size k = best.size(); k-- > 1;) { q[k - 1] = std::min(q[k - 1], q[k]); }
+    for (Size k = 0; k < best.size(); ++k)
+    {
+      for (PeptideHit& hit : peptide_ids[std::get<2>(best[k])].getHits()) { hit.setScore(q[k]); }
+    }
+    for (const Size i : invalid)
+    {
+      for (PeptideHit& hit : peptide_ids[i].getHits()) { hit.setScore(1.0); }
+    }
+  }
+
+  // static
+  void ProSEAlgorithm::recordPsmFdrInput_(const PeptideIdentificationList& peptide_ids, RunStatistics& stats)
+  {
+    double lowest = -1.0;
+    Size targets = 0;
+    for (const PeptideIdentification& id : peptide_ids)
+    {
+      if (id.getHits().empty()) { continue; }
+      const PeptideHit& hit = id.getHits().front();
+      if (!hit.isDecoy()) { ++targets; }
+      if (lowest < 0.0 || hit.getScore() < lowest) { lowest = hit.getScore(); }
+    }
+    stats.lowest_psm_q_value = lowest;
+    stats.psm_fdr_targets = targets;
+  }
+
+  void ProSEAlgorithm::warnIfNoPsmPasses_(const RunStatistics& stats) const
+  {
+    if (!stats.fdr_applied || stats.lowest_psm_q_value <= fdr_psm_) { return; } // (-1 without a PSM)
+    std::ostringstream message; // (the precision of the log stream may be set by others)
+    message << "[ProSE] No PSM" << (stats.input_file.empty() ? std::string() : " of " + File::basename(stats.input_file))
+            << " passes FDR:PSM " << fdr_psm_ << ": the lowest PSM q-value is " << std::setprecision(3) << stats.lowest_psm_q_value
+            << " (" << stats.psm_fdr_targets << " target PSMs). ";
+    if (static_cast<double>(stats.psm_fdr_targets) * fdr_psm_ < 1.0)
+    {
+      message << "These are too few for this threshold: (decoys + 1) / targets cannot be lower than 1 / (number of target PSMs).";
+    }
+    else
+    {
+      message << "Too many decoys rank among the best PSMs.";
+    }
+    OPENMS_LOG_WARN << message.str() << std::endl;
   }
 
   void ProSEAlgorithm::annotatePsmQValues(PeptideIdentificationList& peptide_ids) const
   {
-    FalseDiscoveryRate fdr;
-    Param fdr_params = fdr.getParameters();
-    fdr_params.setValue("add_decoy_peptides", "true"); // keep decoys eligible (q-value filtered, but no decoy-specific stripping)
-    fdr.setParameters(fdr_params);
-
-    // Group the spectra by the number of fragment charges their best hit was scored with. FalseDiscoveryRate
+    // Group the spectra by the number of fragment charges their best hit was scored with. tdcQValues_()
     // competes the best hit of each spectrum (stable score order, as sort() below).
     std::map<int, std::vector<Size>> groups;
     bool separate = fdr_psm_by_scored_charges_ && scoring_multiple_charges_;
@@ -203,7 +222,7 @@ namespace OpenMS
       PeptideIdentificationList part;
       part.reserve(indices.size());
       for (Size i : indices) { part.push_back(std::move(peptide_ids[i])); }
-      fdr.apply(part);
+      tdcQValues_(part);
       for (Size k = 0; k < indices.size(); ++k) { peptide_ids[indices[k]] = std::move(part[k]); }
     }
   }
@@ -417,6 +436,7 @@ namespace OpenMS
       pp.setValue("num_threads", threads <= 0 ? 3 : std::min(threads, 128));
       pp.setValue("solver", training.solver);
       pp.setValue("use_pi0", training.use_pi0);
+      pp.setValue("train_use_pi0", training.train_use_pi0 ? "true" : "false");
       pp.setValue("calc_mass_feature", training.calc_mass_feature ? "true" : "false");
       if (training.peptide_level) pp.setValue("peptide_level", "true");
       for (auto it = extra.begin(); it != extra.end(); ++it)
@@ -1341,6 +1361,7 @@ namespace OpenMS
     {
       StopWatch sw_fdr; sw_fdr.start();
       if (!rescored && !peptide_ids.empty()) { annotatePsmQValues(peptide_ids); }
+      recordPsmFdrInput_(peptide_ids, stats);
       // The PSMs the filter removes but the protein inference uses (FDR:protein_inference_PSM), on the same q-values.
       if (inference_only_psms != nullptr) { collectInferenceOnlyPsms_(peptide_ids, fdr_psm_, *inference_only_psms); }
       // Filters target and decoy PSMs alike by q-value; decoy removal is the protein FDR's finalization.
@@ -1698,6 +1719,7 @@ namespace OpenMS
       // The filter is never lifted: a threshold that the run cannot reach reports no PSM.
       StopWatch sw_fdr; sw_fdr.start();
       if (!rescoring.applied && !peptide_ids.empty()) { annotatePsmQValues(peptide_ids); }
+      recordPsmFdrInput_(peptide_ids, stats);
       if (inference_only != nullptr) { collectInferenceOnlyPsms_(peptide_ids, fdr_psm_, *inference_only); }
       filterHitsByScoreInParallel(peptide_ids, fdr_psm_);
       stats.fdr_applied = true;

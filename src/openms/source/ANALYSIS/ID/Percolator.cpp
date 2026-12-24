@@ -452,6 +452,14 @@ Percolator::Percolator()
                      "PSMs (separate searches), false otherwise.");
   defaults_.setValidStrings("use_pi0", {"auto","true","false"});
 
+  defaults_.setValue("train_use_pi0", "same",
+                     "pi0 correction of the q-values that the training uses: they select the positive training "
+                     "examples and the best model, and scale the scores of the folds. 'same' (default): as 'use_pi0', like the percolator "
+                     "executable. 'true' or 'false' set it for the training only; the reported q-values and PEPs "
+                     "always follow 'use_pi0'. Not used by algorithm 'reset'.",
+                     {"advanced"});
+  defaults_.setValidStrings("train_use_pi0", {"same","true","false"});
+
   defaults_.setValue("calc_mass_feature", "false",
                      "rescorePSMs(): train on the CalcMass column too. 'false' (default): as the percolator executable, "
                      "which reads it as metadata; 'true': the in-process training before OpenMS #10717.");
@@ -573,6 +581,7 @@ void Percolator::updateMembers_()
   impl_->single_cneg         = (param_.getValue("single_cneg").toString() == "true");
   impl_->initial_direction   = param_.getValue("initial_direction").toString();
   impl_->use_pi0             = param_.getValue("use_pi0").toString();
+  impl_->train_use_pi0       = param_.getValue("train_use_pi0").toString();
   impl_->num_threads         = static_cast<int>(param_.getValue("num_threads"));
   impl_->report_as_main_score = param_.getValue("report_as_main_score").toString();
   const std::string solver = param_.getValue("solver").toString();
@@ -996,6 +1005,12 @@ static bool resolveUsePi0(const std::string& use_pi0, bool post_processing_tdc, 
   return false;
 }
 
+// Whether the training estimates pi0 (train_use_pi0); @p use_pi0 is the setting of the reported q-values and PEPs.
+static bool resolveTrainUsePi0(const std::string& train_use_pi0, bool use_pi0)
+{
+  return train_use_pi0 == "same" ? use_pi0 : train_use_pi0 == "true";
+}
+
 // Materialize the (scan, exp_mass) arrays and hand off to the vendored
 // reservoir-sampling helper (thirdparty/percolator/InProcessSampler.cpp).
 // See that file's header for provenance and re-sync notes.
@@ -1258,7 +1273,8 @@ PercolatorModel Percolator::train(const RescoreInput& input)
   impl_->weights_error.clear();
 
   validateRescoreInput_(input);
-  const bool use_pi0 = resolveUsePi0(impl_->use_pi0, impl_->post_processing_tdc, input);
+  const bool train_use_pi0 =
+    resolveTrainUsePi0(impl_->train_use_pi0, resolveUsePi0(impl_->use_pi0, impl_->post_processing_tdc, input));
   const P::ThreadCap thread_cap(capThreads_(impl_->num_threads));
 
   impl_->reset();
@@ -1330,7 +1346,7 @@ PercolatorModel Percolator::train(const RescoreInput& input)
 
   normalizeFeatures_(*impl_->set_handler, *normalizer);
 
-  P::Scores train_scores(/*usePi0=*/use_pi0);
+  P::Scores train_scores(/*usePi0=*/train_use_pi0);
   train_scores.populateWithPSMs(*impl_->set_handler);
 
   P::CrossValidation cv(
@@ -1342,7 +1358,7 @@ PercolatorModel Percolator::train(const RescoreInput& input)
     /*selectedCpos=*/impl_->c_pos,
     /*selectedCneg=*/impl_->c_neg,
     /*niter=*/static_cast<unsigned int>(impl_->num_iterations),
-    /*usePi0=*/use_pi0,
+    /*usePi0=*/train_use_pi0,
     /*nestedXvalBins=*/static_cast<unsigned int>(impl_->nested_xval_bins),
     /*trainBestPositive=*/impl_->train_best_positive,
     /*numThreads=*/static_cast<unsigned int>(impl_->num_threads),
@@ -1657,6 +1673,7 @@ RescoreOutput Percolator::rescore(const RescoreInput& input)
 
   validateRescoreInput_(input);
   const bool use_pi0 = resolveUsePi0(impl_->use_pi0, impl_->post_processing_tdc, input);
+  const bool train_use_pi0 = resolveTrainUsePi0(impl_->train_use_pi0, use_pi0);
   const P::ThreadCap thread_cap(capThreads_(impl_->num_threads));
   // the FDR at which the training selects its positives: train_fdr, or test_fdr if train_fdr is 0, as the
   // cross-validation resolves it (CrossValidation: selectionFdr_ <= 0 -> testFdr_)
@@ -1743,8 +1760,9 @@ RescoreOutput Percolator::rescore(const RescoreInput& input)
 
   // The training on training_rows (out-of-fold: with the folds of oof, the fold models checked on their own training
   // sets), as a function: the learning-curve mode trains on several nested samples. all_scores: the merged test sets
-  // of the cross-validation (the scores of the uncapped and in_sample paths).
-  P::Scores all_scores(/*usePi0=*/use_pi0);
+  // of the cross-validation (the scores of the uncapped and in_sample paths), with the pi0 setting of the training
+  // until the final q-values and PEPs.
+  P::Scores all_scores(/*usePi0=*/train_use_pi0);
   std::vector<char> active_folds; // learning curve: the folds still trained (empty: all)
   struct Trained
   {
@@ -1851,7 +1869,7 @@ RescoreOutput Percolator::rescore(const RescoreInput& input)
 
   normalizeFeatures_(*impl_->set_handler, *normalizer);
 
-  all_scores = P::Scores(/*usePi0=*/use_pi0);
+  all_scores = P::Scores(/*usePi0=*/train_use_pi0);
   all_scores.populateWithPSMs(*impl_->set_handler);
 
   P::CrossValidation cv(
@@ -1863,7 +1881,7 @@ RescoreOutput Percolator::rescore(const RescoreInput& input)
     /*selectedCpos=*/impl_->c_pos,
     /*selectedCneg=*/impl_->c_neg,
     /*niter=*/static_cast<unsigned int>(impl_->num_iterations),
-    /*usePi0=*/use_pi0,
+    /*usePi0=*/train_use_pi0,
     /*nestedXvalBins=*/static_cast<unsigned int>(impl_->nested_xval_bins),
     /*trainBestPositive=*/impl_->train_best_positive,
     /*numThreads=*/static_cast<unsigned int>(impl_->num_threads),
@@ -2190,14 +2208,14 @@ RescoreOutput Percolator::rescore(const RescoreInput& input)
         holders[scorer_of_row[i]][rank_in_scorer[i]] =
           P::ScoreHolder(scores[i], input.is_decoy[i] ? P::LabelType::DECOY : P::LabelType::TARGET, slab + i);
       }
-      std::vector<P::Scores> fold_scores(num_scorers, P::Scores(use_pi0));
+      std::vector<P::Scores> fold_scores(num_scorers, P::Scores(train_use_pi0));
       for (size_t g = 0; g < num_scorers; ++g)
       {
         fold_scores[g].setScoreHolders(std::move(holders[g]));
         fold_scores[g].recalculateSizes();
       }
 
-      all_scores = P::Scores(use_pi0);
+      all_scores = P::Scores(train_use_pi0);
       std::vector<std::vector<double>> merge_weights = fold_weights; // Scores::merge rescales them
       // at the CV's selection FDR (selection_fdr), as it merges its test folds
       all_scores.merge(fold_scores, selection_fdr, /*skipNormalizeScores=*/false, merge_weights);
@@ -2208,7 +2226,7 @@ RescoreOutput Percolator::rescore(const RescoreInput& input)
       impl_->second_pass_pool->createPool(static_cast<size_t>(n_feat));
       P::FeatureMemoryPool& full_pool = *impl_->second_pass_pool;
 
-      all_scores = P::Scores(use_pi0);
+      all_scores = P::Scores(train_use_pi0);
       impl_->second_pass_psms.reserve(n_rows);
 
       // As the executable with -N since upstream's a3527fac and 94154bd2 (November 2026, after 3.09; in a90106b)
@@ -2244,6 +2262,13 @@ RescoreOutput Percolator::rescore(const RescoreInput& input)
       all_scores.postMergeStep();
       all_scores.calcQvals(selection_fdr);
       all_scores.normalizeScores(selection_fdr, avg_weights);
+    }
+
+    // The scores are final: from here on, the pi0 setting of the reported q-values and PEPs
+    if (train_use_pi0 != use_pi0)
+    {
+      all_scores.setUsePi0(use_pi0);
+      all_scores.postMergeStep(); // sets pi0 again
     }
 
     if (impl_->post_processing_tdc)
