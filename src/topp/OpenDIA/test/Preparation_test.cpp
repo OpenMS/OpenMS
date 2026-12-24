@@ -17,16 +17,15 @@
 #include <OpenMS/config.h>
 #ifdef WITH_ONNX
 #include <OpenMS/ANALYSIS/OPENSWATH/PeptDeepLibraryPredictor.h>
-#include <sqlite3.h>
 #endif
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
+#include <set>
 #include <stdexcept>
-#include <memory>
 
 using namespace OpenMS;
 namespace P = OpenMS::OpenDIA::Preparation;
@@ -267,66 +266,105 @@ namespace
     require(!contains(cross_result, "second_target"), "decoy of a different target reused a decoy sequence");
   }
 
-#ifdef WITH_ONNX
-  std::vector<char> bytes(const std::filesystem::path& path)
+  void fragmentChargeCapTests()
   {
-    std::ifstream stream(path, std::ios::binary);
-    require(stream.good(), "cannot read " + path.string());
-    return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
-  }
-
-  // SQL diagnostics preserve column types and exact float bits, unlike a rounded text dump.
-  std::vector<std::string> sqlRows(const std::string& path)
-  {
-    sqlite3* raw = nullptr;
-    require(sqlite3_open_v2(path.c_str(), &raw, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK,
-            "cannot open SQL diagnostic database " + path);
-    const std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db(raw, sqlite3_close);
-    auto statement = [&](const std::string& sql)
+    auto addPeptide = [](P::Assays& assays, const std::string& id, int charge)
     {
-      sqlite3_stmt* stmt = nullptr;
-      require(sqlite3_prepare_v2(db.get(), sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK,
-              "cannot prepare SQL diagnostic: " + sql);
-      return std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>(stmt, sqlite3_finalize);
+      P::Compound c;
+      c.id = id;
+      c.sequence = "PEPTIDER";
+      c.charge = charge;
+      assays.compounds.push_back(std::move(c));
     };
-    auto tables = statement("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name");
-    std::vector<std::string> rows;
-    int table_status = SQLITE_OK;
-    while ((table_status = sqlite3_step(tables.get())) == SQLITE_ROW)
+    auto addTransition = [](P::Assays& assays, const std::string& ref, const std::string& type,
+                            int frag_charge, bool decoy = false, bool detecting = true)
     {
-      const std::string table = reinterpret_cast<const char*>(sqlite3_column_text(tables.get(), 0));
-      auto query = statement("SELECT * FROM \"" + table + "\"");
-      std::vector<std::string> table_rows;
-      int row_status = SQLITE_OK;
-      while ((row_status = sqlite3_step(query.get())) == SQLITE_ROW)
-      {
-        std::string row = table + ":";
-        for (int c = 0; c < sqlite3_column_count(query.get()); ++c)
-        {
-          const int type = sqlite3_column_type(query.get(), c);
-          row += std::to_string(type) + ":";
-          if (type == SQLITE_FLOAT)
-          {
-            const double value = sqlite3_column_double(query.get(), c);
-            row.append(reinterpret_cast<const char*>(&value), sizeof(value));
-          }
-          else if (type != SQLITE_NULL)
-          {
-            const auto* data = sqlite3_column_blob(query.get(), c);
-            row.append(static_cast<const char*>(data), sqlite3_column_bytes(query.get(), c));
-          }
-          row += '\0';
-        }
-        table_rows.push_back(std::move(row));
-      }
-      require(row_status == SQLITE_DONE, "cannot read SQL diagnostic table " + table + ": " + sqlite3_errmsg(db.get()));
-      std::sort(table_rows.begin(), table_rows.end());
-      rows.insert(rows.end(), table_rows.begin(), table_rows.end());
+      P::Transition t;
+      t.peptide_ref = ref;
+      t.fragment_type = type;
+      t.fragment_charge = frag_charge;
+      t.fragment_nr = 3;
+      t.decoy = decoy;
+      t.detecting = detecting;
+      assays.transitions.push_back(std::move(t));
+    };
+
+    // Non-b/y ions (a^2, immonium), unsupported fragment charges (b^3, or b^2 on z=1),
+    // non-detecting transitions, and decoys must not raise the cap.
+    {
+      P::Assays assays;
+      addPeptide(assays, "p1", 1);
+      addPeptide(assays, "p2", 2);
+      addPeptide(assays, "p3", 3);
+      for (int i = 0; i < 10; ++i) addTransition(assays, "p1", "y", 1);
+      for (int i = 0; i < 5; ++i) addTransition(assays, "p1", "b", 2);
+      for (int i = 0; i < 10; ++i) addTransition(assays, "p2", "y", 1);
+      for (int i = 0; i < 5; ++i) addTransition(assays, "p2", "a", 2);
+      for (int i = 0; i < 5; ++i) addTransition(assays, "p2", "i", 2);
+      for (int i = 0; i < 5; ++i) addTransition(assays, "p2", "b", 3);
+      for (int i = 0; i < 5; ++i) addTransition(assays, "p2", "y", 2, false, false);
+      for (int i = 0; i < 5; ++i) addTransition(assays, "p2", "y", 2, true, true);
+      for (int i = 0; i < 10; ++i) addTransition(assays, "p3", "b", 1);
+      for (int i = 0; i < 5; ++i) addTransition(assays, "p3", "y", 3);
+
+      const auto caps = P::libraryFragmentChargeCaps(assays);
+      require(caps.at(1) == 1 && P::decoyFragmentChargeCap(caps, 1) == 1,
+              "z=1 unsupported b^2 must not raise cap");
+      require(caps.at(2) == 1 && P::decoyFragmentChargeCap(caps, 2) == 1,
+              "a^2, immonium, unsupported charge, non-detecting, and decoy transitions must not raise z=2 cap");
+      require(caps.at(3) == 1 && P::decoyFragmentChargeCap(caps, 3) == 1,
+              "z=3 unsupported y^3 must not raise cap");
     }
-    require(table_status == SQLITE_DONE, "cannot list SQL diagnostic tables: " + std::string(sqlite3_errmsg(db.get())));
-    return rows;
+
+    // Strictly below 1% threshold (1 / 101 < 1%): cap remains 1.
+    {
+      P::Assays assays;
+      addPeptide(assays, "p2", 2);
+      for (int i = 0; i < 100; ++i) addTransition(assays, "p2", "y", 1);
+      addTransition(assays, "p2", "b", 2);
+
+      const auto caps = P::libraryFragmentChargeCaps(assays);
+      require(caps.at(2) == 1 && P::decoyFragmentChargeCap(caps, 2) == 1,
+              "2+ share below 1% (1/101) must keep cap at 1");
+    }
+
+    // Exactly at 1% threshold (1 / 100 == 1%): cap becomes 2, even when non-b/y ions are present.
+    {
+      P::Assays assays;
+      addPeptide(assays, "p2", 2);
+      for (int i = 0; i < 99; ++i) addTransition(assays, "p2", "y", 1);
+      addTransition(assays, "p2", "y", 2);
+      for (int i = 0; i < 50; ++i) addTransition(assays, "p2", "a", 1);
+      for (int i = 0; i < 50; ++i) addTransition(assays, "p2", "i", 1);
+
+      const auto caps = P::libraryFragmentChargeCaps(assays);
+      require(caps.at(2) == 2 && P::decoyFragmentChargeCap(caps, 2) == 2,
+              "2+ share at exactly 1% (1/100) of supported b/y transitions must raise cap to 2");
+    }
+
+    // No annotated supported b/y fragment charges: omitted from map and falls back to max(1, min(2, z - 1)).
+    {
+      P::Assays assays;
+      for (int z = 1; z <= 4; ++z)
+      {
+        const std::string id = "p" + std::to_string(z);
+        addPeptide(assays, id, z);
+        addTransition(assays, id, "y", 0);
+        addTransition(assays, id, "b", -1);
+      }
+      addTransition(assays, "p2", "a", 2);
+      addTransition(assays, "p2", "i", 2);
+
+      const auto caps = P::libraryFragmentChargeCaps(assays);
+      require(caps.empty(), "unannotated or non-b/y-only library must produce no derived caps");
+      require(P::decoyFragmentChargeCap(caps, 1) == 1, "unannotated fallback for z=1 must be 1");
+      require(P::decoyFragmentChargeCap(caps, 2) == 1, "unannotated fallback for z=2 must be 1");
+      require(P::decoyFragmentChargeCap(caps, 3) == 2, "unannotated fallback for z=3 must be 2");
+      require(P::decoyFragmentChargeCap(caps, 4) == 2, "unannotated fallback for z=4 must be 2");
+    }
   }
 
+#ifdef WITH_ONNX
   void predictionTests(const std::filesystem::path& scratch, const std::string& models, bool predict_ccs)
   {
     std::filesystem::create_directories(scratch);
@@ -463,6 +501,7 @@ namespace
     // A library assay is a selected subset, not the predictor's exhaustive channel grid.
     // In particular, b1 is not annotatable by the historical MRM ion series. The no-IM
     // fixture requests six fragments to also exercise retention of short decoy assays.
+    const auto raw_targets = predict_ccs ? OpenSwath::LightTargetedExperiment{} : targets;
     const size_t fragment_count = predict_ccs ? 3 : 6;
     std::vector<OpenSwath::LightTransition> selected;
     for (const auto& compound : targets.compounds)
@@ -470,7 +509,8 @@ namespace
       std::vector<OpenSwath::LightTransition> candidates;
       for (const auto& transition : targets.transitions)
       {
-        if (transition.peptide_ref == compound.id && transition.fragment_charge == 1 &&
+        const int target_max_charge = std::max(1, std::min(2, compound.charge - 1));
+        if (transition.peptide_ref == compound.id && transition.fragment_charge <= target_max_charge &&
             transition.fragment_nr >= 2 && transition.product_mz >= 350.0 && transition.product_mz <= 2000.0)
         {
           candidates.push_back(transition);
@@ -485,6 +525,17 @@ namespace
       selected.insert(selected.end(), candidates.begin(), candidates.end());
     }
     targets.transitions = std::move(selected);
+    size_t fasta_z2_target_doubly = 0, fasta_z3_target_doubly = 0;
+    for (const auto& transition : targets.transitions)
+    {
+      const auto it = std::find_if(targets.compounds.begin(), targets.compounds.end(),
+                                   [&](const auto& c) { return c.id == transition.peptide_ref; });
+      require(it != targets.compounds.end(), "FASTA fixture transition references unknown compound");
+      if (it->charge == 2) fasta_z2_target_doubly += transition.fragment_charge == 2;
+      if (it->charge == 3) fasta_z3_target_doubly += transition.fragment_charge == 2;
+    }
+    require(fasta_z2_target_doubly == 0, "FASTA fixture charge-2 targets keep only charge 1 fragments");
+    require(fasta_z3_target_doubly > 0, "FASTA fixture charge-3 targets exercise charge 2 fragments");
     // Generate the input anew on every invocation and read it back to canonicalize PQP IDs.
     const auto input_path = (scratch / "preparation_targets.pqp").string();
     const auto old_path = (scratch / "preparation_legacy.pqp").string();
@@ -528,11 +579,95 @@ namespace
       require(short_assays > 0, "no-IM fixture did not exercise keep-short decoy policy");
     }
     writer.convertLightTargetedExperimentToPQP(new_path.c_str(), light(result));
-    if (bytes(old_path) != bytes(new_path))
+    OpenSwath::LightTargetedExperiment legacy_canonical, owned_canonical;
+    writer.convertPQPToTargetedExperiment(old_path.c_str(), legacy_canonical);
+    writer.convertPQPToTargetedExperiment(new_path.c_str(), owned_canonical);
+    const auto legacy_out = owned(legacy_canonical);
+    const auto owned_out = owned(owned_canonical);
+
+    auto compoundCharge = [](const P::Assays& assays, const std::string& id) -> int
     {
-      require(sqlRows(old_path) == sqlRows(new_path), "fresh generated PQP bytes and SQL rows differ");
-      throw std::runtime_error("Preparation parity: fresh generated PQP bytes differ although SQL rows agree");
+      for (const auto& compound : assays.compounds)
+      {
+        if (compound.id == id) return compound.charge;
+      }
+      throw std::runtime_error("Preparation parity: transition references unknown compound " + id);
+    };
+
+    // Compare everything except charge-2 decoy transitions, where OpenDIA derives the per-charge
+    // fragment-charge cap from the target library (1+ only for z=2 on this FASTA-rule fixture)
+    // before top-k selection while legacy OpenSwathLibraryPreparation does not.
+    P::Assays legacy_non_z2_decoy, owned_non_z2_decoy;
+    legacy_non_z2_decoy.compounds = legacy_out.compounds;
+    legacy_non_z2_decoy.proteins = legacy_out.proteins;
+    owned_non_z2_decoy.compounds = owned_out.compounds;
+    owned_non_z2_decoy.proteins = owned_out.proteins;
+    size_t legacy_z2_doubly = 0, owned_z2_transitions = 0, owned_z2_doubly = 0, owned_z3_doubly = 0;
+    std::set<std::string> legacy_z2_decoys, legacy_z2_had_doubly;
+    std::map<std::string, size_t> owned_z2_counts;
+    for (const auto& transition : legacy_out.transitions)
+    {
+      const int z = compoundCharge(legacy_out, transition.peptide_ref);
+      if (transition.decoy && z == 2)
+      {
+        legacy_z2_decoys.insert(transition.peptide_ref);
+        if (transition.fragment_charge == 2)
+        {
+          ++legacy_z2_doubly;
+          legacy_z2_had_doubly.insert(transition.peptide_ref);
+        }
+      }
+      else
+      {
+        legacy_non_z2_decoy.transitions.push_back(transition);
+      }
     }
+    for (const auto& transition : owned_out.transitions)
+    {
+      const int z = compoundCharge(owned_out, transition.peptide_ref);
+      if (transition.decoy && z == 2)
+      {
+        ++owned_z2_transitions;
+        ++owned_z2_counts[transition.peptide_ref];
+        owned_z2_doubly += transition.fragment_charge == 2;
+        require(transition.fragment_charge == 1, "charge-2 decoys keep only charge 1 fragments");
+      }
+      else
+      {
+        if (transition.decoy && z == 3) owned_z3_doubly += transition.fragment_charge == 2;
+        owned_non_z2_decoy.transitions.push_back(transition);
+      }
+    }
+    equal(legacy_non_z2_decoy, owned_non_z2_decoy, "legacy parity outside charge-2 decoys");
+    std::cout << "charge-2 decoys (predict_ccs=" << predict_ccs << "): " << owned_z2_transitions
+              << " transitions, " << owned_z2_doubly << " of fragment charge 2 (legacy: "
+              << legacy_z2_doubly << ")" << std::endl;
+    require(legacy_z2_doubly > 0, "fixture does not exercise legacy charge-2 decoy fragment_charge 2");
+    require(owned_z2_transitions > 0, "charge-2 decoys have transitions");
+    require(owned_z2_doubly == 0, "charge-2 decoys keep no charge 2 fragments");
+    require(owned_z3_doubly > 0, "charge-3 decoys still keep charge 2 fragments");
+    require(!legacy_z2_decoys.empty(), "fixture has charge-2 decoy compounds");
+    require(owned_z2_counts.size() == legacy_z2_decoys.size(),
+            "charge-2 decoy compound count mismatch between legacy and owned outputs");
+    for (const auto& decoy_id : legacy_z2_decoys)
+    {
+      const auto it = owned_z2_counts.find(decoy_id);
+      const size_t count = it == owned_z2_counts.end() ? 0 : it->second;
+      require(count >= 1 && count <= fragment_count,
+              "charge-2 decoy kept transition count out of [1, fragment_count]");
+    }
+    // Verify charge filtering runs before top-k truncation by checking that charge-2 decoys whose
+    // legacy top-k included a 2+ fragment backfill to k with 1+ fragments when k=3.
+    if (predict_ccs)
+    {
+      for (const auto& decoy_id : legacy_z2_had_doubly)
+      {
+        const auto it = owned_z2_counts.find(decoy_id);
+        const size_t count = it == owned_z2_counts.end() ? 0 : it->second;
+        require(count == fragment_count, "charge-2 decoy did not backfill to target fragment count");
+      }
+    }
+
     if (predict_ccs)
     {
       // Exercise both terms of the default coverage gate, without weakening its threshold.
@@ -608,6 +743,51 @@ namespace
                                     : "decoys for compounds/peptides is below the threshold of 80");
       }
     }
+
+    if (!predict_ccs)
+    {
+      // Mixed library (1+ and 2+ fragments on charge-2 targets): charge-2 decoys should keep 2+ fragments.
+      auto mixed_targets = raw_targets;
+      std::vector<OpenSwath::LightTransition> mixed_selected;
+      for (const auto& compound : mixed_targets.compounds)
+      {
+        std::vector<OpenSwath::LightTransition> candidates;
+        for (const auto& transition : mixed_targets.transitions)
+        {
+          if (transition.peptide_ref == compound.id && transition.fragment_charge <= 2 &&
+              transition.fragment_nr >= 2 && transition.product_mz >= 350.0 && transition.product_mz <= 2000.0)
+          {
+            candidates.push_back(transition);
+          }
+        }
+        std::stable_sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b)
+        {
+          return a.library_intensity > b.library_intensity;
+        });
+        require(candidates.size() >= fragment_count, "mixed fixture has too few usable fragments");
+        candidates.resize(fragment_count);
+        mixed_selected.insert(mixed_selected.end(), candidates.begin(), candidates.end());
+      }
+      mixed_targets.transitions = std::move(mixed_selected);
+      const auto mixed_path = (scratch / "preparation_mixed_targets.pqp").string();
+      std::filesystem::remove(mixed_path);
+      writer.convertLightTargetedExperimentToPQP(mixed_path.c_str(), mixed_targets);
+      OpenSwath::LightTargetedExperiment mixed_canonical;
+      writer.convertPQPToTargetedExperiment(mixed_path.c_str(), mixed_canonical);
+      const auto mixed_result = P::predictDecoys(owned(mixed_canonical), prediction_options);
+      size_t mixed_z2_target_doubly = 0, mixed_z2_decoy_doubly = 0;
+      for (const auto& transition : mixed_result.transitions)
+      {
+        const int z = compoundCharge(mixed_result, transition.peptide_ref);
+        if (z != 2 || transition.fragment_charge != 2) continue;
+        if (transition.decoy) ++mixed_z2_decoy_doubly;
+        else ++mixed_z2_target_doubly;
+      }
+      std::cout << "mixed charge-2 library: " << mixed_z2_target_doubly << " target 2+ transitions, "
+                << mixed_z2_decoy_doubly << " decoy 2+ transitions" << std::endl;
+      require(mixed_z2_target_doubly > 0, "mixed fixture charge-2 targets exercise charge 2 fragments");
+      require(mixed_z2_decoy_doubly > 0, "mixed fixture charge-2 decoys retain charge 2 fragments");
+    }
   }
 #endif
 }
@@ -619,6 +799,7 @@ int main(int argc, char** argv)
     require(argc >= 2, "usage: Preparation_test SCRATCH [--prediction [MODEL_DIRECTORY]]");
     std::filesystem::create_directories(argv[1]);
     sequenceTests();
+    fragmentChargeCapTests();
     if (argc > 2)
     {
       require(std::string(argv[2]) == "--prediction", "unknown option");

@@ -111,7 +111,9 @@ q-value. It does not use the target or decoy status. Thus targets and decoys com
 paired target-decoy competition stays valid.
 
 Decoys come from the library, or with `-library:decoys predict` (`-library:decoy_model_dir`, `-library:decoy_cache`) pseudo-reversed decoys are
-predicted like the targets.
+predicted like the targets, matching each precursor charge's fragment-charge cap from the library's annotated detecting target `b`/`y` transitions
+of supported charge (allowing a fragment charge present in at least 1% of those transitions for that precursor charge, falling back to
+`max(1, min(2, z - 1))` when unannotated).
 
 **FASTA library** (`-fasta` instead of `-lib`; needs a WITH_ONNX build):
 
@@ -372,8 +374,9 @@ Run `ctest -R 'OpenDIA'` to include the TOPP INI/CTD checks as well as the core 
   `OpenDIAPeakMapExport_test` round-trips real sampled points through the native XIPM reader.
   `OpenDIAAnnotations_test` checks optional PQP/Parquet gene metadata.
 - **`OpenDIAPreparation_test`:** sequence and annotation eligibility against the legacy decoy generator.
-  With ONNX, **`OpenDIAPreparation_prediction_test`** also compares real-model assay predictions and fresh generated
-  PQP bytes against the legacy preparation path. Legacy dependencies occur only in these test oracles.
+  With ONNX, **`OpenDIAPreparation_prediction_test`** also checks real-model assay predictions, field-by-field
+  parity with the legacy preparation path outside charge-2 decoys, and the per-precursor-charge fragment-charge cap
+  on both `1+`-only and mixed `1+`/`2+` charge-2 target libraries. Legacy dependencies occur only in these test oracles.
 - **`OpenDIAFastaLibrary_test`:** the shared pseudo-reverse rule (also through `decoySequences`), ion ladders against
   `AASequence`, the survey and predicted fragment rules, candidate pairs, proteins and modifications from a small
   FASTA, the calibration panel stride, pair selection and the streaming Parquet writer. With ONNX, the survey and final
