@@ -125,7 +125,7 @@ namespace
       {"opendia_entity_inference_context", options.inference_context},
       {"opendia_entity_inference_contexts", "run-specific,experiment-wide,global"},
       {"opendia_peptide_identity", "canonical modified sequence and target/decoy class; charge collapsed"},
-      {"opendia_protein_identity", "supplied accession and target/decoy class; only uniquely mapped modified peptides"},
+      {"opendia_protein_identity", "inferred protein group and target/decoy class; shared modified peptides use razor assignment"},
       {"opendia_entity_error_model", "empirical p-values; bootstrap pi0; lambda=0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45; FDR; probit local FDR adj=1.5 eps=1e-8"},
       {"opendia_area_semantics", "raw MS2 precursor area; not LFQ"}};
   }

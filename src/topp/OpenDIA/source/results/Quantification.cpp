@@ -40,6 +40,33 @@ namespace
     return result;
   }
 
+  std::set<std::string> baseProteins(const std::string& text, bool strip_decoy)
+  {
+    std::set<std::string> result;
+    for (auto name : proteins(text))
+    {
+      if (strip_decoy && name.rfind("DECOY_", 0) == 0) name.erase(0, 6);
+      result.insert(std::move(name));
+    }
+    return result;
+  }
+
+  std::string joined(const std::set<std::string>& names)
+  {
+    std::string result;
+    for (const auto& name : names)
+    {
+      if (! result.empty()) result += ';';
+      result += name;
+    }
+    return result;
+  }
+
+  std::string mirror(const std::string& name, bool decoy)
+  {
+    return decoy ? "DECOY_" + name : name;
+  }
+
   void evidence(QuantifiedEntity& entity, std::size_t run, double score)
   {
     if (entity.runs.empty() || entity.runs.back().run != run) entity.runs.push_back({run, score, na, 0, false});
@@ -93,19 +120,58 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
     const auto names = proteins(library.protein_sets[precursor.proteins]);
     family_proteins[it->second].insert(names.begin(), names.end());
   }
-  // Mapping is the union across every library entry of this modified peptide and class.
+  // Build indistinguishable groups from all target library mappings.
+  std::map<std::string, std::set<std::string>> protein_peptides;
+  for (std::uint32_t p = 0; p < n; ++p)
+  {
+    const auto& precursor = library.precursors[p];
+    if (precursor.decoy || out.precursor_peptide[p] == missing) continue;
+    const auto names = baseProteins(library.protein_sets[precursor.proteins], false);
+    for (const auto& name : names) protein_peptides[name].insert(out.peptides[out.precursor_peptide[p]].id);
+  }
+  std::map<std::set<std::string>, std::set<std::string>> members_by_peptides;
+  std::map<std::string, std::string> group_of_protein;
+  std::map<std::string, std::size_t> group_size;
+  for (const auto& [protein, peptide_set] : protein_peptides)
+    members_by_peptides[peptide_set].insert(protein);
+  std::map<std::string, std::set<std::string>> members_by_group;
+  for (const auto& [peptide_set, members] : members_by_peptides)
+  {
+    const auto group = joined(members);
+    members_by_group[group] = members;
+    group_size[group] = peptide_set.size();
+    for (const auto& protein : members) group_of_protein[protein] = group;
+  }
+  // Map every family with a razor rule.
   std::map<std::pair<bool, std::string>, std::uint32_t> protein_ids;
   std::vector<std::uint32_t> family_group(family_proteins.size(), missing);
   for (std::size_t f = 0; f < family_proteins.size(); ++f)
   {
     out.peptides[f].proteins.assign(family_proteins[f].begin(), family_proteins[f].end());
+    std::set<std::string> candidates;
     for (const auto& name : family_proteins[f])
     {
-      const auto decoy = out.peptides[f].decoy;
-      auto [it, added] = protein_ids.emplace(std::make_pair(decoy, name), static_cast<std::uint32_t>(out.protein_groups.size()));
-      if (added) out.protein_groups.push_back({name, {name}, decoy, na, {}});
-      if (family_proteins[f].size() == 1) family_group[f] = it->second;
+      const auto base = out.peptides[f].decoy && name.rfind("DECOY_", 0) == 0 ? name.substr(6) : name;
+      const auto it = group_of_protein.find(base);
+      if (it != group_of_protein.end()) candidates.insert(it->second);
+      else if (out.peptides[f].decoy) candidates.insert(base);
     }
+    if (candidates.empty()) continue;
+    const auto chosen = *std::min_element(candidates.begin(), candidates.end(), [&](const auto& a, const auto& b) {
+      if (group_size[a] != group_size[b]) return group_size[a] > group_size[b];
+      return a < b;
+    });
+    const auto name = mirror(chosen, out.peptides[f].decoy);
+    auto [it, added] = protein_ids.emplace(std::make_pair(out.peptides[f].decoy, name), static_cast<std::uint32_t>(out.protein_groups.size()));
+    if (added)
+    {
+      auto base_members = members_by_group[chosen];
+      if (base_members.empty()) base_members.insert(chosen);
+      std::vector<std::string> members;
+      for (const auto& member : base_members) members.push_back(mirror(member, out.peptides[f].decoy));
+      out.protein_groups.push_back({name, std::move(members), out.peptides[f].decoy, na, {}});
+    }
+    family_group[f] = it->second;
   }
   // Public IDs must remain unique even for a literal accession/sequence in both classes.
   // Reserve all actual names first so generated IDs cannot steal a real accession.
@@ -267,14 +333,40 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
     for (std::size_t i = 0; i < ranked.size(); ++i)
       if (! ranked[i].decoy) out.library_run_q[r][ranked[i].target] = q[i];
   }
+  std::vector<std::map<std::uint32_t, double>> group_best_score(runs.size());
   for (std::size_t r = 0; r < runs.size(); ++r)
     for (const auto& [p, w] : winners[r])
     {
       const auto e = out.precursor_peptide[p], g = out.precursor_protein_group[p];
       if (e != missing) evidence(out.peptides[e], r, w->score);
-      if (g != missing) evidence(out.protein_groups[g], r, w->score);
+      if (g != missing)
+      {
+        auto [it, added] = group_best_score[r].try_emplace(g, -std::numeric_limits<double>::infinity());
+        it->second = std::max(it->second, static_cast<double>(w->score));
+      }
     }
   EntityInference::estimate(out.peptides, runs.size(), "peptide", out.inference_warnings);
+  for (std::size_t r = 0; r < runs.size(); ++r)
+  {
+    std::map<std::uint32_t, std::vector<double>> peptide_scores;
+    for (std::size_t f = 0; f < out.peptides.size(); ++f)
+    {
+      const auto g = family_group[f];
+      if (g == missing) continue;
+      if (g >= out.protein_groups.size()) throw std::logic_error("Peptide family maps outside protein groups");
+      if (const auto* row = findRow(out.peptides[f], r); row && std::isfinite(row->pep))
+        peptide_scores[g].push_back(-std::log10(std::clamp(row->pep, 1e-6, 1.0)));
+    }
+    for (auto& [g, scores] : peptide_scores)
+    {
+      std::sort(scores.begin(), scores.end(), std::greater<double>());
+      const double score = scores[0] + (scores.size() > 1 ? scores[1] : 0.0);
+      const auto best_it = group_best_score[r].find(g);
+      const double best = best_it == group_best_score[r].end() ? na : best_it->second;
+      const double tie_break = std::isfinite(best) ? 1e-3 * best / (1.0 + std::abs(best)) : 0.0;
+      evidence(out.protein_groups[g], r, score + tie_break);
+    }
+  }
   EntityInference::estimate(out.protein_groups, runs.size(), "protein", out.inference_warnings);
   // Areas of the reported windows (area_windows), at the reporting cut. A reported window that is not evidence (a
   // transferred target below TRANSFER_Q without an earlier window) has no entity row in its run, so no entity area.

@@ -73,7 +73,7 @@ struct Quantification
 };
 
 /// PyProphet level/context inference (OpenDIA EntityInference), before report filtering.
-/// Modified sequences collapse charge states. Only uniquely mapped peptides score singleton proteins.
+/// Modified sequences collapse charge states. Shared peptides use deterministic razor assignment to protein groups.
 /// Entity areas require precursor cuts. Each matrix additionally applies only its corresponding level cuts.
 Quantification quantify(const AnalysisLibrary& library, const std::vector<RunResult>& runs, const ReportingOptions& options = {});
 } // namespace OpenMS::OpenDIA
