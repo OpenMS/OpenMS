@@ -1640,7 +1640,7 @@ namespace
 {
   /// Build the canonical QPX "psm" file metadata. Each call mints a fresh uuid and
   /// creation_date, so callers needing one identity per file must build it once.
-  /// @param scan_format QPX scan_format token; omitted from the metadata when empty.
+  /// @param[in] scan_format QPX scan_format token; omitted from the metadata when empty.
   std::shared_ptr<const arrow::KeyValueMetadata> qpxPsmMetadata(
     const ParquetWriteConfig& config,
     const std::string& scan_format)

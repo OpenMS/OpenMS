@@ -244,15 +244,15 @@ protected:
   /// equivalent metadata so that downstream tools see the same provenance
   /// regardless of which path ran.
   ///
-  /// @param prot_ids       all ProteinIdentifications from the input
-  /// @param peptide_level_fdrs / @param protein_level_fdrs  CLI flag values
-  /// @param version_string  e.g. "3.08" or "in-process eb157f7"
-  /// @param protein_map     populated only when protein_level_fdrs=true on
+  /// @param[in,out] prot_ids       all ProteinIdentifications from the input
+  /// @param[in] peptide_level_fdrs / @param[in] protein_level_fdrs  CLI flag values
+  /// @param[in] version_string  e.g. "3.08" or "in-process eb157f7"
+  /// @param[in,out] protein_map     populated only when protein_level_fdrs=true on
   ///                        the subprocess path (provides per-protein qvalue/
   ///                        PEP from Percolator's protein-level results to
   ///                        be stamped back onto each ProteinHit). nullptr
   ///                        on the in-process path skips that block.
-  /// @param in_process      the in-process backend ran: records -classic_training
+  /// @param[in] in_process      the in-process backend ran: records -classic_training
   ///                        (the subprocess path removes it; the option does not apply there)
   void stampPercolatorAdapterMetadata_(
     vector<ProteinIdentification>& prot_ids,

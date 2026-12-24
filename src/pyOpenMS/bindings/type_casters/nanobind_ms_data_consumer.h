@@ -43,8 +43,8 @@ namespace
                   "handing the value to Python relies on a non-throwing move construction");
 
   public:
-    /// @param storage      the caller's value, moved out for the duration of the call.
-    /// @param must_restore whether the value has to be put back afterwards. False only for
+    /// @param[in,out] storage      the caller's value, moved out for the duration of the call.
+    /// @param[in] must_restore whether the value has to be put back afterwards. False only for
     ///        callers that provably discard it; see NanobindMSDataConsumer.
     OwningCallbackArg(T& storage, bool must_restore)
       : storage_(storage), obj_(nb::cast(std::move(storage), nb::rv_policy::move)),
@@ -136,8 +136,8 @@ class NanobindMSDataConsumer : public OpenMS::Interfaces::IMSDataConsumer {
     nb::object py_consumer_;
     bool caller_reads_back_;
 public:
-    /// @param consumer the Python object to bridge.
-    /// @param caller_reads_back whether the caller still looks at the spectrum or
+    /// @param[in] consumer the Python object to bridge.
+    /// @param[in] caller_reads_back whether the caller still looks at the spectrum or
     ///        chromatogram once the callback has returned. When it does, the value is put
     ///        back after every call, which costs a deep copy of the peak data whenever the
     ///        consumer kept a reference. The streaming overloads
