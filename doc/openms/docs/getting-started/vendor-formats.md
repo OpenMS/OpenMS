@@ -46,7 +46,7 @@ FileConverter -in sample.raw -out sample.mzML
 
 These tools also accept `.raw` files as input:
 CometAdapter, FeatureFinderCentroided, FeatureFinderIdentification, FeatureFinderLFQ,
-FeatureFinderMetabo, FeatureFinderMetaboIdent, FeatureFinderMultiplex, FLASHDeconv,
+FeatureFinderMetabo, FeatureFinderMetaboIdent, FeatureFinderMultiplex,
 IsobaricAnalyzer, MassTraceExtractor, MetaboliteSpectralMatcher, MS1LabeledWorkflow,
 NucleicAcidSearchEngine, OpenPepXL, OpenSwathPeakMapExtractor, OpenSwathWorkflow, ProSE,
 ProteomicsLFQ, SageAdapter and SimpleSearchEngine.

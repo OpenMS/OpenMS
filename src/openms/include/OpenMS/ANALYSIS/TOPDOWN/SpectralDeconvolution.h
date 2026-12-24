@@ -138,7 +138,7 @@ namespace OpenMS
     void updateMembers_() override;
 
     /**
-      @brief Use @p avg, an immutable averagine shared by several instances (e.g. the spectrum workers of FLASHDeconvAlgorithm), instead of
+      @brief Use @p avg, an immutable averagine shared by several instances (e.g. the spectrum workers of FLASHDeconv), instead of
       the own one. calculateAveragine and setAveragine return to the own averagine.
 
       Protected, because an averagine of the wrong kind gives wrong masses without an error: @p avg has to come from calculateAveragine of an

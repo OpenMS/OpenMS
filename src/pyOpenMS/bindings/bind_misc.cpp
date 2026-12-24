@@ -76,7 +76,6 @@
 #include <OpenMS/ANALYSIS/QUANTITATION/TMTSixteenPlexQuantitationMethod.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/TMTTenPlexQuantitationMethod.h>
 #include <OpenMS/ANALYSIS/TARGETED/MRMMapping.h>
-#include <OpenMS/ANALYSIS/TOPDOWN/FLASHDeconvAlgorithm.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/SpectralDeconvolution.h>
 #include <OpenMS/ANALYSIS/XLMS/OpenPepXLAlgorithm.h>
 #include <OpenMS/ANALYSIS/XLMS/XFDRAlgorithm.h>
@@ -142,7 +141,6 @@
 #include <OpenMS/FORMAT/XQuestResultXMLFile.h>
 #include <OpenMS/FORMAT/XTandemInfile.h>
 #include <OpenMS/FORMAT/XTandemXMLFile.h>
-#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/INTERFACES/DataStructures.h>
 #include <OpenMS/INTERFACES/IMSDataConsumer.h>
 #include <OpenMS/IONMOBILITY/FAIMSHelper.h>
@@ -2828,38 +2826,6 @@ Prepares a FASTA file given by 'filename' for streamed writing using writeNext()
             return oss.str();
         })
         ;
-
-    // -----------------------------------------------------------------------
-    // FLASHDeconvAlgorithm
-    // -----------------------------------------------------------------------
-    auto flashdeconvalgorithm_class = nb::class_<OpenMS::FLASHDeconvAlgorithm, OpenMS::DefaultParamHandler>(m, "FLASHDeconvAlgorithm", 
-        R"doc(
-FLASHDeconv algorithm: ultrafast mass deconvolution algorithm for top down mass spectrometry dataset.
-From MSSpectrum, this class outputs DeconvolvedSpectrum.
-Deconvolution takes three steps:
-1) decharging and select candidate masses - speed up via binning
-2) collecting isotopes from the candidate masses and deisotoping - peak groups are defined here
-3) scoring and filter out low scoring masses (i.e., peak groups)
-Constructors
-)doc")
-        .def(nb::init<>())
-        .def(nb::init<const OpenMS::FLASHDeconvAlgorithm &>())
-        .def("__copy__", [](const OpenMS::FLASHDeconvAlgorithm& self) { return OpenMS::FLASHDeconvAlgorithm(self); })
-        .def("__deepcopy__", [](const OpenMS::FLASHDeconvAlgorithm& self, nb::dict) { return OpenMS::FLASHDeconvAlgorithm(self); }, "memo"_a)
-        .def("getTolerances", [](const OpenMS::FLASHDeconvAlgorithm& self) { return self.getTolerances(); }, "Get mass tolerances per MS level.")
-        .def("run", [](OpenMS::FLASHDeconvAlgorithm& self, OpenMS::MSExperiment& map) { std::vector<OpenMS::DeconvolvedSpectrum> deconvolved_spectra; std::vector<OpenMS::TopDownHelperClasses::MassFeature> deconvolved_feature; { nb::gil_scoped_release release; self.run(map, deconvolved_spectra, deconvolved_feature); } return nb::make_tuple(deconvolved_spectra, deconvolved_feature); }, "map"_a, 
-            R"doc(
-Run FLASHDeconv algorithm for input_map and store deconvolved_spectra and deconvolved_features.
-
-:param map: The input MSExperiment containing spectra to deconvolve
-:return: Tuple of (deconvolved_spectra, deconvolved_features)
-)doc")
-        .def("getAveragine", [](OpenMS::FLASHDeconvAlgorithm& self) -> OpenMS::FLASHHelperClasses::PrecalculatedAveragine { return self.getAveragine(); }, "Get calculated averagine. Call after run().")
-        .def("getDecoyAveragine", [](OpenMS::FLASHDeconvAlgorithm& self) -> OpenMS::FLASHHelperClasses::PrecalculatedAveragine { return self.getDecoyAveragine(); }, "Get calculated decoy averagine. Call after run().")
-        .def("getNoiseDecoyWeight", [](const OpenMS::FLASHDeconvAlgorithm& self) { return self.getNoiseDecoyWeight(); }, "Get the noise decoy weight determined during q-value calculation.")
-        .def_static("getScanNumber", [](const OpenMS::MSExperiment& map, size_t index) { return OpenMS::FLASHDeconvAlgorithm::getScanNumber(map, index); }, "map"_a, "index"_a, "Get the scan number of the index-th spectrum in map.")
-        ;
-    def_ProgressLogger<OpenMS::FLASHDeconvAlgorithm>(flashdeconvalgorithm_class);
 
     // -----------------------------------------------------------------------
     // FeatureFinderAlgorithmPicked

@@ -17,33 +17,38 @@
 using namespace OpenMS;
 using namespace std;
 
-/// makes the protected setter available, as FLASHDeconvAlgorithm does
+/// makes the protected setter available, as FLASHDeconvAlgorithm of OpenMS-TopDown does
 struct SharingDeconvolution : SpectralDeconvolution
 {
   using SpectralDeconvolution::setSharedAveragine_;
 };
 
 /// Reads the private pools, to test that their memory is freed: access is not checked for the arguments of an explicit instantiation.
-template <auto intensities, auto positions, auto candidates>
+template <auto... pools>
 struct PoolReader
 {
-  /// allocated elements of three of the pools
+  /// allocated elements of the pools
   friend std::vector<Size> poolCapacities(const SpectralDeconvolution& sd)
   {
-    return {(sd.*intensities).capacity(), (sd.*positions).capacity(), (sd.*candidates).capacity()};
+    return {Size((sd.*pools).capacity())...};
   }
 };
 std::vector<Size> poolCapacities(const SpectralDeconvolution& sd);
 template struct PoolReader<&SpectralDeconvolution::mz_intensities_pool_, &SpectralDeconvolution::exact_mz_positions_pool_,
+                           &SpectralDeconvolution::mz_bin_index_reverse_pool_, &SpectralDeconvolution::peak_bin_numbers_pool_,
                            &SpectralDeconvolution::candidate_pool_>;
 
-/// true if both spectra are not empty and hold the same masses (mono mass, intensity, charge and number of peaks)
+/// true if both spectra are not empty and hold the same masses (mono mass, intensity, charge and peaks)
 bool sameMasses(const DeconvolvedSpectrum& a, const DeconvolvedSpectrum& b)
 {
   if (a.empty() || a.size() != b.size()) { return false; }
   for (Size i = 0; i < a.size(); ++i)
   {
     if (! (a[i] == b[i]) || a[i].getRepAbsCharge() != b[i].getRepAbsCharge() || a[i].size() != b[i].size()) { return false; }
+    for (Size j = 0; j < a[i].size(); ++j)
+    {
+      if (a[i][j].mz != b[i][j].mz || a[i][j].intensity != b[i][j].intensity) { return false; }
+    }
   }
   return true;
 }

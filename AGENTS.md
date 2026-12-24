@@ -90,7 +90,7 @@ OpenMS/
 - Style checks: formatting is `.clang-format`. Static analysis runs in CI (the `cppcheck-test` workflow), not from the build system.
 
 **Required dependencies:**
-- libxml2 2.13+, Boost 1.81+ (date_time, regex, iostreams), Eigen3 (3.4.0+), libSVM (2.91+), HiGHS (LP solver; fetched automatically if not found), CRoaring 4.7+ (compressed bitmaps; fetched automatically if not found), ZLIB, BZip2, zstd, libcurl
+- libxml2 2.13+, Boost 1.81+ (date_time, regex, iostreams), Eigen3 (3.4.0+), libSVM (2.91+), HiGHS (LP solver; fetched automatically if not found), ZLIB, BZip2, zstd, libcurl
 - No Qt: the Qt-based GUI library and the GUI tools (TOPPView, TOPPAS, INIFileEditor, ExecutePipeline, ImageCreator) live in the separate repository [OpenMS-TOPP-GUI](https://github.com/OpenMS/OpenMS-TOPP-GUI), built against an installed OpenMS of the same version. GUI and Qt questions (build, tests, `QT_QPA_PLATFORM`, WebEngine) belong there.
 
 **Optional:** Bruker TimsTOF `.d` directory support via opentims (`-DWITH_OPENTIMS=ON`, default on; set `-DENABLE_OPENTIMS_TESTS=ON` to also fetch and run integration tests); Thermo RAW file reading via openms-thermo-bridge (`-DWITH_THERMO_RAW=ON`, default on except on Linux/aarch64; requires .NET 8+ runtime at run time; set `-DENABLE_THERMO_RAW_TESTS=ON` to download test data and run integration tests); SCIEX TripleTOF SWATH `.wiff` reading (`-DWITH_SCIEX_WIFF=ON`, default on, no third-party dependency; set `-DSCIEX_WIFF_TEST_DATA=<run.wiff>` and optionally `-DSCIEX_WIFF_MZML_TEST_DATA=<run.mzML>` to run integration tests against a local run)
@@ -387,8 +387,12 @@ void MyClass::process(const MSSpectrum& spectrum)
   Doxygen help output is generated. There is no separate registry file to edit.
 - The same macros (`cmake/topp_tool_macros.cmake`) are installed with the CLI layer as
   `OpenMSToolMacros.cmake`, which `OpenMSConfig.cmake` includes for `COMPONENTS CLI`: add-ons
-  (OpenMS-TOPP-GUI, OpenMS-MetaProSIP) register their tools with them, so keep their signatures stable
-  (`check_tool_macros.cmake` and `src/tests/external` test them).
+  (OpenMS-TOPP-GUI, OpenMS-MetaProSIP, OpenMS-TopDown) register their tools with them, so keep their
+  signatures stable (`check_tool_macros.cmake` and `src/tests/external` test them).
+- The classes in `ANALYSIS/TOPDOWN` (`SpectralDeconvolution`, `DeconvolvedSpectrum`, `PeakGroup`,
+  `PeakGroupScoring`, `FLASHHelperClasses`) are also the API of the add-on OpenMS-TopDown: do not remove
+  public members because nothing in OpenMS calls them. Before changing them, run the "Build and Test"
+  workflow of OpenMS-TopDown with `core_ref` set to your branch of OpenMS/OpenMS.
 - Define parameters in `registerOptionsAndFlags_()`; read with `getStringOption_` and related helpers.
 - Document the tool and add to `doc/doxygen/public/TOPP.doxygen` where applicable.
 - Add TOPP tests in `src/tests/topp/CMakeLists.txt`.

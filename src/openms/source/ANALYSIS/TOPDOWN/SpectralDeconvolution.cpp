@@ -1413,7 +1413,7 @@ namespace OpenMS
       bitsets_.impl->binned_log_masses_ |= seed_bins;
       deconvolved_spectrum_.clear();
     }
-    // Inside an active parallel region (the spectrum workers of FLASHDeconvAlgorithm, or the two decoy runs of a spectrum) the candidates
+    // Inside an active parallel region (the spectrum workers of FLASHDeconv, or the two decoy runs of a spectrum) the candidates
     // are scored serially in candidate order (scoreAndFilterPeakGroups_). There each candidate is scored as soon as it is built and kept
     // only if it passes, so that a worker never holds all candidates of a spectrum: the scoring of a candidate reads only the candidate and
     // state fixed before the candidates are built, so the kept groups, their scores and their order are the same.
@@ -1564,7 +1564,7 @@ namespace OpenMS
     std::vector<unsigned char> selected(num_peak_groups, 0);
 
     // The peak groups are scored independently of each other, in parallel, except inside an active parallel region (the spectrum workers
-    // of FLASHDeconvAlgorithm, which deconvolve whole spectra in parallel): there the loop runs serially as a plain loop, so that an
+    // of FLASHDeconv, which deconvolve whole spectra in parallel): there the loop runs serially as a plain loop, so that an
     // exception stays within the worker's own try/catch. The result is the same either way.
     bool parallel_peak_groups = true;
 #ifdef _OPENMP

@@ -31,8 +31,6 @@
 #include <OpenMS/FORMAT/EDTAFile.h>
 #include <OpenMS/FORMAT/ExperimentalDesignFile.h>
 #include <OpenMS/METADATA/ExperimentalDesign.h>
-#include <OpenMS/FORMAT/FLASHDeconvFeatureFile.h>
-#include <OpenMS/FORMAT/FLASHDeconvSpectrumFile.h>
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/FORMAT/FileInfo.h>
 #include <OpenMS/FORMAT/FileTypes.h>
@@ -783,47 +781,6 @@ for details on the supported format)
         .def_static("load", [](const std::string& tsv_file, bool require_spectra_files) {
             return OpenMS::ExperimentalDesignFile::load(tsv_file, require_spectra_files);
         }, "tsv_file"_a, "require_spectra_files"_a, "Load an experimental design from a TSV file")
-        ;
-
-    // -----------------------------------------------------------------------
-    // FLASHDeconvFeatureFile
-    // -----------------------------------------------------------------------
-    nb::class_<OpenMS::FLASHDeconvFeatureFile>(m, "FLASHDeconvFeatureFile", 
-        R"doc(
-FLASHDeconv feature level output (.tsv, .ms1ft for Promex, .feature for TopPIC) file formats.
-This class provides static methods for writing mass feature data.
-Note: Methods taking std::ostream are not directly exposed. Use file-based workflows.
-)doc")
-        .def(nb::init<>())
-        .def(nb::init<const OpenMS::FLASHDeconvFeatureFile &>())
-        .def("__copy__", [](const OpenMS::FLASHDeconvFeatureFile& self) { return OpenMS::FLASHDeconvFeatureFile(self); })
-        .def("__deepcopy__", [](const OpenMS::FLASHDeconvFeatureFile& self, nb::dict) { return OpenMS::FLASHDeconvFeatureFile(self); }, "memo"_a)
-        ;
-
-    // -----------------------------------------------------------------------
-    // FLASHDeconvSpectrumFile
-    // -----------------------------------------------------------------------
-    nb::class_<OpenMS::FLASHDeconvSpectrumFile>(m, "FLASHDeconvSpectrumFile", 
-        R"doc(
-FLASHDeconv Spectrum level output (.tsv, .msalign for TopPIC) file formats.
-This class provides static methods for writing deconvolved spectrum data.
-Note: Methods taking std::ostream are not directly exposed. Use file-based workflows.
-)doc")
-        .def(nb::init<>())
-        .def(nb::init<const OpenMS::FLASHDeconvSpectrumFile &>())
-        .def("__copy__", [](const OpenMS::FLASHDeconvSpectrumFile& self) { return OpenMS::FLASHDeconvSpectrumFile(self); })
-        .def("__deepcopy__", [](const OpenMS::FLASHDeconvSpectrumFile& self, nb::dict) { return OpenMS::FLASHDeconvSpectrumFile(self); }, "memo"_a)
-        .def_static("writeMzML", [](const OpenMS::MSExperiment& map, std::vector<OpenMS::DeconvolvedSpectrum>& deconvolved_spectra, const std::string& deconvolved_mzML_file, const std::string& annotated_mzML_file, int mzml_charge, std::vector<double> tols) { return OpenMS::FLASHDeconvSpectrumFile::writeMzML(map, deconvolved_spectra, deconvolved_mzML_file, annotated_mzML_file, mzml_charge, tols); }, "map"_a, "deconvolved_spectra"_a, "deconvolved_mzML_file"_a, "annotated_mzML_file"_a, "mzml_charge"_a, "tols"_a, 
-            R"doc(
-Write deconvolved and annotated mzML files.
-
-:param map: The original MSExperiment
-:param deconvolved_spectra: The deconvolved spectra
-:param deconvolved_mzML_file: Output path for deconvolved mzML
-:param annotated_mzML_file: Output path for annotated mzML
-:param mzml_charge: Charge to use in output mzML
-:param tols: Mass tolerances per MS level
-)doc")
         ;
 
     // -----------------------------------------------------------------------
