@@ -333,7 +333,7 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
     for (std::size_t i = 0; i < ranked.size(); ++i)
       if (! ranked[i].decoy) out.library_run_q[r][ranked[i].target] = q[i];
   }
-  std::vector<std::map<std::uint32_t, double>> group_best_score(runs.size());
+  std::vector<std::map<std::uint32_t, double>> group_best(runs.size()); // best precursor score per run and group
   for (std::size_t r = 0; r < runs.size(); ++r)
     for (const auto& [p, w] : winners[r])
     {
@@ -341,31 +341,59 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
       if (e != missing) evidence(out.peptides[e], r, w->score);
       if (g != missing)
       {
-        auto [it, added] = group_best_score[r].try_emplace(g, -std::numeric_limits<double>::infinity());
+        auto [it, added] = group_best[r].try_emplace(g, static_cast<double>(w->score));
         it->second = std::max(it->second, static_cast<double>(w->score));
       }
     }
   EntityInference::estimate(out.peptides, runs.size(), "peptide", out.inference_warnings);
+  // Protein score per run from the peptide log-odds lo = log10((1 - PEP) / PEP) of the group: the sum of the
+  // positive lo (peptides more likely true than false, PEP < 0.5), or, when the group has no such peptide, its
+  // largest lo. No number of peptides is chosen, and a group with one peptide keeps that peptide's order. PEP is
+  // kept inside the open interval (0, 1) only for the logarithm. A peptide without an estimable PEP counts as
+  // PEP = 1. The group keeps its evidence row.
+  // Many peptides have PEP = 1, so many groups tie. EntityInference uses only the score order (empirical p-values),
+  // so ties are broken by the best precursor score as a second key: score = primary + gap * F(best), with F the
+  // empirical distribution of the best precursor scores of the run (in [0, 1)) and gap half the distance from the
+  // primary value to the next larger one in the run. This keeps the primary order in the run, needs no weight, and
+  // uses only data of the run, so a run analysed alone gets the same scores.
+  const double pep_low = std::numeric_limits<double>::min(), pep_high = std::nextafter(1.0, 0.0);
+  std::vector<std::map<std::uint32_t, double>> primary(runs.size());
   for (std::size_t r = 0; r < runs.size(); ++r)
   {
-    std::map<std::uint32_t, std::vector<double>> peptide_scores;
+    std::map<std::uint32_t, std::pair<double, double>> group_score; // (sum of positive lo, largest lo)
     for (std::size_t f = 0; f < out.peptides.size(); ++f)
     {
       const auto g = family_group[f];
       if (g == missing) continue;
       if (g >= out.protein_groups.size()) throw std::logic_error("Peptide family maps outside protein groups");
-      // A peptide without an estimable PEP gives no support (the same as PEP = 1). The group keeps its evidence row.
-      if (const auto* row = findRow(out.peptides[f], r))
-        peptide_scores[g].push_back(std::isfinite(row->pep) ? -std::log10(std::clamp(row->pep, 1e-6, 1.0)) : 0.0);
+      const auto* row = findRow(out.peptides[f], r);
+      if (row == nullptr) continue;
+      const double pep = std::isfinite(row->pep) ? std::clamp(row->pep, pep_low, pep_high) : pep_high;
+      const double lo = std::log10((1.0 - pep) / pep);
+      auto [it, added] = group_score.try_emplace(g, 0.0, lo);
+      if (lo > 0.0) it->second.first += lo;
+      it->second.second = std::max(it->second.second, lo);
     }
-    for (auto& [g, scores] : peptide_scores)
+    for (const auto& [g, s] : group_score) primary[r][g] = s.first > 0.0 ? s.first : s.second;
+  }
+  for (std::size_t r = 0; r < runs.size(); ++r)
+  {
+    std::vector<double> levels, bests;
+    for (const auto& [g, x] : primary[r]) levels.push_back(x);
+    for (const auto& [g, b] : group_best[r]) bests.push_back(b);
+    std::sort(levels.begin(), levels.end());
+    levels.erase(std::unique(levels.begin(), levels.end()), levels.end());
+    std::sort(bests.begin(), bests.end());
+    for (const auto& [g, x] : primary[r])
     {
-      std::sort(scores.begin(), scores.end(), std::greater<double>());
-      const double score = scores[0] + (scores.size() > 1 ? scores[1] : 0.0);
-      const auto best_it = group_best_score[r].find(g);
-      const double best = best_it == group_best_score[r].end() ? na : best_it->second;
-      const double tie_break = std::isfinite(best) ? 1e-3 * best / (1.0 + std::abs(best)) : 0.0;
-      evidence(out.protein_groups[g], r, score + tie_break);
+      // Half the gap to the next larger primary value of the run (the largest value uses the gap below it).
+      const auto next = std::upper_bound(levels.begin(), levels.end(), x);
+      const double gap = next != levels.end() ? (*next - x) / 2.0 : levels.size() > 1 ? (x - levels[levels.size() - 2]) / 2.0 : 1.0;
+      const auto it = group_best[r].find(g);
+      const double f = it == group_best[r].end()
+                         ? 0.0
+                         : double(std::lower_bound(bests.begin(), bests.end(), it->second) - bests.begin()) / double(bests.size());
+      evidence(out.protein_groups[g], r, x + gap * f);
     }
   }
   EntityInference::estimate(out.protein_groups, runs.size(), "protein", out.inference_warnings);

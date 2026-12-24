@@ -142,7 +142,12 @@ int main()
                           Expected{36, .45, 0.04306220095693781, 0.1510006430249648},
                           Expected{39, .5, 0.04545454545454546, 0.1778696613075938}})
     {
-      // One run: run-specific, experiment-wide and global are the same distribution.
+      // One run: run-specific, experiment-wide and global are the same distribution. A protein here has one
+      // peptide: its score is that peptide's log-odds plus a tie-break below the next score level, so it keeps the
+      // peptide order and the same statistics.
+      const double pep = peptide(stats, e.precursor).runs.at(0).pep;
+      const double lo = std::log10((1.0 - pep) / pep);
+      check(protein(stats, e.precursor).runs.at(0).score >= lo - 1e-12, "single-peptide protein score starts at the peptide log-odds");
       for (const auto* entity : {&peptide(stats, e.precursor), &protein(stats, e.precursor)})
       {
         const auto& run = entity->runs.at(0);
@@ -475,9 +480,10 @@ int main()
           && std::isnan(peptide(tied, 0).runs[0].experiment_pep)
           && std::isnan(protein(tied, 1).runs[0].p_value),
         "all-tie statistics remain NA, not zero");
+  const double lowest = std::log10((1.0 - std::nextafter(1.0, 0.0)) / std::nextafter(1.0, 0.0));
   check(std::isnan(peptide(tied, 0).runs[0].pep) && protein(tied, 0).runs.size() == 1
-          && protein(tied, 0).runs[0].score >= 0 && protein(tied, 0).runs[0].score < 0.001,
-        "peptide without run PEP gives zero protein support and the protein keeps its run row");
+          && protein(tied, 0).runs[0].score >= lowest && protein(tied, 0).runs[0].score < 0.0,
+        "peptide without run PEP counts as PEP = 1 (lowest score level) and the protein keeps its run row");
 
   for (double bad : {-0.1, 1.1, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()})
   {
