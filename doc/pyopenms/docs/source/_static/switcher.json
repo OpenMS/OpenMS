@@ -1,7 +1,7 @@
 [
 {
       "name": "nightly",
-      "version": "3.6.0dev",
+      "version": "3.7.0dev",
       "url": "https://pyopenms.readthedocs.io/en/latest/"
   },
   {
