@@ -24,6 +24,7 @@ IDMergerAlgorithm.h
 IDRipper.h
 IDScoreGetterSetter.h
 IDScoreSwitcherAlgorithm.h
+IdentificationDataInference.h
 IonIdentityMolecularNetworking.h
 MetaboliteSpectralMatching.h
 MorpheusScore.h

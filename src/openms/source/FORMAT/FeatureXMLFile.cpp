@@ -11,6 +11,7 @@
 #include <OpenMS/FORMAT/HANDLERS/FeatureXMLHandler.h>
 
 #include <OpenMS/KERNEL/FeatureMap.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/FORMAT/IdXMLFile.h>
 #include <OpenMS/METADATA/DataProcessing.h>
 #include <OpenMS/CHEMISTRY/ProteaseDB.h>
@@ -19,6 +20,7 @@
 #include <OpenMS/METADATA/ProteinRunReferences.h>
 
 #include <fstream>
+#include <optional>
 
 using namespace std;
 
@@ -70,8 +72,12 @@ namespace OpenMS
     feature_map.updateRanges();
   }
 
-  void FeatureXMLFile::store(const std::string& filename, const FeatureMap& feature_map)
+  void FeatureXMLFile::store(const std::string& filename, const FeatureMap& map)
   {
+    // featureXML holds legacy identifications: native identification data is written converted. A map with both is
+    // rejected, as its legacy identifications may be stale.
+    std::optional<FeatureMap> converted;
+    const FeatureMap& feature_map = IdentificationDataConverter::withPeptideIdentifications(map, converted);
 
     if (!FileHandler::hasValidExtension(filename, FileTypes::FEATUREXML))
     {

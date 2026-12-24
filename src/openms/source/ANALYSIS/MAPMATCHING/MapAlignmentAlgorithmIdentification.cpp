@@ -26,7 +26,7 @@ namespace OpenMS
     DefaultParamHandler("MapAlignmentAlgorithmIdentification"),
     ProgressLogger(), reference_index_(-1), reference_(), min_run_occur_(0), min_score_(0.)
   {
-    defaults_.setValue("score_type", "", "Name of the score type to use for ranking and filtering (.oms input only). If left empty, a score type is picked automatically.");
+    defaults_.setValue("score_type", "", "Name of the score type to use for ranking and filtering (native identification input only). If left empty, a score type is picked automatically.");
 
     defaults_.setValue("score_cutoff", "false", "Use only IDs above a score cut-off (parameter 'min_score') for alignment?");
     defaults_.setValidStrings("score_cutoff", {"true", "false"});
@@ -81,6 +81,7 @@ namespace OpenMS
     if (score_cutoff_ && score_type_.empty())
     {
       score_type_ = StringUtils::toStr(param_.getValue("score_type"));
+      score_definition_.reset();
     }
     min_score_ = param_.getValue("min_score");
     use_adducts_ = param_.getValue("use_adducts").toBool();
@@ -343,71 +344,70 @@ namespace OpenMS
     return false;
   }
 
-  IdentificationData::ScoreTypeRef
-  MapAlignmentAlgorithmIdentification::handleIdDataScoreType_(const IdentificationData& id_data)
+  IdentificationData::ScoreDefinition MapAlignmentAlgorithmIdentification::handleIdDataScoreType_(const IdentificationData& data)
   {
-    IdentificationData::ScoreTypeRef score_ref;
-    if (score_type_.empty()) // choose a score type
+    const auto& definitions = data.getScoreDefinitions();
+    // the definitions with the name of the score (and its direction, if given)
+    const auto named = [&](const std::string& name, std::optional<bool> higher_better) {
+      std::vector<IdentificationData::ScoreDefinition> found;
+      for (const auto& definition : definitions)
+        if (definition.name == name && (! higher_better || definition.higher_better == *higher_better)) found.push_back(definition);
+      return found;
+    };
+    if (score_definition_) // selected by an earlier input
     {
-      score_ref = id_data.pickScoreType(id_data.getObservationMatches());
-      if (score_ref == id_data.getScoreTypes().end())
-      {
-        std::string msg = "no scores found";
-        throw Exception::MissingInformation(__FILE__, __LINE__,
-                                            OPENMS_PRETTY_FUNCTION, msg);
-      }
-      score_type_ = score_ref->cv_term.getName();
-      OPENMS_LOG_INFO << "Using score type: " << score_type_ << endl;
+      if (std::find(definitions.begin(), definitions.end(), *score_definition_) != definitions.end()) return *score_definition_;
+      const auto found = named(score_definition_->name, score_definition_->higher_better);
+      if (found.size() > 1)
+        throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                         "Several score definitions named '" + score_definition_->name +
+                                         "' differ from the score of the first input; the score to align by is ambiguous");
+      if (found.empty()) throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Score type not found: " + score_type_);
+      return found.front();
     }
-    else
+    if (score_type_.empty())
     {
-      score_ref = id_data.findScoreType(score_type_);
-      if (score_ref == id_data.getScoreTypes().end())
-      {
-        std::string msg = "score type '" + score_type_ + "' not found";
-        throw Exception::MissingInformation(__FILE__, __LINE__,
-                                            OPENMS_PRETTY_FUNCTION, msg);
-      }
+      auto primary = data.getPrimaryScoreDefinition();
+      if (! primary) throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "No primary score configured");
+      score_type_ = primary->name;
+      score_definition_ = primary;
+      return *primary;
     }
-    return score_ref;
+    const auto found = named(score_type_, std::nullopt);
+    if (found.size() > 1)
+      throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                        "Parameter 'score_type' is ambiguous: several score definitions are named '" + score_type_ + "'");
+    if (found.empty()) throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Score type not found: " + score_type_);
+    score_definition_ = found.front();
+    return found.front();
   }
 
-
-  bool MapAlignmentAlgorithmIdentification::getRetentionTimes_(
-    const IdentificationData& id_data, SeqToList& rt_data)
+  bool MapAlignmentAlgorithmIdentification::getRetentionTimes_(const IdentificationData& data, SeqToList& rt_data)
   {
-    // @TODO: should this get handled as an error?
-    if (id_data.getObservationMatches().empty()) return true;
-
-    IdentificationData::ScoreTypeRef score_ref =
-      handleIdDataScoreType_(id_data);
-
-    vector<IdentificationData::ObservationMatchRef> top_hits =
-      id_data.getBestMatchPerObservation(score_ref);
-
-    for (const auto& hit : top_hits)
+    if (data.getScoreDefinitions().empty()) return true;
+    const auto definition = handleIdDataScoreType_(data);
+    bool empty = true;
+    for (const auto& run : data.getRuns())
     {
-      bool include = true;
-      if (score_cutoff_)
-      {
-        pair<double, bool> result = hit->getScore(score_ref);
-        if (!result.second ||
-            score_ref->isBetterScore(min_score_, result.first))
+      if (run.getScoreDefinitions().empty()) continue;
+      const auto column = run.findScore(definition);
+      const auto score = run.bindScore(column);
+      for (const auto& source : run.getSources())
+        for (const auto& query : source.identifications)
         {
-          include = false;
+          if (! query.rt) continue;
+          const auto* best = run.getBestMatch(query, column);
+          if (! best) continue;
+          const auto value = score(*best);
+          empty = false;
+          if (score_cutoff_ && (definition.higher_better ? *value < min_score_ : *value > min_score_)) continue;
+          std::string molecule = best->representation;
+          const auto& adduct = best->details.value_or_default().adduct;
+          if (use_adducts_ && adduct) molecule += "+[" + adduct->getName() + "]";
+          rt_data[molecule].push_back(*query.rt);
         }
-      }
-      if (include)
-      {
-        std::string molecule = hit->identified_molecule_var.toString();
-        if (use_adducts_ && hit->adduct_opt)
-        {
-          molecule += "+[" + (*hit->adduct_opt)->getName() + "]";
-        }
-        rt_data[molecule].push_back(hit->observation_ref->rt);
-      }
     }
-    return false;
+    return empty;
   }
 
   void MapAlignmentAlgorithmIdentification::computeTransformations_(

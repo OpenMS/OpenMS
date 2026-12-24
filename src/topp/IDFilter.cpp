@@ -264,6 +264,12 @@ protected:
     else if (infiletype == FileTypes::CONSENSUSXML || infiletype == FileTypes::CONSENSUSPARQUET)
     {
       FileHandler().loadConsensusFeatures(inputfile_name, cmap, {FileTypes::CONSENSUSXML, FileTypes::CONSENSUSPARQUET});
+      if (!cmap.getIdentificationData().empty())
+      {
+        writeLogError_("Error: '" + inputfile_name + "' holds its identifications as identification data, which IDFilter cannot filter in maps. "
+                       "Convert the file to consensusXML with FileConverter first. Aborting!");
+        return INCOMPATIBLE_INPUT_DATA;
+      }
       for (auto& f : cmap)
       {
         UInt64 id = f.getUniqueId();

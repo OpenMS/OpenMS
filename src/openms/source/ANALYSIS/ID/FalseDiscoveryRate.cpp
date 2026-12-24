@@ -622,104 +622,77 @@ namespace OpenMS
     annotateAllHits(fwd_ids, score_to_fdr, fwd_ids.begin()->getScoreType() + "_score", q_value);
   }
 
-  IdentificationData::ScoreTypeRef FalseDiscoveryRate::applyToObservationMatches(
-      IdentificationData& id_data, IdentificationData::ScoreTypeRef score_ref)
-  const
+  IdentificationData::ScoreDefinition FalseDiscoveryRate::applyToObservationMatches(IdentificationData& data,
+                                                                                    const IdentificationData::ScoreDefinition& score) const
   {
-    bool use_all_hits = param_.getValue("use_all_hits").toBool();
-    bool include_decoys = param_.getValue("add_decoy_peptides").toBool();
-    vector<double> target_scores, decoy_scores;
-    map<IdentificationData::IdentifiedMolecule, bool> molecule_to_decoy;
-    map<IdentificationData::ObservationMatchRef, double> match_to_score;
-    if (use_all_hits)
+    using ID = IdentificationData;
+    data.validate();
+    const bool all_hits = param_.getValue("use_all_hits").toBool();
+    const bool include_decoys = param_.getValue("add_decoy_peptides").toBool();
+    const bool qvalues = ! param_.getValue("no_qvalues").toBool();
+    std::vector<double> targets, decoys;
+    std::map<std::pair<std::string, UInt64>, std::pair<double, bool>> values;
+    for (const auto& run : data.getRuns())
     {
-      for (auto it = id_data.getObservationMatches().begin();
-           it != id_data.getObservationMatches().end(); ++it)
-      {
-        handleObservationMatch_(it, score_ref, target_scores, decoy_scores,
-                          molecule_to_decoy, match_to_score);
-      }
+      if (run.getMoleculeKind() == ID::MoleculeKind::COMPOUND || run.getScoreDefinitions().empty()) continue;
+      const auto column = run.findScore(score);
+      const auto view = run.bindScore(column);
+      const auto collect = [&](const ID::Match& match) {
+        auto value = view(match);
+        if (! value) return;
+        if (match.target_decoy == ID::TargetDecoy::UNKNOWN)
+          throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "FDR requires target/decoy annotations");
+        const bool decoy = match.target_decoy == ID::TargetDecoy::DECOY;
+        (decoy ? decoys : targets).push_back(*value);
+        values.emplace(std::make_pair(run.getUuid(), match.getId().value), std::make_pair(*value, decoy));
+      };
+      for (const auto& source : run.getSources())
+        for (const auto& query : source.identifications)
+        {
+          if (all_hits)
+          {
+            for (const auto& match : query.getMatches())
+              collect(match);
+          }
+          // the match that best-match filtering (IDFilter::keepBestMatchPerObservation) keeps
+          else if (const auto* best = run.getBestMatch(query, column))
+            collect(*best);
+        }
     }
-    else
+    std::map<double, double> fdr;
+    calculateFDRs_(fdr, targets, decoys, qvalues, score.higher_better);
+    ID::ScoreDefinition definition;
+    definition.name = qvalues ? "PSM-level q-value" : "PSM-level FDRScore";
+    definition.accession = qvalues ? "MS:1002354" : "MS:1002355";
+    definition.higher_better = false;
+    ID replacement(data);
+    for (const auto& current : replacement.getRuns())
     {
-      vector<IdentificationData::ObservationMatchRef> best_matches =
-          id_data.getBestMatchPerObservation(score_ref);
-      for (const auto& match_ref : best_matches)
-      {
-        handleObservationMatch_(match_ref, score_ref, target_scores, decoy_scores,
-                          molecule_to_decoy, match_to_score);
-      }
+      auto& run = replacement.getRun(current.getIdentifier());
+      if (run.getScoreDefinitions().empty()) continue;
+      // The column of an earlier calculation is reused: every match gets its value of this one, or loses its old value.
+      const auto column = run.addScore(definition);
+      const bool primary = run.getPrimaryScore() == column;
+      for (const auto& source : run.getSources())
+        for (const auto& query : source.identifications)
+          for (const auto& match : query.getMatches())
+          {
+            auto found = values.find({run.getUuid(), match.getId().value});
+            std::optional<double> value;
+            if (found != values.end() && (include_decoys || ! found->second.second)) value = fdr.at(found->second.first);
+            if (! value && primary)
+              throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                               "The FDR score '" + definition.name + "' is the primary score of run '" + run.getIdentifier()
+                                                 + "', but this calculation gives no value to some of its matches (e.g. decoys or matches other "
+                                                   "than the best of a spectrum), and a primary score cannot be removed. Select another "
+                                                   "primary score first.");
+            run.setScore(match.getId(), column, value);
+          }
     }
-
-    map<double, double> score_to_fdr;
-    bool higher_better = score_ref->higher_better;
-    bool use_qvalue = !param_.getValue("no_qvalues").toBool();
-    calculateFDRs_(score_to_fdr, target_scores, decoy_scores, use_qvalue,
-                   higher_better);
-
-    IdentificationData::ScoreType fdr_score;
-    fdr_score.higher_better = false;
-    if (use_qvalue)
-    {
-      fdr_score.cv_term = CVTerm("MS:1002354", "PSM-level q-value", "MS");
-    }
-    else
-    {
-      fdr_score.cv_term = CVTerm("MS:1002355", "PSM-level FDRScore", "MS");
-    }
-    IdentificationData::ScoreTypeRef fdr_ref =
-        id_data.registerScoreType(fdr_score);
-    for (IdentificationData::ObservationMatches::iterator it =
-           id_data.getObservationMatches().begin(); it !=
-           id_data.getObservationMatches().end(); ++it)
-    {
-      if (!include_decoys)
-      {
-        auto pos = molecule_to_decoy.find(it->identified_molecule_var);
-        if ((pos != molecule_to_decoy.end()) && pos->second) continue;
-      }
-      auto pos = match_to_score.find(it);
-      if (pos == match_to_score.end()) continue;
-      double fdr = score_to_fdr.at(pos->second);
-      id_data.addScore(it, fdr_ref, fdr);
-    }
-    return fdr_ref;
+    replacement.validate();
+    data.swap(replacement);
+    return definition;
   }
-
-
-  void FalseDiscoveryRate::handleObservationMatch_(
-    IdentificationData::ObservationMatchRef match_ref,
-    IdentificationData::ScoreTypeRef score_ref,
-    vector<double>& target_scores, vector<double>& decoy_scores,
-    map<IdentificationData::IdentifiedMolecule, bool>& molecule_to_decoy,
-    map<IdentificationData::ObservationMatchRef, double>& match_to_score) const
-  {
-    const IdentificationData::IdentifiedMolecule& molecule_var =
-      match_ref->identified_molecule_var;
-    IdentificationData::MoleculeType molecule_type =
-      molecule_var.getMoleculeType();
-    if (molecule_type == IdentificationData::MoleculeType::COMPOUND)
-    {
-      return; // compounds don't have parents with target/decoy status
-    }
-    pair<double, bool> score = match_ref->getScore(score_ref);
-    if (!score.second) return; // no score of this type
-    match_to_score[match_ref] = score.first;
-    auto [pos, is_new_molecule] = molecule_to_decoy.try_emplace(molecule_var, false);
-    if (is_new_molecule)
-    {
-      if (molecule_type == IdentificationData::MoleculeType::PROTEIN)
-      {
-        pos->second = molecule_var.getIdentifiedPeptideRef()->allParentsAreDecoys();
-      }
-      else // if (molecule_type == IdentificationData::MoleculeType::RNA)
-      {
-        pos->second = molecule_var.getIdentifiedOligoRef()->allParentsAreDecoys();
-      }
-    }
-    (pos->second ? decoy_scores : target_scores).push_back(score.first);
-  }
-
 
   void FalseDiscoveryRate::calculateFDRs_(map<double, double>& score_to_fdr, vector<double>& target_scores, vector<double>& decoy_scores, bool q_value, bool higher_score_better) const
   {

@@ -25,6 +25,7 @@ IDRipper.cpp
 IDDecoyProbability.cpp
 IDScoreGetterSetter.cpp
 IDScoreSwitcherAlgorithm.cpp
+IdentificationDataInference.cpp
 IonIdentityMolecularNetworking.cpp
 MetaboliteSpectralMatching.cpp
 MorpheusScore.cpp

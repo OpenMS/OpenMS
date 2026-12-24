@@ -21,6 +21,7 @@
 #include <OpenMS/FORMAT/SVOutStream.h>
 #include <OpenMS/METADATA/MetaInfoInterfaceUtils.h>
 #include <OpenMS/METADATA/USI.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/METADATA/IdentifierMSRunMapper.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
 #include <OpenMS/SYSTEM/File.h>
@@ -774,6 +775,8 @@ protected:
 
         FeatureMap feature_map;
         FileHandler().loadFeatures(in, feature_map, {FileTypes::FEATUREXML, FileTypes::FEATUREPARQUET}, log_type_);
+        // a .featureparquet file may hold its identifications as identification data
+        if (!feature_map.getIdentificationData().empty()) { IdentificationDataConverter::exportFeatureIDs(feature_map); }
 
         // extract common id and hit meta values
         StringList peptide_id_meta_keys;
@@ -955,6 +958,8 @@ protected:
         ConsensusMap consensus_map;
 
         FileHandler().loadConsensusFeatures(in, consensus_map, {FileTypes::CONSENSUSXML, FileTypes::CONSENSUSPARQUET}, log_type_);
+        // a .consensusparquet file may hold its identifications as identification data
+        if (!consensus_map.getIdentificationData().empty()) { IdentificationDataConverter::exportConsensusIDs(consensus_map); }
 
         // for optional export of ConsensusFeature meta values, collect all possible meta value keys
         std::set<std::string> meta_value_keys;

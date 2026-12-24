@@ -1,0 +1,144 @@
+{
+  "format": "OpenMS.IdentificationData",
+  "schema_version": 1,
+  "scores": [
+    {
+      "column": "score_hyperscore",
+      "definition": {
+        "name": "hyperscore",
+        "accession": "",
+        "higher_better": true,
+        "scope": 0,
+        "software": "",
+        "software_version": "",
+        "parameters": [],
+        "calibration": "",
+        "aggregation": ""
+      }
+    },
+    {
+      "column": "score_psm_level_q_value",
+      "definition": {
+        "name": "PSM-level q-value",
+        "accession": "MS:1002354",
+        "higher_better": false,
+        "scope": 0,
+        "software": "",
+        "software_version": "",
+        "parameters": [],
+        "calibration": "",
+        "aggregation": ""
+      }
+    }
+  ],
+  "primary_score": 0,
+  "metadata_columns": {
+    "queries": [],
+    "matches": []
+  },
+  "runs": [
+    {
+      "identifier": "_2026-01-01T00:00:00_18413724484826250332",
+      "uuid": "845124a0-bc82-48c9-a059-d2a7b312a7f0",
+      "molecule_kind": 0,
+      "settings": {
+        "software": "",
+        "software_version": "",
+        "date": "2026-01-01T00:00:00.000",
+        "metadata": [
+          {
+            "name": "identification:legacy_protein_score_type",
+            "type": 0,
+            "unit_type": 2,
+            "unit": -1,
+            "value": ""
+          },
+          {
+            "name": "identification:legacy_protein_higher_score_better",
+            "type": 0,
+            "unit_type": 2,
+            "unit": -1,
+            "value": "true"
+          }
+        ],
+        "search_parameters": {
+          "db": "",
+          "db_version": "",
+          "taxonomy": "",
+          "charges": "1:5",
+          "mass_type": 0,
+          "fixed_modifications": [],
+          "variable_modifications": [],
+          "missed_cleavages": 1,
+          "fragment_tolerance_bits": 4626322717216342016,
+          "fragment_tolerance_ppm": true,
+          "precursor_tolerance_bits": 4621819117588971520,
+          "precursor_tolerance_ppm": true,
+          "specificity": 3,
+          "metadata": [],
+          "enzyme": {
+            "name": "Trypsin/P",
+            "regex": "(?<=[KRX])",
+            "synonyms": [],
+            "description": "Trypsin/P cuts after K or R.",
+            "n_term_gain": {
+              "composition": "H1",
+              "charge": 0
+            },
+            "c_term_gain": {
+              "composition": "H1O1",
+              "charge": 0
+            },
+            "psi_id": "MS:1001313",
+            "xtandem_id": "[KR]|[X]",
+            "comet_id": 2,
+            "msgf_id": 1,
+            "omssa_id": 10
+          }
+        }
+      },
+      "scored": true,
+      "sources": [
+        {
+          "identifier": "",
+          "path": "TMTTenPlexMethod_test.mzML",
+          "metadata": []
+        }
+      ],
+      "databases": [
+        {
+          "path": "",
+          "version": "",
+          "taxonomy": "",
+          "metadata": []
+        }
+      ],
+      "next_query_id": 6,
+      "next_match_id": 6,
+      "query_count": 5,
+      "match_count": 5,
+      "metadata_descriptors": [],
+      "tables": {
+        "queries": {
+          "path": "queries.parquet",
+          "start": 0,
+          "count": 5,
+          "partition": "845124a0-bc82-48c9-a059-d2a7b312a7f0"
+        },
+        "matches": {
+          "path": "matches.parquet",
+          "start": 0,
+          "count": 5,
+          "partition": "845124a0-bc82-48c9-a059-d2a7b312a7f0"
+        },
+        "database_sequences": {
+          "path": "database_sequences.parquet",
+          "start": 0,
+          "count": 3,
+          "partition": "845124a0-bc82-48c9-a059-d2a7b312a7f0"
+        }
+      }
+    }
+  ],
+  "inference": []
+}
