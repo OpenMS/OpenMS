@@ -22,6 +22,7 @@ set(sources_list
         PeakGroupScoring.cpp
         ProteoformDatabase.cpp
         Qvalue.cpp
+        TopDownHelperClasses.cpp
         TopDownIsobaricQuantification.cpp
 )
 

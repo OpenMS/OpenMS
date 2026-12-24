@@ -7,7 +7,6 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/ANALYSIS/ID/BasicProteinInferenceAlgorithm.h>
-#include <OpenMS/ANALYSIS/ID/BayesianProteinInferenceAlgorithm.h>
 #include <OpenMS/ANALYSIS/ID/ConsensusMapMergerAlgorithm.h>
 #include <OpenMS/ANALYSIS/ID/FalseDiscoveryRate.h>
 #include <OpenMS/ANALYSIS/ID/IDConflictResolverAlgorithm.h>
@@ -321,8 +320,7 @@ protected:
 
     registerDoubleOption_(
       "psmFDR", "<threshold>", 1.0,
-      "FDR threshold for sub-protein level (e.g. 0.05=5%). Use -FDR_type to choose the level. Cutoff is applied at the highest level."
-      " If Bayesian inference was chosen, it is equivalent with a peptide FDR",
+      "FDR threshold for sub-protein level (e.g. 0.05=5%). Use -FDR_type to choose the level. Cutoff is applied at the highest level.",
       false);
     setMinFloat_("psmFDR", 0.0);
     setMaxFloat_("psmFDR", 1.0);
@@ -333,11 +331,10 @@ protected:
     // TODO expose all parameters of the inference algorithms (e.g. aggregation methods etc.)?
     registerStringOption_("protein_inference", "<option>", "aggregation",
       "Infer proteins:\n"
-      "aggregation  = aggregates all peptide scores across a protein (using the best score) \n"
-      "bayesian     = computes a posterior probability for every protein based on a Bayesian network.\n"
-      "               Note: 'bayesian' only uses and reports the best PSM per peptide.",
+      "aggregation  = aggregates all peptide scores across a protein (using the best score)\n"
+      "(The only method since the Bayesian inference was removed; the option is kept for existing command lines.)",
       false, true);
-    setValidStrings_("protein_inference", ListUtils::create<std::string>("aggregation,bayesian"));
+    setValidStrings_("protein_inference", ListUtils::create<std::string>("aggregation"));
 
     registerStringOption_("protein_quantification", "<option>", "unique_peptides",
       "Quantify proteins based on:\n"
@@ -2272,7 +2269,6 @@ protected:
     //  of course we need to provide options to keep decoys and unassigned PSMs all the way through quantification.
     // TODO: Think about ProteinInference on IDs only merged per condition
     bool groups = getStringOption_("protein_quantification") != "strictly_unique_peptides";
-    bool bayesian = getStringOption_("protein_inference") == "bayesian";
     bool greedy_group_resolution = getStringOption_("protein_quantification") == "shared_peptides";
 
     // Study-wide inference operates on a single merged ID run.
@@ -2280,34 +2276,15 @@ protected:
     // The following will result in a SINGLE protein run for the whole consensusMap.
     cmerge.mergeAllIDRuns(consensus);
 
-    if (! bayesian) // simple aggregation
-    {
-      BasicProteinInferenceAlgorithm bpia;
-      auto bpiaparams = bpia.getParameters();
-      bpiaparams.setValue("annotate_indistinguishable_groups", groups ? "true" : "false");
-      bpiaparams.setValue("greedy_group_resolution", greedy_group_resolution ? "true" : "false");
-      bpia.setParameters(bpiaparams);
+    // aggregation of the peptide scores
+    BasicProteinInferenceAlgorithm bpia;
+    auto bpiaparams = bpia.getParameters();
+    bpiaparams.setValue("annotate_indistinguishable_groups", groups ? "true" : "false");
+    bpiaparams.setValue("greedy_group_resolution", greedy_group_resolution ? "true" : "false");
+    bpia.setParameters(bpiaparams);
 
-      // TODO parameterize if unassigned IDs without feature should contribute?
-      bpia.run(consensus, consensus.getProteinIdentifications()[0], true);
-    }
-    else // if (bayesian)
-    {
-      BayesianProteinInferenceAlgorithm bayes;
-      auto bayesparams = bayes.getParameters();
-      // We need all PSMs to collect all possible modifications, to do spectral counting and to do PSM FDR.
-      // In theory, if none is needed we can save memory. For quantification,
-      // we basically discard peptide+PSM information from inference and use the info from the cMaps.
-      bayesparams.setValue("keep_best_PSM_only", "false");
-      bayes.setParameters(bayesparams);
-      // bayesian inference automatically annotates groups, therefore remove them later
-      bayes.inferPosteriorProbabilities(consensus, greedy_group_resolution);
-      if (! groups)
-      {
-        // should be enough to just clear the groups. Only indistinguishable will be annotated above.
-        consensus.getProteinIdentifications()[0].getIndistinguishableProteins().clear();
-      }
-    }
+    // TODO parameterize if unassigned IDs without feature should contribute?
+    bpia.run(consensus, consensus.getProteinIdentifications()[0], true);
 
     // TODO think about order of greedy resolution, FDR calc and filtering
 

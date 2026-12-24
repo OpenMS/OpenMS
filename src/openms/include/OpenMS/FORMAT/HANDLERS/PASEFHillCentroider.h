@@ -92,16 +92,16 @@ namespace OpenMS::Internal::PASEFHillCentroider
   ///   4. drops hills shorter than @p p.min_hill_length, and
   ///   5. collapses each surviving hill to one Centroid.
   ///
-  /// @param mz_values     Array of length @p n.
-  /// @param intensities   Array of length @p n.
-  /// @param im_values     Array of length @p n. Need not be sorted; the helper
+  /// @param[in] mz_values     Array of length @p n.
+  /// @param[in] intensities   Array of length @p n.
+  /// @param[in] im_values     Array of length @p n. Need not be sorted; the helper
   ///                      sorts internally. All peaks at one IM scan must
   ///                      share an im_value to within @p
   ///                      Params::im_group_tolerance (used only when
   ///                      @p scan_indices is null).
-  /// @param n             Number of input peaks.
-  /// @param p             Parameters.
-  /// @param scan_indices  Optional. If provided, an array of length @p n
+  /// @param[in] n             Number of input peaks.
+  /// @param[in] p             Parameters.
+  /// @param[in] scan_indices  Optional. If provided, an array of length @p n
   ///                      giving the integer TIMS IM-scan index of each
   ///                      input peak. When provided, the linker iterates
   ///                      every scan index from min to max (including

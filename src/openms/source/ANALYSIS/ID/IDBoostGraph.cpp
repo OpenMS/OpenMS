@@ -12,7 +12,6 @@
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/CONCEPT/ProgressLogger.h>
 #include <OpenMS/KERNEL/ConsensusMap.h>
-#include <boost/graph/graphviz.hpp>
 
 #include <ostream>
 #ifdef _OPENMP
@@ -105,9 +104,9 @@ namespace OpenMS
     }
 
     /// Adds a ProteinGroup node for each cluster of more than one indistinguishable protein
-    /// and routes the protein->peptide edges through it. If @p annotate_groups, also fills
-    /// size, number of targets and score of the group node (throws if a protein lacks target/decoy info).
-    void addProteinGroupNodes(Graph& fg, const NodeSetClusters& indistProteins, bool annotate_groups)
+    /// and routes the protein->peptide edges through it. Also fills size, number of targets and score of the group
+    /// node (throws if a protein lacks target/decoy info).
+    void addProteinGroupNodes(Graph& fg, const NodeSetClusters& indistProteins)
     {
       for (auto const& pepsToGrps : indistProteins)
       {
@@ -120,7 +119,7 @@ namespace OpenMS
         for (auto const &proteinVID : pepsToGrps.second)
         {
           //check if decoy to count the decoys
-          if (annotate_groups && isTargetProteinOrThrow_(boost::get<ProteinHit*>(fg[proteinVID]))) nr_targets++;
+          if (isTargetProteinOrThrow_(boost::get<ProteinHit*>(fg[proteinVID]))) nr_targets++;
           boost::add_edge(proteinVID, grpVID, fg);
           for (auto const &pepVID : pepsToGrps.first)
           {
@@ -131,24 +130,21 @@ namespace OpenMS
         {
           boost::add_edge(grpVID, pepVID, fg);
         }
-        if (annotate_groups)
-        {
-          IDBoostGraph::ProteinGroup& pgnode = boost::get<IDBoostGraph::ProteinGroup&>(fg[grpVID]);
-          pgnode.size = pepsToGrps.second.size();
-          pgnode.tgts = nr_targets;
-          // take score of any protein. They should be the same.
-          pgnode.score = boost::get<ProteinHit*>(fg[*pepsToGrps.second.begin()])->getScore();
-        }
+        IDBoostGraph::ProteinGroup& pgnode = boost::get<IDBoostGraph::ProteinGroup&>(fg[grpVID]);
+        pgnode.size = pepsToGrps.second.size();
+        pgnode.tgts = nr_targets;
+        // take score of any protein. They should be the same.
+        pgnode.score = boost::get<ProteinHit*>(fg[*pepsToGrps.second.begin()])->getScore();
       }
     }
 
-    /// Clusters peptide nodes (level >= @p min_pep_level) by their parents (proteins or protein groups, level <= 1),
+    /// Clusters the PSM nodes (level 6) by their parents (proteins or protein groups, level <= 1),
     /// adds a PeptideCluster node for each cluster with more than one parent and routes the
     /// parent->peptide edges through it.
-    void addPeptideClusterNodes(Graph& fg, int min_pep_level)
+    void addPeptideClusterNodes(Graph& fg)
     {
       // maps the parent (protein) set to peptides that have the same
-      const NodeSetClusters pepClusters = clusterNodesByNeighbors(fg, min_pep_level, 6, 0, 1);
+      const NodeSetClusters pepClusters = clusterNodesByNeighbors(fg, 6, 6, 0, 1);
 
       // we add an edge from protein to pepCluster and from pepCluster to peptides
       // peptides can use the same info from there.
@@ -228,163 +224,34 @@ namespace OpenMS
     }
   }
 
-  /// Helper struct to create Sequence->Replicate->Chargestate hierarchy for a set of PSMs from a protein
-  struct IDBoostGraph::SequenceToReplicateChargeVariantHierarchy
-  {
-    //TODO only add the intermediate nodes if there are more than one "splits"
-    SequenceToReplicateChargeVariantHierarchy(Size nrReplicates, int minCharge, int maxCharge):
-        seq_to_vecs_{},
-        minCharge_(minCharge),
-        nrCharges_(Size(maxCharge - minCharge) + 1u),
-        nrReplicates_(nrReplicates)
-    {}
-
-    void insert(std::string& seq, Size replicate, int charge, vertex_t pepVtx)
-    {
-      int chargeToPut = charge - minCharge_;
-      OPENMS_PRECONDITION(replicate < nrReplicates_, "Replicate OOR")
-      OPENMS_PRECONDITION(static_cast<Size>(chargeToPut) < nrCharges_, "Charge OOR")
-
-      auto seq_it = seq_to_vecs_.emplace(std::move(seq), std::vector<std::vector<std::set<vertex_t>>>{nrReplicates_, std::vector<std::set<vertex_t>>(nrCharges_, std::set<vertex_t>())});
-      seq_it.first->second[replicate][chargeToPut].insert(pepVtx);
-    }
-
-    //TODO finish and rework (root not needed?)
-    void insertToGraph(vertex_t /*rootProteinVtx*/, Graph& graph)
-    {
-      for (const auto& seqContainer : seq_to_vecs_)
-      {
-        vertex_t pep = boost::add_vertex(Peptide{seqContainer.first}, graph);
-
-        for (Size s = 0; s < seqContainer.second.size(); ++s)
-        {
-          vertex_t ri = boost::add_vertex(RunIndex{s},graph);
-          boost::add_edge(pep, ri, graph);
-          for (Size t = 0; t < seqContainer.second[s].size(); ++t)
-          {
-            vertex_t cs = boost::add_vertex(Charge{minCharge_ + int(t)}, graph);
-            boost::add_edge(ri, cs, graph);
-            for (const auto& pepVtx : seqContainer.second[s][t])
-            {
-              Graph::adjacency_iterator adjIt, adjIt_end;
-              // This assumes, that at this point, only proteins are connected to PSMS
-              boost::tie(adjIt, adjIt_end) = boost::adjacent_vertices(pepVtx, graph);
-              for (; adjIt != adjIt_end; adjIt++)
-              {
-                IDBoostGraph::IDPointer curr_idObj = graph[*adjIt];
-                if (curr_idObj.which() == 0) //protein
-                {
-                  //below would invalidate iterator. We use clear vertex below
-                  //boost::remove_edge(*adjIt, pepVtx, graph); //remove old one from protein
-                  boost::add_edge(*adjIt, pep, graph); //instead add it to the sequence
-                }
-              }
-              boost::clear_vertex(pepVtx, graph);
-              boost::add_edge(cs, pepVtx, graph); //now connect the last level (charges) to this spectrum
-            }
-          }
-        }
-      }
-    }
-
-    std::unordered_map<std::string, std::vector<std::vector<std::set<vertex_t>>>> seq_to_vecs_;
-
-    int minCharge_;
-    Size nrCharges_;
-    Size nrReplicates_;
-  };
-
-
   IDBoostGraph::IDBoostGraph(ProteinIdentification& proteins,
                              PeptideIdentificationList& idedSpectra,
                              Size use_top_psms,
-                             bool use_run_info,
-                             bool best_psms_annotated,
-                             const std::optional<const ExperimentalDesign>& ed):
+                             bool best_psms_annotated):
       protIDs_(proteins)
   {
     OPENMS_LOG_INFO << "Building graph on " << idedSpectra.size() << " spectra and " << proteins.getHits().size() << " proteins." << std::endl;
-    if (use_run_info)
-    {
-      if (ed)
-      {
-        buildGraphWithRunInfo_(proteins, idedSpectra, use_top_psms, *ed);
-      }
-      else
-      {
-        buildGraphWithRunInfo_(proteins, idedSpectra, use_top_psms, ExperimentalDesign::fromIdentifications({proteins}));
-      }
-    }
-    else
-    {
-      buildGraph_(proteins, idedSpectra, use_top_psms, best_psms_annotated);
-    }
+    buildGraph_(proteins, idedSpectra, use_top_psms, best_psms_annotated);
   }
 
   IDBoostGraph::IDBoostGraph(ProteinIdentification& proteins,
                              ConsensusMap& cmap,
                              Size use_top_psms,
-                             bool use_run_info,
                              bool use_unassigned_ids,
-                             bool best_psms_annotated,
-                             const std::optional<const ExperimentalDesign>& ed):
+                             bool best_psms_annotated):
       protIDs_(proteins)
   {
     OPENMS_LOG_INFO << "Building graph on " << cmap.size() << " features, " << cmap.getUnassignedPeptideIdentifications().size() <<
     " unassigned spectra (if chosen) and " << proteins.getHits().size() << " proteins." << std::endl;
-    if (use_run_info)
-    {
-      if (ed)
-      {
-        buildGraphWithRunInfo_(proteins, cmap, use_top_psms, use_unassigned_ids, *ed);
-      }
-      else
-      {
-        buildGraphWithRunInfo_(proteins, cmap, use_top_psms, use_unassigned_ids, ExperimentalDesign::fromConsensusMap(cmap));
-      }
-    }
-    else
-    {
-      buildGraph_(proteins, cmap, use_top_psms, use_unassigned_ids, best_psms_annotated);
-    }
+    buildGraph_(proteins, cmap, use_top_psms, use_unassigned_ids, best_psms_annotated);
   }
-
-  unordered_map<unsigned, unsigned> convertMapLabelFree_(
-      const map<pair<std::string, unsigned>, unsigned>& fileToRun,
-      const StringList& files)
-  {
-    unordered_map<unsigned, unsigned> indexToRun;
-    unsigned i = 0;
-    for (const auto& file : files)
-    {
-      indexToRun[i] = fileToRun.at({file,1});
-      ++i;
-    } // TODO what if file is not in the experimental design? Check in the very beginning!?
-    return indexToRun;
-  }
-
-  unordered_map<unsigned, unsigned> convertMap_(
-      const map<pair<std::string, unsigned>, unsigned>& fileLabToPrefractionationGroup,
-      const ConsensusMap::ColumnHeaders& idxToFileLabMappings,
-      const std::string& experiment_type)
-  {
-    unordered_map<unsigned, unsigned> indexToRun;
-    for (const auto& mapping : idxToFileLabMappings)
-    {
-      indexToRun[mapping.first] =
-          fileLabToPrefractionationGroup.at(make_pair(mapping.second.filename, mapping.second.getLabelAsUInt(experiment_type)));
-    } // TODO what if file is not in the experimental design? Check in the very beginning!?
-    return indexToRun;
-  }
-
 
   void IDBoostGraph::addPeptideIDWithAssociatedProteins_(
       PeptideIdentification& spectrum,
       unordered_map<IDPointer, vertex_t, boost::hash<IDPointer>>& vertex_map,
       const unordered_map<string, ProteinHit*>& accession_map,
       Size use_top_psms,
-      bool best_psms_annotated,
-      std::optional<Size> prefractionation_group)
+      bool best_psms_annotated)
   {
     //TODO add psm regularizer nodes here optionally if using multiple psms (i.e. forcing them, so that only 1 or maybe 2 are present per spectrum)
     auto pepIt = spectrum.getHits().begin();
@@ -396,11 +263,6 @@ namespace OpenMS
       {
         IDPointer pepPtr(&(*pepIt));
         vertex_t pepV = addVertexWithLookup_(pepPtr, vertex_map);
-
-        if (prefractionation_group)
-        {
-          pepHitVtx_to_run_[pepV] = *prefractionation_group;
-        }
 
         for (auto const &proteinAcc : pepIt->extractProteinAccessionsSet())
         {
@@ -421,88 +283,6 @@ namespace OpenMS
     }
   }
 
-  void IDBoostGraph::addPeptideAndAssociatedProteinsWithRunInfo_(
-      PeptideIdentification& spectrum,
-      const unordered_map<unsigned, unsigned>& indexToPrefractionationGroup,
-      unordered_map<IDPointer, vertex_t, boost::hash<IDPointer>>& vertex_map,
-      const unordered_map<std::string, ProteinHit*>& accession_map,
-      Size use_top_psms)
-  {
-    if (!spectrum.metaValueExists(Constants::UserParam::ID_MERGE_INDEX))
-    {
-      throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-        "Trying to read run information (id_merge_index) but none present at peptide ID."
-        " Did you annotate runs during merging? Aborting.");
-    }
-    Size idx = (Size)(Int)spectrum.getMetaValue(Constants::UserParam::ID_MERGE_INDEX);
-    auto find_it = indexToPrefractionationGroup.find(idx);
-    if (find_it == indexToPrefractionationGroup.end())
-    {
-      throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-          "Reference (id_merge_index) to non-existing run found at peptide ID."
-          " Sth went wrong during merging. Aborting.");
-    }
-
-    //TODO add psm regularizer nodes here optionally if using multiple psms
-    addPeptideIDWithAssociatedProteins_(spectrum, vertex_map, accession_map, use_top_psms, false, Size(find_it->second));
-  }
-
-  void IDBoostGraph::buildGraphWithRunInfo_(ProteinIdentification& proteins,
-                                           ConsensusMap& cmap,
-                                           Size use_top_psms,
-                                           bool use_unassigned_ids,
-                                           const ExperimentalDesign& ed)
-  {
-    // TODO check that the files in the ProteinID run are all in the Exp. Design
-    const ConsensusMap::ColumnHeaders& colHeaders = cmap.getColumnHeaders(); // all possible files and labels in the experiment
-    //TODO use exp. design to merge fractions
-    map<pair<std::string, unsigned>, unsigned> fileLabelToPrefractionationGroup = ed.getPathLabelToPrefractionationMapping(false);
-    nrPrefractionationGroups_ = fileLabelToPrefractionationGroup.size();
-    const unordered_map<unsigned, unsigned> indexToPrefractionationGroup =
-        convertMap_(fileLabelToPrefractionationGroup, colHeaders, cmap.getExperimentType()); // convert to index in the peptide ids
-
-    //TODO is this vertex_map really necessary. I think PSMs are always unique in our datastructures and could be
-    // added without lookup.
-    // And for the proteins we could add the vertex ID to the accession_map here and use that for lookup
-    unordered_map<IDPointer, vertex_t, boost::hash<IDPointer>> vertex_map{};
-    const unordered_map<std::string, ProteinHit*> accession_map = buildAccessionMap(proteins);
-
-    forEachPeptideIDOfRun(cmap, use_unassigned_ids, proteins.getIdentifier(), "Building graph with run information...",
-      [&](PeptideIdentification& id)
-      {
-        addPeptideAndAssociatedProteinsWithRunInfo_(id, indexToPrefractionationGroup, vertex_map, accession_map, use_top_psms);
-      });
-  }
-
-  void IDBoostGraph::buildGraphWithRunInfo_(ProteinIdentification& proteins,
-                                           PeptideIdentificationList& idedSpectra,
-                                           Size use_top_psms,
-                                           const ExperimentalDesign& ed)
-  {
-    StringList files;
-    proteins.getPrimaryMSRunPath(files);
-    map<pair<std::string, unsigned>, unsigned> fileLabelToPrefractionationGroup = ed.getPathLabelToPrefractionationMapping(false);
-    nrPrefractionationGroups_ = fileLabelToPrefractionationGroup.size();
-    //TODO if only given proteins and peptide IDs we automatically assume label-free since I don't know
-    // where the label would be stored.
-    const unordered_map<unsigned, unsigned> indexToPrefractionationGroup =
-        convertMapLabelFree_(fileLabelToPrefractionationGroup, files); // convert to index in the peptide ids
-
-    //TODO is this vertex_map really necessary. I think PSMs are always unique in our datastructures and could be
-    // added without lookup.
-    // And for the proteins we could add the vertex ID to the accession_map here and use that for lookup
-    unordered_map<IDPointer, vertex_t, boost::hash<IDPointer>> vertex_map{};
-    const unordered_map<std::string, ProteinHit*> accession_map = buildAccessionMap(proteins);
-
-    forEachPeptideIDOfRun(idedSpectra, proteins.getIdentifier(), "Building graph with run info...",
-      [&](PeptideIdentification& id)
-      {
-        addPeptideAndAssociatedProteinsWithRunInfo_(id, indexToPrefractionationGroup, vertex_map, accession_map, use_top_psms);
-      });
-  }
-
-  //TODO actually to build the graph, the inputs could be passed const. But if you want to do sth
-  // on the graph later it needs to be non-const. Overload the next functions or somehow make sure it can be used const.
   void IDBoostGraph::buildGraph_(ProteinIdentification& proteins,
                                 PeptideIdentificationList& idedSpectra,
                                 Size use_top_psms,
@@ -534,21 +314,6 @@ namespace OpenMS
       });
   }
 
-
-  /// Do sth on ccs
-  void IDBoostGraph::applyFunctorOnCCs(const std::function<unsigned long(Graph&, unsigned int)>& functor)
-  {
-    if (ccs_.empty()) {
-      throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "No connected components annotated. Run computeConnectedComponents first!");
-    }
-
-    // Use dynamic schedule because big CCs take much longer!
-    #pragma omp parallel for schedule(dynamic) default(none) shared(functor)
-    for (int i = 0; i < static_cast<int>(ccs_.size()); i += 1)
-    {
-      functor(ccs_.at(i), i);
-    }
-  }
 
   /// Do sth on ccs single-threaded
   void IDBoostGraph::applyFunctorOnCCsST(const std::function<void(Graph&)>& functor)
@@ -886,77 +651,6 @@ namespace OpenMS
     }
   }
 
-  //needs run info annotated.
-  void IDBoostGraph::clusterIndistProteinsAndPeptidesAndExtendGraph()
-  {
-    if (nrPrefractionationGroups_ == 0)
-    {
-      throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-          "Graph not built with run information!");
-    }
-
-    pair<int,int> chargeRange = protIDs_.getSearchParameters().getChargeRange();
-
-    if (ccs_.empty())
-    {
-      throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-          "No connected components annotated. Run computeConnectedComponents first!");
-    }
-
-    #pragma omp parallel for schedule(dynamic) default(none) shared(chargeRange)
-    for (int i = 0; i < static_cast<int>(ccs_.size()); i += 1)
-    {
-      Graph& curr_cc = ccs_[i];
-
-      // Skip cc without peptide or protein
-      //TODO better to do quick brute-force calculation if the cc is really small
-      if (boost::num_edges(curr_cc) >= 1)
-      {
-        Graph::vertex_iterator ui, ui_end;
-        boost::tie(ui,ui_end) = boost::vertices(curr_cc);
-
-        // Cluster peptides with same sequence and create a replicate and charge hierarchy underneath
-        for (; ui != ui_end; ++ui)
-        {
-          if (curr_cc[*ui].which() == 0) //protein: same seq peptideHits have to be at a single protein
-          {
-            SequenceToReplicateChargeVariantHierarchy hierarchy{nrPrefractionationGroups_, chargeRange.first, chargeRange.second};
-            Graph::adjacency_iterator adjIt, adjIt_end;
-            boost::tie(adjIt, adjIt_end) = boost::adjacent_vertices(*ui, curr_cc);
-            for (; adjIt != adjIt_end; ++adjIt)
-            {
-              //pepHit, this also makes sure that pepHits already in hierarchy are masked
-              if (curr_cc[*adjIt].which() == 6)
-              {
-                PeptideHit *phitp = boost::get<PeptideHit *>(curr_cc[*adjIt]);
-                std::string seq = phitp->getSequence().toUnmodifiedString();
-
-                //TODO I think it is also best to completely focus on the extended Model here and assume that
-                // this information is present. If we allow mixtures of graphical models it gets complex
-                // with a lot of if-cases, also/especially during translation to the factor graph.
-                Size rep = 0; //In case no replicate info was read.
-                if (!pepHitVtx_to_run_.empty()) rep = pepHitVtx_to_run_[*adjIt];
-                int chg = phitp->getCharge();
-
-                hierarchy.insert(seq, rep, chg, *adjIt);
-              }
-            }
-            hierarchy.insertToGraph(*ui, curr_cc);
-          }
-        }
-
-        // add the protein groups to the graph and edges from the groups to the proteins for quick access
-        addProteinGroupNodes(curr_cc, clusterProteinsByChildPeptides(curr_cc), false);
-        // cluster peptides (and the intermediate sequence/replicate/charge nodes) with same parents
-        addPeptideClusterNodes(curr_cc, 3);
-      }
-      else
-      {
-        OPENMS_LOG_INFO << "Skipped cc with only one type (proteins or peptides)\n";
-      }
-    }
-  }
-
   void IDBoostGraph::clusterIndistProteinsAndPeptides()
   {
     if (ccs_.empty()) {
@@ -971,9 +665,9 @@ namespace OpenMS
       if (boost::num_edges(curr_cc) >= 1)
       {
         // add the protein groups to the graph and edges from the groups to the proteins for quick access
-        addProteinGroupNodes(curr_cc, clusterProteinsByChildPeptides(curr_cc), true);
+        addProteinGroupNodes(curr_cc, clusterProteinsByChildPeptides(curr_cc));
         // cluster PSMs with same parents
-        addPeptideClusterNodes(curr_cc, 6);
+        addPeptideClusterNodes(curr_cc);
       }
       else
       {
@@ -1039,67 +733,9 @@ namespace OpenMS
         });
   }
 
-  void IDBoostGraph::getProteinGroupScoresAndTgtFraction(ScoreToTgtDecLabelPairs& scores_and_tgt_fraction)
-  {
-    applyFunctorOnCCsST(
-        [&scores_and_tgt_fraction]
-        (const Graph& graph)
-        {
-          Graph::vertex_iterator ui, ui_end;
-          boost::tie(ui,ui_end) = boost::vertices(graph);
-
-          for (; ui != ui_end; ++ui)
-          {
-            //TODO introduce an enum for the types to make it more clear.
-            //Or use the static_visitor pattern: You have to pass the vertex with its neighbors as a second arg though.
-            if (graph[*ui].which() == 0) // protein
-            {
-              Graph::adjacency_iterator adjIt, adjIt_end;
-              boost::tie(adjIt, adjIt_end) = boost::adjacent_vertices(*ui, graph);
-              bool part_of_group = false;
-              for (; adjIt != adjIt_end; adjIt++)
-              {
-                if (graph[*adjIt].which() == 1) // if part of a group, skip
-                {
-                  part_of_group = true;
-                  break;
-                }
-              }
-              if (!part_of_group)
-              {
-                const ProteinHit* ph = boost::get<ProteinHit*>(graph[*ui]);
-                scores_and_tgt_fraction.emplace_back(
-                    ph->getScore(),
-                    static_cast<double>(isTargetProteinOrThrow_(ph))); // target = 1; decoy = 0;
-              }
-            }
-            else if (graph[*ui].which() == 1) //protein group, always include
-            {
-              ProteinGroup &pg = boost::get<ProteinGroup &>(graph[*ui]);
-              scores_and_tgt_fraction.emplace_back(pg.score, static_cast<double>(pg.tgts) / pg.size);
-            }
-          }
-        });
-  }
-
   Size IDBoostGraph::getNrConnectedComponents()
   {
     return ccs_.size();
-  }
-
-  const ProteinIdentification& IDBoostGraph::getProteinIDs()
-  {
-    return protIDs_;
-  }
-
-  void IDBoostGraph::printGraph(std::ostream& out, const Graph& fg)
-  {
-    LabelVisitor lv;
-    // Also tried to save the labels in a member after build_graph. But could not get the type right for a member that would store them.
-    //TODO Is passing "this" to lambda bad? How can I pass private members then?
-    auto labels = boost::make_transform_value_property_map([&](const IDPointer &p) { return boost::apply_visitor(lv, p); },
-                                                           boost::get(boost::vertex_bundle, fg));
-    boost::write_graphviz(out, fg, boost::make_label_writer(labels));
   }
 
   namespace Internal

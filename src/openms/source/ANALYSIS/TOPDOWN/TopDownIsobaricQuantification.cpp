@@ -9,6 +9,7 @@
 #include <OpenMS/ANALYSIS/QUANTITATION/IsobaricQuantitationMethod.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/IsobaricSpectrumQuantifier.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/TopDownIsobaricQuantification.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/KERNEL/RangeUtils.h>
@@ -50,10 +51,16 @@ TopDownIsobaricQuantification::TopDownIsobaricQuantification() : DefaultParamHan
     defaults_.setValidStrings("isotope_correction", {"true", "false"});
     defaults_.setValue("correction_matrix", std::vector<std::string>(),
                        "The reporter ion isotope impurities of the reagent lot, used by isotope_correction: one entry per channel, in the order of "
-                       "the channels, each entry <-2Da>/<-1Da>/<+1Da>/<+2Da> in percent as on the product sheet of the lot (e.g. 0.0/0.0/8.6/0.3). "
+                       "the channels, in percent as on the product sheet of the lot. The values of an entry depend on 'type': "
+                       "itraq4plex, itraq8plex, tmt6plex, tmt10plex and tmt11plex take 4, <-2Da>/<-1Da>/<+1Da>/<+2Da> (e.g. 0.0/0.0/8.6/0.3); "
+                       "tmt16plex and tmt18plex take 8, <-2C13>/<-N15-C13>/<-C13>/<-N15>/<+N15>/<+C13>/<+N15+C13>/<+2C13>; "
+                       "tmt32plex and tmt35plex take 14 for every one of their 32 or 35 channels, "
+                       "<-C13-H2>/<-2C13>/<-N15-H2>/<-C13-N15>/<-H2>/<-C13>/<-N15>/<+N15>/<+C13>/<+H2>/<+N15+C13>/<+N15+H2>/<+2C13>/<+C13+H2> "
+                       "(the built-in matrix of these two is kept as two lists of other lengths and cannot be passed as it is). "
+                       "NA stands for an impurity that a channel does not have. "
                        "Empty (default): the matrix built into the method of 'type' is used (tmt6plex: TMTsixplex lot ZE386964). "
-                       "Given: it replaces the built-in matrix. It needs as many entries as the method has channels and the number of values per "
-                       "entry of the built-in matrix; otherwise the tool stops with an error before any quantification. "
+                       "Given: it replaces the built-in matrix. With another number of entries, or of values in an entry, the tool stops with "
+                       "an error before any quantification. "
                        "A reagent that shares the reporter masses of a method but not its impurities (e.g. iodoTMTsixplex with tmt6plex) needs "
                        "the values of its own lot here, or isotope_correction false.");
     defaults_.setValue("reporter_mz_tol", 2e-3, "Specifies the m/z tolerance (in Th) for reporter ion detection.");
@@ -67,7 +74,7 @@ TopDownIsobaricQuantification::TopDownIsobaricQuantification() : DefaultParamHan
     only_fully_quantified_ = param_.getValue("only_fully_quantified").toString() == "true";
   }
 
-  void TopDownIsobaricQuantification::quantify(const MSExperiment& exp, std::vector<DeconvolvedSpectrum>& deconvolved_spectra, const std::vector<FLASHHelperClasses::MassFeature>& mass_features)
+  void TopDownIsobaricQuantification::quantify(const MSExperiment& exp, std::vector<DeconvolvedSpectrum>& deconvolved_spectra, const std::vector<TopDownHelperClasses::MassFeature>& mass_features)
   {
     // set the parameters for this method
     std::string type = getParameters().getValue("type").toString();

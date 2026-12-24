@@ -8,6 +8,7 @@
 
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHAnnotatorAlgorithm.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHHelperClasses.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/CHEMISTRY/ISOTOPEDISTRIBUTION/CoarseIsotopePatternGenerator.h>
 #include <OpenMS/CHEMISTRY/Residue.h>
 #include <OpenMS/CHEMISTRY/ResidueDB.h>
@@ -629,8 +630,12 @@ namespace
     // n copies of one protein
     for (Size i = 0; i < proteins.size(); i++)
     {
-      double lightest = proteins[i].masses[0].second;
-      for (const auto& m : proteins[i].masses) lightest = std::min(lightest, m.second);
+      // the lightest positive mass bounds the copies (a mass variant of zero or less never ends them; @p add takes no such composition)
+      double lightest = std::numeric_limits<double>::max();
+      for (const auto& m : proteins[i].masses)
+      {
+        if (m.second > 0) lightest = std::min(lightest, m.second);
+      }
       for (int n = 1; n * lightest <= max_mass; n++)
       {
         std::vector<int> copies(proteins.size(), 0);
@@ -2162,14 +2167,14 @@ Size FLASHAnnotatorAlgorithm::loadSpectra(const std::string& mzml_file, const st
   if (FileHandler::getTypeByFileName(mzml_file) == FileTypes::RAW)
   {
 #ifdef WITH_THERMO_RAW
-    // a Thermo .raw file, read with Thermo's peak picking (centroided) as FLASHHelperClasses::loadExperiment reads it, MSn spectra only;
+    // a Thermo .raw file, read with Thermo's peak picking (centroided) as TopDownHelperClasses::loadExperiment reads it, MSn spectra only;
     // its native IDs always hold the scan number
     PeakMap map;
     FileHandler file_handler;
     PeakFileOptions options = file_handler.getOptions();
     options.setMSLevels({2, 3, 4, 5});
     file_handler.setOptions(options);
-    if (thermo_profile) { FLASHHelperClasses::loadExperiment(mzml_file, map, options, ProgressLogger::NONE, true); } // the scans as acquired
+    if (thermo_profile) { TopDownHelperClasses::loadExperiment(mzml_file, map, options, ProgressLogger::NONE, true); } // the scans as acquired
     else { file_handler.loadExperiment(mzml_file, map, {FileTypes::RAW}, ProgressLogger::NONE); }
     NeededSpectraConsumer consumer(scans, false, spectra);
     for (auto& spec : map) consumer.consumeSpectrum(spec);
@@ -2180,13 +2185,13 @@ Size FLASHAnnotatorAlgorithm::loadSpectra(const std::string& mzml_file, const st
                                       "convert it to mzML first, e.g. with ThermoRawFileParser.");
 #endif
   }
-  if (FLASHHelperClasses::isBrukerTims(mzml_file))
+  if (TopDownHelperClasses::isBrukerTims(mzml_file))
   {
-    // a Bruker timsTOF .d directory, read and numbered as FLASHHelperClasses::loadExperiment reads it for FLASHDeconv
+    // a Bruker timsTOF .d directory, read and numbered as TopDownHelperClasses::loadExperiment reads it for FLASHDeconv
     PeakMap map;
     PeakFileOptions options;
     options.setMSLevels({2, 3, 4, 5});
-    FLASHHelperClasses::loadExperiment(mzml_file, map, options, ProgressLogger::NONE);
+    TopDownHelperClasses::loadExperiment(mzml_file, map, options, ProgressLogger::NONE);
     NeededSpectraConsumer consumer(scans, false, spectra);
     consumer.setExperimentalSettings(map);
     for (auto& spec : map) consumer.consumeSpectrum(spec);

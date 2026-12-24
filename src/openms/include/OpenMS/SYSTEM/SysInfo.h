@@ -98,7 +98,7 @@ namespace OpenMS
         the affinity mask of the process, in the processor group of the calling thread. Falls back to the hardware
         threads where this cannot be found out.
 
-        @param cpus Linux only: the logical CPUs (numbers as in /sys/devices/system/cpu) to count the cores of instead
+        @param[in] cpus Linux only: the logical CPUs (numbers as in /sys/devices/system/cpu) to count the cores of instead
                     of those of the affinity mask
       */
       static UInt getAvailablePhysicalCores(const std::vector<int>& cpus = {});

@@ -1,4 +1,4 @@
-// Copyright (c) 2002-2025, The OpenMS Team -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
 //
 // --------------------------------------------------------------------------
@@ -15,6 +15,7 @@
 #include <OpenMS/CHEMISTRY/ResidueDB.h>
 #include <OpenMS/DATASTRUCTURES/DefaultParamHandler.h>
 #include <OpenMS/FORMAT/FASTAFile.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/METADATA/ProteinHit.h>
 #include <array>
 #include <functional>
@@ -43,14 +44,14 @@ public:
   /// destructor
   ~FLASHTnTAlgorithm() override = default;
 
-  /// copy constructor
-  FLASHTnTAlgorithm(const FLASHTnTAlgorithm&);
+  /// copy constructor (the parameters with the members set from them, the scoring model, the raw spectrum loader and the results)
+  FLASHTnTAlgorithm(const FLASHTnTAlgorithm&) = default;
 
   /// move constructor
   FLASHTnTAlgorithm(FLASHTnTAlgorithm&& other) = default;
 
-  /// assignment operator
-  FLASHTnTAlgorithm& operator=(const FLASHTnTAlgorithm& other);
+  /// assignment operator (as the copy constructor)
+  FLASHTnTAlgorithm& operator=(const FLASHTnTAlgorithm& other) = default;
 
   /// Find sequence tags from @p mzs and @p intensities then store them in @p tags.
   /**
@@ -65,8 +66,8 @@ public:
 
   */
   void run(const MSExperiment& map, const std::vector<FASTAFile::FASTAEntry>& fasta_entry, const ProteoformDatabase* db = nullptr);
-  void getProteoformHitsMatchedBy(const FLASHHelperClasses::Tag& tag, std::vector<ProteinHit>& hits) const;
-  void getTags(std::vector<FLASHHelperClasses::Tag>& tags) const;
+  void getProteoformHitsMatchedBy(const TopDownHelperClasses::Tag& tag, std::vector<ProteinHit>& hits) const;
+  void getTags(std::vector<TopDownHelperClasses::Tag>& tags) const;
   void getProteoforms(std::vector<ProteinHit>& hits) const
   {
     for (const auto& hit : proteoform_hits_)
@@ -80,7 +81,7 @@ public:
     return proteoform_hits_;
   }
   /// the tags, as getTags copies them
-  const std::vector<FLASHHelperClasses::Tag>& getTags() const
+  const std::vector<TopDownHelperClasses::Tag>& getTags() const
   {
     return tags_;
   }
@@ -276,7 +277,7 @@ private:
   /// PrSMs of other proteins that lost a spectrum's choice (keepBestPerSpectrum_), for the choice among similar proteins before the FDR
   std::vector<ProteinHit> alternative_hits_;
   std::vector<ProteinHit> protein_hits_;
-  std::vector<FLASHHelperClasses::Tag> tags_;
+  std::vector<TopDownHelperClasses::Tag> tags_;
   std::map<int, std::vector<int>> matching_hits_indices_;
   static bool areConsistent_(const ProteinHit& a, const ProteinHit& b, double tol) ;
   /// number of blind modifications of a proteoform hit (variable modifications excluded)

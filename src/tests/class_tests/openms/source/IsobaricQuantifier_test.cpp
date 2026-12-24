@@ -164,9 +164,10 @@ START_SECTION(([EXTRA] TMT 32plex isotope correction matrix in quantify))
 
   // Verify getIsotopeCorrectionMatrix() reflects the correction_matrix parameter
   {
-    // the default is the Thermo CoA matrix: channel "126" diagonal is 0.9026 (not identity)
+    // the default is the Thermo CoA matrix: channel "126" (impurities 9.74 % relative to its main peak) keeps 100 of its
+    // 109.74 ions (not identity)
     Matrix<double> def = tmt32.getIsotopeCorrectionMatrix();
-    TEST_REAL_SIMILAR(def(0, 0), 0.9026)
+    TEST_REAL_SIMILAR(def(0, 0), 100.0 / 109.74)
 
     Param p = tmt32.getParameters();
     // a user-supplied all-NA correction matrix must be honored and yield the identity

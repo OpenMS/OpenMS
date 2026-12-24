@@ -70,9 +70,9 @@ namespace OpenMS
     /**
       @brief Constructor initializing the modified sinc smoother.
 
-      @param isMS1 true for MS1 variant (smaller kernel), false for MS variant (wider kernel)
-      @param degree polynomial degree for sinc modification (must be even, 2-10)
-      @param m kernel half-width parameter (spatial domain)
+      @param[in] isMS1 true for MS1 variant (smaller kernel), false for MS variant (wider kernel)
+      @param[in] degree polynomial degree for sinc modification (must be even, 2-10)
+      @param[in] m kernel half-width parameter (spatial domain)
 
       @throws std::invalid_argument if degree is not even or outside [2,10]
       @throws std::invalid_argument if m is too small for the given degree
@@ -87,7 +87,7 @@ namespace OpenMS
       using weighted linear regression before filtering, then the result is 
       trimmed to match the original input size.
 
-      @param data input intensity values to be smoothed
+      @param[in] data input intensity values to be smoothed
       @return smoothed data vector of same size as input
 
       @note Returns empty vector if input is empty
@@ -102,7 +102,7 @@ namespace OpenMS
       exists. Boundary points are left as zeros. This method is typically used
       with pre-extended data.
 
-      @param data input data (potentially pre-extended)
+      @param[in] data input data (potentially pre-extended)
       @return smoothed data vector of same size, with boundary zeros
 
       @note Use this method when you have already extended the data externally
@@ -113,9 +113,9 @@ namespace OpenMS
     /**
       @brief Convert frequency domain bandwidth to spatial domain parameter m.
 
-      @param isMS1 true for MS1 variant (smaller kernel), false for MS variant (wider kernel)
-      @param degree polynomial degree used in the filter
-      @param bandwidth normalized frequency bandwidth in (0, 0.5)
+      @param[in] isMS1 true for MS1 variant (smaller kernel), false for MS variant (wider kernel)
+      @param[in] degree polynomial degree used in the filter
+      @param[in] bandwidth normalized frequency bandwidth in (0, 0.5)
       @return corresponding kernel half-width parameter m
 
       @throws std::invalid_argument if bandwidth ∉ (0, 0.5)
@@ -131,9 +131,9 @@ namespace OpenMS
       Computes the kernel half-width m that achieves the specified noise gain
       factor for the given filter configuration.
 
-      @param isMS1 true for MS1 variant (smaller kernel), false for MS variant (wider kernel)
-      @param degree polynomial degree used in the filter
-      @param noiseGain desired noise amplification factor (typically < 1)
+      @param[in] isMS1 true for MS1 variant (smaller kernel), false for MS variant (wider kernel)
+      @param[in] degree polynomial degree used in the filter
+      @param[in] noiseGain desired noise amplification factor (typically < 1)
       @return corresponding kernel half-width parameter m
 
       @note noiseGain = 1 means noise unchanged, < 1 means noise reduction
@@ -148,8 +148,8 @@ namespace OpenMS
       a Savitzky-Golay filter of the same degree would need to achieve
       similar smoothing characteristics.
 
-      @param degree polynomial degree
-      @param m kernel half-width parameter
+      @param[in] degree polynomial degree
+      @param[in] m kernel half-width parameter
       @return equivalent Savitzky-Golay bandwidth
 
       @note Useful for comparing filter characteristics across algorithms
@@ -164,7 +164,7 @@ namespace OpenMS
       all m/z positions and metadata. Uses copy-filter-swap pattern
       for exception safety.
 
-      @param spectrum input/output spectrum to be smoothed in-place
+      @param[in,out] spectrum input/output spectrum to be smoothed in-place
 
       @note Requires uniform profile data for optimal results
       @note m/z positions are preserved exactly; only intensities modified
@@ -178,7 +178,7 @@ namespace OpenMS
       Smooths the intensity values of a chromatogram while preserving
       all retention time positions and metadata.
 
-      @param chromatogram input/output chromatogram to be smoothed in-place
+      @param[in,out] chromatogram input/output chromatogram to be smoothed in-place
 
       @note RT positions are preserved exactly; only intensities modified  
       @note Negative intensities are clipped to zero after smoothing
@@ -191,7 +191,7 @@ namespace OpenMS
       Smooths the intensity values of an ion mobility spectrum while preserving
       all mobility positions and metadata.
 
-      @param mobilogram input/output mobilogram to be smoothed in-place
+      @param[in,out] mobilogram input/output mobilogram to be smoothed in-place
 
       @note IM positions are preserved exactly; only intensities modified
       @note Negative intensities are clipped to zero after smoothing  
@@ -205,7 +205,7 @@ namespace OpenMS
       applying the filter to each container. Progress is reported via
       the ProgressLogger interface.
 
-      @param map input/output experiment to be smoothed in-place
+      @param[in,out] map input/output experiment to be smoothed in-place
 
       @note Processes both spectra and chromatograms
       @note Progress is reported as "smoothing data" with step counts
@@ -235,10 +235,10 @@ namespace OpenMS
     /**
       @brief Construct the modified sinc convolution kernel.
 
-      @param isMS1 MS1 vs MS filter variant selection
-      @param degree polynomial degree for modifications
-      @param m kernel half-width
-      @param coeffs optional correction coefficients (currently unused)
+      @param[in] isMS1 MS1 vs MS filter variant selection
+      @param[in] degree polynomial degree for modifications
+      @param[in] m kernel half-width
+      @param[in] coeffs optional correction coefficients (currently unused)
       @return normalized symmetric kernel [k_0, k_1, ..., k_m]
 
       @note Kernel is normalized to unity gain at DC (frequency 0)
@@ -249,9 +249,9 @@ namespace OpenMS
     /**
       @brief Get correction coefficients for kernel modification.
 
-      @param isMS1 MS1 vs MS filter variant selection
-      @param degree polynomial degree
-      @param m kernel half-width
+      @param[in] isMS1 MS1 vs MS filter variant selection
+      @param[in] degree polynomial degree
+      @param[in] m kernel half-width
       @return correction coefficients (currently empty placeholder)
 
       @note Currently returns empty vector; reserved for future enhancements
@@ -264,9 +264,9 @@ namespace OpenMS
       Derives fitting window size and cosine-squared weights based on
       kernel first zero location and empirical beta parameter.
 
-      @param isMS1 MS1 vs MS filter variant selection
-      @param degree polynomial degree
-      @param m kernel half-width
+      @param[in] isMS1 MS1 vs MS filter variant selection
+      @param[in] degree polynomial degree
+      @param[in] m kernel half-width
       @return weight vector for boundary fitting
 
       @note Weight derivation: first_zero → beta → fit_length → cos²(·) weights
@@ -280,8 +280,8 @@ namespace OpenMS
       Fits linear models to boundary regions using cosine-squared weights,
       then extrapolates to extend the data symmetrically by m points on each side.
 
-      @param data original data vector
-      @param m extension half-width (points to add on each side)
+      @param[in] data original data vector
+      @param[in] m extension half-width (points to add on each side)
       @return extended data: [left_ext..., original_data..., right_ext...]
 
       @note Left extension: fit forward from start, extrapolate backward
@@ -315,9 +315,9 @@ namespace OpenMS
       /**
         @brief Add a weighted data point to the regression.
 
-        @param x independent variable value
-        @param y dependent variable value  
-        @param weight point weight (≥ 0)
+        @param[in] x independent variable value
+        @param[in] y dependent variable value  
+        @param[in] weight point weight (≥ 0)
       */
       void addPointW(double x, double y, double weight);
 

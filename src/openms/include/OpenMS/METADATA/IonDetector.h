@@ -84,7 +84,7 @@ public:
     /**
      @brief Convert a Type enum to its string representation
 
-     @param type The detector type enum value to convert
+     @param[in] type The detector type enum value to convert
      @return Reference to the string representation
      @throws Exception::InvalidValue if @p type is SIZE_OF_TYPE
     */
@@ -93,7 +93,7 @@ public:
     /**
      @brief Convert a string to a Type enum
 
-     @param name The string name to convert
+     @param[in] name The string name to convert
      @return The corresponding Type enum value
      @throws Exception::InvalidValue if @p name is not found in NamesOfType[]
     */
@@ -102,7 +102,7 @@ public:
     /**
      @brief Convert an AcquisitionMode enum to its string representation
 
-     @param mode The acquisition mode enum value to convert
+     @param[in] mode The acquisition mode enum value to convert
      @return Reference to the string representation
      @throws Exception::InvalidValue if @p mode is SIZE_OF_ACQUISITIONMODE
     */
@@ -111,7 +111,7 @@ public:
     /**
      @brief Convert a string to an AcquisitionMode enum
 
-     @param name The string name to convert
+     @param[in] name The string name to convert
      @return The corresponding AcquisitionMode enum value
      @throws Exception::InvalidValue if @p name is not found in NamesOfAcquisitionMode[]
     */

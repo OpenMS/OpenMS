@@ -314,7 +314,7 @@ public:
         - MT_QUANT_MEDIAN: median of the (raw) peak intensities. The @p smoothed flag is ignored in this mode.
         - MT_QUANT_HEIGHT: apex (maximum) intensity (see getMaxIntensity()).
 
-      @param smoothed If true, smoothed intensities are used where applicable (ignored for MT_QUANT_MEDIAN).
+      @param[in] smoothed If true, smoothed intensities are used where applicable (ignored for MT_QUANT_MEDIAN).
     */
     double getIntensity(bool smoothed) const;
 
@@ -323,8 +323,8 @@ public:
 
       As getIntensity(bool), but independent of the method configured with setQuantMethod().
 
-      @param smoothed If true, smoothed intensities are used where applicable (ignored for MT_QUANT_MEDIAN).
-      @param method The quantitation method to use.
+      @param[in] smoothed If true, smoothed intensities are used where applicable (ignored for MT_QUANT_MEDIAN).
+      @param[in] method The quantitation method to use.
 
       @throw Exception::InvalidValue if @p method is SIZE_OF_MT_QUANTMETHOD
     */

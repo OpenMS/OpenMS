@@ -264,8 +264,8 @@ public:
             (e.g. removing an adduct the formula does not contain), mirroring EmpiricalFormula's general
             support for negative element counts.
 
-      @param count Number of adducts to add (typically the intended charge); negative values remove adducts.
-      @param adduct The adduct added per charge, as an OpenMS formula string (default: "H").
+      @param[in] count Number of adducts to add (typically the intended charge); negative values remove adducts.
+      @param[in] adduct The adduct added per charge, as an OpenMS formula string (default: "H").
       @return reference to *this (for chaining)
       @throw Exception::ParseError if @p adduct cannot be parsed as a valid formula string
     */

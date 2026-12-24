@@ -76,7 +76,7 @@ public:
         - <b>Indistinguishable protein groups</b> (getIndistinguishableProteins()): proteins that the peptide evidence
           cannot tell apart, i.e. that were identified by the same peptides. This is the "protein group" that most
           tools report and that downstream processing uses (ProteinQuantifier, FalseDiscoveryRate, IDFilter, mzTab).
-          They are filled by the protein inference tools (Epifany, ProteinInference) and by protXML import
+          They are filled by the protein inference tools (e.g. ProteinInference) and by protXML import
           (a @c protein element together with its @c indistinguishable_protein elements). @p accessions[0] is the
           group representative ("group leader").
         - <b>General protein groups</b> (getProteinGroups()): sets of indistinguishable groups that share peptides,
