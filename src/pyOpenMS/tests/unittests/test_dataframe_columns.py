@@ -19,6 +19,44 @@ import numpy as np
 import pyopenms
 
 
+def test_meta_value_columns_reserves_original_names_and_handles_duplicates():
+    from pyopenms.addons import meta_value_columns
+
+    keys = ["intensity", "meta_intensity", "intensity", "meta_intensity_2", "intensity"]
+    assert meta_value_columns(["intensity"], keys) == [
+        "meta_intensity_3", "meta_intensity", "meta_intensity_4", "meta_intensity_2", "meta_intensity_5"
+    ]
+    # A metadata key is renamed only within the set of keys for this export.
+    assert meta_value_columns(["intensity"], ["intensity"]) == ["meta_intensity"]
+    assert meta_value_columns(["intensity"], ["meta_intensity"]) == ["meta_intensity"]
+
+
+def test_builtin_column_selection_does_not_resolve_metadata_names(monkeypatch):
+    from pyopenms.addons import msspectrum, mschromatogram, mrmtransitiongroupcp
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("built-in column selection should not resolve metadata names")
+
+    monkeypatch.setattr(msspectrum, "meta_value_columns", unexpected)
+    monkeypatch.setattr(mschromatogram, "meta_value_columns", unexpected)
+    monkeypatch.setattr(mrmtransitiongroupcp, "_group_chromatogram_meta_columns", unexpected)
+
+    spec = pyopenms.MSSpectrum()
+    spec.set_peaks([np.array([100.0]), np.array([10.0], dtype=np.float32)])
+    spec.setMetaValue("intensity", 7)
+    np.testing.assert_array_equal(spec.to_df(columns=["intensity"])["intensity"], [10.0])
+
+    chrom = pyopenms.MSChromatogram()
+    chrom.set_peaks([np.array([1.0]), np.array([5.0], dtype=np.float32)])
+    chrom.setMetaValue("precursor_mz", 500.0)
+    np.testing.assert_array_equal(chrom.to_df(columns=["precursor_mz"])["precursor_mz"], [500.0])
+
+    group = pyopenms.MRMTransitionGroupCP()
+    group.addChromatogram(chrom, "transition")
+    frame = group.to_chromatogram_df(columns=["precursor_mz"])
+    np.testing.assert_array_equal(frame["precursor_mz"], [500.0])
+
+
 class TestMSSpectrumColumnSelection:
     """Tests for MSSpectrum.to_df() column selection."""
 
@@ -669,6 +707,160 @@ class TestBackwardsCompatibleFunctions:
         result = pyopenms.update_scores_from_df(peptide_id_list, df, 'new_score')
 
         assert result[0].getHits()[0].getScore() == 100.0
+
+
+@pytest.mark.parametrize(
+    ("container", "coordinate"),
+    [(pyopenms.MSSpectrum, "mz"), (pyopenms.MSChromatogram, "rt")],
+)
+@pytest.mark.parametrize("select_columns", [False, True])
+def test_metadata_does_not_replace_measurement_columns(container, coordinate, select_columns):
+    series = container()
+    coordinates = np.array([100.0, 200.0], dtype=np.float64)
+    intensities = np.array([10.0, 20.0], dtype=np.float32)
+    series.set_peaks([coordinates, intensities])
+    series.setMetaValue(coordinate, -1)
+    series.setMetaValue("intensity", -1)
+    series.setMetaValue("meta_intensity", 99)
+    series.setMetaValue("quality", 5)
+
+    columns = None
+    if select_columns:
+        columns = [coordinate, "intensity", "quality", f"meta_{coordinate}",
+                   "meta_intensity", "meta_intensity_2"]
+    frame = series.to_df(columns=columns)
+
+    np.testing.assert_array_equal(frame[coordinate], coordinates)
+    np.testing.assert_array_equal(frame["intensity"], intensities)
+    np.testing.assert_array_equal(frame["quality"], [5, 5])
+    # the meta values are kept, under a name of their own
+    np.testing.assert_array_equal(frame[f"meta_{coordinate}"], [-1, -1])
+    np.testing.assert_array_equal(frame["meta_intensity"], [99, 99])
+    np.testing.assert_array_equal(frame["meta_intensity_2"], [-1, -1])
+    cols = series.df_columns()
+    assert cols.count(coordinate) == 1
+    assert cols.count("intensity") == 1
+    assert f"meta_{coordinate}" in cols and "meta_intensity" in cols
+    if not select_columns:
+        assert list(frame.columns) == cols
+
+
+@pytest.mark.parametrize("select_columns", [False, True])
+def test_metadata_named_like_unfilled_column(select_columns):
+    """A meta value named like a column the spectrum leaves unfilled (no precursor here) gets the
+    same name with and without `columns`, and never replaces the placeholder of that column."""
+    spec = pyopenms.MSSpectrum()
+    spec.set_peaks([np.array([100.0, 200.0]), np.array([10.0, 20.0], dtype=np.float32)])
+    spec.setMetaValue("precursor_mz", 500.0)
+
+    frame = spec.to_df(columns=["mz", "precursor_mz", "meta_precursor_mz"] if select_columns else None)
+
+    np.testing.assert_array_equal(frame["meta_precursor_mz"], [500.0, 500.0])
+    if select_columns:
+        assert np.isnan(frame["precursor_mz"]).all()
+    else:
+        assert "precursor_mz" not in frame.columns
+        assert list(frame.columns) == spec.df_columns()
+
+
+@pytest.mark.parametrize("chrom_type", ["MASS_CHROMATOGRAM", "SELECTED_REACTION_MONITORING_CHROMATOGRAM"])
+@pytest.mark.parametrize("native_mz", [False, True])
+def test_chromatogram_metadata_named_like_precursor_and_product(native_mz, chrom_type):
+    """MRM metadata fills unset m/z fields but never overwrites native m/z."""
+    chrom = pyopenms.MSChromatogram()
+    chrom.setChromatogramType(getattr(pyopenms.ChromatogramSettings.ChromatogramType, chrom_type))
+    chrom.set_peaks([np.array([1.0, 2.0]), np.array([5.0, 6.0], dtype=np.float32)])
+    chrom.setMetaValue("precursor_mz", 500.0)
+    chrom.setMetaValue("product_mz", 600.0)
+    if native_mz:
+        precursor = pyopenms.Precursor()
+        precursor.setMZ(501.0)
+        chrom.setPrecursor(precursor)
+        product = pyopenms.Product()
+        product.setMZ(601.0)
+        chrom.setProduct(product)
+
+    expected = [501.0, 601.0] if native_mz else [500.0, 600.0]
+    frame = chrom.to_df()
+    np.testing.assert_array_equal(frame["precursor_mz"], [expected[0]] * 2)
+    np.testing.assert_array_equal(frame["product_mz"], [expected[1]] * 2)
+    np.testing.assert_array_equal(frame["meta_precursor_mz"], [500.0, 500.0])
+    np.testing.assert_array_equal(frame["meta_product_mz"], [600.0, 600.0])
+    assert list(frame.columns) == chrom.df_columns()
+
+    mz_cols = ["precursor_mz", "product_mz"]
+    selected = chrom.to_df(columns=mz_cols)
+    np.testing.assert_array_equal(selected.to_numpy(), [expected] * 2)
+
+    native = [501.0, 601.0] if native_mz else [0.0, 0.0]
+    without_meta = chrom.to_df(export_meta_values=False)
+    np.testing.assert_array_equal(without_meta[mz_cols].to_numpy(), [native] * 2)
+    assert "meta_precursor_mz" not in without_meta.columns
+    selected = chrom.to_df(columns=mz_cols + ["meta_precursor_mz"], export_meta_values=False)
+    np.testing.assert_array_equal(selected[mz_cols].to_numpy(), [native] * 2)
+    np.testing.assert_array_equal(selected["meta_precursor_mz"], [500.0, 500.0])
+
+    group = pyopenms.MRMTransitionGroupCP()
+    group.addChromatogram(chrom, "transition")
+    np.testing.assert_array_equal(group.to_chromatogram_df()[["precursor_mz", "product_mz"]].to_numpy(),
+                                  [expected] * 2)
+    np.testing.assert_array_equal(group.to_chromatogram_df(columns=mz_cols).to_numpy(), [expected] * 2)
+    np.testing.assert_array_equal(group.to_chromatogram_df(export_meta_values=False)[mz_cols].to_numpy(),
+                                  [native] * 2)
+    np.testing.assert_array_equal(group.to_chromatogram_df(columns=mz_cols, export_meta_values=False).to_numpy(),
+                                  [native] * 2)
+
+
+@pytest.mark.parametrize("chrom_type", [
+    "TOTAL_ION_CURRENT_CHROMATOGRAM", "BASEPEAK_CHROMATOGRAM",
+    "SELECTED_ION_CURRENT_CHROMATOGRAM", "SELECTED_ION_MONITORING_CHROMATOGRAM",
+    "ELECTROMAGNETIC_RADIATION_CHROMATOGRAM", "ABSORPTION_CHROMATOGRAM",
+    "EMISSION_CHROMATOGRAM",
+])
+def test_non_mrm_chromatogram_metadata_does_not_fill_native_mz(chrom_type):
+    chrom = pyopenms.MSChromatogram()
+    chrom.setChromatogramType(getattr(pyopenms.ChromatogramSettings.ChromatogramType, chrom_type))
+    chrom.set_peaks([np.array([1.0]), np.array([5.0], dtype=np.float32)])
+    chrom.setMetaValue("precursor_mz", 500.0)
+    chrom.setMetaValue("product_mz", 600.0)
+    mz_cols = ["precursor_mz", "product_mz"]
+
+    frame = chrom.to_df()
+    np.testing.assert_array_equal(frame[mz_cols].to_numpy(), [[0.0, 0.0]])
+    np.testing.assert_array_equal(frame[["meta_precursor_mz", "meta_product_mz"]].to_numpy(), [[500.0, 600.0]])
+    np.testing.assert_array_equal(chrom.to_df(export_meta_values=False)[mz_cols].to_numpy(), [[0.0, 0.0]])
+    np.testing.assert_array_equal(chrom.to_df(columns=mz_cols).to_numpy(), [[0.0, 0.0]])
+
+    group = pyopenms.MRMTransitionGroupCP()
+    group.addChromatogram(chrom, "chrom")
+    np.testing.assert_array_equal(group.to_chromatogram_df()[mz_cols].to_numpy(), [[0.0, 0.0]])
+
+
+def test_chromatogram_non_numeric_transition_metadata():
+    chrom = pyopenms.MSChromatogram()
+    chrom.set_peaks([np.array([1.0]), np.array([5.0], dtype=np.float32)])
+    chrom.setMetaValue("precursor_mz", "not an m/z")
+    frame = chrom.to_df()
+    assert frame["precursor_mz"].iloc[0] == 0.0
+    assert frame["meta_precursor_mz"].iloc[0] == "not an m/z"
+
+
+def test_chromatogram_transition_metadata_arrow():
+    pytest.importorskip("pyarrow")
+    chrom = pyopenms.MSChromatogram()
+    chrom.set_peaks([np.array([1.0]), np.array([5.0], dtype=np.float32)])
+    chrom.setMetaValue("precursor_mz", 500.0)
+    chrom.setMetaValue("product_mz", 600.0)
+    table = chrom.to_arrow(columns=["precursor_mz", "product_mz", "meta_precursor_mz"])
+    assert table.to_pydict() == {
+        "precursor_mz": [500.0], "product_mz": [600.0], "meta_precursor_mz": [500.0]
+    }
+    cols = ["precursor_mz", "product_mz", "meta_precursor_mz"]
+    expected = {"precursor_mz": [0.0], "product_mz": [0.0], "meta_precursor_mz": [500.0]}
+    assert chrom.to_arrow(columns=cols, export_meta_values=False).to_pydict() == expected
+    group = pyopenms.MRMTransitionGroupCP()
+    group.addChromatogram(chrom, "transition")
+    assert group.to_arrow(columns=cols, export_meta_values=False).to_pydict() == expected
 
 
 class TestBackwardCompatibility:
@@ -1501,6 +1693,33 @@ class TestMRMTransitionGroupCPColumnSelection:
         assert 'rt' in cols
         assert 'intensity' in cols
         assert 'native_id' in cols
+
+    def test_chromatogram_metadata_names_are_shared_across_group(self):
+        group = pyopenms.MRMTransitionGroupCP()
+        for i, metadata_intensity in enumerate([7, 8]):
+            chrom = pyopenms.MSChromatogram()
+            native_id = f"trans_{i}"
+            chrom.setNativeID(native_id)
+            chrom.set_peaks([np.array([1.0]), np.array([10.0 + i], dtype=np.float32)])
+            chrom.setMetaValue("intensity", metadata_intensity)
+            if i == 1:
+                chrom.setMetaValue("meta_intensity", 99)
+            group.addChromatogram(chrom, native_id)
+
+        frame = group.to_chromatogram_df()
+        np.testing.assert_array_equal(frame["intensity"], [10, 11])
+        np.testing.assert_array_equal(frame["meta_intensity"], [np.nan, 99])
+        np.testing.assert_array_equal(frame["meta_intensity_2"], [7, 8])
+        assert list(frame.columns) == group.chromatogram_df_columns()
+
+        selected = group.to_chromatogram_df(columns=["meta_intensity"], export_meta_values=False)
+        assert list(selected.columns) == ["meta_intensity"]
+        np.testing.assert_array_equal(selected["meta_intensity"], [np.nan, 99])
+
+        without_meta = group.to_chromatogram_df(export_meta_values=False)
+        assert list(without_meta.columns) == group.chromatogram_df_columns(export_meta_values=False)
+        assert "meta_intensity" not in without_meta.columns
+        assert "meta_intensity_2" not in without_meta.columns
 
     def test_feature_df_columns(self, mrm_group_with_data):
         """Test feature_df_columns() returns expected columns."""

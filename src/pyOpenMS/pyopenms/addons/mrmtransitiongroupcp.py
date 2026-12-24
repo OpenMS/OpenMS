@@ -1,14 +1,34 @@
 """MRMTransitionGroupCP addon methods for DataFrame support."""
 import numpy as np
-from . import addon, register_element_views, string_dtype
+from . import addon, meta_value_columns, register_element_views, string_dtype
+from .mschromatogram import _CHROMATOGRAM_COLUMNS, _chromatogram_data_dict
+
+
+def _group_chromatogram_meta_columns(chromatograms):
+    """Map each metadata key to one column across the whole group."""
+    keys = {}
+    for chrom in chromatograms:
+        chrom_keys = []
+        chrom.getKeys(chrom_keys)
+        keys.update(dict.fromkeys(chrom_keys))
+    names = list(keys)
+    return dict(zip(names, meta_value_columns(_CHROMATOGRAM_COLUMNS, names)))
 
 
 @addon("MRMTransitionGroupCP")
 def chromatogram_df_columns(self, columns='default', export_meta_values=True):
-    """Returns a list of column names that to_chromatogram_df() would produce."""
-    if self._chromatogram_count():
-        return self.chromatogram_view(0).df_columns(columns=columns, export_meta_values=export_meta_values)
-    return ['rt', 'intensity', 'precursor_mz', 'precursor_charge', 'product_mz', 'native_id']
+    """Returns a list of column names that to_chromatogram_df() would produce.
+
+    Metadata names depend on the union of keys in this group, not other groups.
+    """
+    chroms = self.chromatogram_views()
+    if not chroms:
+        return ['rt', 'intensity', 'precursor_mz', 'precursor_charge', 'product_mz', 'native_id']
+
+    cols = chroms[0].df_columns(columns=columns, export_meta_values=False)
+    if export_meta_values:
+        cols.extend(_group_chromatogram_meta_columns(chroms).values())
+    return cols
 
 
 @addon("MRMTransitionGroupCP")
@@ -29,15 +49,33 @@ def feature_df_columns(self, columns='default'):
 
 @addon("MRMTransitionGroupCP")
 def to_chromatogram_df(self, columns=None, export_meta_values=True):
-    """Returns a DataFrame representation of the Chromatograms stored in MRMTransitionGroupCP."""
+    """Return chromatogram peaks and metadata in a single DataFrame.
+
+    Metadata column names are shared across the group. Use
+    ``chromatogram_df_columns()`` to discover names for explicit selection.
+    Names are not guaranteed to identify the same original key across different
+    groups; consult the original metadata keys before combining such exports.
+    As in MSChromatogram.to_df(), an unset (zero) native precursor or product
+    m/z falls back to numeric metadata for SRM and default MASS chromatograms.
+    Set ``export_meta_values=False`` to retain native m/z values; explicitly
+    requested metadata columns can still be exported under their renamed names.
+    """
     try:
         import pandas as pd
     except ImportError:
         raise ImportError("pandas is required for to_chromatogram_df(). Install with: pip install pandas")
-    chroms = self.chromatogram_views()  # zero-copy read; to_df() only reads
-    out = [c.to_df(columns=columns, export_meta_values=export_meta_values) for c in chroms]
-    if out:
-        return pd.concat(out, ignore_index=True)
+    chroms = self.chromatogram_views()
+    if columns is not None:
+        columns = set(columns)
+    include_meta = export_meta_values if columns is None else not columns.issubset(_CHROMATOGRAM_COLUMNS)
+    meta_columns = _group_chromatogram_meta_columns(chroms) if include_meta else None
+    frames = []
+    for chrom in chroms:
+        data = _chromatogram_data_dict(chrom, columns, export_meta_values, meta_columns=meta_columns)
+        # Keep a peak's row even if this chromatogram has none of the selected metadata.
+        frames.append(pd.DataFrame(data, index=pd.RangeIndex(chrom.size())))
+    if any(len(frame.columns) for frame in frames):
+        return pd.concat(frames, ignore_index=True)
     return pd.DataFrame()
 
 
@@ -109,7 +147,11 @@ def to_feature_df(self, columns=None, meta_values=None):
 
 @addon("MRMTransitionGroupCP")
 def to_arrow(self, columns=None, export_meta_values=True):
-    """Returns an Apache Arrow Table representation of the Chromatograms."""
+    """Returns an Apache Arrow Table representation of the chromatograms.
+
+    The metadata and transition m/z rules are the same as for
+    ``to_chromatogram_df()``.
+    """
     try:
         import pyarrow as pa
     except ImportError:
