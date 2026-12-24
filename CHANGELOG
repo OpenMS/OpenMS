@@ -45,7 +45,7 @@ Major additions:
 
 Major changes:
   - ProSE: on by default: Percolator rescoring, automatic mass tolerances, m/z recalibration; chimeric spectra;
-    PSM q-values are always (decoys + 1) / targets. BREAKING: low_memory replaces snes_enabled, no precursor:isotopes
+    PSM q-values are (decoys + 1) / targets by default. BREAKING: low_memory replaces snes_enabled, no precursor:isotopes
     (#10399, #10491, #10578, #10638, #10740, #10804, #10805, #11229, #11256, #11279, #11300)
   - Percolator in OpenMS: exact parallel rescoring, a Newton solver and RESET; PIP-ECHO scores its transfers with it,
     about 100x faster than with libsvm (#10674, #10772, #10931, #10932)
