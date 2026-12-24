@@ -478,11 +478,19 @@ namespace OpenMS
                        "Percolator's q-values and PEPs without (default) or with its pi0 estimate. 'false': the q-values are "
                        "(decoys + 1) / targets, as the percolator executable computes them with target-decoy competition (-Y), "
                        "and as ProSE computes them for PSMs that Percolator did not score on their own. 'true': pi0 replaces the +1, "
-                       "which makes the q-values too low after target-decoy competition, noticeably for files with few PSMs. "
-                       "Percolator also trains with these q-values, so the scores differ as well. 'auto' decides as the executable: "
+                       "which makes the q-values too low after target-decoy competition, noticeably for files with few PSMs; "
+                       "only the files that Percolator rescores on their own get it, so that the q-values of a small file depend on "
+                       "the files searched with it. 'auto' decides as the executable: "
                        "with ProSE's target-decoy competition that is 'false'.",
                        {"advanced"});
     defaults_.setValidStrings("rescoring:use_pi0", {"true", "false", "auto"});
+    defaults_.setValue("rescoring:train_use_pi0", "true",
+                       "Percolator trains with its pi0 estimate: the q-values that select the positive training examples and the "
+                       "model are lower, so that files with few PSMs train on more of them and rank better. The reported q-values "
+                       "and PEPs do not contain it (see 'rescoring:use_pi0'). 'false': as the percolator executable with "
+                       "target-decoy competition (-Y).",
+                       {"advanced"});
+    defaults_.setValidStrings("rescoring:train_use_pi0", {"true", "false"});
     defaults_.setValue("rescoring:calc_mass_feature", "false",
                        "Percolator's training uses the CalcMass column (the theoretical m/z) as a feature. 'false' (the default): "
                        "as the percolator executable, which reads it as metadata (OpenMS develop since #10717); 'true': the "
@@ -642,7 +650,7 @@ namespace OpenMS
                        "no q-values: every PSM keeps its search engine score ('ln(hyperscore)') as main score, e.g. as input for Percolator "
                        "or a downstream FDR step. Above 0, the target-decoy q-value (see FDR:PSM_groups) replaces the main score (the search "
                        "engine score is kept as meta value 'ln(hyperscore)_score') and only the best hit of each spectrum is kept. The q-values "
-                       "are (decoys + 1) / targets, so a file with T target PSMs has none below 1/T: a lower threshold reports no PSM "
+                       "are (decoys + 1) / targets (except with rescoring:use_pi0 'true', rescore_method 'reset' and a pooled FDR:PSM_scope), so a file with T target PSMs has none below 1/T: a lower threshold reports no PSM "
                        "(with a warning that names the file's lowest q-value) instead of lifting the filter. Needs decoys ('decoys' auto or "
                        "generate); with 'ignore', a threshold above 0 is skipped with a warning (the QPX run view of the ProSE tool's "
                        "-qpx_extended records per input whether the filter was applied: 'psm_fdr_applied'). Afterwards, the "
@@ -664,9 +672,9 @@ namespace OpenMS
                        "grows with the number of theoretical ions, so when multiply charged fragments are scored for precursors of "
                        "charge 3 and above but not for charge 2, a pooled competition is dominated by the higher precursor charges. "
                        "With singly charged fragments only (deisotoped, high-resolution spectra) there is one group, as with 'pooled'. "
-                       "With fragment:max_charge above 2, precursor charges of 4 and above form further groups, which accept few PSMs "
-                       "per run (tens), so their q-values ((decoys + 1) / targets) are coarse, and a group with fewer than "
-                       "1 / FDR:PSM target PSMs reports none. "
+                       "With fragment:max_charge above 2, precursor charges of 4 and above form further groups with few PSMs per run. "
+                       "Their q-values ((decoys + 1) / targets) are coarse: a group reports either no target PSM or at least "
+                       "1 / FDR:PSM of them (100 at 1 %), so a small group, or one with decoys among its best PSMs, reports none. "
                        "A group without decoy or without target PSMs falls back to 'pooled'.",
                        {"advanced"});
     defaults_.setValidStrings("FDR:PSM_groups", {"scored_charges", "pooled"});
@@ -1113,6 +1121,7 @@ namespace OpenMS
     percolator_training_.single_cneg = param_.getValue("rescoring:single_cneg").toString() == "true";
     percolator_training_.solver = param_.getValue("rescore_solver").toString();
     percolator_training_.use_pi0 = param_.getValue("rescoring:use_pi0").toString();
+    percolator_training_.train_use_pi0 = param_.getValue("rescoring:train_use_pi0").toString() == "true";
     percolator_training_.calc_mass_feature = param_.getValue("rescoring:calc_mass_feature").toString() == "true";
     percolator_training_.fixed_enzyme_termini = param_.getValue("rescoring:fixed_enzyme_termini").toString() == "true";
     percolator_training_.peptide_level = param_.getValue("rescoring:peptide_level").toString() == "true";

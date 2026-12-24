@@ -339,9 +339,11 @@ namespace OpenMS
       }
       pf.inference_only_peptide_ids = PeptideIdentificationList();
       bool filtered = false;
-      pf.stats.lowest_psm_q_value = fdr_psm_ > 0.0 ? lowestScore_(ids) : -1.0;
+      pf.stats.lowest_psm_q_value = -1.0;
+      pf.stats.psm_fdr_targets = 0;
       if (fdr_psm_ > 0.0)
       {
+        recordPsmFdrInput_(ids, pf.stats);
         if (fdr_protein_ > 0.0) { collectInferenceOnlyPsms_(ids, fdr_psm_, pf.inference_only_peptide_ids); }
         IDFilter::filterHitsByScore(ids, fdr_psm_);
         filtered = true;

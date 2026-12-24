@@ -191,6 +191,7 @@ public:
   using ProSEAlgorithm::residualSpectrum_;
   using ProSEAlgorithm::transferSample_;
   using ProSEAlgorithm::tdcQValues_;
+  using ProSEAlgorithm::warnIfNoPsmPasses_;
   using ProSEAlgorithm::CandidatePoolStats_;
   using ProSEAlgorithm::collectRunStatistics_;
   using ProSEAlgorithm::measuredCoverage_;
@@ -7306,11 +7307,12 @@ START_SECTION((bool applyDeferredPsmFDR(const std::vector<ProteinIdentification>
     PeptideIdentificationList peptides = rescored ? percolator_rescored_peptides : percolator_search_peptides;
     PeptideIdentificationList looser = peptides, inference_only;
     TEST_TRUE(algo.applyDeferredPsmFDR(proteins, looser, rescored, 0.1))
-    TEST_TRUE(algo.applyDeferredPsmFDR(proteins, peptides, rescored, 0.001, &inference_only))
+    TEST_TRUE(algo.applyDeferredPsmFDR(proteins, peptides, rescored, 0.002, &inference_only))
+    TEST_TRUE(all_hits_within(peptides, 0.002) > 0)
     TEST_TRUE(!inference_only.empty())
     TEST_EQUAL(all_hits_within(inference_only, 0.1), inference_only.size())
     Size above = 0;
-    for (const PeptideIdentification& id : inference_only) { above += id.getHits()[0].getScore() > 0.001; }
+    for (const PeptideIdentification& id : inference_only) { above += id.getHits()[0].getScore() > 0.002; }
     TEST_EQUAL(above, inference_only.size())
     const auto with_hits = [](const PeptideIdentificationList& ids)
     {
@@ -7320,10 +7322,10 @@ START_SECTION((bool applyDeferredPsmFDR(const std::vector<ProteinIdentification>
     // nothing with FDR:protein_inference_PSM at or below psm_fdr, or without a filter
     ProSEAlgorithm same;
     Param p = same.getParameters();
-    p.setValue("FDR:protein_inference_PSM", 0.001);
+    p.setValue("FDR:protein_inference_PSM", 0.002);
     same.setParameters(p);
     peptides = rescored ? percolator_rescored_peptides : percolator_search_peptides;
-    TEST_TRUE(same.applyDeferredPsmFDR(proteins, peptides, rescored, 0.001, &inference_only))
+    TEST_TRUE(same.applyDeferredPsmFDR(proteins, peptides, rescored, 0.002, &inference_only))
     TEST_EQUAL(inference_only.size(), 0)
     inference_only.resize(1);
     TEST_FALSE(algo.applyDeferredPsmFDR(proteins, peptides, rescored, 0.0, &inference_only))
@@ -7980,6 +7982,8 @@ START_SECTION(([EXTRA] PSM q-values are (decoys + 1) / targets whether Percolato
 {
   TEST_STRING_EQUAL(ProSEAlgorithm().getParameters().getValue("rescoring:use_pi0").toString(), "false")
   TEST_STRING_EQUAL(ProSEAlgorithm::PercolatorTraining().use_pi0, "false")
+  TEST_TRUE(ProSEAlgorithm::PercolatorTraining().train_use_pi0)
+  TEST_STRING_EQUAL(ProSEAlgorithm().getParameters().getValue("rescoring:train_use_pi0").toString(), "true")
 
   // 60 spectra: fewer than 100 PSMs, so Percolator does not rescore this file when it is searched alone
   PeakMap all, some;
@@ -7992,12 +7996,13 @@ START_SECTION(([EXTRA] PSM q-values are (decoys + 1) / targets whether Percolato
   NEW_TMP_FILE_EXT(small_file, ".mzML")
   FileHandler().storeExperiment(small_file, some, {FileTypes::MZML});
 
-  const auto search = [&](const StringList& files, double psm_fdr, std::string& warnings)
+  const auto search = [&](const StringList& files, double psm_fdr, std::string& warnings, const std::string& name = "", const std::string& value = "")
   {
     ProSEAlgorithm algo;
     configure_merge(algo, "generate");
     Param p = algo.getParameters();
     p.setValue("FDR:PSM", psm_fdr);
+    if (!name.empty()) { p.setValue(name, value); }
     algo.setParameters(p);
     std::ostringstream captured;
     OPENMS_LOG_WARN.insert(captured);
@@ -8058,10 +8063,64 @@ START_SECTION(([EXTRA] PSM q-values are (decoys + 1) / targets whether Percolato
       TEST_EQUAL(occurrences(warnings, "No PSM of " + File::basename(files[f]) + " passes FDR:PSM"), 1)
     }
     TEST_EQUAL(occurrences(warnings, "passes FDR:PSM"), files.size())
+    TEST_EQUAL(occurrences(warnings, "These are too few for this threshold"), files.size())
+  }
+
+  // The cause named by the warning: too few target PSMs for the threshold, or decoys among the best PSMs
+  {
+    ProSEAlgorithm_test algo;
+    Param p = algo.getParameters();
+    p.setValue("FDR:PSM", 0.01);
+    algo.setParameters(p);
+    const auto warning = [&algo](Size targets, double lowest)
+    {
+      ProSEAlgorithm::RunStatistics stats;
+      stats.fdr_applied = true;
+      stats.psm_fdr_targets = targets;
+      stats.lowest_psm_q_value = lowest;
+      std::ostringstream captured;
+      OPENMS_LOG_WARN.insert(captured);
+      algo.warnIfNoPsmPasses_(stats);
+      OPENMS_LOG_WARN.remove(captured);
+      return captured.str();
+    };
+    TEST_EQUAL(occurrences(warning(50, 0.02), "(50 target PSMs). These are too few for this threshold"), 1)
+    TEST_EQUAL(occurrences(warning(270, 0.942), "(270 target PSMs). Too many decoys rank among the best PSMs"), 1)
+    TEST_TRUE(warning(270, 0.005).empty())
+  }
+
+  // pooled PSM FDR: the threshold does not apply to each file, so no file is named
+  {
+    std::string warnings;
+    const ProSEAlgorithm::MultiFileSearchResult result =
+      search(StringList{merge_spectra_file, small_file}, 1e-6, warnings, "FDR:PSM_scope", "pooled");
+    TEST_TRUE(result.pooled_psm_fdr)
+    TEST_EQUAL(occurrences(warnings, "passes FDR:PSM"), 0)
+  }
+
+  // rescoring:use_pi0 'true' and the default have the same scores (both train with pi0); its q-values are lower
+  {
+    std::string warnings;
+    const ProSEAlgorithm::MultiFileSearchResult without = search(StringList{merge_spectra_file}, 1.0, warnings);
+    const ProSEAlgorithm::MultiFileSearchResult with_pi0 = search(StringList{merge_spectra_file}, 1.0, warnings, "rescoring:use_pi0", "true");
+    ABORT_IF(without.per_file.size() != 1 || with_pi0.per_file.size() != 1)
+    const PeptideIdentificationList& a = without.per_file[0].peptide_ids;
+    const PeptideIdentificationList& b = with_pi0.per_file[0].peptide_ids;
+    ABORT_IF(a.size() != b.size())
+    Size compared = 0, different = 0;
+    for (Size i = 0; i < a.size(); ++i)
+    {
+      if (a[i].getHits().empty() || b[i].getHits().empty()) { continue; }
+      ++compared;
+      different += static_cast<double>(a[i].getHits()[0].getMetaValue("MS:1001492")) != static_cast<double>(b[i].getHits()[0].getMetaValue("MS:1001492"));
+    }
+    TEST_TRUE(compared > 0)
+    TEST_EQUAL(different, 0)
+    TEST_TRUE(with_pi0.per_file[0].stats.lowest_psm_q_value < without.per_file[0].stats.lowest_psm_q_value)
   }
 
   // search() of one file names it as well, with the whole database and in chunks; a later search in memory has no file
-  for (const int chunk_size : {0, 500})
+  for (const int chunk_size : {0, 20}) // (the database has 98 proteins)
   {
     ProSEAlgorithm algo;
     configure_merge(algo, "generate");

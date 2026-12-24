@@ -1594,6 +1594,43 @@ START_SECTION([EXTRA] use_pi0: true or false forces pi0 and auto decides as the 
   }
   TEST_EQUAL(counted, 100)
   TEST_TRUE(mean_on < mean_off)
+
+  // train_use_pi0: training with pi0 and reporting without it gives the scores of use_pi0 'true' and the q-values
+  // (decoys + 1) / targets on them, with and without target-decoy competition
+  for (const std::string tdc : {"true", "false"})
+  {
+    Percolator with_pi0, trained_with_pi0;
+    Param par = p_on.getParameters();
+    par.setValue("post_processing_tdc", tdc);
+    with_pi0.setParameters(par);
+    par.setValue("use_pi0", "false");
+    TEST_EQUAL(par.getValue("train_use_pi0").toString(), "same")
+    par.setValue("train_use_pi0", "true");
+    trained_with_pi0.setParameters(par);
+    const RescoreOutput reference = with_pi0.rescore(input);
+    const RescoreOutput split = trained_with_pi0.rescore(input);
+    TEST_TRUE(with_pi0.getPi0() < 1.0)
+    TEST_REAL_SIMILAR(trained_with_pi0.getPi0(), 1.0)
+    TEST_TRUE(split.scores == reference.scores)
+
+    std::vector<size_t> order(input.features.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return split.scores[a] > split.scores[b]; });
+    std::vector<double> expected(order.size());
+    size_t targets = 0, decoys = 0;
+    for (size_t k = 0; k < order.size(); ++k)
+    {
+      ++(input.is_decoy[order[k]] ? decoys : targets);
+      expected[k] = std::min(1.0, static_cast<double>(decoys + 1) / static_cast<double>(std::max<size_t>(targets, 1)));
+    }
+    for (size_t k = order.size(); k-- > 1;) { expected[k - 1] = std::min(expected[k - 1], expected[k]); }
+    size_t different = 0;
+    for (size_t k = 0; k < order.size(); ++k)
+    {
+      if (!input.is_decoy[order[k]]) { different += std::fabs(split.q_values[order[k]] - expected[k]) > 1e-9; }
+    }
+    TEST_EQUAL(different, 0)
+  }
 }
 END_SECTION
 

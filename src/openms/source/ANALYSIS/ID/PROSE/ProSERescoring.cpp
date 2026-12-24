@@ -140,16 +140,19 @@ namespace OpenMS
   }
 
   // static
-  double ProSEAlgorithm::lowestScore_(const PeptideIdentificationList& peptide_ids)
+  void ProSEAlgorithm::recordPsmFdrInput_(const PeptideIdentificationList& peptide_ids, RunStatistics& stats)
   {
     double lowest = -1.0;
+    Size targets = 0;
     for (const PeptideIdentification& id : peptide_ids)
     {
       if (id.getHits().empty()) { continue; }
-      const double score = id.getHits().front().getScore();
-      if (lowest < 0.0 || score < lowest) { lowest = score; }
+      const PeptideHit& hit = id.getHits().front();
+      if (!hit.isDecoy()) { ++targets; }
+      if (lowest < 0.0 || hit.getScore() < lowest) { lowest = hit.getScore(); }
     }
-    return lowest;
+    stats.lowest_psm_q_value = lowest;
+    stats.psm_fdr_targets = targets;
   }
 
   void ProSEAlgorithm::warnIfNoPsmPasses_(const RunStatistics& stats) const
@@ -158,7 +161,15 @@ namespace OpenMS
     std::ostringstream message; // (the precision of the log stream may be set by others)
     message << "[ProSE] No PSM" << (stats.input_file.empty() ? std::string() : " of " + File::basename(stats.input_file))
             << " passes FDR:PSM " << fdr_psm_ << ": the lowest PSM q-value is " << std::setprecision(3) << stats.lowest_psm_q_value
-            << ". Few PSMs cannot reach a low threshold: q-values are at least 1 / (number of target PSMs).";
+            << " (" << stats.psm_fdr_targets << " target PSMs). ";
+    if (static_cast<double>(stats.psm_fdr_targets) * fdr_psm_ < 1.0)
+    {
+      message << "These are too few for this threshold: (decoys + 1) / targets cannot be lower than 1 / (number of target PSMs).";
+    }
+    else
+    {
+      message << "Too many decoys rank among the best PSMs.";
+    }
     OPENMS_LOG_WARN << message.str() << std::endl;
   }
 
@@ -425,6 +436,7 @@ namespace OpenMS
       pp.setValue("num_threads", threads <= 0 ? 3 : std::min(threads, 128));
       pp.setValue("solver", training.solver);
       pp.setValue("use_pi0", training.use_pi0);
+      pp.setValue("train_use_pi0", training.train_use_pi0 ? "true" : "false");
       pp.setValue("calc_mass_feature", training.calc_mass_feature ? "true" : "false");
       if (training.peptide_level) pp.setValue("peptide_level", "true");
       for (auto it = extra.begin(); it != extra.end(); ++it)
@@ -1349,14 +1361,13 @@ namespace OpenMS
     {
       StopWatch sw_fdr; sw_fdr.start();
       if (!rescored && !peptide_ids.empty()) { annotatePsmQValues(peptide_ids); }
-      const double lowest_q_value = lowestScore_(peptide_ids);
+      recordPsmFdrInput_(peptide_ids, stats);
       // The PSMs the filter removes but the protein inference uses (FDR:protein_inference_PSM), on the same q-values.
       if (inference_only_psms != nullptr) { collectInferenceOnlyPsms_(peptide_ids, fdr_psm_, *inference_only_psms); }
       // Filters target and decoy PSMs alike by q-value; decoy removal is the protein FDR's finalization.
       filterHitsByScoreInParallel(peptide_ids, fdr_psm_);
       stats.fdr_applied = true;
       stats.achieved_psm_fdr = maxRetainedScore_(peptide_ids);
-      stats.lowest_psm_q_value = lowest_q_value;
       sw_fdr.stop();
       stats.seconds_fdr = sw_fdr.getClockTime();
     }
@@ -1708,12 +1719,11 @@ namespace OpenMS
       // The filter is never lifted: a threshold that the run cannot reach reports no PSM.
       StopWatch sw_fdr; sw_fdr.start();
       if (!rescoring.applied && !peptide_ids.empty()) { annotatePsmQValues(peptide_ids); }
-      const double lowest_q_value = lowestScore_(peptide_ids);
+      recordPsmFdrInput_(peptide_ids, stats);
       if (inference_only != nullptr) { collectInferenceOnlyPsms_(peptide_ids, fdr_psm_, *inference_only); }
       filterHitsByScoreInParallel(peptide_ids, fdr_psm_);
       stats.fdr_applied = true;
       stats.achieved_psm_fdr = maxRetainedScore_(peptide_ids);
-      stats.lowest_psm_q_value = lowest_q_value;
       sw_fdr.stop();
       stats.seconds_fdr = sw_fdr.getClockTime();
     }

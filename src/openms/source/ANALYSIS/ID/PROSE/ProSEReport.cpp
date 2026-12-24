@@ -2196,7 +2196,8 @@ namespace OpenMS
         else
         {
           os << " (0 PSMs retained";
-          if (s.lowest_psm_q_value >= 0.0) { os << ", lowest q-value " << std::setprecision(2) << (s.lowest_psm_q_value * 100.0) << "%"; }
+          // (not if the PSM filter kept PSMs and the protein FDR removed them)
+          if (s.lowest_psm_q_value > sh.psm_fdr_threshold) { os << ", lowest q-value " << std::setprecision(2) << (s.lowest_psm_q_value * 100.0) << "%"; }
           os << ")";
         }
       }
