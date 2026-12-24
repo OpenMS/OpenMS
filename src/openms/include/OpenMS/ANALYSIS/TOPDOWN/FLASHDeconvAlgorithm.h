@@ -10,6 +10,7 @@
 
 #include <OpenMS/ANALYSIS/TOPDOWN/DeconvolvedSpectrum.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHHelperClasses.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/PeakGroup.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/SpectralDeconvolution.h>
 #include <OpenMS/DATASTRUCTURES/DefaultParamHandler.h>
@@ -61,7 +62,7 @@ namespace OpenMS
      * @param[out] deconvolved_spectra the deconvolved spectra will be stored in here
      * @param[in] deconvolved_feature the deconvolved features wll be strored in here
      */
-    void run(MSExperiment& map, std::vector<DeconvolvedSpectrum>& deconvolved_spectra, std::vector<FLASHHelperClasses::MassFeature>& deconvolved_feature);
+    void run(MSExperiment& map, std::vector<DeconvolvedSpectrum>& deconvolved_spectra, std::vector<TopDownHelperClasses::MassFeature>& deconvolved_feature);
 
     /// get calculated averagine. Call after calculateAveragine is called.
     const FLASHHelperClasses::PrecalculatedAveragine& getAveragine();
@@ -176,8 +177,10 @@ namespace OpenMS
     std::map<std::string, std::vector<std::tuple<double, double>>> native_id_precursor_mass_intensity_map_;
     /// the features of the minimum MS level when they were traced during the wave of the next (last) MS level, or the error of that
     /// tracing (runSpectralDeconvolution_); taken by runFeatureFinding_
-    std::optional<std::vector<FLASHHelperClasses::MassFeature>> min_level_features_;
+    std::optional<std::vector<TopDownHelperClasses::MassFeature>> min_level_features_;
     std::exception_ptr min_level_trace_error_;
+    /// the index of the next mass feature of the current run (run() restarts it at 1); one thread at a time numbers features
+    uint next_feature_index_ = 1;
 
     /// read dataset to update ms level information
     void updateMSLevels_(MSExperiment& map);
@@ -203,13 +206,13 @@ namespace OpenMS
     void commitSpectrum_(const MSExperiment& map, const SpectrumJob_& job);
 
     /// run feature finding to get deconvolved features
-    void runFeatureFinding_(std::vector<DeconvolvedSpectrum>& deconvolved_spectra, std::vector<FLASHHelperClasses::MassFeature>& deconvolved_features);
+    void runFeatureFinding_(std::vector<DeconvolvedSpectrum>& deconvolved_spectra, std::vector<TopDownHelperClasses::MassFeature>& deconvolved_features);
 
     /// the feature tracing parameters (of the minimum MS level)
     Param featureTraceParam_() const;
 
     /// trace the features of the minimum MS level (and with report_FDR those of its decoy masses), updating the Qscore2D of its masses
-    std::vector<FLASHHelperClasses::MassFeature> traceMinLevelFeatures_(std::vector<DeconvolvedSpectrum>& deconvolved_spectra);
+    std::vector<TopDownHelperClasses::MassFeature> traceMinLevelFeatures_(std::vector<DeconvolvedSpectrum>& deconvolved_spectra);
 
     /// with found deconvolved features, update QScores for masses that are contained in features.
     static void updatePrecursorQScores_(std::vector<DeconvolvedSpectrum>& deconvolved_spectra, int ms_level);

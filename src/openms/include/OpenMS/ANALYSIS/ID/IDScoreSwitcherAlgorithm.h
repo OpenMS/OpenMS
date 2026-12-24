@@ -450,7 +450,7 @@ namespace OpenMS
     bool requested_score_higher_better = original_score_higher_better; /// whether a higher requested score is better
     IDScoreSwitcherAlgorithm::ScoreType requested_score_type = original_score_type; /// the type of the requested score
     std::string requested_score_name; // the search engine score name (e.g. "X!Tandem_score" or score category (e.g. "PEP")
-    // wheter the main score was switched
+    // whether the main score was switched
     bool score_switched = false; /// flag indicating whether the main score was switched
   };
 
@@ -477,7 +477,7 @@ namespace OpenMS
       result.original_score_type,
       include_unassigned);
 
-    // initalize with the assumption that the main score is the requested score
+    // initialize with the assumption that the main score is the requested score
     result.requested_score_name = result.original_score_name; // the search engine score name (e.g. "X!Tandem_score" or score category (e.g. "PEP")
     result.requested_score_type = result.original_score_type;
     result.requested_score_higher_better = result.original_score_higher_better;          
@@ -542,7 +542,7 @@ namespace OpenMS
       result.original_score_type
       );
 
-    // initalize with the assumption that the main score is the requested score
+    // initialize with the assumption that the main score is the requested score
     result.requested_score_name = result.original_score_name; // the search engine score name (e.g. "X!Tandem_score" or score category (e.g. "PEP")
     result.requested_score_type = result.original_score_type;
     result.requested_score_higher_better = result.original_score_higher_better;

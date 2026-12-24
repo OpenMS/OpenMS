@@ -398,6 +398,8 @@ namespace OpenMS::OpenDIA
         if (names[j] == old_names[k]) from[j] = k;
     std::vector<RunWindow> w;
     std::vector<float> f;
+    w.reserve(windows.size() + old_windows.size());
+    f.reserve((windows.size() + old_windows.size()) * d);
     for (std::size_t i = 0; i < windows.size(); ++i)
     {
       if (windows[i].precursor >= take.size() || !take[windows[i].precursor]) continue;

@@ -8,6 +8,7 @@
 
 #include <OpenMS/METADATA/ID/IdentificationData.h>
 #include <cmath>
+#include <memory>
 #include <limits>
 #include <OpenMS/CONCEPT/ClassTest.h>
 #include <OpenMS/test_config.h>
@@ -2113,11 +2114,14 @@ END_SECTION
 
 START_SECTION(([EXTRA] FilterPeptideEvidences copies the filter for each peptide hit))
 {
-  // stateful filter: keeps only the first evidence it sees
-  struct KeepFirst
+  // stateful filter: every call logs the call count of the filter object it is made on. A fresh copy for each
+  // hit sees 0 on the first call of each hit; one object shared across hits would see 2 at the start of the
+  // second hit. Only the first call per hit is checked, so further predicate copies inside copy_if don't matter.
+  struct LoggingFilter
   {
     int calls = 0;
-    bool operator()(const PeptideEvidence&) { return ++calls == 1; }
+    std::shared_ptr<std::vector<int>> log = std::make_shared<std::vector<int>>();
+    bool operator()(const PeptideEvidence&) { log->push_back(calls++); return true; }
   };
   PeptideEvidence ev_a, ev_b;
   ev_a.setProteinAccession("A");
@@ -2128,13 +2132,34 @@ START_SECTION(([EXTRA] FilterPeptideEvidences copies the filter for each peptide
   pep.setHits({hit, hit});
   PeptideIdentificationList peptides = {pep};
 
-  KeepFirst filter;
+  LoggingFilter filter;
   IDFilter::FilterPeptideEvidences(filter, peptides);
-  // each hit gets a fresh copy of the filter, the caller's filter is not modified:
-  TEST_EQUAL(peptides[0].getHits()[0].getPeptideEvidences().size(), 1)
-  TEST_EQUAL(peptides[0].getHits()[1].getPeptideEvidences().size(), 1)
-  TEST_EQUAL(peptides[0].getHits()[1].getPeptideEvidences()[0].getProteinAccession(), "A")
-  TEST_EQUAL(filter.calls, 0)
+  TEST_EQUAL(filter.calls, 0) // the caller's object is not used
+  TEST_EQUAL(filter.log->size(), 4) // each evidence is tested exactly once
+  TEST_EQUAL((*filter.log)[0], 0) // first hit starts with fresh filter state
+  TEST_EQUAL((*filter.log)[2], 0) // second hit starts with fresh filter state again
+  TEST_EQUAL(peptides[0].getHits()[0].getPeptideEvidences().size(), 2)
+  TEST_EQUAL(peptides[0].getHits()[1].getPeptideEvidences().size(), 2)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] removeDuplicatePeptideHits leaves the input intact if comparing hits throws))
+{
+  PeptideHit valid;
+  valid.setSequence(AASequence::fromString("PEPTIDE"));
+  PeptideHit bad;
+  bad.setSequence(AASequence::fromString("ELVISLIVES"));
+  bad.setMetaValue(Constants::UserParam::RANK, "not a rank"); // makes PeptideHit::getRank() throw
+  PeptideIdentification pep;
+  pep.setHits({valid, bad, bad});
+  PeptideIdentificationList peptides = {pep};
+
+  TEST_EXCEPTION(Exception::ConversionError, IDFilter::removeDuplicatePeptideHits(peptides))
+  const vector<PeptideHit>& hits = peptides[0].getHits();
+  TEST_EQUAL(hits.size(), 3)
+  TEST_EQUAL(hits[0].getSequence().toString(), "PEPTIDE")
+  TEST_EQUAL(hits[1].getSequence().toString(), "ELVISLIVES")
+  TEST_EQUAL(hits[1].getMetaValue(Constants::UserParam::RANK).toString(), "not a rank")
 }
 END_SECTION
 

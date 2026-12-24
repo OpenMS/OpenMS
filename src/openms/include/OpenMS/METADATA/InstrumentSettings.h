@@ -57,7 +57,7 @@ public:
     /**
      @brief Convert a ScanMode enum to its string representation
 
-     @param mode The scan mode enum value to convert
+     @param[in] mode The scan mode enum value to convert
      @return Reference to the string representation
      @throws Exception::InvalidValue if @p mode is SIZE_OF_SCANMODE
     */
@@ -66,7 +66,7 @@ public:
     /**
      @brief Convert a string to a ScanMode enum
 
-     @param name The string name to convert
+     @param[in] name The string name to convert
      @return The corresponding ScanMode enum value
      @throws Exception::InvalidValue if @p name is not found in NamesOfScanMode[]
     */

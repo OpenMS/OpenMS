@@ -1,4 +1,4 @@
-// Copyright (c) 2002-present, The OpenMS Team -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
 //
 // --------------------------------------------------------------------------
@@ -8,6 +8,7 @@
 
 #include <OpenMS/ANALYSIS/TOPDOWN/DeconvolvedSpectrum.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHHelperClasses.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/ProteoformDatabase.h>
 #include <OpenMS/CHEMISTRY/ProForma.h>
 #include <OpenMS/CONCEPT/Exception.h>
@@ -372,9 +373,9 @@ std::string FLASHTnTFile::getProFormaString(const ProteinHit& hit)
   if (start <= 0 || end <= 0 || end < start || end > (int)sequence.size()) return "";
   const int offset = start - 1, length = end - offset;
   const std::string proteoform = sequence.substr(offset, length);
-  std::vector<FLASHHelperClasses::ProFormaModification> pf_mods; // the modifications written (ProForma::toString)
+  std::vector<TopDownHelperClasses::ProFormaModification> pf_mods; // the modifications written (ProForma::toString)
   auto add = [&pf_mods](int s, int e, double mass, const std::string& tag) {
-    FLASHHelperClasses::ProFormaModification mod;
+    TopDownHelperClasses::ProFormaModification mod;
     mod.start = s;
     mod.end = e;
     mod.mass = mass;
@@ -453,7 +454,7 @@ std::string FLASHTnTFile::getProFormaString(const ProteinHit& hit)
       {
         try
         {
-          const double mass = FLASHHelperClasses::getProFormaTagMass(part, proteoform[m.start]);
+          const double mass = TopDownHelperClasses::getProFormaTagMass(part, proteoform[m.start]);
           named.emplace_back(part, mass);
           sum += mass;
         }
@@ -470,7 +471,7 @@ std::string FLASHTnTFile::getProFormaString(const ProteinHit& hit)
   }
   try
   {
-    return global_fixed_proforma + ProForma::toString(FLASHHelperClasses::toPeptidoform(proteoform, pf_mods));
+    return global_fixed_proforma + ProForma::toString(TopDownHelperClasses::toPeptidoform(proteoform, pf_mods));
   }
   catch (const Exception::ParseError&)
   {
@@ -501,7 +502,7 @@ void OpenMS::FLASHTnTFile::writePrSMs(const std::vector<ProteinHit>& hits, std::
     std::string tagindices = "", modmasses = "", modstarts = "", modends = "", modids = "", modaccs = "";
 
     int cntr = 0;
-    std::vector<FLASHHelperClasses::Tag> tags;
+    std::vector<TopDownHelperClasses::Tag> tags;
     std::vector<int> indices;
     if (hit.metaValueExists(prsmKey("TagIndices"))) indices = (std::vector<int>)hit.getMetaValue(prsmKey("TagIndices")).toIntList();
     for (const int& index : indices)
@@ -582,7 +583,7 @@ void OpenMS::FLASHTnTFile::writeProteoforms(const std::vector<ProteinHit>& hits,
     std::string prsmindices = "", tagindices = "", modmasses = "", modstarts = "", modends = "", modids = "", modaccs = "";
 
     int cntr = 0;
-    //std::vector<FLASHHelperClasses::Tag> tags;
+    //std::vector<TopDownHelperClasses::Tag> tags;
     std::vector<int> tag_indices;
     if (hit.metaValueExists("TagIndices")) tag_indices = (std::vector<int>)hit.getMetaValue("TagIndices").toIntList();
     for (const int& index : tag_indices)

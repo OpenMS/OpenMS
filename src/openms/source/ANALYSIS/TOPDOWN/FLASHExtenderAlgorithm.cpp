@@ -1,14 +1,15 @@
-// Copyright (c) 2002-2026, The OpenMS Team -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
 //
 // --------------------------------------------------------------------------
 // $Maintainer: Kyowon Jeong $
-// $Authors: Kyowon Jeong$
+// $Authors: Kyowon Jeong $
 // --------------------------------------------------------------------------
 
 #include <OpenMS/ANALYSIS/TOPDOWN/DeconvolvedSpectrum.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHExtenderAlgorithm.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/ProteoformDatabase.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/CHEMISTRY/ModificationsDB.h>
 #include <OpenMS/CHEMISTRY/ResidueDB.h>
 #include <OpenMS/SYSTEM/PathUtils.h>
@@ -248,7 +249,7 @@ namespace OpenMS
       // a name or a Unimod accession, with its site; a modification that Unimod has at any N-terminus only (e.g. Gln->pyro-Glu (N-term Q))
       // restricted to the protein N-terminus by that site, "Gln->pyro-Glu (Protein N-term Q)", as Acetyl (Protein N-term)
       bool protein_n_term = false;
-      const ResidueModification* mod = FLASHHelperClasses::resolveVariableModification(spec, protein_n_term);
+      const ResidueModification* mod = TopDownHelperClasses::resolveVariableModification(spec, protein_n_term);
       VariableModification vm;
       vm.name = mod->getId();
       vm.mass = mod->getDiffMonoMass();
@@ -828,7 +829,7 @@ namespace OpenMS
   }
 
 
-  void FLASHExtenderAlgorithm::keepFixedConsistentPlacements_(const std::string& seq, const FLASHHelperClasses::Tag& tag,
+  void FLASHExtenderAlgorithm::keepFixedConsistentPlacements_(const std::string& seq, const TopDownHelperClasses::Tag& tag,
                                                               const std::vector<std::pair<int, double>>& fixed, std::vector<int>& positions) const
   {
     // A tag is placed by its letters. On an entry with fixed modifications, its masses must also span the residues it is placed on, the
@@ -1049,7 +1050,7 @@ namespace OpenMS
 
   void FLASHExtenderAlgorithm::run_(const ProteinHit& hit,
                                     HitInformation& hi,
-                                    const std::vector<FLASHHelperClasses::Tag>& matched_tags,
+                                    const std::vector<TopDownHelperClasses::Tag>& matched_tags,
                                     std::vector<std::pair<bool, std::vector<int>>>& tag_positions,
                                     std::map<int, std::vector<Size>>& all_paths_per_mode,
                                     int max_mod_cntr_for_last_mode, int alternative, int& alternatives,
@@ -1157,7 +1158,7 @@ namespace OpenMS
         }
       }
     }
-    hi.dag_ = FLASHHelperClasses::DAG((1 + max_var_mod_cntr_) * (1 + node_spec.size()) * (1 + pro_masses.size()) * (1 + max_blind_mod_cntr_)
+    hi.dag_ = TopDownHelperClasses::DAG((1 + max_var_mod_cntr_) * (1 + node_spec.size()) * (1 + pro_masses.size()) * (1 + max_blind_mod_cntr_)
                                       * (1 + max_path_score_ - min_path_score_));
 
     bool tag_found = false;
@@ -1297,7 +1298,7 @@ namespace OpenMS
       if (std::none_of(sinks.begin(), sinks.end(), [this](Size v) { return getScore_(v) > 0; }))
       {
         sinks.clear();
-        hi.dag_ = FLASHHelperClasses::DAG(hi.dag_.size());
+        hi.dag_ = TopDownHelperClasses::DAG(hi.dag_.size());
         hi.visited_.clear();
         constructDAG_(sinks, hi, other_tag_edges, max_mod_cntr_for_last_mode, tag_found);
       }
@@ -1411,7 +1412,7 @@ namespace OpenMS
 
   void FLASHExtenderAlgorithm::run(std::vector<ProteinHit>& hits,
                                    const DeconvolvedSpectrum& dspec, const std::vector<int>& spec_vec, const std::vector<std::vector<int>>& vec_pro,
-                                   const std::vector<std::vector<int>>& rev_vec_pro, const std::vector<FLASHHelperClasses::Tag>& tags, double ppm, bool multiple_hits_per_spec)
+                                   const std::vector<std::vector<int>>& rev_vec_pro, const std::vector<TopDownHelperClasses::Tag>& tags, double ppm, bool multiple_hits_per_spec)
   {
     if (hits.empty()) return;
     //mod->getTermSpecificity() == ResidueModification::PROTEIN_N_TERM
@@ -1535,7 +1536,7 @@ namespace OpenMS
 
         const std::vector<int>& tag_indices = hit.getMetaValue(mi_tag_indices).toIntList();
 
-        std::vector<FLASHHelperClasses::Tag> matched_tags;
+        std::vector<TopDownHelperClasses::Tag> matched_tags;
         for (const auto ti : tag_indices)
         {
           matched_tags.push_back(tags[ti]);

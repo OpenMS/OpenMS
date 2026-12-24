@@ -16,9 +16,7 @@
 #include <OpenMS/ANALYSIS/QUANTITATION/IsobaricQuantifier.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/IsobaricSpectrumQuantifier.h>
 #include <OpenMS/ANALYSIS/ID/BasicProteinInferenceAlgorithm.h>
-#include <OpenMS/ANALYSIS/ID/BayesianProteinInferenceAlgorithm.h>
 #include <OpenMS/ANALYSIS/ID/FalseDiscoveryRate.h>
-#include <OpenMS/ANALYSIS/ID/IDScoreSwitcherAlgorithm.h>
 #include <OpenMS/ANALYSIS/ID/IDMergerAlgorithm.h>
 #include <OpenMS/ANALYSIS/ID/PrecursorPurity.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
@@ -207,6 +205,11 @@ using namespace std;
   0.0/0.2/4.6/0.0,
   ...
   </pre>
+  The TMT data sheets give the impurities relative to the main peak ("Monoisotopic", 100 %): of 105 ions of the 126 label
+  above, 100 are counted in channel 126 and 5 in channel 127, so the correction takes 100/105 of them as the label's own
+  share. The iTRAQ certificates give shares of all ions of a label instead (a row sums to 100 % with the main peak), and
+  the main peak is 100 % minus the impurities. (Before OpenMS 3.7, the TMT impurities were also read as shares of all ions,
+  which overestimated the cross-talk by up to about 1 % of a channel.)
 
   <B>The command line parameters of this tool are:</B>
   @verbinclude TOPP_IsobaricWorkflow.cli
@@ -308,8 +311,10 @@ protected:
     registerDoubleOption_("protein_score", "<score>", NAN, "The score which should be reached by a protein hit to be kept. All proteins are filtered based on their singleton scores irrespective of grouping. Use in combination with 'delete_unreferenced_peptide_hits' to remove affected peptides. (use 'NAN' to disable this filter)", false);
     registerFlag_("delete_unreferenced_peptide_hits", "Peptides not referenced by any protein are deleted in the IDs.");
     // registerFlag_("remove_decoys", "Remove decoys according to the information in the user parameters.");
-    registerStringOption_("inference_method", "<option>", "aggregation", "Methods used for protein inference", false);
-    setValidStrings_("inference_method", ListUtils::create<std::string>("aggregation,bayesian"));
+    registerStringOption_("inference_method", "<option>", "aggregation", "Method used for protein inference (the only"
+                          " one since the Bayesian inference was removed; the option is kept for existing command lines)",
+                          false, true);
+    setValidStrings_("inference_method", ListUtils::create<std::string>("aggregation"));
     registerStringOption_("picked_fdr", "<option>", "false", "Use a picked protein FDR", false, true);
     setValidStrings_("picked_fdr", {"true", "false"});
     registerStringOption_("picked_decoy_string", "<decoy_string>", "", "If using picked protein FDRs, which decoy string was used? Leave blank for auto-detection.", false, true);
@@ -345,28 +350,10 @@ protected:
     // set based on protein_quantification default
     bpi_defaults.remove("annotate_indistinguishable_groups");
     bpi_defaults.remove("greedy_group_resolution");
-    Param bayes_defaults = BayesianProteinInferenceAlgorithm().getDefaults();
-    
-    vector<string> bpi_remove = {"use_ids_outside_features", "annotate_group_probabilities", "user_defined_priors", "update_PSM_probabilities"};
-    for (const auto& r : bpi_remove)
-    {
-      bayes_defaults.remove(r);
-    }
-
-    // Why do we only have a const iterator?????
-    vector<string> bpi_show = {"psm_probability_cutoff", "top_PSMs"};
-    for (auto it = bayes_defaults.begin(); it != bayes_defaults.end(); ++it)
-    {
-      if (!ListUtils::contains(bpi_show, it.getName()))
-      {
-        bayes_defaults.addTag(it.getName(), "advanced");
-      }
-    }
 
     Param combined;
     combined.insert("ProteinQuantification:", pq_defaults);
     combined.insert("BasicProteinInference:", bpi_defaults);
-    combined.insert("BayesianProteinInference:", bayes_defaults);
 
     registerFullParam_(combined);
   }
@@ -557,11 +544,7 @@ protected:
    * unchanged.
    *
    * Scores after filtering are not compared: q-values tie heavily, and a peptide-level q-value rates the peptide's best
-   * match in any spectrum, not its match to this one. Identifications keep more than one match only with Bayesian
-   * inference keeping several PSMs per spectrum and a PSM-level FDR (the peptide-level FDR keeps each identification's
-   * best match only). There, a filter that removes an identification's best target match but keeps a worse one
-   * (removing the matches of filtered proteins with -delete_unreferenced_peptide_hits, or of shared peptides with
-   * strictly_unique_peptides) can leave that worse match ahead of a better one of another identification.
+   * match in any spectrum, not its match to this one.
    *
    * @param[in,out] cmap the consensus map
    * @return the number of features whose identifications differed in peptidoform or charge
@@ -636,8 +619,7 @@ protected:
    * @param[in] cmap the consensus map
    * @return a map with a copy of the identification data of @p cmap and a feature for each of its features that links
    *         identifications, with the same links, in the same order. As in @p cmap, the FDR takes the identifications
-   *         of the features (and the unassigned ones), and IDScoreSwitcherAlgorithm looks for the score in the first
-   *         identification with matches of each feature.
+   *         of the features (and the unassigned ones).
    */
   static ConsensusMap snapshotPSMs_(const ConsensusMap& cmap)
   {
@@ -655,80 +637,9 @@ protected:
   }
 
   /**
-   * @brief The PSM-level FDR of @p fdr on @p population (FalseDiscoveryRate::applyBasic() with the unassigned
-   * identifications), calibrated on the best match of each identification that is the best of its peptide
-   *
-   * @p population is annotated as Bayesian inference filters the map (IDFilter::annotateBestPerPeptidePerRun():
-   * unmodified sequence, any charge, among the first @p top_psms matches of each identification; no match is removed).
-   * Of each identification, only its best match that is the best of its peptide is counted (as the first hit left in
-   * the map after the inference): the FDR is calculated on a map whose features link only those (and the other
-   * identifications without matches), and every match gets the q-value of its score. Without 'add_decoy_peptides',
-   * the decoy matches are removed, as by the FDR.
-   */
-  static void applyBestPerPeptideFDR_(ConsensusMap& population, const FalseDiscoveryRate& fdr, Size top_psms)
-  {
-    using ID = IdentificationData;
-    IDFilter::annotateBestPerPeptidePerRun(population, true, true, top_psms);
-    std::vector<ID::QueryMatches> entries;
-    for (const auto& cf : population)
-    {
-      auto linked = cf.getLinkedIdentifications(population.getIdentificationData());
-      entries.insert(entries.end(), std::make_move_iterator(linked.begin()), std::make_move_iterator(linked.end()));
-    }
-    auto unassigned = population.getUnassignedIdentifications();
-    entries.insert(entries.end(), std::make_move_iterator(unassigned.begin()), std::make_move_iterator(unassigned.end()));
-    ConsensusFeature counted_links;
-    for (const auto& entry : entries)
-    {
-      ID::QueryMatches marked {entry.run, entry.query, {}};
-      for (const auto* match : entry.matches)
-      {
-        if (static_cast<int>(match->getMetaValue("best_per_peptide", 0)) == 1) { marked.matches.push_back(match); }
-      }
-      if (const auto* best = marked.getBestMatch())
-      {
-        counted_links.getIDMatches().insert({entry.run->getUuid(), best->getId()});
-      }
-      else
-      {
-        counted_links.getIDQueries().insert({entry.run->getUuid(), entry.query->getId()});
-      }
-    }
-    ConsensusMap counted;
-    counted.getIdentificationData() = std::move(population.getIdentificationData());
-    counted.push_back(std::move(counted_links));
-    // the decoys are removed below, all of them (not only those counted)
-    FalseDiscoveryRate best_fdr;
-    Param p = fdr.getParameters();
-    p.setValue("add_decoy_peptides", "true");
-    best_fdr.setParameters(p);
-    best_fdr.applyBasic(counted, false);
-    population.getIdentificationData() = std::move(counted.getIdentificationData());
-    if (!fdr.getParameters().getValue("add_decoy_peptides").toBool())
-    {
-      population.eraseMatches([](const ID::Run&, const ID::Identification&, const ID::Match& match)
-      {
-        return match.target_decoy != ID::TargetDecoy::TARGET && match.target_decoy != ID::TargetDecoy::BOTH;
-      });
-    }
-  }
-
-  /**
    * @brief The PSM-level FDR of @p fdr (FDR_type 'PSM': applyBasic(), 'PSM+peptide': applyBasicPeptideLevel(), with the
    * unassigned identifications) of the identifications of @p cmap, computed on @p population (snapshotPSMs_() of
    * @p cmap before protein inference)
-   *
-   * With Bayesian inference, the FDR is computed on the PEPs, as on the map, which that inference switches to the PEP
-   * first (BayesianProteinInferenceAlgorithm::inferPosteriorProbabilities(): e.g. from a main q-value to the PEP of
-   * a meta value); the FDR rates the best match of each identification by it. Its filters (e.g.
-   * 'psm_probability_cutoff') are not applied to @p population.
-   *
-   * With @p best_psm_per_peptide (Bayesian inference with 'keep_best_PSM_only' and without 'extended_model'), the
-   * inference keeps only the best PSM per peptide in the map (IDFilter::keepBestPerPeptidePerRun(): unmodified
-   * sequence, any charge, among the first @p top_psms matches of each identification), and the PSM-level FDR was
-   * computed on those. So it is here (applyBestPerPeptideFDR_()): every match gets the q-value of its score. This
-   * matters for the matches of the map whose peptide's best PSM is no longer in it (e.g. in a feature without reporter
-   * signal). The peptide-level FDR already counts one PSM per peptide (unmodified sequence, the best one).
    *
    * The matches of @p cmap get their score in @p population (FDR or q-value) as their primary score, and keep their
    * score before as a meta value (as the FDR names it). A match the FDR removed (a decoy match without
@@ -739,22 +650,11 @@ protected:
    * @param[in] population its PSMs before protein inference (taken by value: moved in, it is freed on return)
    * @param[in] fdr the FDR (its parameters)
    * @param[in] peptide_level whether the peptide-level FDR is used (FDR_type 'PSM+peptide')
-   * @param[in] bayesian whether Bayesian protein inference was used
-   * @param[in] best_psm_per_peptide whether that inference kept only the best PSM per peptide (see above)
-   * @param[in] top_psms its 'top_PSMs' (0: all matches of an identification)
    */
-  static void applyPSMFDR_(ConsensusMap& cmap, ConsensusMap population, FalseDiscoveryRate& fdr, bool peptide_level,
-                           bool bayesian, bool best_psm_per_peptide, Size top_psms)
+  static void applyPSMFDR_(ConsensusMap& cmap, ConsensusMap population, FalseDiscoveryRate& fdr, bool peptide_level)
   {
     using ID = IdentificationData;
-    if (bayesian)
-    {
-      IDScoreSwitcherAlgorithm switcher;
-      Size counter = 0;
-      switcher.switchToGeneralScoreType(population, IDScoreSwitcherAlgorithm::ScoreType::PEP, counter);
-    }
     if (peptide_level) { fdr.applyBasicPeptideLevel(population, true); }
-    else if (best_psm_per_peptide) { applyBestPerPeptideFDR_(population, fdr, top_psms); }
     else { fdr.applyBasic(population, true); }
 
     const ID& scored = population.getIdentificationData();
@@ -783,8 +683,7 @@ protected:
       return !scores.contains({run.getUuid(), match.getId()});
     });
     // The FDR keeps the score a match had before as a meta value named after that score (applyBasic(): with '_score'
-    // appended). That is the score of the match here, which Bayesian inference converts (PEP to posterior
-    // probability, renaming the score): as an FDR run on this map would have, keep it, not the population's.
+    // appended): as an FDR run on this map would have, keep the score of the match here.
     IdentificationDataAdapter::replacePrimaryScore(cmap.getIdentificationData(), *definition,
       [&scores](const ID::Run& run, const ID::Match& match, double) { return scores.at({run.getUuid(), match.getId()}); },
       peptide_level ? "" : "_score");
@@ -925,7 +824,6 @@ protected:
     }
 
     const std::string exp_design = getStringOption_("exp_design");
-    bool bayesian = getStringOption_("inference_method") == "bayesian";
     
     Param pq_param = getParam_().copy("ProteinQuantification:", true);
     writeDebug_("Parameters passed to PeptideAndProteinQuant algorithm", pq_param, 3);
@@ -1488,31 +1386,13 @@ protected:
     bool groups = getStringOption_("protein_quantification") != "strictly_unique_peptides";
     bool greedy_group_resolution = getStringOption_("protein_quantification") == "shared_peptides";
 
-    if (!bayesian) {
-      BasicProteinInferenceAlgorithm prot_inference;
-      Param bpi_param = getParam_().copy("BasicProteinInference:", true);
-      bpi_param.setValue("annotate_indistinguishable_groups", groups ? "true" : "false");
-      bpi_param.setValue("greedy_group_resolution", greedy_group_resolution ? "true" : "false");
-      writeDebug_("Parameters passed to BasicProteinInference algorithm", bpi_param, 3);
-      prot_inference.setParameters(bpi_param);
-      prot_inference.run(cmap, false);
-    }
-    else {
-      BayesianProteinInferenceAlgorithm bayes;
-      Param bayes_param = getParam_().copy("BayesianProteinInference:", true);
-      // Hardcoded for this usecase
-      bayes_param.setValue("update_PSM_probabilities", "false");
-      bayes_param.setValue("annotate_group_probabilities", "true");
-      bayes_param.setValue("user_defined_priors", "false");
-      bayes_param.setValue("use_ids_outside_features", "false");
-      writeDebug_("Parameters passed to BayesianProteinInference algorithm", bayes_param, 3);
-      bayes.setParameters(bayes_param);
-      
-      bayes.inferPosteriorProbabilities(cmap, greedy_group_resolution);
-      if (!groups) {
-        editProteins([](ProteinIdentification& proteins) { proteins.getIndistinguishableProteins().clear(); });
-      }
-    }
+    BasicProteinInferenceAlgorithm prot_inference;
+    Param bpi_param = getParam_().copy("BasicProteinInference:", true);
+    bpi_param.setValue("annotate_indistinguishable_groups", groups ? "true" : "false");
+    bpi_param.setValue("greedy_group_resolution", greedy_group_resolution ? "true" : "false");
+    writeDebug_("Parameters passed to BasicProteinInference algorithm", bpi_param, 3);
+    prot_inference.setParameters(bpi_param);
+    prot_inference.run(cmap, false);
 
     FalseDiscoveryRate fdr;
     const auto updateGroups = [](ProteinIdentification& proteins) {
@@ -1537,14 +1417,7 @@ protected:
     // computed on the PSMs as they were before the features without reporter signal were dropped and
     // before protein inference, which removed hits (see snapshotPSMs_()).
     // the snapshot is moved in, so that its copy of the identifications is freed before quantification and export
-    // With Bayesian inference, the PSM-level FDR is calibrated on the PSMs that inference keeps: by default the best
-    // per peptide (see applyPSMFDR_()).
-    const bool best_psm_per_peptide = bayesian
-      && getParam_().getValue("BayesianProteinInference:keep_best_PSM_only").toString() == "true"
-      && !getParam_().getValue("BayesianProteinInference:model_parameters:extended_model").toBool();
-    const Size top_psms = static_cast<Size>(getParam_().getValue("BayesianProteinInference:top_PSMs"));
-    applyPSMFDR_(cmap, std::move(psm_population), fdr, getStringOption_("FDR_type") == "PSM+peptide", bayesian,
-                 best_psm_per_peptide, top_psms);
+    applyPSMFDR_(cmap, std::move(psm_population), fdr, getStringOption_("FDR_type") == "PSM+peptide");
     
 
     bool rm_pep = getFlag_("delete_unreferenced_peptide_hits");

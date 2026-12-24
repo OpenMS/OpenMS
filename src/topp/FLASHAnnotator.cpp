@@ -13,6 +13,7 @@
 #include <OpenMS/CHEMISTRY/ProForma.h>
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/FORMAT/FileHandler.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/SYSTEM/PathUtils.h>
@@ -574,10 +575,10 @@ protected:
         // annotated without it, those on its side of the site do not match. Both count in the mass of the ion (rowMasses).
         try
         {
-          using Site = FLASHHelperClasses::ProFormaModification::Site;
-          const ProForma::PeptidoformIon proforma = FLASHHelperClasses::parseProForma(StringUtils::trimmed(field(row, col_proforma)));
+          using Site = TopDownHelperClasses::ProFormaModification::Site;
+          const ProForma::PeptidoformIon proforma = TopDownHelperClasses::parseProForma(StringUtils::trimmed(field(row, col_proforma)));
           std::string sequence;
-          const auto modifications = FLASHHelperClasses::getProFormaModifications(proforma, sequence);
+          const auto modifications = TopDownHelperClasses::getProFormaModifications(proforma, sequence);
           prsm.sequence = sequence;
           const int last = (int)prsm.sequence.size() - 1;
           for (const auto& m : modifications)
@@ -695,14 +696,14 @@ protected:
       std::map<std::string, Size> counts;
       for (const auto& spec : raw_spectra)
       {
-        counts[FLASHHelperClasses::fragmentationOf(spec)]++;
+        counts[TopDownHelperClasses::fragmentationOf(spec)]++;
       }
       std::string summary;
-      const auto pool = FLASHHelperClasses::resolveIonTypes(given_ion_types, fragmentation, counts, true, summary);
+      const auto pool = TopDownHelperClasses::resolveIonTypes(given_ion_types, fragmentation, counts, true, summary);
       OPENMS_LOG_INFO << "Annotating " << summary << endl;
       for (Size s = 0; s < raw_spectra.size(); s++)
       {
-        slot_ion_types[s] = pool.empty() ? FLASHHelperClasses::ionTypesOf(FLASHHelperClasses::fragmentationOf(raw_spectra[s])) : pool;
+        slot_ion_types[s] = pool.empty() ? TopDownHelperClasses::ionTypesOf(TopDownHelperClasses::fragmentationOf(raw_spectra[s])) : pool;
       }
     }
     std::map<std::vector<std::string>, std::vector<Size>> groups; // ion types -> PrSM rows
@@ -714,6 +715,7 @@ protected:
     std::vector<FLASHAnnotatorAlgorithm::Result> results;
     std::vector<std::string> row_ion_types(rows.size());           // ion_type auto: the IonTypes column
     std::vector<const std::vector<std::string>*> row_names(rows.size(), &annotator.getIonTypes()); // the names of Envelope::ion_type
+    std::vector<const std::vector<std::string>*> row_internal_names(rows.size(), &annotator.getInternalIonTypes()); // and of an internal one
     std::vector<std::unique_ptr<FLASHAnnotatorAlgorithm>> group_annotators;
     if (! ion_types_auto)
     {
@@ -741,6 +743,7 @@ protected:
           results[members[i]] = std::move(group_results[i]);
           if (prsms[members[i]].spectrum_index >= 0) row_ion_types[members[i]] = names; // empty: the scan is not in the file
           row_names[members[i]] = &group_annotator.getIonTypes();
+          row_internal_names[members[i]] = &group_annotator.getInternalIonTypes();
         }
       }
     }
@@ -810,7 +813,9 @@ protected:
           std::string unplaced;
           if (prsm_unknown_mass[r] != 0) unplaced += " + unknown position " + format_(std::round(prsm_unknown_mass[r] * 1000.0) / 1000.0) + " Da";
           if (prsm_labile_mass[r] != 0) unplaced += " + labile " + format_(std::round(prsm_labile_mass[r] * 1000.0) / 1000.0) + " Da";
-          if (m > 0) masses.emplace_back("ProForma sequence" + mods + unplaced, m + mod_sum + prsm_unknown_mass[r] + prsm_labile_mass[r]);
+          // a mass of zero or less (a negative modification mass beyond the sequence mass) is no monomer mass
+          const double mass = m + mod_sum + prsm_unknown_mass[r] + prsm_labile_mass[r];
+          if (m > 0 && mass > 0) masses.emplace_back("ProForma sequence" + mods + unplaced, mass);
           return masses;
         }
         if (proteoform_mass > 0 && start > 0 && end > 0)
@@ -824,7 +829,7 @@ protected:
         const int length = (int)db_sequence.size();
         auto add = [&](int from) { // 1-based first residue, to the end of the database sequence
           const double m = FLASHAnnotatorAlgorithm::getAverageMass(db_sequence.substr(from - 1));
-          if (m > 0) masses.emplace_back("sequence " + std::to_string(from) + "-" + std::to_string(length) + mods, m + mod_sum);
+          if (m > 0 && m + mod_sum > 0) masses.emplace_back("sequence " + std::to_string(from) + "-" + std::to_string(length) + mods, m + mod_sum);
         };
         if (start >= 1 && start <= 60 && start <= length) add(start);
         else if (length > 0)
@@ -1045,10 +1050,10 @@ protected:
       std::ofstream out(to_path(out_annotation_file));
       if (! out) { throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, out_annotation_file); }
       out << envelope_header_ << "\n";
-      const auto& internal_ion_types = annotator.getInternalIonTypes();
       for (Size r = 0; r < rows.size(); r++)
       {
         const auto& ion_types = *row_names[r];
+        const auto& internal_ion_types = *row_internal_names[r];
         const std::string prsm_index = field(rows[r], col_index);
         const std::string scan = field(rows[r], col_scan);
         std::ostringstream ss;

@@ -12,7 +12,6 @@
 #include "MS1LabeledSpectra.h"
 
 #include <OpenMS/ANALYSIS/ID/BasicProteinInferenceAlgorithm.h>
-#include <OpenMS/ANALYSIS/ID/BayesianProteinInferenceAlgorithm.h>
 #include <OpenMS/ANALYSIS/ID/ConsensusMapMergerAlgorithm.h>
 #include <OpenMS/ANALYSIS/ID/FalseDiscoveryRate.h>
 #include <OpenMS/ANALYSIS/ID/IDConflictResolverAlgorithm.h>
@@ -366,9 +365,10 @@ protected:
 
     registerStringOption_("protein_inference", "<option>", "aggregation",
       "Infer proteins:\n"
-      "aggregation  = aggregates all peptide scores across a protein (using the best score) \n"
-      "bayesian     = computes a posterior probability for every protein based on a Bayesian network.", false);
-    setValidStrings_("protein_inference", {"aggregation", "bayesian"});
+      "aggregation  = aggregates all peptide scores across a protein (using the best score)\n"
+      "(The only method since the Bayesian inference was removed; the option is kept for existing command lines.)",
+      false, true);
+    setValidStrings_("protein_inference", {"aggregation"});
     registerStringOption_("protein_quantification", "<option>", "unique_peptides",
       "Quantify proteins based on:\n"
       "unique_peptides = use peptides mapping to single proteins or a group of indistinguishable proteins"
@@ -3558,7 +3558,6 @@ protected:
   ExitCodes inferProteinGroups_(ConsensusMap& consensus, const set<std::string>& fixed_modifications)
   {
     const bool groups = getStringOption_("protein_quantification") != "strictly_unique_peptides";
-    const bool bayesian = getStringOption_("protein_inference") == "bayesian";
     const bool greedy_group_resolution = getStringOption_("protein_quantification") == "shared_peptides";
 
     // study-wide inference operates on all identification runs at once, in a single inference result (protein run)
@@ -3575,27 +3574,12 @@ protected:
     };
     const auto noProteins = [&data]() { return IdentificationDataAdapter::pooledInferenceResult(data)->proteins.getHits().empty(); };
 
-    if (!bayesian)
-    {
-      BasicProteinInferenceAlgorithm bpia;
-      Param bpiaparams = bpia.getParameters();
-      bpiaparams.setValue("annotate_indistinguishable_groups", groups ? "true" : "false");
-      bpiaparams.setValue("greedy_group_resolution", greedy_group_resolution ? "true" : "false");
-      bpia.setParameters(bpiaparams);
-      bpia.run(consensus, true);
-    }
-    else
-    {
-      BayesianProteinInferenceAlgorithm bayes;
-      Param bayesparams = bayes.getParameters();
-      bayesparams.setValue("keep_best_PSM_only", "false");
-      bayes.setParameters(bayesparams);
-      bayes.inferPosteriorProbabilities(consensus, greedy_group_resolution);
-      if (!groups)
-      {
-        editProteins([](ProteinIdentification& proteins) { proteins.getIndistinguishableProteins().clear(); });
-      }
-    }
+    BasicProteinInferenceAlgorithm bpia;
+    Param bpiaparams = bpia.getParameters();
+    bpiaparams.setValue("annotate_indistinguishable_groups", groups ? "true" : "false");
+    bpiaparams.setValue("greedy_group_resolution", greedy_group_resolution ? "true" : "false");
+    bpia.setParameters(bpiaparams);
+    bpia.run(consensus, true);
 
     const double max_fdr = getDoubleOption_("proteinFDR");
     const bool picked = getStringOption_("picked_proteinFDR") == "true";

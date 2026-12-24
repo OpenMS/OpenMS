@@ -1,8 +1,8 @@
-// Copyright (c) 2002-2024, The OpenMS Team -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
 //
 // --------------------------------------------------------------------------
-// $Maintainer: Kyowon Jeong$
+// $Maintainer: Kyowon Jeong $
 // $Authors: Kyowon Jeong $
 // --------------------------------------------------------------------------
 
@@ -15,6 +15,7 @@
 #include <OpenMS/CHEMISTRY/ResidueDB.h>
 #include <OpenMS/DATASTRUCTURES/DefaultParamHandler.h>
 #include <OpenMS/FORMAT/FASTAFile.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/METADATA/ProteinHit.h>
 #include <cstdint>
 #include <iomanip>
@@ -175,7 +176,7 @@ public:
    * @param tags
    * @param tag_length
    */
-  void fillTags(std::vector<FLASHHelperClasses::Tag>& tags, int tag_length = 0) const;
+  void fillTags(std::vector<TopDownHelperClasses::Tag>& tags, int tag_length = 0) const;
 
   /// get the node score from peakgroup
   static int getNodeScore(const PeakGroup& peak_group);
@@ -194,7 +195,7 @@ public:
                                                       std::vector<double>& masses,
                                                       double flanking_mass_tol,
                                                       const std::string& seq,
-                                                      const FLASHHelperClasses::Tag& tag,
+                                                      const TopDownHelperClasses::Tag& tag,
                                                       const std::vector<std::pair<int, double>>* fixed = nullptr);
 
   /// maximum node score for tag generation and extension
@@ -224,7 +225,7 @@ private:
     @param mode process mode : 0 - process common n c ion shift. 1 - n 2 - c term exclusive ion shift
   */
   void getTags_(const std::vector<double>& mzs, const std::vector<int>& scores, int scan, double ppm, int mode);
-  void constructDAG_(FLASHHelperClasses::DAG& dag, const std::vector<double>& mzs, const std::vector<int>& scores, int length, double tol, int mode);
+  void constructDAG_(TopDownHelperClasses::DAG& dag, const std::vector<double>& mzs, const std::vector<int>& scores, int length, double tol, int mode);
   std::vector<Residue> getAA_(double l, double r, double tol, int consider_ion_diff, int mode) const;
   std::vector<std::vector<Residue>> getGap_(double l, double r, double tol, int iso_offset) const;
   void updateEdgeMasses_();
@@ -240,8 +241,8 @@ private:
                               int& max_score);
 
 
-  void updateTagSet_(std::set<FLASHHelperClasses::Tag>& tag_set,
-                     std::map<std::string, std::vector<FLASHHelperClasses::Tag>>& seq_tag,
+  void updateTagSet_(std::set<TopDownHelperClasses::Tag>& tag_set,
+                     std::map<std::string, std::vector<TopDownHelperClasses::Tag>>& seq_tag,
                      const std::vector<Size>& path,
                      const std::vector<double>& mzs,
                      const std::vector<int>& scores,
@@ -255,7 +256,7 @@ private:
   std::map<double, std::vector<std::vector<Residue>>> gap_mass_map_;
   std::map<int, std::map<int, std::vector<std::string>>> edge_aa_map_;
 
-  std::vector<FLASHHelperClasses::Tag> tags_; // from scan to tags
+  std::vector<TopDownHelperClasses::Tag> tags_; // from scan to tags
 
   std::set<double> common_shifts_;
   std::set<double> n_term_shifts_;

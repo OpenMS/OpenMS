@@ -156,7 +156,7 @@ public:
     /**
      @brief Convert an AnalyzerType enum to its string representation
 
-     @param type The analyzer type enum value to convert
+     @param[in] type The analyzer type enum value to convert
      @return Reference to the string representation
      @throws Exception::InvalidValue if @p type is SIZE_OF_ANALYZERTYPE
     */
@@ -165,7 +165,7 @@ public:
     /**
      @brief Convert a string to an AnalyzerType enum
 
-     @param name The string name to convert
+     @param[in] name The string name to convert
      @return The corresponding AnalyzerType enum value
      @throws Exception::InvalidValue if @p name is not found in NamesOfAnalyzerType[]
     */
@@ -174,7 +174,7 @@ public:
     /**
      @brief Convert a ResolutionMethod enum to its string representation
 
-     @param method The resolution method enum value to convert
+     @param[in] method The resolution method enum value to convert
      @return Reference to the string representation
      @throws Exception::InvalidValue if @p method is SIZE_OF_RESOLUTIONMETHOD
     */
@@ -183,7 +183,7 @@ public:
     /**
      @brief Convert a string to a ResolutionMethod enum
 
-     @param name The string name to convert
+     @param[in] name The string name to convert
      @return The corresponding ResolutionMethod enum value
      @throws Exception::InvalidValue if @p name is not found in NamesOfResolutionMethod[]
     */
@@ -192,7 +192,7 @@ public:
     /**
      @brief Convert a ResolutionType enum to its string representation
 
-     @param type The resolution type enum value to convert
+     @param[in] type The resolution type enum value to convert
      @return Reference to the string representation
      @throws Exception::InvalidValue if @p type is SIZE_OF_RESOLUTIONTYPE
     */
@@ -201,7 +201,7 @@ public:
     /**
      @brief Convert a string to a ResolutionType enum
 
-     @param name The string name to convert
+     @param[in] name The string name to convert
      @return The corresponding ResolutionType enum value
      @throws Exception::InvalidValue if @p name is not found in NamesOfResolutionType[]
     */
@@ -210,7 +210,7 @@ public:
     /**
      @brief Convert a ScanDirection enum to its string representation
 
-     @param direction The scan direction enum value to convert
+     @param[in] direction The scan direction enum value to convert
      @return Reference to the string representation
      @throws Exception::InvalidValue if @p direction is SIZE_OF_SCANDIRECTION
     */
@@ -219,7 +219,7 @@ public:
     /**
      @brief Convert a string to a ScanDirection enum
 
-     @param name The string name to convert
+     @param[in] name The string name to convert
      @return The corresponding ScanDirection enum value
      @throws Exception::InvalidValue if @p name is not found in NamesOfScanDirection[]
     */
@@ -228,7 +228,7 @@ public:
     /**
      @brief Convert a ScanLaw enum to its string representation
 
-     @param law The scan law enum value to convert
+     @param[in] law The scan law enum value to convert
      @return Reference to the string representation
      @throws Exception::InvalidValue if @p law is SIZE_OF_SCANLAW
     */
@@ -237,7 +237,7 @@ public:
     /**
      @brief Convert a string to a ScanLaw enum
 
-     @param name The string name to convert
+     @param[in] name The string name to convert
      @return The corresponding ScanLaw enum value
      @throws Exception::InvalidValue if @p name is not found in NamesOfScanLaw[]
     */
@@ -246,7 +246,7 @@ public:
     /**
      @brief Convert a ReflectronState enum to its string representation
 
-     @param state The reflectron state enum value to convert
+     @param[in] state The reflectron state enum value to convert
      @return Reference to the string representation
      @throws Exception::InvalidValue if @p state is SIZE_OF_REFLECTRONSTATE
     */
@@ -255,7 +255,7 @@ public:
     /**
      @brief Convert a string to a ReflectronState enum
 
-     @param name The string name to convert
+     @param[in] name The string name to convert
      @return The corresponding ReflectronState enum value
      @throws Exception::InvalidValue if @p name is not found in NamesOfReflectronState[]
     */

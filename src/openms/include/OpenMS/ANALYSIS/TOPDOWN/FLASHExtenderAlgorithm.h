@@ -1,9 +1,9 @@
-// Copyright (c) 2002-2024, The OpenMS Team -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
 //
 // --------------------------------------------------------------------------
-// $Maintainer: Kyowon Jeong$
-// $Authors: Kyowon Jeong$
+// $Maintainer: Kyowon Jeong $
+// $Authors: Kyowon Jeong $
 // --------------------------------------------------------------------------
 
 #pragma once
@@ -15,6 +15,7 @@
 #include <OpenMS/CHEMISTRY/ResidueModification.h>
 #include <OpenMS/DATASTRUCTURES/DefaultParamHandler.h>
 #include <OpenMS/FORMAT/FASTAFile.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/METADATA/ProteinHit.h>
 #include <algorithm>
 #include <functional>
@@ -67,7 +68,7 @@ public:
    */
   void run(std::vector<ProteinHit>& hits,
            const DeconvolvedSpectrum& dspec, const std::vector<int>& spec_vec, const std::vector<std::vector<int>>& vec_pro,
-           const std::vector<std::vector<int>>& rev_vec_pro, const std::vector<FLASHHelperClasses::Tag>& tags, double ppm, bool multiple_hits_per_spec);
+           const std::vector<std::vector<int>>& rev_vec_pro, const std::vector<TopDownHelperClasses::Tag>& tags, double ppm, bool multiple_hits_per_spec);
 
   /// names of the variable modifications, in the order of the var_mod_penalty parameter
   std::vector<std::string> getVariableModificationNames() const
@@ -258,9 +259,9 @@ private:
     /// vertices already reached when building the DAG. A set, not a bitset over the whole vertex space: that space (spectrum nodes x
     /// protein positions x modification counts x path scores) takes tens to hundreds of MB per hit while only ~10^2-10^4 vertices are
     /// reached.
-    FLASHHelperClasses::VisitedVertexSet visited_;
+    TopDownHelperClasses::VisitedVertexSet visited_;
     /// The DAG consisting of paths representing proteoforms
-    FLASHHelperClasses::DAG dag_;
+    TopDownHelperClasses::DAG dag_;
     /// We perform three times of extensions - for suffix, for prefix, and for both termini
     int mode_;
     /// For each mode, information on each mass should be kept. These retain the information of each mass
@@ -466,7 +467,7 @@ private:
 
   /// of the placements @p positions of @p tag on @p seq (by its letters), those whose residues, with the fixed modifications @p fixed
   /// (position in @p seq, mass), have the mass span of the tag's masses; a tag with lowercase letters is only kept off fixed residues
-  void keepFixedConsistentPlacements_(const std::string& seq, const FLASHHelperClasses::Tag& tag, const std::vector<std::pair<int, double>>& fixed,
+  void keepFixedConsistentPlacements_(const std::string& seq, const TopDownHelperClasses::Tag& tag, const std::vector<std::pair<int, double>>& fixed,
                                       std::vector<int>& positions) const;
 
   /**
@@ -485,7 +486,7 @@ private:
    * @param[in] within_margin_only if true, @p alternative ranks only the distinct proteoforms within that margin (at least the best one)
    */
   void run_(const ProteinHit& hit, HitInformation& hi,
-            const std::vector<FLASHHelperClasses::Tag>& matched_tags, std::vector<std::pair<bool, std::vector<int>>>& tag_positions,
+            const std::vector<TopDownHelperClasses::Tag>& matched_tags, std::vector<std::pair<bool, std::vector<int>>>& tag_positions,
             std::map<int, std::vector<Size>>& all_paths_per_mode, int max_mod_cntr_for_last_mode, int alternative, int& alternatives,
             int* alternatives_in_margin = nullptr, bool within_margin_only = false); // per hit
 
@@ -593,7 +594,7 @@ private:
   void loadCleavageTables_();
   std::vector<double> suffix_shifts_;
   std::vector<ProteinHit> proteoform_hits_;
-  double tol_;
+  double tol_ = 0; ///< set by run()
 
   bool skip_precursor_inference_ = true;
   /// set MatchedMassIndices on every proteoform hit (setReportMatchedMasses)

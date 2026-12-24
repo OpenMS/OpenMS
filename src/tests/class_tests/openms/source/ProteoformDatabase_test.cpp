@@ -15,6 +15,7 @@
 #include <OpenMS/ANALYSIS/TOPDOWN/MassLadderAlgorithm.h>
 #include <OpenMS/CHEMISTRY/Residue.h>
 #include <OpenMS/FORMAT/FLASHTnTFile.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/CHEMISTRY/ResidueDB.h>
 #include <algorithm>
 ///////////////////////////
@@ -327,7 +328,7 @@ START_SECTION(FLASHTaggerAlgorithm::fillMatchedPositionsAndFlankingMassDiffs wit
   // N6-acetyl-K at position 1: the flanking residue mass of a tag after it includes the acetyl
   const std::string seq = "AKPEPTLDE";
   const double ak = residueSum("AK"), acetyl = 42.010565;
-  const FLASHHelperClasses::Tag tag("PEP", ak + acetyl, -1, {100.0, 197.0, 326.0, 423.0}, {1, 1, 1, 1}, 1);
+  const TopDownHelperClasses::Tag tag("PEP", ak + acetyl, -1, {100.0, 197.0, 326.0, 423.0}, {1, 1, 1, 1}, 1);
   std::vector<int> positions;
   std::vector<double> masses;
   FLASHTaggerAlgorithm::fillMatchedPositionsAndFlankingMassDiffs(positions, masses, -1, seq, tag);

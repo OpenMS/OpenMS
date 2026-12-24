@@ -1,4 +1,4 @@
-// Copyright (c) 2002-2026, The OpenMS Team -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
 //
 // --------------------------------------------------------------------------
@@ -9,6 +9,7 @@
 #pragma once
 
 #include <OpenMS/ANALYSIS/TOPDOWN/DeconvolvedSpectrum.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/DATASTRUCTURES/DefaultParamHandler.h>
 #include <cstdint>
 #include <limits>
@@ -19,40 +20,13 @@
 
 namespace OpenMS
 {
-/// an allocator whose value-less construction leaves the element uninitialized (resize without zero-filling), for buffers that are
-/// written in full before they are read
-template<class T>
-struct DefaultInitAllocator : std::allocator<T>
-{
-  template<class U>
-  struct rebind
-  {
-    using other = DefaultInitAllocator<U>;
-  };
-  DefaultInitAllocator() noexcept = default;
-  template<class U>
-  DefaultInitAllocator(const DefaultInitAllocator<U>&) noexcept
-  {
-  }
-  template<class U>
-  void construct(U* p) noexcept(std::is_nothrow_default_constructible<U>::value)
-  {
-    ::new (static_cast<void*>(p)) U;
-  }
-  template<class U, class... Args>
-  void construct(U* p, Args&&... args)
-  {
-    ::new (static_cast<void*>(p)) U(std::forward<Args>(args)...);
-  }
-};
-
 /**
 @brief Gapped tags: protein candidates and anchors for spectra in which no sequence tag is found.
 
 A gapped tag is a path of deconvolved masses whose consecutive differences are sums of one or more residues. It lands at a residue
 position of a protein when windows starting there have masses matching every offset of the tag from its lowest mass (read as a
 prefix series) or from its highest mass (read as a suffix series). A landing is returned as protein, first and one-past-last
-residue, and the tag masses, which is what the extension needs to anchor a path (FLASHHelperClasses::Tag with an explicit length).
+residue, and the tag masses, which is what the extension needs to anchor a path (TopDownHelperClasses::Tag with an explicit length).
 
 Port of GappedFiltration (T. D. Mueller, https://github.com/t0mdavid-m/GappedFiltration) following its C++ form GappedFiltrationPP
 (O. Kohlbacher, https://github.com/okohlbacher/GappedFiltrationPP): every window of 1 to max_gap_mass / 57 residues is binned by mass
@@ -86,6 +60,7 @@ public:
   /// index the protein sequences; residues other than the 20 standard ones end every window containing them. With @p fixed (per
   /// sequence, (position, mass) of its fixed modifications; ProteoformDatabase::fixedMasses), the window masses and the flanking masses
   /// of the landings include them; the residue sums of the gaps (plausibility) do not.
+  /// @throws Exception::InvalidSize if the sequences have 4294967295 (2^32 - 1) residues or more: positions are 32-bit numbers
   void buildIndex(const std::vector<std::string>& protein_seqs, const std::vector<std::vector<std::pair<int, double>>>* fixed = nullptr);
 
   /**

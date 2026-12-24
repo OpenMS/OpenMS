@@ -1543,13 +1543,22 @@ namespace OpenMS
       else
       {
         // there's no "PeptideHit::operator<" defined, so we can't use a set nor
-        // "sort" + "unique" from the standard library:
-        for (PeptideHit& hit : pep.getHits())
+        // "sort" + "unique" from the standard library.
+        // Decide which hits to keep before moving any of them: PeptideHit::operator== can throw (getRank() on an
+        // invalid "rank" meta value), and the input must stay intact in that case.
+        vector<PeptideHit>& hits = pep.getHits();
+        vector<Size> keep; // indices of the first occurrences
+        for (Size i = 0; i < hits.size(); ++i)
         {
-          if (find(filtered_hits.begin(), filtered_hits.end(), hit) == filtered_hits.end())
+          if (none_of(keep.begin(), keep.end(), [&](Size k) { return hits[k] == hits[i]; }))
           {
-            filtered_hits.push_back(std::move(hit));
+            keep.push_back(i);
           }
+        }
+        filtered_hits.reserve(keep.size());
+        for (Size k : keep)
+        {
+          filtered_hits.push_back(std::move(hits[k]));
         }
       }
       pep.getHits().swap(filtered_hits);

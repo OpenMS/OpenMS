@@ -112,7 +112,7 @@ namespace OpenMS
     allMask |= bigLetterMask;
     simde__m128i smallLetterMask = simde_mm_andnot_si128(allMask, simde_mm_cmplt_epi8(data, simde_mm_set1_epi8('z' + 1)));
 
-    // match ASCII characters with coresponding Base64 codes:
+    // match ASCII characters with corresponding Base64 codes:
     data = (plusMask & simde_mm_set1_epi8(62)) | (slashMask & simde_mm_set1_epi8(63)) | (numberMask & simde_mm_add_epi8(data, simde_mm_set1_epi8(4))) |
            (bigLetterMask & simde_mm_sub_epi8(data, simde_mm_set1_epi8(65))) | // ASCII 'A' is 65, Base64 'A' is 0
            (smallLetterMask & simde_mm_sub_epi8(data, simde_mm_set1_epi8(71)));

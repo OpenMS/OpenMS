@@ -555,7 +555,7 @@ START_SECTION(([EXTRA] exportToArrow - a merged run without groups does not abor
 {
   // The id_merge_index refusal is scoped to the PSMs the export actually reads. Input that
   // contributes no protein group must not be able to abort an export it has no say in --
-  // e.g. BayesianProteinInference_test.idXML, which has two spectra_data paths, nine PSMs,
+  // e.g. a merged idXML with two spectra_data paths, nine PSMs,
   // no id_merge_index and no groups.
   ProteinIdentification empty_groups;
   empty_groups.setIdentifier("PI_0");

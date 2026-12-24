@@ -203,9 +203,9 @@ public:
             ConsensusMap or multi-file workflows), use the overload that takes
             IdentifierMSRunMapper to automatically resolve the correct source file.
 
-      @param ms_run_name Name of the MS run file (e.g., "sample.mzML")
-      @param dataset_id ProteomeXchange dataset identifier (e.g., "PXD000561") or "local" for unpublished data
-      @param include_interpretation If true and hits are available, include peptide sequence/charge from first hit
+      @param[in] ms_run_name Name of the MS run file (e.g., "sample.mzML")
+      @param[in] dataset_id ProteomeXchange dataset identifier (e.g., "PXD000561") or "local" for unpublished data
+      @param[in] include_interpretation If true and hits are available, include peptide sequence/charge from first hit
 
       @return USI object representing this PeptideIdentification
     */
@@ -229,10 +229,10 @@ public:
       @note ProteinIdentification::Mapping is a type alias for IdentifierMSRunMapper,
             so either can be used interchangeably.
 
-      @param mapping IdentifierMSRunMapper object that maps identifiers to MS run paths
+      @param[in] mapping IdentifierMSRunMapper object that maps identifiers to MS run paths
                      (constructed from vector of ProteinIdentifications)
-      @param dataset_id ProteomeXchange dataset identifier (e.g., "PXD000561") or "local" for unpublished data
-      @param include_interpretation If true and hits are available, include peptide sequence/charge from first hit
+      @param[in] dataset_id ProteomeXchange dataset identifier (e.g., "PXD000561") or "local" for unpublished data
+      @param[in] include_interpretation If true and hits are available, include peptide sequence/charge from first hit
 
       @return USI object (may be invalid if spectrum reference or mapping is missing)
     */

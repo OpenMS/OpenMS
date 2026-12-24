@@ -1,13 +1,14 @@
-// Copyright (c) 2002-2024, The OpenMS Team -- EKU Tuebingen, ETH Zurich, and FU Berlin
+// Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
 //
 // --------------------------------------------------------------------------
 // $Maintainer: Kyowon Jeong $
-// $Authors: Kyowon Jeong$
+// $Authors: Kyowon Jeong $
 // --------------------------------------------------------------------------
 
 #include <OpenMS/ANALYSIS/TOPDOWN/DeconvolvedSpectrum.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHTaggerAlgorithm.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #ifdef _OPENMP
   #include <omp.h>
 #else
@@ -156,7 +157,7 @@ inline int FLASHTaggerAlgorithm::getLevel_(Size vertex) const
          % (max_tag_length_ + 1);
 }
 
-void FLASHTaggerAlgorithm::constructDAG_(FLASHHelperClasses::DAG& dag,
+void FLASHTaggerAlgorithm::constructDAG_(TopDownHelperClasses::DAG& dag,
                                          const std::vector<double>& mzs,
                                          const std::vector<int>& scores,
                                          int length,
@@ -288,6 +289,7 @@ FLASHTaggerAlgorithm::FLASHTaggerAlgorithm(): DefaultParamHandler("FLASHTaggerAl
 
 FLASHTaggerAlgorithm::FLASHTaggerAlgorithm(const FLASHTaggerAlgorithm& other): DefaultParamHandler(other), ProgressLogger(other)
 {
+  updateMembers_(); // the members set from the parameters
 }
 
 FLASHTaggerAlgorithm& FLASHTaggerAlgorithm::operator=(const FLASHTaggerAlgorithm& rhs)
@@ -295,6 +297,7 @@ FLASHTaggerAlgorithm& FLASHTaggerAlgorithm::operator=(const FLASHTaggerAlgorithm
   if (this == &rhs) return *this;
 
   DefaultParamHandler::operator=(rhs);
+  updateMembers_(); // the members set from the parameters
   return *this;
 }
 
@@ -442,6 +445,7 @@ void FLASHTaggerAlgorithm::updateMembers_()
 void FLASHTaggerAlgorithm::run(const DeconvolvedSpectrum& deconvolved_spectrum, double ppm)
 {
   // setLogType(CMD);
+  tags_.clear(); // the tags of an earlier run are those of another spectrum
   if (deconvolved_spectrum.empty() || deconvolved_spectrum.isDecoy()) return;
 
   for (int mode = 0; mode < (common_shifts_.empty() ? 3 : 1); mode++)
@@ -483,8 +487,8 @@ void FLASHTaggerAlgorithm::generateTags_(const DeconvolvedSpectrum& dspec, doubl
   getTags_(mzs, scores, dspec.getScanNumber(), ppm, mode);
 }
 
-void FLASHTaggerAlgorithm::updateTagSet_(std::set<FLASHHelperClasses::Tag>& tag_set,
-                                         std::map<std::string, std::vector<FLASHHelperClasses::Tag>>& seq_tag,
+void FLASHTaggerAlgorithm::updateTagSet_(std::set<TopDownHelperClasses::Tag>& tag_set,
+                                         std::map<std::string, std::vector<TopDownHelperClasses::Tag>>& seq_tag,
                                          const std::vector<Size>& path,
                                          const std::vector<double>& mzs,
                                          const std::vector<int>& scores,
@@ -560,7 +564,7 @@ void FLASHTaggerAlgorithm::updateTagSet_(std::set<FLASHHelperClasses::Tag>& tag_
     }
     if (pass)
     {
-      const auto direct_tag = FLASHHelperClasses::Tag(seq, flanking_mass, -1, tag_mzs, tag_scores, scan);
+      const auto direct_tag = TopDownHelperClasses::Tag(seq, flanking_mass, -1, tag_mzs, tag_scores, scan);
       tag_set.insert(direct_tag);
       seq_tag[seq].push_back(direct_tag);
     }
@@ -580,7 +584,7 @@ void FLASHTaggerAlgorithm::updateTagSet_(std::set<FLASHHelperClasses::Tag>& tag_
     }
     if (pass)
     {
-      const auto reverse_tag = FLASHHelperClasses::Tag(rev_seq, -1, flanking_mass, rev_tag_mzs, rev_tag_scores, scan);
+      const auto reverse_tag = TopDownHelperClasses::Tag(rev_seq, -1, flanking_mass, rev_tag_mzs, rev_tag_scores, scan);
       tag_set.insert(reverse_tag);
       seq_tag[rev_seq].push_back(reverse_tag);
     }
@@ -640,17 +644,17 @@ void FLASHTaggerAlgorithm::getTags_(const std::vector<double>& mzs, const std::v
   min_path_score_ = std::min(min_path_score_, min_vertex_score * (min_tag_length_ - 2));
   min_path_score_ = std::max(0, min_path_score_);
 
-  std::set<FLASHHelperClasses::Tag> tagSet;
-  std::map<std::string, std::vector<FLASHHelperClasses::Tag>> seq_tag;
+  std::set<TopDownHelperClasses::Tag> tagSet;
+  std::map<std::string, std::vector<TopDownHelperClasses::Tag>> seq_tag;
 
   for (int length = min_tag_length_; length <= max_tag_length_; length++)
   {
     auto tag_count = max_tag_counts_[std::min((int)max_tag_counts_.size() - 1, length)];
-    FLASHHelperClasses::DAG dag(_mzs.size() * (1 + max_tag_length_) * (1 + max_gap_count_) * (1 + (consider_diff_ion_jumps_ ? 1 : 0))
+    TopDownHelperClasses::DAG dag(_mzs.size() * (1 + max_tag_length_) * (1 + max_gap_count_) * (1 + (consider_diff_ion_jumps_ ? 1 : 0))
                                 * (1 + max_path_score_ - min_path_score_));
     constructDAG_(dag, _mzs, _scores, length, ppm, mode);
 
-    std::set<FLASHHelperClasses::Tag> _tagSet;
+    std::set<TopDownHelperClasses::Tag> _tagSet;
     for (int score = max_path_score_; score >= min_path_score_ && (int)_tagSet.size() < tag_count; score--)
     {
       std::vector<std::vector<Size>> all_paths;
@@ -681,7 +685,7 @@ void FLASHTaggerAlgorithm::getTags_(const std::vector<double>& mzs, const std::v
     }
   }
 
-  std::sort(tags_.begin(), tags_.end(), [](const FLASHHelperClasses::Tag& a, const FLASHHelperClasses::Tag& b) {
+  std::sort(tags_.begin(), tags_.end(), [](const TopDownHelperClasses::Tag& a, const TopDownHelperClasses::Tag& b) {
     return a.getLength() == b.getLength()
              ? (a.getScore() == b.getScore()
                   ? (a.getUppercaseSequence() == b.getUppercaseSequence()
@@ -1018,7 +1022,7 @@ void FLASHTaggerAlgorithm::runMatchingExact(std::vector<ProteinHit>& hits,
   }
 }
 
-void FLASHTaggerAlgorithm::fillTags(std::vector<FLASHHelperClasses::Tag>& tags, int tag_length) const
+void FLASHTaggerAlgorithm::fillTags(std::vector<TopDownHelperClasses::Tag>& tags, int tag_length) const
 {
   for (const auto& tag : tags_)
   {
@@ -1056,7 +1060,7 @@ void FLASHTaggerAlgorithm::fillMatchedPositionsAndFlankingMassDiffs(std::vector<
                                                                    std::vector<double>& masses,
                                                                    double flanking_mass_tol,
                                                                    const std::string& seq, //
-                                                                   const FLASHHelperClasses::Tag& tag,
+                                                                   const TopDownHelperClasses::Tag& tag,
                                                                    const std::vector<std::pair<int, double>>* fixed)
 {
   // the summed fixed modification masses of the residues [begin, end) of seq

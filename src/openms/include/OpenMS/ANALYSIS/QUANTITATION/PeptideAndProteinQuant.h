@@ -192,7 +192,7 @@ public:
     /**
          @brief Compute protein abundances.
 
-         Peptide abundances must be computed first with quantifyPeptides(). Optional protein inference information (e.g. BasicProteinInference or Epifany) can be supplied via @p proteins.
+         Peptide abundances must be computed first with quantifyPeptides(). Optional protein inference information (e.g. BasicProteinInference) can be supplied via @p proteins.
          
          @param[in] proteins Optional protein inference information
     */

@@ -13,7 +13,6 @@
 #include <OpenMS/ANALYSIS/ID/AScore.h>
 #include <OpenMS/ANALYSIS/ID/AccurateMassSearchEngine.h>
 #include <OpenMS/ANALYSIS/ID/BasicProteinInferenceAlgorithm.h>
-#include <OpenMS/ANALYSIS/ID/BayesianProteinInferenceAlgorithm.h>
 #include <OpenMS/ANALYSIS/ID/FIAMSDataProcessor.h>
 #include <OpenMS/ANALYSIS/ID/FalseDiscoveryRate.h>
 #include <OpenMS/ANALYSIS/ID/IDDecoyProbability.h>
@@ -325,7 +324,6 @@ int main()
 
   DOCME(AScore);
   DOCME(BasicProteinInferenceAlgorithm);
-  DOCME(BayesianProteinInferenceAlgorithm);
   DOCME(TransitionPQPFile);
   DOCME(BiGaussFitter1D);
   DOCME(BiGaussModel);
