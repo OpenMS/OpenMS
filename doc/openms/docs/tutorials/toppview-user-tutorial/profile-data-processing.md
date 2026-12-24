@@ -21,21 +21,7 @@ using the **Resampler** tool.
 ## Picking peaks with a PeakPicker
 
 The **PeakPicker** tools allow for picking peaks in profile data. Currently, there are two different TOPP tools
-available, PeakPickerWavelet and PeakPickerHiRes.
-
-### PeakPickerWavelet
-
-This peak picking algorithm uses the continuous wavelet transform of a raw data signal to detect mass peaks. Afterwards
-a given asymmetric peak function is fitted to the raw data and important peak parameters (e.g. `fwhm`) are extracted. In
-an optional step these parameters can be optimized using a non-linear optimization method.
-
-The algorithm is described in detail in Lange et al. (2006) Proc. PSB-06.
-
-- **Input Data**: profile data (low/medium resolution)
-- **Application**: This algorithm was designed for low and medium resolution data. It can also be applied to
-  high-resolution data, but can be slow on large datasets.
-
-See the `PeakPickerCWT` class documentation for a parameter list.
+available for the m/z dimension, PeakPickerHiRes and PeakPickerIterative.
 
 ### PeakPickerHiRes
 
@@ -53,6 +39,17 @@ Please notice that this method is still **experimental** since it has not been t
   quickly.
 
   See the `PeakPickerHiRes` class documentation for a parameter list.
+
+### PeakPickerIterative
+
+This peak-picking algorithm uses the PeakPickerHiRes to find candidate peaks. It then improves the center and the borders
+of each peak iteratively, and removes peaks that lie within the borders of other peaks. The reported intensity is the
+area under the peak.
+
+- **Input Data**: profile data (high resolution)
+- **Application**: This algorithm was designed for TOF-MS data and mainly tested on high-resolution TOF-MS data.
+
+See the `PeakPickerIterative` class documentation for a parameter list.
 
 ## Finding the right parameters for the NoiseFilters, the BaselineFilter and the PeakPickers
 
