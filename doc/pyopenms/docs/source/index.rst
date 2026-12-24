@@ -21,7 +21,7 @@ pyOpenMS facilitates the execution of common tasks in proteomics (and other fiel
 - Interaction with common tools in proteomics and metabolomics:
 
   - Search engines such as Comet, Mascot, MSGF+, MSFragger, SpectraST, Sage
-  - Post-processing tools such as Percolator, MSstats, Epiphany
+  - Post-processing tools such as Percolator, MSstats
   - Metabolomics tools such as SIRIUS, CSI:FingerId
 
 

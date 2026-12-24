@@ -1,25 +1,33 @@
 Calibration
 ===========
 
-OpenMS offer two calibration methods: an internal and an external calibration. Both can handle peak data as well as
-profile data. To calibrate profile data, a peak picking step is necessary, the important parameters can be set via the
-ini-file. If you have already picked data, don't forget the `-peak_data` flag.
+OpenMS offers two tools for mass calibration: an external and an internal calibration. **InternalCalibration** needs
+picked (centroided) data. **ExternalCalibration** works on both profile and picked data.
 
-The external calibration (**TOFCalibration**) is used to convert flight times into m/z values with the help of external
-calibrant spectra containing e.g. a polymer like polylysine. For the calibrant spectra, the calibration constants the
-machine uses need to be known as well as the expected masses. Then a quadratic function is fitted to convert the flight
-times into m/z-values.
+The external calibration (**ExternalCalibration**) applies a calibration function that you already know, e.g. from
+calibrant spectra measured on the same instrument. The function gives the mass error in ppm and can be constant
+(`-offset`), linear (`-slope`) or quadratic (`-power`) in m/z. It is the same for all spectra.
 
-The internal calibration (**InternalCalibration**) uses reference masses in the spectra to correct the m/z-values
-using a linear function.
+The internal calibration (**InternalCalibration**) uses reference masses in the spectra to correct the m/z values
+using a linear or quadratic function. The reference masses are either peptide identifications (`-cal:id_in`) or lock
+masses (`-cal:lock_in`). By default, a function is fitted for each spectrum from the reference masses in a retention time
+window around it (`-RT_chunking`), so it can also correct an error that changes over time.
+A linear function needs at least two reference peaks in this window, a quadratic one at least three.
 
-In a typical setting one would first pick the TOF-data, then perform the TOFCalibration and then the InternalCalibration:
+In a typical setting one would first pick the data, then correct a known mass error with ExternalCalibration, and then
+perform the InternalCalibration:
 
 ```bash
-PeakPickerWavelet -in raw_tof.mzML -out picked_tof.mzML -ini pp.ini
-TOFCalibration -in picked_tof.mzML -out picked.mzML -ext_calibrants ext_cal.mzML
-               -ref_masses ext_cal_masses
-               -tof_const tof_conv_consts -peak_data
-InternalCalibration -in picked.mzML -out picked_calibrated.mzML
-                    -ref_masses internal_calibrant_masses -peak_data
+PeakPickerHiRes -in raw.mzML -out picked.mzML
+ExternalCalibration -in picked.mzML -out picked_ext.mzML -offset -5
+InternalCalibration -in picked_ext.mzML -out picked_calibrated.mzML -cal:lock_in lock_masses.csv
+```
+
+An `-offset` of `-5` means that the observed m/z values are 5 ppm too small. They are increased by 5 ppm.
+
+Each line of `lock_masses.csv` holds the m/z, the MS level and the charge of one lock mass, separated by commas:
+
+```
+# lock mass at 574 m/z at MS1 with charge 2
+574.345, 1, 2
 ```

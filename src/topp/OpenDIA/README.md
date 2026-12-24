@@ -13,7 +13,8 @@ The OpenDIA-specific options are grouped into the `library`, `fasta_library`, `c
 
 ### Several runs at the same time
 
-OpenDIA can analyse several runs of one call at the same time. Each run gets an equal share of `-threads`. The results
+OpenDIA can analyse several runs of one call at the same time. Each run gets an equal share of `-threads`. When no run
+waits any more, the runs that are left share all threads from their next search or scoring step on. The results
 do not depend on the number of runs at the same time: each run has its own data and options, and the cross-run reports
 get the runs in input order.
 
@@ -109,6 +110,8 @@ A precursor that is not a claimant has no rank, so every claimant ranks above it
 forms. A precursor cannot claim from a window of its own family. The rule uses no label other than the survey
 q-value. It does not use the target or decoy status. Thus targets and decoys compete with the same chance, and the
 paired target-decoy competition stays valid.
+The cross-run pass has its own claimants: the pair winners of the run's earlier result at q ≤ 0.01, ranked by their
+score there.
 
 Decoys come from the library, or with `-library:decoys predict` (`-library:decoy_model_dir`, `-library:decoy_cache`) pseudo-reversed decoys are
 predicted like the targets, matching each precursor charge's fragment-charge cap from the library's annotated detecting target `b`/`y` transitions
@@ -204,7 +207,7 @@ analysis table. Search fragments retain only m/z, intensity and the numeric tran
 sets are interned, and folds, pair hashes, decoy partners and sibling groups are computed once. A separate scoring
 library is streamed into the twelve lowest transition IDs per precursor, not retained as another library. Calibration
 and trace collectors read indexed coordinates. Search applies calibration and RT corrections on the fly, without
-copying the library for either pass. RT refinement keeps feature rows only for its training IDs and predicts the
+copying the library for any pass. RT refinement keeps feature rows only for its training IDs and predicts the
 remaining rows individually. The first PQP read still materializes the source library to create the automatic cache.
 
 Across runs, a precursor's global q-value comes from its best run score, by paired target-decoy competition.
@@ -340,7 +343,7 @@ the same module directories, with no `OpenDIA` prefix on header or implementatio
 | `workflow/` | `Workflow`, `FastaWorkflow`, `CrossRunRT`, `RunPool`, `RunLog`, `RunDataError`, `SurveyModel` |
 | `library/` | `Library`, `LibraryParquet` |
 | `library/openswath/` | `OpenSwathFormats` (the OpenSWATH file-format boundary: TSV and PQP reader/writer) |
-| `library/preparation/` | `Assay`, `DecoySequences`, `AssayPrediction`, `Preparation`, `FastaLibrary` |
+| `library/preparation/` | `Assay`, `DecoySequences`, `AssayPrediction`, `PredictionStore`, `Preparation`, `FastaLibrary` |
 | `io/` | `SpectrumCache`, `PeakMapExport` |
 | `results/` | `Annotations`, `EntityInference`, `Quantification`, `QpxExport`, `ReportExport` |
 | `calibration/` | `Calibration`, `RTMap`, `RTRefine` |
