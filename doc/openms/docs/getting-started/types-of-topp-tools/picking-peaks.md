@@ -4,21 +4,23 @@ Picking Peaks
 For low resolution data, consider to smooth the data first ([Smoothing raw data](/tutorials/toppview-user-tutorial/smoothing-raw-data.md)) and subtract
 the baseline ([Subtracting a baseline from a spectrum](/tutorials/toppview-user-tutorial/subtracting-a-baseline-from-a-spectrum.md)) before peak picking.
 
-There are two types of PeakPickers: the **PeakPickerWavelet** and one especially suited for high resolution data (**PeakPickerHiRes**). This tutorial explains the PeakPickerWavelet. Use the file `peakpicker_tutorial_2.mzML` from the examples data (select **File** > **Open example data**).
+TOPP offers these tools for picking peaks:
 
-The main parameters are the peak width and the minimal signal to noise ratio for a peak to be picked. If you don't know
-the approximate `fwhm` of peaks, use the estimation included in the PeakPickerWavelet, set the flag `estimate_peak_width`
-to `true`. After applying the PeakPickerWavelet, observe which peak width was estimated and used for peak picking in the
-log window.
+| Tool | Description |
+|------|-------------|
+| `PeakPickerHiRes` | Picks peaks in high-resolution profile data (e.g. Orbitrap, FT-ICR). |
+| `PeakPickerIterative` | Starts from the peaks of PeakPickerHiRes and iteratively improves their centers and borders. Tested mainly on high-resolution TOF data. |
+| `PeakPickerIM` | Picks peaks in the ion mobility dimension of LC-IMS-MS data. |
 
-To estimate the peak width, use the [measuring too](/getting-started/visualize-with-openms/views-in-toppview.md#action-modes-and-their-uses) to determine
-the fwhm of one or several representative peaks.
+This tutorial explains the **PeakPickerHiRes**. Use the file `peakpicker_tutorial_2.mzML` from the examples data (select **File** > **Open example data**).
 
-If the peak picker delivers only a few peaks even though the `peak_with` and `signal_to_noise` parameters are set to
-good values, consider changing the advanced parameter `fwhm_lower_bound_factor` to a lower value. All peaks with a lower
-`fwhm` than `fwhm_lower_bound_factor` \* `peak_width` are discarded.
+The main parameter is the minimal signal-to-noise ratio for a peak to be picked (`algorithm:signal_to_noise`). The
+default of `0` turns the noise estimation off, so that all peaks are picked. If noise is picked as well, set it to a higher
+value, e.g. `1` or `2`.
 
-The following image shows a part of the spectrum with the picked peaks shown in green, the estimated peak width in the
-log window and the measured peak width.
+To store the width of each picked peak, set `algorithm:report_FWHM` to `true`. To check a width, use the
+[measuring tool](/getting-started/visualize-with-openms/views-in-toppview.md#action-modes-and-their-uses) to determine
+the `fwhm` of one or several representative peaks in the profile data.
 
-![TOPPView tools pp\_picked](/_images/tutorials/topp/TOPPView_tools_pp_picked.png)
+If the peak picker misses peaks, e.g. because data points are missing in the profile, consider raising the advanced
+parameters `algorithm:missing` and `algorithm:spacing_difference`.
