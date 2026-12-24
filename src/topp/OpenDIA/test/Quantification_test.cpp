@@ -475,6 +475,9 @@ int main()
           && std::isnan(peptide(tied, 0).runs[0].experiment_pep)
           && std::isnan(protein(tied, 1).runs[0].p_value),
         "all-tie statistics remain NA, not zero");
+  check(std::isnan(peptide(tied, 0).runs[0].pep) && protein(tied, 0).runs.size() == 1
+          && protein(tied, 0).runs[0].score >= 0 && protein(tied, 0).runs[0].score < 0.001,
+        "peptide without run PEP gives zero protein support and the protein keeps its run row");
 
   for (double bad : {-0.1, 1.1, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()})
   {
