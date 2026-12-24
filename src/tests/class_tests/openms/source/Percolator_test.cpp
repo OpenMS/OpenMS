@@ -1618,10 +1618,14 @@ START_SECTION([EXTRA] use_pi0: true or false forces pi0 and auto decides as the 
     std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return split.scores[a] > split.scores[b]; });
     std::vector<double> expected(order.size());
     size_t targets = 0, decoys = 0;
-    for (size_t k = 0; k < order.size(); ++k)
+    for (size_t k = 0; k < order.size();)
     {
-      ++(input.is_decoy[order[k]] ? decoys : targets);
-      expected[k] = std::min(1.0, static_cast<double>(decoys + 1) / static_cast<double>(std::max<size_t>(targets, 1)));
+      // PSMs with the same score count together (the merge of the folds makes some)
+      size_t end = k;
+      for (; end < order.size() && split.scores[order[end]] == split.scores[order[k]]; ++end) { ++(input.is_decoy[order[end]] ? decoys : targets); }
+      std::fill(expected.begin() + k, expected.begin() + end,
+                std::min(1.0, static_cast<double>(decoys + 1) / static_cast<double>(std::max<size_t>(targets, 1))));
+      k = end;
     }
     for (size_t k = order.size(); k-- > 1;) { expected[k - 1] = std::min(expected[k - 1], expected[k]); }
     size_t different = 0;
