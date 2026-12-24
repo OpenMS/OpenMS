@@ -45,10 +45,10 @@ to the output file name.
 
 To combine several files (e.g. DTA files) to an `mzML` file use the `FileMerger`:
 
-`FileMerger -in infile_list.txt -out outfile.mzML`
+`FileMerger -in infile1.dta infile2.dta -out outfile.mzML`
 
-The retention times of the scans can be generated, taken from the `infile_list.txt` or can be extracted from the DTA
-file names. See the FileMerger documentation for details.
+The retention times of the scans can be generated (`-raw:rt_auto`), given as a list (`-raw:rt_custom`) or extracted from
+the DTA file names (`-raw:rt_filename`). See the FileMerger documentation for details.
 
 ## Extracting part of the data from a file
 
@@ -56,7 +56,7 @@ To extract part of the data from an `mzML` file, use the `FileFilter` tool. It a
 intensity range or for MS level. To extract the MS/MS scans between retention time `100` and `1500`, use the following
 command:
 
-`FileFilter -in infile.mzML -levels 2 -rt 100:1500 -out outfile.mzML`
+`FileFilter -in infile.mzML -peak_options:level 2 -rt 100:1500 -out outfile.mzML`
 
 ## Conversion Between OpenMS XML Formats and Text Formats
 

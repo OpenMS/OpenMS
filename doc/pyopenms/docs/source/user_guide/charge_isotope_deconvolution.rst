@@ -213,12 +213,12 @@ which produces the following output
 .. code-block:: output
 
   140
-  41
+  45
 
   974.4572680576728 6200571.5
   974.4589691256419 3215808.75
 
-As we can see, the algorithm has reduced :math:`140` peaks to :math:`41` deisotoped peaks. It
+As we can see, the algorithm has reduced :math:`140` peaks to :math:`45` deisotoped peaks. It
 also has identified a molecule with a singly charged mass of  :math:`974.45\ Da` as the most intense peak in the
 data (base peak).
 

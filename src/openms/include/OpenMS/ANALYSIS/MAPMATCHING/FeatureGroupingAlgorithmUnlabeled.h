@@ -30,8 +30,8 @@ namespace OpenMS
 
       @note The two ways are NOT equivalent in their output. "group" performs additional
             post-processing on the result (transfer of protein identifications, re-indexing of
-            unassigned peptide identifications, and canonical sorting via
-            sortByQuality()/sortByMaps()/sortBySize()). The incremental path
+            unassigned peptide identifications, and canonical sorting by
+            position, then size, maps and quality). The incremental path
             (b) returns the raw pairfinder result via getResultMap() without any of this
             post-processing; callers must perform it themselves if needed (see TOPP FeatureLinkerUnlabeled).
 

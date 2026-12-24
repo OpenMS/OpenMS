@@ -86,7 +86,7 @@ Depending on the input file type, additional specific operations are possible:
 - consensusXML
     - filter by size (number of elements in consensus features)
     - filter by consensus feature charge
-    - filter by map (extracts specified maps and re-evaluates consensus centroid)@n e.g. FileFilter -map 2 3 5 -in file1.consensusXML -out file2.consensusXML@n If a single map is specified, the feature itself can be extracted.@n e.g. FileFilter -map 5 -in file1.consensusXML -out file2.featureXML
+    - filter by map (extracts specified maps and re-evaluates consensus centroid)@n e.g. FileFilter -consensus:map 2 3 5 -in file1.consensusXML -out file2.consensusXML@n If a single map is specified, the feature itself can be extracted.@n e.g. FileFilter -consensus:map 5 -in file1.consensusXML -out file2.featureXML
 - featureXML / consensusXML:
 - remove items with a certain meta value annotation. Allowing for >, < and = comparisons. List types are compared by length, not content. Integer, Double and std::string are compared using their build-in operators.
     - filter sequences, e.g. "LYSNLVER" or the modification "(Phospho)"@n e.g. FileFilter -id:sequences_whitelist Phospho -in file1.consensusXML -out file2.consensusXML
