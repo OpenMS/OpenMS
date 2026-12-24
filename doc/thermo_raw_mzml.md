@@ -74,7 +74,8 @@ order over all scans read, so they are the same whichever scans are selected.
 | Isolation target versus monoisotopic selection | `Precursor.getMZ()` is the selected ion; `isolation window target m/z` metadata preserves the target |
 | MSn hierarchy and SPS | Ordered precursor list with each precursor's `spectrum_ref`; ancestor descriptors retain their own references |
 | Collision energy | `normalized collision energy` precursor metadata in percent (`MS:1000138`) for HCD, CID and PQD; `collision energy` in eV (`MS:1000045`) on quadrupole instruments |
-| ETD reaction time | `ETD reaction time` precursor metadata in ms (an mzML userParam, PSI-MS has no term for it); such precursors have no collision energy |
+| ETD, UVPD and PTCR times | `ETD reaction time`, `UVPD activation time` and `PTR reaction time` precursor metadata in ms (mzML userParams, PSI-MS has no terms for them); such precursors have no collision energy |
+| Value of other activation types | `Thermo activation value` precursor metadata without a unit, e.g. for ECD |
 | Supplemental activation | Separate supplemental CID/HCD and `supplemental normalized collision energy` metadata (an mzML userParam, PSI-MS has no term for it); main activation remains distinct |
 | Full trailer | Acquisition `Thermo trailer extra`, JSON label/value pairs |
 | Embedded methods | Experiment `Thermo instrument methods`, JSON string array |
@@ -88,10 +89,10 @@ the instrument method, which is a normalized collision energy on ion trap and Or
 instruments. ThermoRawFileParser and msconvert write the same number as `MS:1000045` in
 eV. If a method sets absolute energies instead, the vendor library does not tell, and
 they are reported as normalized collision energies, too. The voltage that was applied
-is part of the full trailer on some instruments (`HCD Energy V:`).
+is part of the full trailer on some instruments (`HCD Energy V:` or `HCD Energy eV:`).
 
-For ETD, the vendor library returns the reaction time in ms in place of the energy
-(`etd53.99` in the filter string). msconvert reports no collision energy for ETD
+For ETD, UVPD and PTCR, the vendor library returns the reaction or activation time in ms in place of the energy
+(e.g. `etd53.99` in the filter string). msconvert reports no collision energy for ETD
 scans, but writes this time as collision energy in eV if the scan has a supplemental
 activation (EThcD, ETciD). ThermoRawFileParser reports the supplemental activation only.
 

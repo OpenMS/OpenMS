@@ -108,38 +108,34 @@ START_SECTION((static bool isSRM(const std::string& filter)))
 }
 END_SECTION
 
-START_SECTION((static bool hasNormalizedEnergy(const ThermoReaction& reaction, const std::string& analyzer)))
+START_SECTION((static ThermoActivationValue activationValue(const ThermoReaction& reaction, const std::string& analyzer)))
 {
-  ThermoReaction reaction;
+  auto test = [&](const char* type, const char* analyzer, const char* name, int unit)
+  {
+    ThermoReaction reaction;
+    reaction.activation = type;
+    const ThermoActivationValue value = ThermoRawFileMetadata::activationValue(reaction, analyzer);
+    TEST_EQUAL(value.name, name)
+    TEST_EQUAL(value.unit, unit)
+  };
   for (const char* type : {"HigherEnergyCollisionalDissociation", "CollisionInducedDissociation", "PQD"})
   {
-    reaction.activation = type;
     for (const char* analyzer : {"MassAnalyzerFTMS", "MassAnalyzerITMS", "MassAnalyzerASTMS"})
     {
-      TEST_TRUE(ThermoRawFileMetadata::hasNormalizedEnergy(reaction, analyzer))
+      test(type, analyzer, "normalized collision energy", 187); // percent
     }
     // quadrupole instruments use volts
-    TEST_FALSE(ThermoRawFileMetadata::hasNormalizedEnergy(reaction, "MassAnalyzerTQMS"))
-    TEST_FALSE(ThermoRawFileMetadata::hasNormalizedEnergy(reaction, "MassAnalyzerSQMS"))
+    test(type, "MassAnalyzerTQMS", "collision energy", 266); // electronvolt
+    test(type, "MassAnalyzerSQMS", "collision energy", 266);
   }
-  reaction.activation = "ElectronTransferDissociation";
-  TEST_FALSE(ThermoRawFileMetadata::hasNormalizedEnergy(reaction, "MassAnalyzerFTMS"))
-}
-END_SECTION
-
-START_SECTION((static bool hasReactionTime(const ThermoReaction& reaction)))
-{
-  ThermoReaction reaction;
-  for (const char* type : {"ElectronTransferDissociation", "NegativeElectronTransferDissociation"})
-  {
-    reaction.activation = type;
-    TEST_TRUE(ThermoRawFileMetadata::hasReactionTime(reaction))
-  }
-  for (const char* type : {"HigherEnergyCollisionalDissociation", "CollisionInducedDissociation", "ElectronCaptureDissociation"})
-  {
-    reaction.activation = type;
-    TEST_FALSE(ThermoRawFileMetadata::hasReactionTime(reaction))
-  }
+  test("ElectronTransferDissociation", "MassAnalyzerFTMS", "ETD reaction time", 28); // millisecond
+  test("NegativeElectronTransferDissociation", "MassAnalyzerFTMS", "ETD reaction time", 28);
+  test("UltraVioletPhotoDissociation", "MassAnalyzerFTMS", "UVPD activation time", 28);
+  test("ProtonTransferReaction", "MassAnalyzerFTMS", "PTR reaction time", 28);
+  test("NegativeProtonTransferReaction", "MassAnalyzerITMS", "PTR reaction time", 28);
+  // never an energy if the meaning is not known
+  test("ElectronCaptureDissociation", "MassAnalyzerFTMS", "Thermo activation value", -1);
+  test("", "MassAnalyzerTQMS", "Thermo activation value", -1);
 }
 END_SECTION
 

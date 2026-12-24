@@ -213,7 +213,7 @@ namespace OpenMS
     static PSMRows gatherPSMs_(const PeptideIdentificationList& peptide_ids);
 
     /// The collision energy of each MS2 spectrum of @p spectra by native ID (native IDs recorded with differing
-    /// energies are left out, with a warning)
+    /// energies, or both with and without one, are left out, with a warning)
     static std::map<std::string, double> collisionEnergies_(const PeakMap& spectra);
 
     /// The confident rows of a run (@p run_rows of @p rows): its calibration candidates (all rows if it has none),

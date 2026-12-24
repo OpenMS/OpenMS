@@ -32,8 +32,15 @@ struct OPENMS_DLLAPI ThermoReaction
   std::optional<double> isolation_width;  ///< isolation window width (Th)
   std::optional<double> isolation_offset; ///< isolation window offset from the target (Th)
   std::string activation;                 ///< vendor activation type name, e.g. "HigherEnergyCollisionalDissociation"
-  std::optional<double> collision_energy; ///< vendor value; meaningful only if collision_energy_valid, see hasNormalizedEnergy() and hasReactionTime() for its meaning
+  std::optional<double> collision_energy; ///< vendor value; meaningful only if collision_energy_valid, see ThermoRawFileMetadata::activationValue() for its meaning
   bool collision_energy_valid = false;    ///< vendor flag for collision_energy
+};
+
+/// The meaning of the "collision energy" that RawFileReader reports for a reaction.
+struct OPENMS_DLLAPI ThermoActivationValue
+{
+  std::string name; ///< precursor meta value to store it as
+  int unit = -1;    ///< unit ontology (UO) number, or -1 if the unit is unknown
 };
 
 /// The per-scan metadata needed to reconstruct the precursor hierarchy.
@@ -133,26 +140,24 @@ public:
   static bool isSRM(const std::string& filter);
 
   /**
-    @brief Whether the vendor's collision energy of @p reaction is a normalized collision energy (NCE, in percent).
+    @brief The meaning of the vendor's "collision energy" of @p reaction.
 
-    RawFileReader reports the energy of a reaction without a unit. For collisional activation (HCD, CID, PQD) it is the
-    setting of the instrument method, as in the filter string ("hcd30.00"): NCE on ion trap and Orbitrap instruments,
-    but volts on quadrupole instruments. For electron transfer it is no energy at all, see hasReactionTime().
+    RawFileReader reports one number per reaction, without a unit. It is the setting of the instrument method, as in the
+    filter string (e.g. "hcd30.00", "etd53.99"), and its meaning depends on the activation type:
+    - HCD, CID and PQD: "normalized collision energy" in percent on ion trap and Orbitrap instruments, "collision energy"
+      in eV on quadrupole instruments
+    - ETD and negative ETD: "ETD reaction time" in ms. With calibrated parameters it is proportional to 1/z^2 of the
+      precursor charge z.
+    - UVPD: "UVPD activation time" in ms
+    - proton transfer (PTCR): "PTR reaction time" in ms
+    - others (e.g. ECD): "Thermo activation value" without a unit, as its meaning is not known
 
     @note RawFileReader does not tell if a method sets an absolute instead of a normalized energy, so the energies of
-          such (rare) methods are taken as NCE, too.
+          such (rare) methods are taken as normalized, too.
     @param[in] reaction the reaction
     @param[in] analyzer vendor mass analyzer name of the scan, e.g. "MassAnalyzerFTMS"
   */
-  static bool hasNormalizedEnergy(const ThermoReaction& reaction, const std::string& analyzer);
-
-  /**
-    @brief Whether the vendor's "collision energy" of @p reaction is the reaction time of an electron transfer, in ms.
-
-    For ETD and negative ETD, RawFileReader (and the filter string, e.g. "etd53.99") reports the time the ions react
-    with the reagent. With calibrated parameters it is proportional to 1/z^2 of the precursor charge z.
-  */
-  static bool hasReactionTime(const ThermoReaction& reaction);
+  static ThermoActivationValue activationValue(const ThermoReaction& reaction, const std::string& analyzer);
 
   /**
     @brief Selected ion m/z of a precursor (ThermoRawFileParser rule).

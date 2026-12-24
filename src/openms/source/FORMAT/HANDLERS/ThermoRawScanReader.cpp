@@ -318,22 +318,11 @@ namespace
     const std::string& type = reaction.activation;
     if (reaction.collision_energy_valid && reaction.collision_energy)
     {
-      if (ThermoRawFileMetadata::hasNormalizedEnergy(reaction, analyzer))
-      {
-        // MS:1000138 in percent (UO:0000187). PSI-MS has no term for a supplemental NCE, and MS:1002680
-        // (supplemental collision energy) is in eV only, so mzML files hold the supplemental NCE as userParam.
-        precursor.setMetaValue(supplemental ? "supplemental normalized collision energy" : "normalized collision energy",
-                               unitValue(*reaction.collision_energy, 187));
-      }
-      else if (ThermoRawFileMetadata::hasReactionTime(reaction))
-      {
-        // in ms (UO:0000028); PSI-MS has no term for it, so mzML files hold it as userParam
-        precursor.setMetaValue(supplemental ? "supplemental ETD reaction time" : "ETD reaction time", unitValue(*reaction.collision_energy, 28));
-      }
-      else
-      {
-        precursor.setMetaValue(supplemental ? "supplemental collision energy" : "collision energy", unitValue(*reaction.collision_energy, 266));
-      }
+      // PSI-MS has terms for "collision energy" (MS:1000045, eV) and "normalized collision energy" (MS:1000138, percent).
+      // mzML files hold the others as userParam, also the supplemental NCE: MS:1002680 (supplemental collision energy) is in eV only.
+      const ThermoActivationValue value = ThermoRawFileMetadata::activationValue(reaction, analyzer);
+      const double number = *reaction.collision_energy;
+      precursor.setMetaValue((supplemental ? "supplemental " : "") + value.name, value.unit < 0 ? DataValue(number) : unitValue(number, value.unit));
     }
     if (supplemental)
     {
