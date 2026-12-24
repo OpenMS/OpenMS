@@ -117,6 +117,9 @@ namespace
   </ul>
   The same library is used for all runs in one invocation. Library and prediction caches can be supplied through
   @p -fasta_library:library_cache and @p -library:decoy_cache so that repeated analyses do not repeat expensive preparation.
+  With @p -fasta, the PeptDeep RT, CCS and MS2 predictions also go to a prediction store that all runs and studies share
+  (@p -fasta_library:prediction_store; default: the directory in @c $OPENDIA_PREDICTION_STORE, else the user cache
+  directory; @c none: no store), and only the inputs that are not in the store are predicted.
 
   <h3>Outputs</h3>
 
