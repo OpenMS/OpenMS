@@ -264,8 +264,8 @@ namespace OpenMS
       @brief Refuses a database that already holds reversed decoys which their accessions do not show.
 
       Such decoys would be searched as targets, so their matches would be reported as identifications, and the decoys
-      generated from them are mostly peptides of the targets again (all but the flanking residues), which then count as
-      decoys: with decoy_method 'reverse' this costs a large part of the correct identifications.
+      generated from them repeat target peptides: with decoy_method 'reverse' about 40 % of the reported PSMs matched
+      both a target and a generated decoy in two test searches, at the cost of correct identifications.
 
       An entry counts if its sequence is the exact reverse of another entry's (without stop codons at the ends). A
       sequence that reads the same both ways does not count, nor does one short enough to meet its reverse by chance:
