@@ -254,14 +254,24 @@ filter reports and quantities, not the underlying candidate evidence.
 
 - Peptide quantities additionally require peptide cuts. A peptide is a **canonical modified sequence**, summed across
   accepted charge states. Different modifications remain separate analytes, consistent with PQP peptide identities.
-- Protein quantities require the peak-group and protein cuts, independently of the peptide reporting cut. Only
-  modified peptides mapping to exactly one supplied protein accession contribute protein scores and areas. The
-  `protein_groups` files contain singleton supplied accessions, not inferred indistinguishable groups.
+- Protein quantities require the peak-group and protein cuts, independently of the peptide reporting cut. Every
+  modified peptide with a supplied accession contributes to exactly one protein group, its razor group. The protein
+  score is the sum of the positive peptide log-odds log10((1 - PEP) / PEP) of the group: a peptide counts when its run
+  PEP is below 0.5. A group without such a peptide has the largest peptide log-odds (a peptide without a PEP counts
+  as PEP = 1). Equal scores are ordered by the best precursor score of the group in the run, kept below the next
+  larger protein score of the run.
+  The `protein_groups` files contain inferred indistinguishable groups. A shared peptide goes to its candidate group
+  with the largest sum of positive global peptide log-odds (the observed evidence of the group). Ties use the number
+  of library peptides of the group, then the group name. Targets and decoys use the same rule. The assignment uses
+  the global PEP over all runs, so a run analysed alone can give a different assignment. QPX `unique` is true only
+  when all accessions of the peptide are in its assigned group.
 - Peptide and protein inference is OpenDIA's own `EntityInference` (`source/results/EntityInference.cpp`), the
   method of PyProphet and Rosenberger et al. (2017), DOI `10.1038/nmeth.4398`, with PyProphet's default settings.
   It uses only OpenMS's general `MultipleTesting` statistics, no OpenSWATH code. Best entity scores are selected
-  before report filtering. Target and decoy classes remain separate, actual decoy sequences/accessions are retained,
-  and no matched target/decoy counterpart is required.
+  before report filtering. Target and decoy classes remain separate. A matched decoy takes its candidate groups from
+  its target precursor, so the decoy accession prefix is not used. Then it uses the same razor rule with the decoy
+  evidence. Decoy groups are named `DECOY_` plus the target-space group name. Peptide mappings keep the source decoy
+  accessions.
 - Run-specific statistics use separate distributions per run. Experiment-wide statistics pool entity/run best scores.
   Global statistics use the best score per entity over all runs. The defaults are empirical p-values, bootstrap
   pi0 estimation and probit local-FDR estimation. Unestimable contexts are null with explicit warnings, without a

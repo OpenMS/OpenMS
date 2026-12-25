@@ -67,13 +67,13 @@ struct Quantification
   std::vector<QuantifiedEntity> peptides;
   std::vector<QuantifiedEntity> protein_groups;
   std::vector<std::uint32_t> precursor_peptide; ///< UINT32_MAX for unmappable peptide sequences.
-  /// UINT32_MAX when the modified peptide maps to multiple accessions or has no mapping.
+  /// Shared mappings receive their assigned group index. UINT32_MAX is reserved for peptides with no mapping.
   std::vector<std::uint32_t> precursor_protein_group;
   std::vector<std::string> inference_warnings;
 };
 
 /// PyProphet level/context inference (OpenDIA EntityInference), before report filtering.
-/// Modified sequences collapse charge states. Only uniquely mapped peptides score singleton proteins.
+/// Modified sequences collapse charge states. Shared peptides use deterministic razor assignment to protein groups.
 /// Entity areas require precursor cuts. Each matrix additionally applies only its corresponding level cuts.
 Quantification quantify(const AnalysisLibrary& library, const std::vector<RunResult>& runs, const ReportingOptions& options = {});
 } // namespace OpenMS::OpenDIA

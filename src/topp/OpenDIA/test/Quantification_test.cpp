@@ -82,7 +82,13 @@ const QuantifiedEntity& peptide(const Quantification& result, std::size_t p)
 }
 const QuantifiedEntity& protein(const Quantification& result, std::size_t p)
 {
-  return result.protein_groups.at(result.precursor_protein_group.at(p));
+  const auto group = result.precursor_protein_group.at(p);
+  if (group == UINT32_MAX) throw std::runtime_error("missing protein group for precursor " + std::to_string(p));
+  return result.protein_groups.at(group);
+}
+bool hasRun(const QuantifiedEntity& entity, std::size_t run)
+{
+  return std::any_of(entity.runs.begin(), entity.runs.end(), [run](const auto& row) { return row.run == run; });
 }
 std::string sequence(std::size_t i)
 {
@@ -136,7 +142,12 @@ int main()
                           Expected{36, .45, 0.04306220095693781, 0.1510006430249648},
                           Expected{39, .5, 0.04545454545454546, 0.1778696613075938}})
     {
-      // One run: run-specific, experiment-wide and global are the same distribution.
+      // One run: run-specific, experiment-wide and global are the same distribution. A protein here has one
+      // peptide: its score is that peptide's log-odds plus a tie-break below the next score level, so it keeps the
+      // peptide order and the same statistics.
+      const double pep = peptide(stats, e.precursor).runs.at(0).pep;
+      const double lo = std::log10((1.0 - pep) / pep);
+      check(protein(stats, e.precursor).runs.at(0).score >= lo - 1e-12, "single-peptide protein score starts at the peptide log-odds");
       for (const auto* entity : {&peptide(stats, e.precursor), &protein(stats, e.precursor)})
       {
         const auto& run = entity->runs.at(0);
@@ -186,18 +197,19 @@ int main()
   check(result.precursor_peptide[1] != result.precursor_peptide[3], "distinct actual decoy sequences do not mirror target families");
   check(peptide(result, 0).proteins == std::vector<std::string> {"A"}, "actual target mapping");
   check(peptide(result, 1).proteins == std::vector<std::string> {"actual_decoy_A"}, "actual decoy mapping, not target mirror");
-  check(result.precursor_protein_group[6] == UINT32_MAX && result.precursor_protein_group[8] == UINT32_MAX,
-        "mapping union across all library entries makes shared peptide ineligible");
+  check(result.precursor_protein_group[6] != UINT32_MAX && result.precursor_protein_group[8] != UINT32_MAX,
+        "shared peptide maps to a razor protein group");
   check(result.precursor_protein_group[7] != UINT32_MAX, "unique actual decoy mapping independently eligible");
   check(result.precursor_protein_group[10] == UINT32_MAX && result.precursor_protein_group[11] == UINT32_MAX, "absent mappings ineligible");
-  check(protein(result, 0).proteins == std::vector<std::string> {"A"} && protein(result, 1).proteins == std::vector<std::string> {"actual_decoy_A"},
-        "singleton protein groups retain actual class-specific accessions");
+  check(! protein(result, 0).decoy && ! protein(result, 0).proteins.empty() && protein(result, 1).decoy && ! protein(result, 1).proteins.empty(),
+        "protein groups retain target and decoy classes");
   near(peptide(result, 0).runs[0].score, 14, "entity winner across charge states before q cuts");
   near(peptide(result, 0).runs[0].area, 4, "sum raw eligible areas with repeated candidates counted once");
-  near(protein(result, 0).runs[0].area, 4, "protein area excludes shared peptide");
+  check(result.precursor_protein_group[6] == result.precursor_protein_group[0], "shared peptide goes to the razor group with more library peptides");
+  near(protein(result, 0).runs[0].area, 8, "protein area includes its razor peptide");
   near(protein(result, 2).runs[0].area, 2, "modified sequence independently maps to protein");
   auto strict = quantify(mapping, mapped, {1, 0, 0});
-  near(protein(strict, 0).runs[0].area, 4, "entity q cuts do not alter raw area eligibility");
+  near(protein(strict, 0).runs[0].area, 8, "entity q cuts do not alter raw area eligibility");
   auto run_filtered = mapped;
   for (auto& w : run_filtered[0].windows)
     w.q_value = .9;
@@ -210,7 +222,7 @@ int main()
   mapped[0].windows.erase(std::remove_if(mapped[0].windows.begin(), mapped[0].windows.end(), [](const auto& w) { return w.precursor == 4; }),
                           mapped[0].windows.end());
   auto union_mapping = quantify(mapping, mapped, permissive);
-  check(union_mapping.precursor_protein_group[0] == UINT32_MAX, "all same-class library mappings determine uniqueness before observed hits");
+  check(union_mapping.precursor_protein_group[0] != UINT32_MAX, "all library mappings determine razor assignment before observed hits");
 
   AnalysisLibrary canonical;
   pair(canonical, "M(Oxidation)PEPTIDE", "P1", "EDITPEPM", "rev_P1");
@@ -232,7 +244,86 @@ int main()
   }
   check(result.precursor_peptide[0] != result.precursor_peptide[1], "same sequence in opposite classes remains independent");
   check(protein(result, 0).id == "A" && protein(result, 2).id == "DECOY_A", "actual target accession IDs reserved before collision escaping");
-  check(protein(result, 1).proteins == std::vector<std::string> {"A"}, "escaped public ID never changes actual decoy accession");
+  check(protein(result, 1).proteins == std::vector<std::string> {"DECOY_A"}, "public ID escaping preserves mirrored decoy accession");
+
+  // Protein groups are indistinguishable by their complete target library peptide sets.
+  AnalysisLibrary razor;
+  pair(razor, "MPEPTIDE", "A", "EDITPEPM", "DECOY_A");
+  pair(razor, "MPEPTIDE", "B", "EDITPEPK", "DECOY_B");
+  pair(razor, "PEPTIDK", "C", "EDITPEPR", "DECOY_C");
+  pair(razor, "PEPTIDR", "C", "EDITPEPS", "DECOY_C");
+  pair(razor, "PEPTIDS", "D", "EDITPEPT", "DECOY_D");
+  pair(razor, "PEPTIDEK", "C;D", "EDITPEPV", "DECOY_C;DECOY_D");
+  pair(razor, "PEPTIDEM", "E", "EDITPEPW", "DECOY_E");
+  pair(razor, "PEPTIDEN", "F", "EDITPEPY", "DECOY_F");
+  pair(razor, "PEPTIDEO", "E;F", "EDITPEPZ", "DECOY_E;DECOY_F");
+  pair(razor, "PEPTIDEP", "X;C", "EDITPEPQ", "DECOY_X;DECOY_C");
+  const auto razor_result = quantify(razor, {}, permissive);
+  auto group_index = [&](std::uint32_t p) { return razor_result.precursor_protein_group.at(p); };
+  check(razor_result.protein_groups.at(group_index(0)).id == "A;B", "indistinguishable proteins merge");
+  check(razor_result.protein_groups.at(group_index(10)).id == "C", "razor chooses group with more library peptides");
+  check(razor_result.protein_groups.at(group_index(16)).id == "E", "razor tie chooses lexicographically smaller group");
+  check(razor_result.protein_groups.at(group_index(18)).id == "C", "shared-only protein disappears into razor group");
+  const auto& decoy_group = razor_result.protein_groups.at(group_index(1));
+  check(decoy_group.decoy && decoy_group.proteins == std::vector<std::string> {"DECOY_A", "DECOY_B"},
+        "decoy mirrors indistinguishable structure");
+
+  // Protein score sums all positive peptide log-odds, not only the best or top two.
+  {
+    AnalysisLibrary lib;
+    std::vector<RunResult> one(1);
+    const float targets[20] = {4, 3.75, 3.5, 3.25, 3, 2.75, 2.5, 2.25, 2, 1.75, 1, .75, .5, .25, 0, -.25, -.5, -.75, -1, -1.25};
+    for (std::uint32_t i = 0; i < 20; ++i)
+    {
+      pair(lib, sequence(i), i < 3 ? "P0" : "P" + std::to_string(i), sequence(i + 1000), "DECOY_P" + std::to_string(i));
+      hit(one[0], 2 * i, targets[i]);
+      hit(one[0], 2 * i + 1, 1.25f - .25f * static_cast<float>(i));
+    }
+    const auto result_sum = quantify(lib, one, permissive);
+    double sum = 0.0;
+    for (std::uint32_t p : {0u, 2u, 4u})
+    {
+      const double pep = peptide(result_sum, p).runs.at(0).pep;
+      check(pep < 0.5, "sum fixture peptide is positive evidence");
+      sum += std::log10((1.0 - pep) / pep);
+    }
+    check(protein(result_sum, 0).runs.at(0).score >= sum - 1e-12, "protein score uses the sum of positive log-odds");
+  }
+
+  // A shared peptide follows observed evidence, not library peptide count.
+  {
+    AnalysisLibrary lib;
+    std::vector<RunResult> one(1);
+    pair(lib, sequence(0), "ABSENT;PRESENT", sequence(1000), "DECOY_ABSENT;DECOY_PRESENT");
+    pair(lib, sequence(1), "PRESENT", sequence(1001), "DECOY_PRESENT");
+    hit(one[0], 0, 4.f);
+    hit(one[0], 2, 3.75f);
+    for (std::uint32_t i = 2; i < 5; ++i) pair(lib, sequence(i), "ABSENT", sequence(i + 1000), "DECOY_ABSENT");
+    for (std::uint32_t i = 5; i < 25; ++i)
+    {
+      pair(lib, sequence(i), "P" + std::to_string(i), sequence(i + 1000), "DECOY_P" + std::to_string(i));
+      hit(one[0], 2 * i, 3.5f - .25f * static_cast<float>(i - 5));
+      hit(one[0], 2 * i + 1, 1.25f - .25f * static_cast<float>(i - 5));
+    }
+    check(protein(quantify(lib, one, permissive), 0).id == "PRESENT", "razor follows observed evidence");
+  }
+
+  // Matched rev_ decoys mirror one indistinguishable target group.
+  {
+    AnalysisLibrary lib;
+    std::vector<RunResult> one(1);
+    pair(lib, sequence(0), "A;B", sequence(1000), "rev_A;rev_B");
+    pair(lib, sequence(1), "A;B", sequence(1001), "rev_A;rev_B");
+    hit(one[0], 0, 4.f);
+    hit(one[0], 2, 3.f);
+    const auto result_rev = quantify(lib, one, permissive);
+    std::vector<const QuantifiedEntity*> decoy_groups;
+    for (const auto& group : result_rev.protein_groups)
+      if (group.decoy) decoy_groups.push_back(&group);
+    check(decoy_groups.size() == 1, "rev_ decoys form one mirrored group");
+    check(decoy_groups.size() == 1 && decoy_groups[0]->proteins == std::vector<std::string>{"DECOY_A", "DECOY_B"},
+          "rev_ decoy group mirrors the target members A and B");
+  }
 
   // Exact unchanged precursor oracle, including legacy rank order and tie behavior.
   AnalysisLibrary legacy;
@@ -403,7 +494,8 @@ int main()
     const auto standard = quantify(lib, runs, ReportingOptions {0.01, 0.01, 0.01});
     const auto strict = quantify(lib, runs, ReportingOptions {0.004, 0.004, 0.004});
     near(loose.global_precursor_q[398], 0.005, "area window: the earlier target wins its pair in the statistics");
-    check(peptide(loose, 398).runs[0].has_area && peptide(loose, 398).runs[0].area == 7 && protein(loose, 398).runs[0].area == 7,
+    check(peptide(loose, 398).runs[0].has_area && peptide(loose, 398).runs[0].area == 7
+            && protein(loose, 398).runs[0].area == 7,
           "area window: the reported transferred window gives the entity area");
     check(std::memcmp(&peptide(loose, 398).runs[0].q_value, &peptide(standard, 398).runs[0].q_value, sizeof(double)) == 0,
           "area window: entity q unchanged by the cut");
@@ -442,8 +534,13 @@ int main()
   check(! tied.inference_warnings.empty() && tied.inference_warnings.front().find("pi0 <= 0") != std::string::npos,
         "all-tie warning names pi0 failure");
   check(std::isnan(peptide(tied, 0).global_q_value) && std::isnan(peptide(tied, 0).global_pep) && std::isnan(peptide(tied, 0).runs[0].q_value)
-          && std::isnan(peptide(tied, 0).runs[0].experiment_pep) && std::isnan(protein(tied, 1).runs[0].p_value),
+          && std::isnan(peptide(tied, 0).runs[0].experiment_pep)
+          && std::isnan(protein(tied, 1).runs[0].p_value),
         "all-tie statistics remain NA, not zero");
+  const double lowest = std::log10((1.0 - std::nextafter(1.0, 0.0)) / std::nextafter(1.0, 0.0));
+  check(std::isnan(peptide(tied, 0).runs[0].pep) && protein(tied, 0).runs.size() == 1
+          && protein(tied, 0).runs[0].score >= lowest && protein(tied, 0).runs[0].score < 0.0,
+        "peptide without run PEP counts as PEP = 1 (lowest score level) and the protein keeps its run row");
 
   for (double bad : {-0.1, 1.1, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()})
   {
