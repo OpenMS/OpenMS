@@ -317,10 +317,12 @@ int main()
     hit(one[0], 0, 4.f);
     hit(one[0], 2, 3.f);
     const auto result_rev = quantify(lib, one, permissive);
-    std::size_t decoys = 0;
+    std::vector<const QuantifiedEntity*> decoy_groups;
     for (const auto& group : result_rev.protein_groups)
-      if (group.decoy) ++decoys;
-    check(decoys == 1, "rev_ decoys form one mirrored group");
+      if (group.decoy) decoy_groups.push_back(&group);
+    check(decoy_groups.size() == 1, "rev_ decoys form one mirrored group");
+    check(decoy_groups.size() == 1 && decoy_groups[0]->proteins == std::vector<std::string>{"DECOY_A", "DECOY_B"},
+          "rev_ decoy group mirrors the target members A and B");
   }
 
   // Exact unchanged precursor oracle, including legacy rank order and tie behavior.

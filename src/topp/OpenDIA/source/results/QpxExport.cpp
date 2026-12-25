@@ -706,7 +706,7 @@ void writeQpxDataset(const std::string& directory,
       warnings += warning;
     }
     result["opendia_entity_inference_warnings"] = warnings;
-    result["opendia_decoy_accession_policy"] = "matched decoys mirror target protein groups; unmatched decoy accessions are preserved";
+    result["opendia_decoy_accession_policy"] = "decoy groups are DECOY_ plus the target-space group name; matched decoys take their candidate groups from the target precursor; peptide mappings keep the source decoy accessions";
     return result;
   };
   // OpenDIA's columns of the feature view: those it has of QPXFeatureSchema (the other fields are null), then its own.
@@ -931,10 +931,10 @@ void writeQpxDataset(const std::string& directory,
          })},
         {"unique", rowsColumn(&ParquetColumn::int64_values, [&](ParquetColumn& c, std::size_t i, std::size_t k) {
            const auto* g = group(k);
-           const auto peptide_index = quant.precursor_peptide[window(k).precursor];
-           if (g && peptide_index < quant.peptides.size())
+           const auto* e = peptide(k);
+           if (g && e)
            {
-             const auto& original = quant.peptides[peptide_index].proteins;
+             const auto& original = e->proteins;
              c.int64_values[i] = std::all_of(original.begin(), original.end(), [&](const auto& accession) {
                return std::find(g->proteins.begin(), g->proteins.end(), accession) != g->proteins.end();
              });

@@ -268,8 +268,10 @@ filter reports and quantities, not the underlying candidate evidence.
 - Peptide and protein inference is OpenDIA's own `EntityInference` (`source/results/EntityInference.cpp`), the
   method of PyProphet and Rosenberger et al. (2017), DOI `10.1038/nmeth.4398`, with PyProphet's default settings.
   It uses only OpenMS's general `MultipleTesting` statistics, no OpenSWATH code. Best entity scores are selected
-  before report filtering. Target and decoy classes remain separate. A matched decoy takes the mirrored protein group
-  of its target precursor, so the decoy accession prefix is not used. Unmatched decoys keep their own accessions.
+  before report filtering. Target and decoy classes remain separate. A matched decoy takes its candidate groups from
+  its target precursor, so the decoy accession prefix is not used. Then it uses the same razor rule with the decoy
+  evidence. Decoy groups are named `DECOY_` plus the target-space group name. Peptide mappings keep the source decoy
+  accessions.
 - Run-specific statistics use separate distributions per run. Experiment-wide statistics pool entity/run best scores.
   Global statistics use the best score per entity over all runs. The defaults are empirical p-values, bootstrap
   pi0 estimation and probit local-FDR estimation. Unestimable contexts are null with explicit warnings, without a

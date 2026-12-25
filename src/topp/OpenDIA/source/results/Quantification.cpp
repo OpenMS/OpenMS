@@ -96,6 +96,13 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
   std::map<std::pair<bool, std::string>, std::uint32_t> families;
   std::vector<std::set<std::string>> family_proteins;
   std::vector<std::set<std::string>> family_target_proteins;
+  // decoy_partner points from a target to its decoy. Invert it, so a decoy finds the protein mapping of its target.
+  std::vector<std::uint32_t> target_of(n, missing);
+  for (std::uint32_t p = 0; p < n; ++p)
+  {
+    const auto partner = library.precursors[p].decoy_partner;
+    if (! library.precursors[p].decoy && partner < n && library.precursors[partner].decoy) target_of[partner] = p;
+  }
   for (std::uint32_t p = 0; p < n; ++p)
   {
     const auto& precursor = library.precursors[p];
@@ -122,9 +129,9 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
     if (precursor.proteins >= library.protein_sets.size()) throw std::invalid_argument("Protein set outside library");
     const auto names = proteins(library.protein_sets[precursor.proteins]);
     family_proteins[it->second].insert(names.begin(), names.end());
-    if (precursor.decoy && precursor.decoy_partner != missing && precursor.decoy_partner < n)
+    if (precursor.decoy && target_of[p] != missing)
     {
-      const auto target_names = proteins(library.protein_sets[library.precursors[precursor.decoy_partner].proteins]);
+      const auto target_names = proteins(library.protein_sets[library.precursors[target_of[p]].proteins]);
       family_target_proteins[it->second].insert(target_names.begin(), target_names.end());
     }
   }
@@ -328,13 +335,19 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
     }
   EntityInference::estimate(out.peptides, runs.size(), "peptide", out.inference_warnings);
   // Assignment uses global peptide evidence, so the result can change when the set of runs changes.
-  std::map<std::pair<bool, std::string>, double> observed;
+  std::map<std::pair<bool, std::string>, std::vector<double>> observed_terms;
   for (std::size_t f = 0; f < family_candidates.size(); ++f)
   {
     const double pep = out.peptides[f].global_pep;
     if (! std::isfinite(pep) || pep >= 0.5) continue;
     const double lo = std::log10((1.0 - pep) / std::max(pep, std::numeric_limits<double>::min()));
-    for (const auto& g : family_candidates[f]) observed[{out.peptides[f].decoy, g}] += lo;
+    for (const auto& g : family_candidates[f]) observed_terms[{out.peptides[f].decoy, g}].push_back(lo);
+  }
+  std::map<std::pair<bool, std::string>, double> observed;
+  for (auto& [key, terms] : observed_terms)
+  {
+    std::sort(terms.begin(), terms.end()); // Equal multisets then give equal sums, so the library size breaks the tie.
+    observed[key] = std::accumulate(terms.begin(), terms.end(), 0.0);
   }
   const auto seen = [&](bool decoy, const std::string& g) {
     const auto it = observed.find({decoy, g});
