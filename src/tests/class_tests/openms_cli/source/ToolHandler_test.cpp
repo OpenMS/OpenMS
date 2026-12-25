@@ -60,7 +60,8 @@ START_SECTION((static ToolListType getTOPPToolList()))
   // A tools-enabled build must provide its tool registry.
   TEST_TRUE(list.size() > 30)
   TEST_TRUE(!list.empty())
-
+// The key and the description's own name are the same thing:
+// the name the registry entry declares.
   auto decoy = list.find("DecoyDatabase");
   TEST_TRUE(decoy != list.end())
   if (decoy != list.end())
@@ -75,10 +76,13 @@ START_SECTION((static ToolListType getTOPPToolList()))
     TEST_EQUAL(qc->second.name, "QCCalculator")
   }
 
-  // These tools belong to the separate GUI layer.
-  TEST_TRUE(list.find("ImageCreator") == list.end())
-  TEST_TRUE(list.find("ExecutePipeline") == list.end())
-
+ // The TOPP tools of the GUI layer (ImageCreator, ExecutePipeline)
+// are built and registered by OpenMS-TOPP-GUI in a registry file
+// of its own, never by this build.
+TEST_TRUE(list.find("ImageCreator") == list.end())
+TEST_TRUE(list.find("ExecutePipeline") == list.end())
+// A tool behind a build option is listed only by a build
+// that has the option enabled.
 #ifdef WITH_WNETALIGN
   TEST_TRUE(list.find("FeatureLinkerWNet") != list.end())
 #else
