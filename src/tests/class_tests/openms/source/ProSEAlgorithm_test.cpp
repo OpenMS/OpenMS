@@ -1196,6 +1196,60 @@ START_SECTION(([EXTRA] resolveDecoyStrategy_ / buildDecoyAugmentedDB_: auto/gene
     TEST_STRING_EQUAL(s.decoy_string, suffix)
     TEST_EQUAL(s.is_prefix, false)
   }
+
+  // --- auto, generate: decoys under a name ProSE does not know are refused, not searched as targets ---
+  // They would be reported as identifications, and the decoys generated from them would repeat target peptides.
+  {
+    const std::vector<FASTAFile::FASTAEntry> unknown_db = {
+      FASTAFile::FASTAEntry("sp|P1|A", "", "PEPTIDEKAAR"),
+      FASTAFile::FASTAEntry("sp|P2|B", "", "SAMPLERPEPTIDEK"),
+      FASTAFile::FASTAEntry("zz1", "", "RAAKEDITPEP"),
+      FASTAFile::FASTAEntry("zz2", "", "KEDITPEPRELPMAS") };
+    for (const std::string mode : {"auto", "generate"})
+    {
+      ProSEAlgorithm_test algo;
+      Param p = algo.getParameters();
+      p.setValue("decoys", mode);
+      algo.setParameters(p);
+      TEST_EXCEPTION(Exception::InvalidParameter, algo.resolveDecoyStrategy_(unknown_db))
+      // the stop codon at the end of the targets does not hide them
+      std::vector<FASTAFile::FASTAEntry> stop_db = unknown_db;
+      stop_db[0].sequence += "*";
+      stop_db[1].sequence += "*";
+      TEST_EXCEPTION(Exception::InvalidParameter, algo.resolveDecoyStrategy_(stop_db))
+      // named by the user, they are known
+      p.setValue("decoy_prefix", "zz");
+      algo.setParameters(p);
+      TEST_EQUAL(algo.resolveDecoyStrategy_(unknown_db).have_decoys, true)
+      TEST_EQUAL(algo.resolveDecoyStrategy_(unknown_db).generate, mode == "generate")
+    }
+    // no decoys are used or made: nothing to refuse
+    ProSEAlgorithm_test algo;
+    Param p = algo.getParameters();
+    p.setValue("decoys", "ignore");
+    algo.setParameters(p);
+    TEST_EQUAL(algo.resolveDecoyStrategy_(unknown_db).have_decoys, false)
+  }
+
+  // --- auto: palindromes, a few reversed pairs and short ones that meet their reverse by chance are no decoys ---
+  {
+    std::vector<FASTAFile::FASTAEntry> targets = {
+      FASTAFile::FASTAEntry("sp|P1|A", "", "PEPTIDEKAAR"),
+      FASTAFile::FASTAEntry("sp|P2|B", "", "RAAKEDITPEP"),
+      FASTAFile::FASTAEntry("sp|P3|C", "", "SAMPLERPEPTIDEK"),
+      FASTAFile::FASTAEntry("sp|P4|D", "", "KEDITPEPR"),
+      FASTAFile::FASTAEntry("sp|P5|E", "", "MKAKM"), // reads the same both ways
+      FASTAFile::FASTAEntry("sp|P6|F", "", "ACDEFGHIK") };
+    ProSEAlgorithm_test algo;
+    TEST_EQUAL(algo.resolveDecoyStrategy_(targets).generate, true) // 2 of 6
+    targets = {FASTAFile::FASTAEntry("sp|P1|A", "", "PEPTIDEKAAR")};
+    for (const std::string& pair : {"EI", "GT", "AV", "LK", "MN", "DS", "FW", "HY", "PQ", "CR", "AE"})
+    {
+      targets.emplace_back("sp|" + pair, "", pair);
+      targets.emplace_back("sp|r" + pair, "", std::string(pair.rbegin(), pair.rend()));
+    }
+    TEST_EQUAL(algo.resolveDecoyStrategy_(targets).generate, true) // 22 of 23, but of two residues
+  }
 }
 END_SECTION
 

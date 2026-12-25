@@ -180,7 +180,7 @@ namespace OpenMS
       "'ignore': search the target proteins only — any decoys present in the database are removed.");
     defaults_.setValidStrings("decoys", {"auto","generate","ignore"} );
 
-    defaults_.setValue("decoy_prefix", "DECOY_", "Accession prefix prepended to decoy proteins when ProSE generates them (modes 'auto' without existing decoys, and 'generate'). Pre-existing decoys in the database are detected automatically (any common marker, used as prefix or suffix) and do not require this setting.", {"advanced"});
+    defaults_.setValue("decoy_prefix", "DECOY_", "Accession prefix prepended to decoy proteins when ProSE generates them (modes 'auto' without existing decoys, and 'generate'). Pre-existing decoys in the database are detected automatically (any common marker, used as prefix or suffix) and do not require this setting. Set it to the marker of decoys with an uncommon one: a database whose entries are the reverse of each other, but without a known marker, is refused.", {"advanced"});
     defaults_.setValue("decoy_method", "reverse",
       "How ProSE generates decoys (decoys 'generate', or 'auto' with a database without decoys). 'reverse' (ProSEAlgorithm's "
       "default; the ProSE tool's default is 'keep_termini'): "

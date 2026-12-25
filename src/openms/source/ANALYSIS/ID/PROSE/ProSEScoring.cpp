@@ -258,6 +258,79 @@ namespace OpenMS
     return n_repeated;
   }
 
+  namespace
+  {
+    /**
+      @brief Refuses a database that already holds reversed decoys which their accessions do not show.
+
+      Such decoys would be searched as targets, so their matches would be reported as identifications, and the decoys
+      generated from them are mostly peptides of the targets again (all but the flanking residues), which then count as
+      decoys: with decoy_method 'reverse' this costs a large part of the correct identifications.
+
+      An entry counts if its sequence is the exact reverse of another entry's (without stop codons at the ends). A
+      sequence that reads the same both ways does not count, nor does one short enough to meet its reverse by chance:
+      the sequences of its length must outnumber the pairs of entries. In a database of targets and their reversed
+      decoys every entry counts; half of them suffice, which leaves room for entries added afterwards. Fewer are only
+      a warning.
+
+      Decoys made in another way (shuffled, reversed per peptide) are not recognised.
+
+      @param[in] db The protein database
+      @param[in] prefix_parameter Name of the parameter that names the decoys, for the message
+
+      @throws Exception::InvalidParameter if at least half of the entries are the reverse of another one
+    */
+    void refuseReversedEntries(const std::vector<FASTAFile::FASTAEntry>& db, const std::string& prefix_parameter)
+    {
+      Size min_length = 1;
+      const double n_pairs = static_cast<double>(db.size()) * static_cast<double>(db.size());
+      for (double n_sequences = 20.0; n_sequences <= n_pairs; n_sequences *= 20.0) { ++min_length; }
+
+      auto residues = [](const std::string& sequence)
+      {
+        std::string_view v = sequence;
+        while (!v.empty() && v.front() == '*') { v.remove_prefix(1); }
+        while (!v.empty() && v.back() == '*') { v.remove_suffix(1); }
+        return v;
+      };
+      std::unordered_set<std::string_view> sequences;
+      sequences.reserve(db.size());
+      for (const FASTAFile::FASTAEntry& e : db)
+      {
+        const std::string_view sequence = residues(e.sequence);
+        if (sequence.size() >= min_length) { sequences.insert(sequence); }
+      }
+      Size n_reversed = 0;
+      std::string example; // the last one: decoys mostly follow their targets
+      std::string reversed;
+      for (const FASTAFile::FASTAEntry& e : db)
+      {
+        const std::string_view sequence = residues(e.sequence);
+        if (sequence.size() < min_length) { continue; }
+        reversed.assign(sequence.rbegin(), sequence.rend());
+        if (reversed != sequence && sequences.contains(reversed))
+        {
+          ++n_reversed;
+          example = e.identifier;
+        }
+      }
+      if (n_reversed == 0) { return; }
+
+      const std::string found = StringUtils::toStr(n_reversed) + " of " + StringUtils::toStr(db.size())
+        + " entries of the protein database are the exact reverse of another entry (e.g. '" + example + "')";
+      const std::string remedy = "Set '" + prefix_parameter + "' to the prefix or suffix that marks the decoys, or use a "
+        "database without decoys.";
+      if (2 * n_reversed >= db.size())
+      {
+        throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+          found + ": it already contains decoys, but not under a name that ProSE knows. They would be searched and reported "
+          "as targets, and the decoys generated from them would repeat target peptides. " + remedy);
+      }
+      OPENMS_LOG_WARN << "[ProSE] " << found << ". If these are decoys, they are searched and reported as "
+                      << "targets. " << remedy << std::endl;
+    }
+  }
+
   ProSEAlgorithm::DecoyStrategy_
   ProSEAlgorithm::resolveDecoyStrategy_(const std::vector<FASTAFile::FASTAEntry>& db) const
   {
@@ -295,6 +368,9 @@ namespace OpenMS
     {
       n_decoys = countDecoyEntries_(db, ext_string, ext_is_prefix);
     }
+
+    // Decoys would be generated from all entries: they must not hold decoys under a name that is not known above.
+    if (!existing && decoy_mode_ != DecoyMode_::IGNORE) { refuseReversedEntries(db, paramName_("decoy_prefix")); }
 
     DecoyStrategy_ s;
     switch (decoy_mode_)
