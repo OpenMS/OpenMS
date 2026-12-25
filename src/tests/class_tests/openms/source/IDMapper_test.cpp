@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/CONCEPT/ClassTest.h>
+#include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/TestFileValidation.h>
 #include <OpenMS/test_config.h>
 
@@ -491,6 +492,37 @@ START_SECTION(([EXTRA] annotate(FeatureMap& map, ...) with empty mass trace hull
     ABORT_IF(fm.getUnassignedPeptideIdentifications().size() != 1)
     TEST_REAL_SIMILAR(fm.getUnassignedPeptideIdentifications()[0].getRT(), 2500.0)
   }
+}
+END_SECTION
+
+START_SECTION(([EXTRA] annotate(FeatureMap& map, ...) counts precursors matched via the feature centroid))
+{
+  FeatureMap fm;
+  fm.resize(1);
+  fm[0].setRT(1000.0);
+  fm[0].setMZ(700.0);
+  fm[0].setCharge(2);
+  fm[0].setConvexHulls({ConvexHull2D(), ConvexHull2D()}); // no usable hull: the centroid is matched
+
+  Precursor precursor;
+  precursor.setMZ(700.0);
+  precursor.setCharge(2);
+  MSSpectrum spectrum;
+  spectrum.setRT(1000.0);
+  spectrum.setMSLevel(2);
+  spectrum.setPrecursors({precursor});
+  PeakMap spectra;
+  spectra.addSpectrum(spectrum);
+
+  ostringstream log;
+  getThreadLocalLogInfo().insert(log);
+  IDMapper().annotate(fm, PeptideIdentificationList(), {}, false, false, spectra);
+  getThreadLocalLogInfo().flush();
+  getThreadLocalLogInfo().remove(log);
+
+  TEST_EQUAL(fm[0].getPeptideIdentifications().size(), 1)
+  TEST_TRUE(log.str().find("Unassigned and unidentified precursors: 0") != std::string::npos)
+  TEST_TRUE(log.str().find("Unidentified precursor assigned to exactly one feature: 1") != std::string::npos)
 }
 END_SECTION
 

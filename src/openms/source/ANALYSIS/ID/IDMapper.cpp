@@ -971,6 +971,7 @@ namespace OpenMS
               // only one m/z value to check, which was already incorporated
               // into the overall bounding box -> success!
               feat.getPeptideIdentifications().push_back(precursor_empty_id);
+              ++matching_features;
               break; // "mz_it" loop
             }
             // else: check all the mass traces
