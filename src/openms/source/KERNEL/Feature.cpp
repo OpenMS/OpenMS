@@ -90,10 +90,20 @@ namespace OpenMS
           for (const ConvexHull2D& hull : convex_hulls_)
           {
             const DBoundingBox<2> hull_box = hull.getBoundingBox();
+            // An empty hull has an inverted box (min > max), which would stretch the overall hull to the full numeric
+            // range. DBoundingBox::isEmpty() is too strict here: it also rejects point and line hulls (min == max).
+            if (hull_box.minX() > hull_box.maxX() || hull_box.minY() > hull_box.maxY())
+            {
+              continue;
+            }
             convex_hull_.addPoint(hull_box.minPosition());
             convex_hull_.addPoint(hull_box.maxPosition());
           }
-          convex_hull_.expandToBoundingBox();
+          // expanding an empty hull would also yield the full numeric range
+          if (!convex_hull_.getHullPoints().empty())
+          {
+            convex_hull_.expandToBoundingBox();
+          }
         }
       }
 
