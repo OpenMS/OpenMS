@@ -43,7 +43,14 @@ public:
     /// The names of the references, as in the parameters (e.g. IsobaricQuantifier's 'normalization_reference')
     static const std::vector<std::string> names_of_reference;
 
-    /// Default c'tor
+    /**
+      @brief Constructor selecting the quantitation method and reference strategy.
+
+      @param[in] quant_method The quantitation method that will be used for normalization (must not be @c nullptr).
+      @param[in] reference What intensities are normalized to (the reference channel or the virtual mean).
+
+      @throws Exception::IllegalArgument if @p quant_method is @c nullptr or its reference channel index is out of range.
+    */
     explicit IsobaricNormalizer(const IsobaricQuantitationMethod* const quant_method, Reference reference = Reference::CHANNEL);
 
     /// Copy c'tor
@@ -65,7 +72,11 @@ public:
       ratios. The intensity of each normalized feature is set to the sum of its channels, as after the isotope
       correction.
 
-      @param[in] consensus_map The map to normalize.
+      @param[in,out] consensus_map The map to normalize.
+
+      @throws Exception::IllegalArgument if the map has missing, unknown, or duplicate channel headers, too many
+              channels for the quantitation method, lacks the reference channel (for @c Reference::CHANNEL), or
+              contains feature handles referencing unknown map indices.
     */
     void normalize(ConsensusMap& consensus_map);
 
