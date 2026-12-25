@@ -16,12 +16,15 @@
 
 #include <OpenMS/ANALYSIS/QUANTITATION/ItraqFourPlexQuantitationMethod.h>
 
+#include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/FORMAT/ConsensusXMLFile.h>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <map>
+#include <sstream>
+#include <string>
 #include <vector>
 
 using namespace OpenMS;
@@ -487,6 +490,270 @@ START_SECTION([EXTRA] IsobaricNormalizer copy and assignment keep the virtual re
       TEST_REAL_SIMILAR(it_copy->getIntensity(), it->getIntensity())
       TEST_REAL_SIMILAR(it_assigned->getIntensity(), it->getIntensity())
     }
+  }
+}
+END_SECTION
+
+START_SECTION([EXTRA] computeNormalizationFactors_ reports median deviation and handles zero median reference)
+{
+  const auto make_fourplex_map = [](const std::vector<std::vector<Peak2D::IntensityType>>& rows)
+  {
+    ConsensusMap cm;
+    for (Size ch = 0; ch < 4; ++ch)
+    {
+      ConsensusMap::ColumnHeader header;
+      header.setMetaValue("channel_name", std::to_string(114 + ch));
+      cm.getColumnHeaders()[ch] = header;
+    }
+    for (Size r = 0; r < rows.size(); ++r)
+    {
+      ConsensusFeature cf;
+      for (Size ch = 0; ch < rows[r].size(); ++ch)
+      {
+        Peak2D peak;
+        peak.setIntensity(rows[r][ch]);
+        cf.insert(FeatureHandle(ch, peak, r));
+      }
+      cm.push_back(cf);
+    }
+    return cm;
+  };
+
+  struct LogCaptureGuard
+  {
+    std::ostringstream oss;
+    bool active = true;
+    LogCaptureGuard() { getGlobalLogInfo().insert(oss); }
+    std::string str()
+    {
+      if (active)
+      {
+        getGlobalLogInfo().remove(oss);
+        active = false;
+      }
+      return oss.str();
+    }
+    ~LogCaptureGuard()
+    {
+      if (active) { getGlobalLogInfo().remove(oss); }
+    }
+  };
+
+  // Ratios for channels 115..117 are [1, 2, 4] -> median factor is 2.0, control median is 200/100 = 2.0 -> 0% deviation
+  {
+    ConsensusMap cm = make_fourplex_map({
+      {100.0f, 100.0f, 100.0f, 100.0f},
+      {100.0f, 200.0f, 200.0f, 200.0f},
+      {100.0f, 400.0f, 400.0f, 400.0f}
+    });
+    LogCaptureGuard capture;
+    IsobaricNormalizer(&quant_meth).normalize(cm);
+    const std::string log_text = capture.str();
+    TEST_TRUE(log_text.find("has factor 2 (control: 2)") != std::string::npos)
+    TEST_TRUE(log_text.find("max ratio deviation of alternative method is 0%") != std::string::npos)
+  }
+
+  // Median reference intensity is 0 while channel 115 still has a valid ratio -> must not divide by zero (nan/inf)
+  {
+    ConsensusMap cm = make_fourplex_map({
+      {0.0f, 0.0f, 100.0f, 100.0f},
+      {0.0f, 0.0f, 100.0f, 100.0f},
+      {100.0f, 200.0f, 100.0f, 100.0f}
+    });
+    LogCaptureGuard capture;
+    IsobaricNormalizer(&quant_meth).normalize(cm);
+    std::string log_lower = capture.str();
+    std::transform(log_lower.begin(), log_lower.end(), log_lower.begin(), ::tolower);
+    TEST_TRUE(log_lower.find("nan") == std::string::npos)
+    TEST_TRUE(log_lower.find("inf") == std::string::npos)
+  }
+}
+END_SECTION
+
+START_SECTION([EXTRA] normalize rejects invalid column headers without mutation)
+{
+  const auto check_unchanged = [](const ConsensusMap& actual, const ConsensusMap& expected)
+  {
+    TEST_EQUAL(actual.size(), expected.size())
+    for (Size i = 0; i < expected.size(); ++i)
+    {
+      TEST_EQUAL(actual[i].size(), expected[i].size())
+      auto it_actual = actual[i].begin();
+      for (auto it = expected[i].begin(); it != expected[i].end(); ++it, ++it_actual)
+      {
+        TEST_EQUAL(it_actual->getIntensity(), it->getIntensity())
+      }
+    }
+  };
+
+  // Completely empty map stays a no-op
+  {
+    ConsensusMap cm_empty;
+    IsobaricNormalizer(&quant_meth).normalize(cm_empty);
+    TEST_TRUE(cm_empty.empty())
+  }
+
+  // Non-empty map without column headers throws
+  {
+    ConsensusMap cm;
+    cm.push_back(ConsensusFeature());
+    TEST_EXCEPTION(Exception::IllegalArgument, IsobaricNormalizer(&quant_meth).normalize(cm))
+  }
+
+  // Duplicate channel_name within <= N headers throws for both Reference::CHANNEL and Reference::VIRTUAL
+  {
+    ConsensusMap cm;
+    for (Size ch = 0; ch < 2; ++ch)
+    {
+      ConsensusMap::ColumnHeader header;
+      header.setMetaValue("channel_name", "114");
+      cm.getColumnHeaders()[ch] = header;
+    }
+    ConsensusFeature cf;
+    Peak2D p0, p1;
+    p0.setIntensity(100.0f);
+    p1.setIntensity(200.0f);
+    cf.insert(FeatureHandle(0, p0, 0));
+    cf.insert(FeatureHandle(1, p1, 0));
+    cm.push_back(cf);
+    const ConsensusMap cm_orig = cm;
+    TEST_EXCEPTION(Exception::IllegalArgument, IsobaricNormalizer(&quant_meth).normalize(cm))
+    check_unchanged(cm, cm_orig);
+    TEST_EXCEPTION(Exception::IllegalArgument, IsobaricNormalizer(&quant_meth, IsobaricNormalizer::Reference::VIRTUAL).normalize(cm))
+    check_unchanged(cm, cm_orig);
+  }
+
+  // Missing channel_name meta value throws
+  {
+    ConsensusMap cm;
+    ConsensusMap::ColumnHeader h0;
+    h0.setMetaValue("channel_name", "114");
+    cm.getColumnHeaders()[0] = h0;
+    cm.getColumnHeaders()[1] = ConsensusMap::ColumnHeader();
+    ConsensusFeature cf;
+    Peak2D p0, p1;
+    p0.setIntensity(100.0f);
+    p1.setIntensity(200.0f);
+    cf.insert(FeatureHandle(0, p0, 0));
+    cf.insert(FeatureHandle(1, p1, 0));
+    cm.push_back(cf);
+    const ConsensusMap cm_orig = cm;
+    TEST_EXCEPTION(Exception::IllegalArgument, IsobaricNormalizer(&quant_meth).normalize(cm))
+    check_unchanged(cm, cm_orig);
+    TEST_EXCEPTION(Exception::IllegalArgument, IsobaricNormalizer(&quant_meth, IsobaricNormalizer::Reference::VIRTUAL).normalize(cm))
+    check_unchanged(cm, cm_orig);
+  }
+
+  // Unknown channel_name throws
+  {
+    ConsensusMap cm;
+    ConsensusMap::ColumnHeader h0, h1;
+    h0.setMetaValue("channel_name", "114");
+    h1.setMetaValue("channel_name", "999");
+    cm.getColumnHeaders()[0] = h0;
+    cm.getColumnHeaders()[1] = h1;
+    ConsensusFeature cf;
+    Peak2D p0, p1;
+    p0.setIntensity(100.0f);
+    p1.setIntensity(200.0f);
+    cf.insert(FeatureHandle(0, p0, 0));
+    cf.insert(FeatureHandle(1, p1, 0));
+    cm.push_back(cf);
+    const ConsensusMap cm_orig = cm;
+    TEST_EXCEPTION(Exception::IllegalArgument, IsobaricNormalizer(&quant_meth).normalize(cm))
+    check_unchanged(cm, cm_orig);
+    TEST_EXCEPTION(Exception::IllegalArgument, IsobaricNormalizer(&quant_meth, IsobaricNormalizer::Reference::VIRTUAL).normalize(cm))
+    check_unchanged(cm, cm_orig);
+  }
+
+  // Missing reference channel header throws for Reference::CHANNEL, succeeds for Reference::VIRTUAL
+  {
+    ConsensusMap cm;
+    ConsensusMap::ColumnHeader h0, h1;
+    h0.setMetaValue("channel_name", "115");
+    h1.setMetaValue("channel_name", "116");
+    cm.getColumnHeaders()[0] = h0;
+    cm.getColumnHeaders()[1] = h1;
+    ConsensusFeature cf;
+    Peak2D p0, p1;
+    p0.setIntensity(100.0f);
+    p1.setIntensity(200.0f);
+    cf.insert(FeatureHandle(0, p0, 0));
+    cf.insert(FeatureHandle(1, p1, 0));
+    cm.push_back(cf);
+    const ConsensusMap cm_orig = cm;
+
+    IsobaricNormalizer normalizer(&quant_meth);
+    TEST_EXCEPTION(Exception::IllegalArgument, normalizer.normalize(cm))
+    check_unchanged(cm, cm_orig);
+
+    // Reusing the same normalizer instance on a valid map works without stale state
+    ConsensusMap cm_valid;
+    ConsensusXMLFile().load(OPENMS_GET_TEST_DATA_PATH("IsobaricNormalizer.consensusXML"), cm_valid);
+    normalizer.normalize(cm_valid);
+    TEST_FALSE(cm_valid.empty())
+
+    // Virtual reference does not require the reference channel header
+    IsobaricNormalizer(&quant_meth, IsobaricNormalizer::Reference::VIRTUAL).normalize(cm);
+    for (const FeatureHandle& handle : cm[0])
+    {
+      TEST_REAL_SIMILAR(handle.getIntensity(), 150.0f)
+    }
+  }
+}
+END_SECTION
+
+START_SECTION([EXTRA] constructor rejects null quantitation method)
+{
+  TEST_EXCEPTION(Exception::IllegalArgument, IsobaricNormalizer(nullptr))
+}
+END_SECTION
+
+START_SECTION([EXTRA] normalize rejects multi-plex headers and unmapped feature handles without mutation)
+{
+  // Multi-plex map (8 headers on 4-plex method) must throw instead of indexing out of bounds
+  {
+    ConsensusMap cm;
+    ConsensusFeature cf;
+    for (Size idx = 0; idx < 8; ++idx)
+    {
+      ConsensusMap::ColumnHeader header;
+      header.setMetaValue("channel_name", std::to_string(114 + (idx % 4)));
+      cm.getColumnHeaders()[idx] = header;
+      Peak2D peak;
+      peak.setIntensity(100.0f * static_cast<Peak2D::IntensityType>(idx + 1));
+      cf.insert(FeatureHandle(idx, peak, 0));
+    }
+    cm.push_back(cf);
+    const ConsensusMap cm_orig = cm;
+
+    TEST_EXCEPTION(Exception::IllegalArgument, IsobaricNormalizer(&quant_meth).normalize(cm))
+    TEST_EQUAL(cm[0].begin()->getIntensity(), cm_orig[0].begin()->getIntensity())
+    TEST_EXCEPTION(Exception::IllegalArgument, IsobaricNormalizer(&quant_meth, IsobaricNormalizer::Reference::VIRTUAL).normalize(cm))
+    TEST_EQUAL(cm[0].begin()->getIntensity(), cm_orig[0].begin()->getIntensity())
+  }
+
+  // FeatureHandle with map_index missing from ColumnHeaders must throw instead of dereferencing end()
+  {
+    ConsensusMap cm;
+    for (Size ch = 0; ch < 4; ++ch)
+    {
+      ConsensusMap::ColumnHeader header;
+      header.setMetaValue("channel_name", std::to_string(114 + ch));
+      cm.getColumnHeaders()[ch] = header;
+    }
+    ConsensusFeature cf;
+    Peak2D peak;
+    peak.setIntensity(100.0f);
+    cf.insert(FeatureHandle(0, peak, 0));
+    cf.insert(FeatureHandle(4, peak, 1));
+    cm.push_back(cf);
+    const ConsensusMap cm_orig = cm;
+
+    TEST_EXCEPTION(Exception::IllegalArgument, IsobaricNormalizer(&quant_meth).normalize(cm))
+    TEST_EQUAL(cm[0].begin()->getIntensity(), cm_orig[0].begin()->getIntensity())
+    TEST_EXCEPTION(Exception::IllegalArgument, IsobaricNormalizer(&quant_meth, IsobaricNormalizer::Reference::VIRTUAL).normalize(cm))
+    TEST_EQUAL(cm[0].begin()->getIntensity(), cm_orig[0].begin()->getIntensity())
   }
 }
 END_SECTION
