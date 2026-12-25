@@ -19,7 +19,7 @@
  <li>Check your code style by using the <code>.clang-format</code> file in the repository root.</li>
  </ul>
 
- Please open a pull request and follow the <a href="https://openms.readthedocs.io/en/latest/contribute-to-openms/pull-request-checklist.html">pull request guidelines</a>.
+ Please open a pull request and follow the <a href="https://openms.readthedocs.io/en/latest/manual/contribute/pull-request-checklist.html">pull request guidelines</a>.
 
 
  <h2><a class="anchor" id="can_start_section_macro_handle_two_or_more_arguments"></a>Can the <code>START_SECTION-macro</code> for class tests not handle template methods that have two or more arguments?</h2>
@@ -85,18 +85,13 @@
 
  @section continuous_integration Continuous integration (CI)
 
- We currently employ Github Actions (GHA), for the majority of our CI. See `<OpenMS>/.github/workflows/openms_ci_matrix_full.yml` for the full CI build script which gets run for every PR.
- 
- We are currently phasing out Travis.
-
- <h2><a class="anchor" id="how_does_travis_work"></a>How does <code>travis</code> work?</h2>
-
- <a href="https://travis-ci.org/"><code>Travis</code></a> is an automated system for continuous integration and each new commit and pull request is automatically run through the <code>travis</code> build system. This is controlled by a <code>.travis.yaml</code> file in the source tree.
+ We use GitHub Actions for CI. The workflow "Build and Test" in `<OpenMS>/.github/workflows/test.yml` builds and tests
+ every pull request against the `develop` branch.
 
 
  @section working_in_ides Working in IDEs
 
- <h2><a class="anchor" id="why_are_there_no_source_test_and_source_app_topp_utils_folders"></a>Why are not all Files/Tests etc visible in my IDE, e.g. there is no <code>source/TEST</code> and <code>source/APPLICATIONS/TOPP</code> folder?</h2>
+ <h2><a class="anchor" id="why_are_there_no_source_test_and_source_app_topp_utils_folders"></a>Why are not all Files/Tests etc visible in my IDE, e.g. there is no <code>src/tests</code> and <code>src/topp</code> folder?</h2>
 
  All source files added to an IDE are associated with their targets. Find the source files for each test within
  its own subproject. The same is true for the <code>TOPP</code> classes. 

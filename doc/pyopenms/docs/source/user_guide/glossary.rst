@@ -203,7 +203,7 @@ A glossary of common terms used throughout OpenMS documentation.
     TOPPAS
         An assistant for GUI-driven :term:`TOPP` workflow design, one of the graphical tools of OpenMS
         (installed separately from `OpenMS-TOPP-GUI <https://github.com/OpenMS/OpenMS-TOPP-GUI>`__).
-        See `TOPPAS tutorial <https://archive.openms.de/openms/Documentation/release/latest/html-gui/TOPPAS_tutorial.html>`__ for details.
+        See `TOPPAS tutorial <https://archive.openms.de/openms/Documentation/nightly/latest/html-gui/TOPPAS_tutorial.html>`__ for details.
 
     TOPP tools
         OpenMS provides a number of applications (executable files) that are chainable in a pipeline/script and each process MS data.
