@@ -7,7 +7,10 @@
 #include <OpenMS/KERNEL/MSChromatogram.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 
+#include <exception>
+#include <stdexcept>
 #include <type_traits>
+#include <utility>
 
 namespace nb = nanobind;
 
@@ -131,11 +134,16 @@ namespace
 /// Duck-typing wrapper: bridges a Python consumer object (with consumeSpectrum,
 /// consumeChromatogram, setExpectedSize, setExperimentalSettings methods) to the
 /// C++ IMSDataConsumer interface. This enables MzMLFile.transform() / MzXMLFile.transform()
-/// to call back into Python.
+/// to call back into Python. Bindings use it through readWithConsumer() below.
 class NanobindMSDataConsumer : public OpenMS::Interfaces::IMSDataConsumer {
     nb::object py_consumer_;
     bool caller_reads_back_;
-public:
+    /// what a callback raised, kept for readWithConsumer() to rethrow
+    std::exception_ptr callback_error_;
+
+    template <typename Read>
+    friend void readWithConsumer(nb::object consumer, bool caller_reads_back, Read&& read);
+
     /// @param consumer the Python object to bridge.
     /// @param caller_reads_back whether the caller still looks at the spectrum or
     ///        chromatogram once the callback has returned. When it does, the value is put
@@ -146,11 +154,17 @@ public:
     ///        appends to it only when AlwaysAppendData is set (MzMLHandler.cpp:181-190,
     ///        MzXMLHandler.cpp:1251-1266), so nothing observable can read the value back and
     ///        the copy would be pure waste -- exactly for the `kept.append(s)` pattern that
-    ///        motivates owning the value in the first place. Defaults to true, so a caller
-    ///        added later is correct before it is fast.
-    explicit NanobindMSDataConsumer(nb::object consumer, bool caller_reads_back = true)
+    ///        motivates owning the value in the first place. Pass true when in doubt: that
+    ///        is always correct.
+    /// Private, so that no binding can use the bridge and forget to rethrow.
+    NanobindMSDataConsumer(nb::object consumer, bool caller_reads_back)
       : py_consumer_(std::move(consumer)), caller_reads_back_(caller_reads_back) {}
 
+    void rethrowCallbackError_() const {
+        if (callback_error_) { std::rethrow_exception(callback_error_); }
+    }
+
+public:
     void consumeSpectrum(SpectrumType& s) override {
         nb::gil_scoped_acquire gil;
         try {
@@ -159,8 +173,8 @@ public:
             OwningCallbackArg<SpectrumType> arg(s, caller_reads_back_);
             py_consumer_.attr("consumeSpectrum")(arg.handle());
             arg.restore();
-        } catch (nb::python_error& e) {
-            e.restore();
+        } catch (nb::python_error&) {
+            callback_error_ = std::current_exception();
             throw std::runtime_error("Python callback consumeSpectrum raised an exception");
         }
     }
@@ -173,8 +187,8 @@ public:
             OwningCallbackArg<ChromatogramType> arg(c, caller_reads_back_);
             py_consumer_.attr("consumeChromatogram")(arg.handle());
             arg.restore();
-        } catch (nb::python_error& e) {
-            e.restore();
+        } catch (nb::python_error&) {
+            callback_error_ = std::current_exception();
             throw std::runtime_error("Python callback consumeChromatogram raised an exception");
         }
     }
@@ -183,8 +197,8 @@ public:
         nb::gil_scoped_acquire gil;
         try {
             py_consumer_.attr("setExpectedSize")(expectedSpectra, expectedChromatograms);
-        } catch (nb::python_error& e) {
-            e.restore();
+        } catch (nb::python_error&) {
+            callback_error_ = std::current_exception();
             throw std::runtime_error("Python callback setExpectedSize raised an exception");
         }
     }
@@ -193,9 +207,36 @@ public:
         nb::gil_scoped_acquire gil;
         try {
             py_consumer_.attr("setExperimentalSettings")(nb::cast(exp, nb::rv_policy::copy));
-        } catch (nb::python_error& e) {
-            e.restore();
+        } catch (nb::python_error&) {
+            callback_error_ = std::current_exception();
             throw std::runtime_error("Python callback setExperimentalSettings raised an exception");
         }
     }
 };
+
+/// Calls @p read with a NanobindMSDataConsumer around @p consumer. The GIL is released meanwhile and
+/// taken by the bridge for each callback. @p caller_reads_back is described at the constructor.
+///
+/// What a callback raised reaches the caller as it was raised. The reader only sees a
+/// std::runtime_error, which some readers wrap into an OpenMS exception (ThermoRawFile, ImzMLFile),
+/// so the stored Python exception replaces whatever comes out of the reader.
+///
+/// It is also rethrown when @p read returns normally. No current reader does that after a callback
+/// raised, so no test reaches that line. It is there so that a reader which catches the
+/// std::runtime_error and carries on cannot make the consumer's error vanish.
+template<typename Read>
+void readWithConsumer(nb::object consumer, bool caller_reads_back, Read&& read)
+{
+  NanobindMSDataConsumer wrapper(std::move(consumer), caller_reads_back);
+  try
+  {
+    nb::gil_scoped_release release;
+    read(wrapper);
+  }
+  catch (...)
+  {
+    wrapper.rethrowCallbackError_(); // does nothing if no callback raised
+    throw;
+  }
+  wrapper.rethrowCallbackError_(); // for a reader that swallows the error, see above
+}

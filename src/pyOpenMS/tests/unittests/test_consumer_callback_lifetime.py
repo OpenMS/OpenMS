@@ -31,6 +31,7 @@ valid independent snapshot).  These tests pin down both halves of that.
 import gc
 import os
 import sys
+import traceback
 
 import numpy as np
 import pytest
@@ -351,18 +352,116 @@ def test_retained_spectrum_is_independent_of_the_collected_map():
 # ---------------------------------------------------------------------------
 
 
-def test_exception_in_callback_propagates():
-    class Boom(_Recorder):
-        def consumeSpectrum(self, s):
-            raise ValueError("a distinctive message")
+_CALLBACKS = ("setExpectedSize", "setExperimentalSettings", "consumeSpectrum", "consumeChromatogram")
 
-    with pytest.raises(Exception) as excinfo:
-        pyopenms.MzMLFile().transform(_data("test2.mzML"), Boom())
 
-    # The bridge currently reports the failure as a RuntimeError naming the callback; the
-    # original ValueError type does not survive the boundary (tracked separately). Pin the
-    # behaviour down so a change is deliberate rather than accidental.
-    assert "consumeSpectrum" in str(excinfo.value)
+def _read_mzml(consumer):
+    pyopenms.MzMLFile().transform(_data("test.indexed.mzML"), consumer)
+
+
+def _read_mzml_collecting(consumer):
+    pyopenms.MzMLFile().transform(_data("test.indexed.mzML"), consumer, pyopenms.MSExperiment())
+
+
+def _read_mzxml(consumer):
+    pyopenms.MzXMLFile().transform(_data("test2.mzXML"), consumer)
+
+
+def _read_mzxml_collecting(consumer):
+    pyopenms.MzXMLFile().transform(_data("test2.mzXML"), consumer, pyopenms.MSExperiment())
+
+
+def _read_imzml(consumer):
+    pyopenms.ImzMLFile().load(_imzml_path(), consumer)
+
+
+class _RaisesIn:
+    """Consumer that raises ``error`` from the callback named ``callback``."""
+
+    def __init__(self, callback, error):
+        self.callback = callback
+        self.error = error
+
+    def _call(self, name):
+        if name == self.callback:
+            raise self.error
+
+    def setExpectedSize(self, n_spectra, n_chromatograms):
+        self._call("setExpectedSize")
+
+    def setExperimentalSettings(self, exp):
+        self._call("setExperimentalSettings")
+
+    def consumeSpectrum(self, s):
+        self._call("consumeSpectrum")
+
+    def consumeChromatogram(self, c):
+        self._call("consumeChromatogram")
+
+
+def _assert_reaches_caller(read, callback, error):
+    """``error`` raised in ``callback`` must arrive as it was raised, traceback included."""
+    with pytest.raises(type(error)) as excinfo:
+        read(_RaisesIn(callback, error))
+
+    assert excinfo.value is error
+    assert str(excinfo.value) == "a distinctive message"
+    assert callback in [frame.name for frame in traceback.extract_tb(excinfo.value.__traceback__)]
+
+
+@pytest.mark.parametrize(
+    "read, callback",
+    [
+        pytest.param(read, callback, id="%s-%s" % (reader, callback))
+        for reader, read, callbacks in [
+            ("mzML", _read_mzml, _CALLBACKS),
+            ("mzML_exp", _read_mzml_collecting, _CALLBACKS),
+            ("mzXML", _read_mzxml, _CALLBACKS[:3]),  # mzXML has no chromatograms
+            ("mzXML_exp", _read_mzxml_collecting, _CALLBACKS[:3]),
+            ("imzML", _read_imzml, ("consumeSpectrum",)),  # the only one this file triggers
+        ]
+        for callback in callbacks
+    ],
+)
+def test_exception_in_callback_propagates(read, callback):
+    _assert_reaches_caller(read, callback, ValueError("a distinctive message"))
+
+
+@pytest.fixture(scope="module")
+def thermo_raw_file():
+    """The .raw file the wheel CI names. Skips if the file or a working reader is missing."""
+    path = os.environ.get("PYOPENMS_THERMO_RAW_TEST_FILE", "")
+    if not os.path.isfile(path):
+        pytest.skip("PYOPENMS_THERMO_RAW_TEST_FILE does not name a file")
+    if not hasattr(pyopenms, "ThermoRawFile"):
+        pytest.skip("OpenMS built without Thermo RAW support")
+    try:
+        pyopenms.ThermoRawFile().transform(path, _RaisesIn(None, None))  # raises nowhere
+    except RuntimeError as e:
+        # e.g. no .NET runtime; test_ThermoRawFile.py is what fails for a broken reader
+        pytest.skip("the Thermo RAW reader cannot read the file: %s" % e)
+    return path
+
+
+@pytest.mark.parametrize("callback", _CALLBACKS)
+def test_exception_in_callback_propagates_from_thermo(thermo_raw_file, callback):
+    """ThermoRawFile wraps a std::exception into a ParseError, which must not reach the caller."""
+
+    def read(consumer):
+        pyopenms.ThermoRawFile().transform(thermo_raw_file, consumer)
+
+    _assert_reaches_caller(read, callback, ValueError("a distinctive message"))
+
+
+def test_keyboard_interrupt_in_callback_propagates():
+    """Not an ``Exception`` subclass, so it must not turn into one on the way out."""
+    _assert_reaches_caller(_read_mzml, "consumeSpectrum", KeyboardInterrupt("a distinctive message"))
+
+
+def test_reader_errors_are_unchanged():
+    """A failure that is not the consumer's still arrives as the reader reports it."""
+    with pytest.raises(RuntimeError, match="could not be found"):
+        pyopenms.MzMLFile().transform("no_such_file.mzML", _Recorder())
 
 
 def test_exception_in_callback_does_not_corrupt_later_use():
@@ -381,8 +480,9 @@ def test_exception_in_callback_does_not_corrupt_later_use():
                 raise ValueError("boom")
 
     rec = BoomOnce()
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError, match="boom"):
         pyopenms.MzMLFile().transform(_data("test2.mzML"), rec)
+    assert rec.calls == 1, "the reader went on after the consumer raised"
 
     _churn()
     # whatever was delivered before the raise must still be readable
@@ -391,13 +491,12 @@ def test_exception_in_callback_does_not_corrupt_later_use():
     assert rec.spectra[0].size() == rec.sizes[0]
 
 
-def test_consumer_missing_a_method_is_reported():
-    class Incomplete:
-        def setExpectedSize(self, a, b):
-            pass
+@pytest.mark.parametrize("missing", _CALLBACKS)
+def test_consumer_missing_a_method_is_reported(missing):
+    methods = {name: lambda self, *args: None for name in _CALLBACKS if name != missing}
 
-    with pytest.raises(Exception):
-        pyopenms.MzMLFile().transform(_data("test2.mzML"), Incomplete())
+    with pytest.raises(AttributeError, match=missing):
+        _read_mzml(type("Incomplete", (), methods)())
 
 
 # ---------------------------------------------------------------------------
