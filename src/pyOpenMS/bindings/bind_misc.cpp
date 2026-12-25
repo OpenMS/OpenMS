@@ -5481,18 +5481,18 @@ Usage:
                              bool skip_full_count, bool skip_first_pass) {
             // parses into a function-local dummy PeakMap that is discarded, so the value is
             // never read back and need not be restored after each callback
-            NanobindMSDataConsumer wrapper(consumer, /*caller_reads_back=*/false);
-            nb::gil_scoped_release release; // the wrapper takes the GIL for each callback
-            self.transform(filename, &wrapper, skip_full_count, skip_first_pass);
+            readWithConsumer(std::move(consumer), /*caller_reads_back=*/false, [&](NanobindMSDataConsumer& bridge) {
+                self.transform(filename, &bridge, skip_full_count, skip_first_pass);
+            });
         }, "filename"_a, "consumer"_a, "skip_full_count"_a = false, "skip_first_pass"_a = false,
         "Transform an mzML file using a consumer object (streaming processing)."
         " The GIL is released while parsing and taken for each consumer call, so other Python threads run meanwhile; they must not use this object until it returns.")
 
         .def("transform", [](OpenMS::MzMLFile& self, const std::string& filename, nb::object consumer,
                              OpenMS::MSExperiment& exp, bool skip_full_count, bool skip_first_pass) {
-            NanobindMSDataConsumer wrapper(consumer);
-            nb::gil_scoped_release release; // the wrapper takes the GIL for each callback
-            self.transform(filename, &wrapper, exp, skip_full_count, skip_first_pass);
+            readWithConsumer(std::move(consumer), /*caller_reads_back=*/true, [&](NanobindMSDataConsumer& bridge) {
+                self.transform(filename, &bridge, exp, skip_full_count, skip_first_pass);
+            });
         }, "filename"_a, "consumer"_a, "exp"_a, "skip_full_count"_a = false, "skip_first_pass"_a = false,
         "Transform an mzML file using a consumer object, also collecting the spectra into `exp`. "
         "The consumer sees each spectrum before it is appended, so modifications it makes are kept."
@@ -5539,18 +5539,18 @@ Usage:
                              bool skip_full_count) {
             // parses into a function-local dummy map that is discarded, so the value is
             // never read back and need not be restored after each callback
-            NanobindMSDataConsumer wrapper(consumer, /*caller_reads_back=*/false);
-            nb::gil_scoped_release release; // the wrapper takes the GIL for each callback
-            self.transform(filename, &wrapper, skip_full_count);
+            readWithConsumer(std::move(consumer), /*caller_reads_back=*/false, [&](NanobindMSDataConsumer& bridge) {
+                self.transform(filename, &bridge, skip_full_count);
+            });
         }, "filename"_a, "consumer"_a, "skip_full_count"_a = false,
         "Transform an mzXML file using a consumer object (streaming processing)."
         " The GIL is released while parsing and taken for each consumer call, so other Python threads run meanwhile; they must not use this object until it returns.")
 
         .def("transform", [](OpenMS::MzXMLFile& self, const std::string& filename, nb::object consumer,
                              OpenMS::MSExperiment& exp, bool skip_full_count) {
-            NanobindMSDataConsumer wrapper(consumer);
-            nb::gil_scoped_release release; // the wrapper takes the GIL for each callback
-            self.transform(filename, &wrapper, exp, skip_full_count);
+            readWithConsumer(std::move(consumer), /*caller_reads_back=*/true, [&](NanobindMSDataConsumer& bridge) {
+                self.transform(filename, &bridge, exp, skip_full_count);
+            });
         }, "filename"_a, "consumer"_a, "exp"_a, "skip_full_count"_a = false,
         "Transform an mzXML file using a consumer object, also collecting the spectra into `exp`. "
         "The consumer sees each spectrum before it is appended, so modifications it makes are kept."
