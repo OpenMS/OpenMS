@@ -165,6 +165,8 @@ public:
 
       @throws Exception::InvalidParameter (or Exception::InvalidValue) if the correction matrix of the quantitation
       method cannot be parsed (only with @p isotope_correction)
+      @throws Exception::InvalidParameter if reporter_mass_shift is too large for the channels of the quantitation
+      method as it is now (see IsobaricChannelExtractor::checkReporterMassShift())
     */
     std::vector<Result> quantify(const MSExperiment& exp, const std::vector<Size>& ms2_indices, Summary* summary = nullptr);
 
@@ -186,6 +188,8 @@ public:
       nor one of its MS3 product spectra
       @throws Exception::InvalidParameter (or Exception::InvalidValue) if the correction matrix of the quantitation
       method cannot be parsed (only with @p isotope_correction)
+      @throws Exception::InvalidParameter if reporter_mass_shift is too large for the channels of the quantitation
+      method as it is now (see IsobaricChannelExtractor::checkReporterMassShift())
     */
     std::vector<Result> quantifyPairs(const MSExperiment& exp, const std::vector<std::pair<Size, Size>>& spectrum_pairs,
                                       Summary* summary = nullptr);
@@ -214,7 +218,8 @@ public:
                                         std::vector<double>& noise, std::vector<double>& baseline);
 
 protected:
-    /// @throws Exception::InvalidParameter if @p reporter_mass_shift is too large for TMT 10-plex and 11-plex
+    /// @throws Exception::InvalidParameter if reporter_mass_shift is too large for TMT 10-plex and 11-plex, or for TMT 6-plex
+    /// with 'reporter_resolution' "resolved" (see IsobaricChannelExtractor::checkReporterMassShift())
     void updateMembers_() override;
 
 private:

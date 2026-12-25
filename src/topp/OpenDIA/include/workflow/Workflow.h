@@ -187,7 +187,8 @@ namespace OpenMS::OpenDIA
     /// turns it off).
     bool cross_run_rt = true;
     /// Parent directory of a run-local spectrum cache: the first raw read writes MS1/MS2 there and the later passes
-    /// replay it (same spectra, same order; outputs unchanged). Removed after the run. Empty = read the raw file each pass.
+    /// replay it (same spectra, same order; outputs unchanged). Removed after the run unless keep_cache passes it to
+    /// cache_store. Empty = read the raw file each pass.
     std::string spectrum_cache_dir;
     /// Spectrum caches kept between the stages of the job (null: none). A run takes its kept cache instead of writing a
     /// new one.

@@ -96,11 +96,11 @@ private:
     /** Target counting as performed by the xProphet software package
 
       @brief xprophet  method for target hits counting as implemented in xProphet
-      @param[in,out] cum_histograms Cumulative score distributions
+      @param[in] cum_histograms Cumulative score distributions (one FDR is computed per histogram bin)
       @param[in] targetclass Name of key for targets in @p cum_histograms
       @param[in] decoyclass Name of key for decoys in @p cum_histograms
       @param[in] fulldecoyclass Name of key for full decoys in @p cum_histograms
-      @param[out] fdr Output FDR values
+      @param[out] fdr Output FDR values, one per histogram bin (appended)
       @param[in] mono
 
      */

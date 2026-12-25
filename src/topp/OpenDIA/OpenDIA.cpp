@@ -76,7 +76,8 @@ namespace
     <li><b>Calibrate the coordinates.</b> Identification-free calibration uses a panel of target-decoy pairs (with @p -fasta: the pairs with the
         best survey evidence) to
         estimate the retention-time mapping, fragment and precursor m/z offsets and tolerances, ion-mobility mapping when available,
-        and peak-boundary limits. The fitted values are written to a per-run calibration Parquet sidecar.</li>
+        and peak-boundary limits. If that panel fails, a spectrum-centric search of the run chooses a new panel
+        (@p -calibration:panel search uses it first). The fitted values are written to a per-run calibration Parquet sidecar.</li>
     <li><b>Survey the run.</b> A calibrated spectrum-centric search of every target-decoy pair of the library, then a
         fragment and MS1 search around the best spectrum of each pair, scored by a survey model trained on this run
         only. The pair winners at a fixed q <= 0.01 (independent of @p -report:q) train a sequence-composition RT
@@ -336,8 +337,9 @@ protected:
     registerFlag_("extraction:no_spectrum_cache", "Advanced: read the run file on every pass instead of caching its MS1/MS2 spectra once in a temporary "
                   "directory (outputs are identical either way; the cache needs about 12 bytes per peak of free disk space)", true);
     registerStringOption_("extraction:spectrum_cache_dir", "<dir>", "", "Advanced: parent directory of the temporary spectrum cache (default: out_dir); "
-                          "a fast local disk is best. The cache is removed after each run. Cross-run feature matrices also use an "
-                          "opendia_feature_spill subdirectory and need about one matrix size per run in free disk space", false, true);
+                          "a fast local disk is best. The cache is removed after each run, unless a later stage reads the same run again "
+                          "(FASTA survey to run stage, first pass to cross-run pass) and the disk has room to keep it. Cross-run feature "
+                          "matrices also use an opendia_feature_spill subdirectory and need about one matrix size per run in free disk space", false, true);
     registerIntOption_("extraction:groups", "<n>", 0, "Advanced: with the spectrum cache, extract features in this many precursor m/z groups, "
                        "each replaying only the spectra that can isolate its precursors (outputs are identical; fewer windows are held at "
                        "once). 0 = auto (16)", false, true);

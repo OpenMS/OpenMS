@@ -72,8 +72,8 @@ namespace OpenMS::OpenDIA
       @param[in] threads Threads of the fragment build and the matching.
       @param[in] max_clusters Peak clusters kept per pseudo-spectrum: the most intense (summed peak intensity). 0: all.
       @param[in] im_array_as_vssc Treat a non-CCS ion-mobility array as 1/K0 when true.
-      @throws std::invalid_argument If @p search_ppm is not positive, @p im_slice or @p im_tolerance is negative, or there
-      are too many pairs.
+      @throws std::invalid_argument If @p search_ppm is not positive, @p im_slice is not finite or negative, @p im_tolerance
+      is negative, or there are too many pairs.
     */
     PanelSearch(Pairs pairs, const Fragments& fragments, double search_ppm, double im_slice = 0.0, double im_tolerance = 0.0,
                 int threads = 1, std::size_t max_clusters = 0, bool im_array_as_vssc = false);
