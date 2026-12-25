@@ -704,13 +704,13 @@ namespace OpenMS
     // preserve data processing from identification runs (search engine, database, etc.)
     addIdentificationDataProcessing_(map.getDataProcessing(), protein_ids);
 
-    // check if all features have at least one convex hull
+    // check if all features have at least one non-empty convex hull
     // if not, use the centroid and the given tolerances
     if (!(use_centroid_rt && use_centroid_mz))
     {
       for (Feature& f_it : map)
       {
-        if (f_it.getConvexHulls().empty())
+        if (f_it.getConvexHull().getHullPoints().empty())
         {
           use_centroid_rt = true;
           use_centroid_mz = true;

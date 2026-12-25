@@ -205,10 +205,13 @@ START_SECTION(([EXTRA] getConvexHull() ignores empty mass trace hulls))
 
   // a hull with only NaN m/z values has a valid RT range, but no m/z range
   ConvexHull2D nan_mz;
-  nan_mz.setHullPoints({DPosition<2>(1000.0, std::numeric_limits<double>::quiet_NaN())});
+  // (its RT is outside of 'trace', so that it would show in the overall hull if it was used)
+  nan_mz.setHullPoints({DPosition<2>(1100.0, std::numeric_limits<double>::quiet_NaN())});
   Feature with_nan;
   with_nan.setConvexHulls({trace, nan_mz});
   bb = with_nan.getConvexHull().getBoundingBox();
+  TEST_REAL_SIMILAR(bb.minX(), 990.0)
+  TEST_REAL_SIMILAR(bb.maxX(), 1010.0)
   TEST_REAL_SIMILAR(bb.minY(), 699.995)
   TEST_REAL_SIMILAR(bb.maxY(), 700.005)
 }
