@@ -721,6 +721,36 @@ START_SECTION([EXTRA] normalize rejects invalid column headers without mutation)
 }
 END_SECTION
 
+START_SECTION([EXTRA] normalize finds the reference channel if channel_name is stored as an integer)
+{
+  // consensusXML files of older OpenMS versions store iTRAQ channel names as integers (type="int")
+  ConsensusMap cm;
+  for (Size ch = 0; ch < 4; ++ch)
+  {
+    ConsensusMap::ColumnHeader header;
+    header.setMetaValue("channel_name", static_cast<Int>(114 + ch));
+    cm.getColumnHeaders()[ch] = header;
+  }
+  const std::vector<std::vector<Peak2D::IntensityType>> rows = {{100.0f, 200.0f, 50.0f, 400.0f}, {200.0f, 400.0f, 100.0f, 800.0f}};
+  for (Size r = 0; r < rows.size(); ++r)
+  {
+    ConsensusFeature cf;
+    for (Size ch = 0; ch < 4; ++ch)
+    {
+      Peak2D peak;
+      peak.setIntensity(rows[r][ch]);
+      cf.insert(FeatureHandle(ch, peak, r));
+    }
+    cm.push_back(cf);
+  }
+
+  // the median ratios to channel 114 are 1, 2, 0.5 and 4
+  IsobaricNormalizer(&quant_meth).normalize(cm);
+  for (const FeatureHandle& handle : cm[0]) { TEST_REAL_SIMILAR(handle.getIntensity(), 100.0) }
+  for (const FeatureHandle& handle : cm[1]) { TEST_REAL_SIMILAR(handle.getIntensity(), 200.0) }
+}
+END_SECTION
+
 START_SECTION([EXTRA] constructor rejects null quantitation method)
 {
   TEST_EXCEPTION(Exception::IllegalArgument, IsobaricNormalizer(nullptr))
