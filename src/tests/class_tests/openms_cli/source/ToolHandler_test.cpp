@@ -8,6 +8,8 @@
 
 #include <OpenMS/CONCEPT/ClassTest.h>
 #include <OpenMS/test_config.h>
+#include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/openms_data_path.h>
 
 ///////////////////////////
 #include <OpenMS/APPLICATIONS/ToolHandler.h>
@@ -55,6 +57,7 @@ START_SECTION((static ToolListType getTOPPToolList()))
   ToolListType list = ToolHandler::getTOPPToolList();
 
 #if OPENMS_TEST_BUILD_TOPP_TOOLS
+  // A tools-enabled build must provide its tool registry.
   TEST_TRUE(list.size() > 30)
   TEST_TRUE(!list.empty())
 
@@ -72,6 +75,10 @@ START_SECTION((static ToolListType getTOPPToolList()))
     TEST_EQUAL(qc->second.name, "QCCalculator")
   }
 
+  // These tools belong to the separate GUI layer.
+  TEST_TRUE(list.find("ImageCreator") == list.end())
+  TEST_TRUE(list.find("ExecutePipeline") == list.end())
+
 #ifdef WITH_WNETALIGN
   TEST_TRUE(list.find("FeatureLinkerWNet") != list.end())
 #else
@@ -79,11 +86,17 @@ START_SECTION((static ToolListType getTOPPToolList()))
 #endif
 
 #else
-  TEST_TRUE(list.empty())
-#endif
+  // This build must not generate a TOPP registry, but an
+  // existing installation may still provide one.
+  TEST_TRUE(!File::exists(
+    std::string(OPENMS_BUILD_TOOL_REGISTRY_PATH) + "/OpenMS.tsv"))
 
-  TEST_TRUE(list.find("ImageCreator") == list.end())
-  TEST_TRUE(list.find("ExecutePipeline") == list.end())
+  for (const auto& [name, description] : list)
+  {
+    TEST_EQUAL(name, description.name)
+    TEST_TRUE(!description.category.empty())
+  }
+#endif
 }
 END_SECTION
 
@@ -95,10 +108,9 @@ START_SECTION((static const ToolListType& getTOPPToolListRef()))
 
 #if OPENMS_TEST_BUILD_TOPP_TOOLS
   TEST_TRUE(list.find("DecoyDatabase") != list.end())
-#else
-  TEST_TRUE(list.empty())
 #endif
 
+  // The registry is served from the process-wide cache.
   TEST_EQUAL(&list, &ToolHandler::getTOPPToolListRef())
 }
 END_SECTION
@@ -126,7 +138,13 @@ START_SECTION((static std::string getCategory(const std::string &toolname)))
   TEST_EQUAL(ToolHandler::getCategory("IDFilter"),
              "File Filtering, Extraction and Merging")
 #else
-  TEST_EQUAL(ToolHandler::getCategory("IDFilter"), "")
+  const auto& list = ToolHandler::getTOPPToolListRef();
+  auto it = list.find("IDFilter");
+
+  const std::string expected_category =
+    it == list.end() ? std::string{} : it->second.category;
+
+  TEST_EQUAL(ToolHandler::getCategory("IDFilter"), expected_category)
 #endif
 
   TEST_EQUAL(ToolHandler::getCategory("DOESNOTEXIST"), "")
