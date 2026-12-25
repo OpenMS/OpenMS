@@ -692,6 +692,40 @@ START_SECTION((precursor charges: signs on either side and lists of possible cha
   MascotGenericFile().load(tmp_out, in);
   ABORT_IF(in.size() != 1)
   TEST_EQUAL(in[0].getPrecursors()[0].getCharge(), -2)
+
+  // possible charges are written if the charge is unknown, and read back
+  for (const auto& [possible, line] : vector<pair<vector<Int>, string>> {{{2, 3}, "CHARGE=2+ and 3+"},
+                                                                         {{2, 3, 4}, "CHARGE=2+, 3+ and 4+"},
+                                                                         {{-3, -2}, "CHARGE=3- and 2-"}})
+  {
+    Precursor listed;
+    listed.setMZ(500.0);
+    listed.setPossibleChargeStates(possible);
+    PeakMap list_out;
+    list_out.addSpectrum(MSSpectrum());
+    list_out[0].setMSLevel(2);
+    list_out[0].setPrecursors({listed});
+    list_out[0].push_back(Peak1D(100.0, 10.0f));
+
+    std::string list_tmp;
+    NEW_TMP_FILE(list_tmp)
+    MascotGenericFile().store(list_tmp, list_out);
+    const TextFile lines(list_tmp);
+    TEST_EQUAL(std::count(lines.begin(), lines.end(), line), 1)
+    PeakMap list_in;
+    MascotGenericFile().load(list_tmp, list_in);
+    ABORT_IF(list_in.size() != 1)
+    TEST_EQUAL(list_in[0].getPrecursors()[0].getCharge(), 0)
+    TEST_TRUE(list_in[0].getPrecursors()[0].getPossibleChargeStates() == possible)
+
+    // a known charge wins over the possible ones
+    list_out[0].getPrecursors()[0].setCharge(possible[0]);
+    MascotGenericFile().store(list_tmp, list_out);
+    MascotGenericFile().load(list_tmp, list_in);
+    ABORT_IF(list_in.size() != 1)
+    TEST_EQUAL(list_in[0].getPrecursors()[0].getCharge(), possible[0])
+    TEST_EQUAL(list_in[0].getPrecursors()[0].getPossibleChargeStates().size(), 0)
+  }
 }
 END_SECTION
 

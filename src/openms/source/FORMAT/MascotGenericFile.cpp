@@ -371,16 +371,18 @@ namespace OpenMS
         }
       }
 
-      int charge(precursor.getCharge());
-
-      if (charge != 0)
+      // an unknown charge: write the possible ones, if there are any (e.g. "2+, 3+ and 4+")
+      const std::vector<Int> charges = precursor.getCharge() != 0 ? std::vector<Int>{precursor.getCharge()} : precursor.getPossibleChargeStates();
+      if (!charges.empty() && !param_.getValue("skip_spectrum_charges").toBool())
       {
-        bool skip_spectrum_charges(param_.getValue("skip_spectrum_charges").toBool());
-        if (!skip_spectrum_charges)
+        os << "CHARGE=";
+        for (Size i = 0; i < charges.size(); ++i)
         {
+          if (i > 0) { os << (i + 1 == charges.size() ? " and " : ", "); }
           // the sign stands after the charge only ("2-", not "-2-")
-          os << "CHARGE=" << std::abs(charge) << (charge < 0 ? "-" : "+") << "\n";
+          os << std::abs(charges[i]) << (charges[i] < 0 ? "-" : "+");
         }
+        os << "\n";
       }
 
       // Mascot sequence-query field: emit one SEQ= line per stored sequence.
