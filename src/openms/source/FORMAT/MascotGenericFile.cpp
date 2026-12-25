@@ -21,6 +21,8 @@
 
 #include <filesystem>
 
+#include <algorithm>
+#include <cstdlib>
 #include <iomanip>     // setw
 #include <regex>
 
@@ -376,8 +378,8 @@ namespace OpenMS
         bool skip_spectrum_charges(param_.getValue("skip_spectrum_charges").toBool());
         if (!skip_spectrum_charges)
         {
-          std::string cs = charge < 0 ? "-" : "+";
-          os << "CHARGE=" << charge << cs << "\n";
+          // the sign stands after the charge only ("2-", not "-2-")
+          os << "CHARGE=" << std::abs(charge) << (charge < 0 ? "-" : "+") << "\n";
         }
       }
 
@@ -474,6 +476,43 @@ namespace OpenMS
       os << enc.second;
     }
     this->endProgress();
+  }
+
+  std::vector<Int> MascotGenericFile::parseCharges_(const std::string& line, Size line_number)
+  {
+    auto fail = [&]()
+    {
+      throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Cannot parse CHARGE in '" + line + "' at line #" + StringUtils::toStr(line_number)
+        + " (expected one or more charges like '2+', '3-' or '2', separated by commas or 'and')!", "");
+    };
+
+    // one charge: digits with a sign after or before them ("-2-": older OpenMS versions wrote both)
+    static const std::regex charge_pattern("([+-]?)([0-9]+)([+-]?)");
+    static const std::regex separator_pattern("(,|\\s|and)+");
+    const std::string text = line.size() > 7 ? line.substr(7) : std::string(); // without "CHARGE="
+    std::vector<Int> charges;
+    for (std::sregex_token_iterator it(text.begin(), text.end(), separator_pattern, -1), last; it != last; ++it)
+    {
+      const std::string token = it->str();
+      if (token.empty()) { continue; } // (before a leading separator)
+      std::smatch match;
+      if (!std::regex_match(token, match, charge_pattern)) { fail(); }
+      const std::string before = match[1].str(), after = match[3].str();
+      if (!before.empty() && !after.empty() && before != after) { fail(); }
+      Int charge = 0;
+      try
+      {
+        charge = StringUtils::toInt32(match[2].str());
+      }
+      catch (const Exception::ConversionError& /*e*/) // out of range
+      {
+        fail();
+      }
+      if (before == "-" || after == "-") { charge = -charge; }
+      if (std::find(charges.begin(), charges.end(), charge) == charges.end()) { charges.push_back(charge); }
+    }
+    if (charges.empty()) { fail(); }
+    return charges;
   }
 
 } // namespace OpenMS
