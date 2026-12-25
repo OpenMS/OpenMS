@@ -9,6 +9,7 @@
 #include <OpenMS/ANALYSIS/TOPDOWN/ProteoformDatabase.h>
 #include <OpenMS/CHEMISTRY/ModificationsDB.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHHelperClasses.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/CHEMISTRY/ProForma.h>
 #include <OpenMS/CHEMISTRY/Residue.h>
 #include <OpenMS/CHEMISTRY/ResidueDB.h>
@@ -347,7 +348,7 @@ std::uint64_t ProteoformDatabase::fnv1a64(const std::string& s)
 
 std::string ProteoformDatabase::proformaTag(const std::string& accession, double mass)
 {
-  return FLASHHelperClasses::formatProFormaMass(mass) + "|" + accession;
+  return TopDownHelperClasses::formatProFormaMass(mass) + "|" + accession;
 }
 
 bool ProteoformDatabase::isPEFF(const std::string& file)
@@ -486,7 +487,7 @@ void ProteoformDatabase::build(const std::vector<FASTAFile::FASTAEntry>& input, 
       std::pair<bool, double> result {false, 0.0};
       try
       {
-        result.second = FLASHHelperClasses::getProFormaTagMass(acc, residue);
+        result.second = TopDownHelperClasses::getProFormaTagMass(acc, residue);
         result.first = std::abs(result.second) >= 1e-6;
       }
       catch (const Exception::BaseException&)
@@ -870,16 +871,16 @@ void ProteoformDatabase::build(const std::vector<FASTAFile::FASTAEntry>& input, 
         }
         try
         {
-          std::vector<FLASHHelperClasses::ProFormaModification> mods;
+          std::vector<TopDownHelperClasses::ProFormaModification> mods;
           for (const auto& fm : entry.fixed)
           {
-            FLASHHelperClasses::ProFormaModification mod;
+            TopDownHelperClasses::ProFormaModification mod;
             mod.start = mod.end = fm.position;
             mod.mass = fm.mass;
             mod.tag = proformaTag(fm.accession, fm.mass);
             mods.push_back(mod);
           }
-          entry.proforma = ProForma::toString(FLASHHelperClasses::toPeptidoform(letters, mods));
+          entry.proforma = ProForma::toString(TopDownHelperClasses::toPeptidoform(letters, mods));
         }
         catch (const Exception::BaseException&)
         {

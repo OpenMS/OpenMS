@@ -29,8 +29,8 @@ namespace OpenMS
   {
   public:
     /**
-      @param filename Path to an OBO file (resolved via File::find)
-      @param cross_links_only If true, return only cross-linkers; if false, exclude them
+      @param[in] filename Path to an OBO file (resolved via File::find)
+      @param[in] cross_links_only If true, return only cross-linkers; if false, exclude them
     */
     explicit OBODataProvider(const std::string& filename, bool cross_links_only = false);
 

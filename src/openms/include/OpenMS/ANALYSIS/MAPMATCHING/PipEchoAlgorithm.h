@@ -60,8 +60,13 @@ public:
     Features representing the same identified peptide are grouped together and,
     where possible, identifications are transferred between runs.
 
-    @param features The input feature maps (same fraction) to link.
-    @param consensus The resulting consensus map of grouped features.
+    @param[in,out] features The input feature maps (same fraction) to link. Taken by const reference, but grouping
+                      sorts each feature's peptide identifications and their hits in place; the content is
+                      unchanged, only the order.
+    @param[in,out] consensus The resulting consensus map of grouped features. Existing content is kept, new consensus
+                      features are added, and the combined map is sorted before return. When passing a populated map,
+                      the existing column keys must be 0..features.size()-1 with each key matching its input
+                      position (same runs, same order): new handles are keyed by the input positions of this call.
 
     @pre The input maps must be retention-time aligned (e.g. via a map-alignment
          algorithm) and originate from the same fraction.

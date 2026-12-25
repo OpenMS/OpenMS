@@ -64,14 +64,14 @@ namespace OpenMS
 
     /**
      * @brief Get monosaccharide by symbol
-     * @param symbol The monosaccharide symbol (e.g., "Hex") or a known synonym
+     * @param[in] symbol The monosaccharide symbol (e.g., "Hex") or a known synonym
      * @return Pointer to the monosaccharide, or nullptr if not found
      */
     const Monosaccharide* getMonosaccharide(const std::string& symbol) const;
 
     /**
      * @brief Get monosaccharide by symbol (throws if not found)
-     * @param symbol The monosaccharide symbol or synonym
+     * @param[in] symbol The monosaccharide symbol or synonym
      * @return Reference to the monosaccharide
      * @throw Exception::ElementNotFound if symbol is not known
      */

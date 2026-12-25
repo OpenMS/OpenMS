@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHQuantAlgorithm.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/DATASTRUCTURES/Matrix.h>
 #include <OpenMS/DATASTRUCTURES/MatrixEigen.h>
@@ -2373,7 +2374,7 @@ namespace OpenMS
                                                      const FLASHHelperClasses::PrecalculatedAveragine& avg,
                                                      std::vector<std::vector<MassAbundance>>& mass_abundances,
                                                      std::map<uint, MassAbundance>& feature_abundances,
-                                                     const std::vector<FLASHHelperClasses::MassFeature>* mass_features)
+                                                     const std::vector<TopDownHelperClasses::MassFeature>* mass_features)
   {
     fd_seeded_ = true;
     fd_set_aside_.clear();

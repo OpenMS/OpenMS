@@ -69,9 +69,9 @@ namespace Internal
     /**
       @brief Construct an ImzMLHandler.
 
-      @param exp       PeakMap that receives @p ExperimentalSettings from MzMLHandler.
-      @param filename  Path to the .imzML file (for error messages and the parser source URI).
-      @param logger    ProgressLogger inherited from the owning @p ImzMLFile.
+      @param[out] exp       PeakMap that receives @p ExperimentalSettings from MzMLHandler.
+      @param[in] filename  Path to the .imzML file (for error messages and the parser source URI).
+      @param[in] logger    ProgressLogger inherited from the owning @p ImzMLFile.
     */
     ImzMLHandler(PeakMap&              exp,
                  const std::string&    filename,
@@ -88,7 +88,7 @@ namespace Internal
       Must be called before @p parse_() when peak data is needed.
       When loading metadata only (no .ibd reads, see @p connectDecodeConsumer), skip this call.
 
-      @param ibd_path  Absolute path to the .ibd file.
+      @param[in] ibd_path  Absolute path to the .ibd file.
 
       @throws Exception::FileNotFound if the file cannot be opened.
     */

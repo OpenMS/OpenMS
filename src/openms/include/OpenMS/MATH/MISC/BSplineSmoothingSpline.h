@@ -58,10 +58,10 @@ namespace OpenMS
       /**
        * @brief Construct a smoothing spline with automatic knot selection
        * 
-       * @param x Data points (must be sorted)
-       * @param y Values at data points  
-       * @param s Smoothing parameter (RSS target). If negative, uses automatic: s = m - sqrt(2*m)
-       * @param k Ignored; the fit is always cubic (kept for API compatibility)
+       * @param[in] x Data points (must be sorted)
+       * @param[in] y Values at data points  
+       * @param[in] s Smoothing parameter (RSS target). If negative, uses automatic: s = m - sqrt(2*m)
+       * @param[in] k Ignored; the fit is always cubic (kept for API compatibility)
        * 
        * The smoothing parameter s controls the trade-off between fit and smoothness:
        * - s = 0: Interpolating spline (passes through all points)
@@ -104,7 +104,7 @@ namespace OpenMS
       /**
        * @brief Evaluate the smoothing spline at x
        * 
-       * @param x Point at which to evaluate
+       * @param[in] x Point at which to evaluate
        * @return Smoothed value, or NaN if fit failed
        */
       double eval(double x) const;

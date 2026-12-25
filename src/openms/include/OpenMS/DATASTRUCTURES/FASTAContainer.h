@@ -339,8 +339,8 @@ public:
     Both prefix and suffix is tested and if one of the candidates above is found in at least 40% of all proteins,
     it is returned as the winner (see DecoyHelper::Result).
 
-    @param proteins The protein accessions to inspect.
-    @param quiet If true, suppress the ERROR/WARN log messages emitted when no
+    @param[in,out] proteins The protein accessions to inspect.
+    @param[in] quiet If true, suppress the ERROR/WARN log messages emitted when no
                  decoy string can be determined. Useful for callers that treat a
                  negative result as a normal outcome (e.g. a target-only database)
                  and handle it themselves.

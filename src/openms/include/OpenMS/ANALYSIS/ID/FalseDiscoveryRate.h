@@ -95,65 +95,32 @@ public:
     void apply(std::vector<ProteinIdentification>& ids) const;
 
     /**
-    @brief Calculate protein q-values from the posterior probabilities of a protein inference, without decoys
+      @brief Replaces the search scores of the PSMs in @p ids with FDRs or q-values; run identifiers and charge ranges from @p run_info.
 
-    The estimated FDR of accepting all targets with a score at least as good as s is the mean posterior error
-    probability (PEP) of these targets; it is a q-value already, as it never decreases with s. Equal scores are accepted
-    together; scores within 1e-9 of each other count as equal (posteriors that differ only by rounding). Proteins and
-    groups whose target/decoy annotation says decoy are left out of the mean; they get the q-value at their score (and
-    are removed unless @em add_decoy_proteins is set). Proteins without annotation count as targets. Proteins and groups
-    without a valid score (NaN or infinite) take no part in the estimate and get the q-value 1, also when no score is
-    valid at all. A run without proteins is left unchanged.
-    Unlike the target-decoy FDR, this needs no decoys, and is only as good as the calibration of the posteriors.
+      With "treat_runs_separately", the FDRs of each run of @p run_info are calculated from the PSMs of that run only.
+      With "split_charge_variants", the FDRs of every charge of the charge range of the search parameters (of each run,
+      or the range over all runs) are calculated from the PSMs of that charge only, all before any hit is converted.
+      A hit of a charge without FDRs (no PSM of that charge, or a charge outside the range) gets the FDR 1, so it passes
+      no FDR cutoff; an identification without any hit of a charge with FDRs keeps its search scores.
+      The search score is kept as meta value "<search score type>_score". Does nothing if @p ids is empty.
 
-    Writes the score type "q-value"; the old score is kept as meta value (old score type + "_score").
-
-    @param[in,out] id Protein identification run with posterior probabilities or posterior error probabilities
-    @param[in] groups_too Also calculate q-values for the indistinguishable protein groups (from their posteriors) and
-               record their score type (Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE)
-    @throws Exception::InvalidValue if the score type is neither a posterior probability nor a PEP
+      @throw Exception::MissingInformation without "split_charge_variants" if no PSM (of a run, with
+      "treat_runs_separately") is found for the calculation
     */
-    void applyEstimated(ProteinIdentification& id, bool groups_too = true) const;
-
-    /// Same as applyEstimated(ProteinIdentification&, bool) on the first run of @p ids (with groups)
-    void applyEstimated(std::vector<ProteinIdentification>& ids) const;
-
-    /**
-    @brief Calculate a linear combination of the area of the difference in estimated vs. empirical (TD) FDR
-     and the ROC-N value (AUC up to first N false positives).
-
-    @param[in] ids protein identifications, containing PEP scores annotated with target decoy. Only first run will be evaluated.
-    @param[in] pepCutoff up to which PEP should the differences between the two FDRs be calculated
-    @param[in] fpCutoff up to which nr. of false positives should the target-decoy AUC be evaluated
-    @param[in] diffWeight which weight should the difference get. The ROC-N value gets 1 - this weight.
-    */
-    double applyEvaluateProteinIDs(const std::vector<ProteinIdentification>& ids, double pepCutoff = 1.0, UInt fpCutoff = 50, double diffWeight = 0.2) const;
-    /**
-    @brief Calculate a linear combination of the area of the difference in estimated vs. empirical (TD) FDR
-     and the ROC-N value (AUC up to first N false positives).
-
-    @param[in] ids protein identifications, containing PEP scores annotated with target decoy.
-    @param[in] pepCutoff up to which PEP should the differences between the two FDRs be calculated
-    @param[in] fpCutoff up to which nr. of false positives should the target-decoy AUC be evaluated
-    @param[in] diffWeight which weight should the difference get. The ROC-N value gets 1 - this weight.
-    */
-    double applyEvaluateProteinIDs(const ProteinIdentification& ids, double pepCutoff = 1.0, UInt fpCutoff = 50, double diffWeight = 0.2) const;
-
-    /**
-    @brief Calculate a linear combination of the area of the difference in estimated vs. empirical (TD) FDR
-     and the ROC-N value (AUC up to first N false positives).
-
-    @param[in,out] score_to_tgt_dec_fraction_pairs extracted scores of protein(group) identifications, containing PEP scores annotated with target decoy fractions. Simple case target=1, decoy=0.
-    @param[in] pepCutoff up to which PEP should the differences between the two FDRs be calculated
-    @param[in] fpCutoff up to which nr. of false positives should the target-decoy AUC be evaluated
-    @param[in] diffWeight which weight should the difference get. The ROC-N value gets 1 - this weight.
-    */
-    double applyEvaluateProteinIDs(ScoreToTgtDecLabelPairs& score_to_tgt_dec_fraction_pairs, double pepCutoff = 1.0, UInt fpCutoff = 50, double diffWeight = 0.2) const;
-
-    /// simpler reimplementation of the apply function above for PSMs. With charge and identifier info from @p run_info
     void applyBasic(const std::vector<ProteinIdentification> & run_info, PeptideIdentificationList & ids);
 
-    /// simpler reimplementation of the apply function above for PSMs or peptides.
+    /**
+      @brief Replaces the search scores of the PSMs in @p ids with FDRs or q-values.
+
+      The FDRs are calculated from the PSMs of the run @p identifier (empty: all runs) with charge @p charge (0: all
+      charges), and with @p only_best_per_pep from the PSMs annotated with the meta value "best_per_peptide" only.
+      Only the identifications of that run are converted. For a charge other than 0, only those with a hit of that
+      charge are converted, and their hits of other charges get the FDR 1. To calculate the FDRs of several charges,
+      use applyBasic(run_info, ids) with "split_charge_variants": a later call of this function would read and convert
+      the hits that an earlier call converted.
+
+      @throw Exception::MissingInformation if no PSM is selected for the calculation
+    */
     void applyBasic(PeptideIdentificationList & ids, bool higher_score_better, int charge = 0, std::string identifier = "", bool only_best_per_pep = false);
     /// like applyBasic with "only_best_per_peptide" but it assigns a score to EVERY PSM sharing the peptide sequence with the
     /// best representative. Useful if all hits need to have a peptide score (e.g., for mzTab report). No support for specific charges, runs etc. yet
@@ -163,7 +130,14 @@ public:
     /// best representative. Useful if all hits need to have a peptide score (e.g., for mzTab report). No support for specific charges, runs etc. yet
     /// The best hit of each identification is scored, and so are hits tied with it whose peptide has a score; other hits are removed.
     void applyBasicPeptideLevel(ConsensusMap & ids, bool use_unassigned_peptides = true);
-    /// simpler reimplementation of the apply function above for peptides in ConsensusMaps.
+    /**
+      @brief Replaces the search scores of the PSMs in @p cmap (and its unassigned PSMs if @p use_unassigned_peptides) with FDRs or q-values.
+
+      With "treat_runs_separately" and more than one protein identification run, the FDRs of each run are calculated
+      from the PSMs of that run only, and with "split_charge_variants" also per charge of the charge range of the run,
+      with the FDR 1 for hits of a charge without FDRs, as in applyBasic(run_info, ids). A run without scored PSMs is
+      left unchanged. "split_charge_variants" is not applied without "treat_runs_separately".
+    */
     void applyBasic(ConsensusMap & cmap, bool use_unassigned_peptides = true);
     /// simpler reimplementation of the apply function above for proteins.
     /// @p groups_too also calculates an FDR for the indistinguishable protein groups, if there are any.
@@ -196,10 +170,6 @@ public:
     /// if fp_cutoff = 0, it will calculate the full AUC. Restricted to IDs from a specific ID run with @p identifier.
     double rocN(const ConsensusMap& ids, Size fp_cutoff, const std::string& identifier, bool include_unassigned_peptides = false) const;
 
-    //TODO the next two methods could potentially be merged for speed (they iterate over the same structure)
-    //But since they have different cutoff types and it is more generic, I leave it like this.
-    /// calculates the area of the difference between estimated and empirical FDR on the fly. Does not store results.
-    double diffEstimatedEmpirical(const ScoreToTgtDecLabelPairs& scores_labels, double pepCutoff = 1.0) const;
 
     /// calculates AUC of empirical FDR up to the first fpCutoff false positives on the fly. Does not store results.
     /// use e.g. fpCutoff = scores_labels.size() for complete AUC
@@ -258,13 +228,6 @@ private:
         std::vector<double>& decoy_scores,
         std::map<IdentificationData::IdentifiedMolecule, bool>& molecule_to_decoy,
         std::map<IdentificationData::ObservationMatchRef, double>& match_to_score) const;
-
-    /// calculates estimated q-values (mean PEP of the targets at least as good) for posterior probabilities
-    /// (@p higher_score_better) or PEPs, and fills a map from every score in @p scores_labels to its q-value.
-    /// Labels > 0 are targets. Non-finite (NaN, infinite) scores are skipped. Scores within 1e-9 of the best one of a block are ties.
-    void calculateEstimatedQVal_(std::map<double, double> &scores_to_FDR,
-                                 ScoreToTgtDecLabelPairs &scores_labels,
-                                 bool higher_score_better) const;
 
     /// calculates the FDR with a basic and faster algorithm
     /// Just goes through the sorted scores and counts the number of decoys and targets and annotates the FDR for

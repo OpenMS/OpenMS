@@ -24,7 +24,6 @@ file(WRITE ${TPLICENSEFILE} "The OpenMS library links statically to the followin
 ##
 ## internal packages (not checked if they exist externally)
 ##
-add_subdirectory(evergreen/src) # evergreen Bayesian inference library (0.9)
 add_subdirectory(GTE)
 add_subdirectory(Quadtree)
 

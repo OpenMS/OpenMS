@@ -9,6 +9,7 @@
 #pragma once
 
 #include <OpenMS/ANALYSIS/TOPDOWN/DeconvolvedSpectrum.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/DATASTRUCTURES/DefaultParamHandler.h>
 #include <cstdint>
 #include <limits>
@@ -25,7 +26,7 @@ namespace OpenMS
 A gapped tag is a path of deconvolved masses whose consecutive differences are sums of one or more residues. It lands at a residue
 position of a protein when windows starting there have masses matching every offset of the tag from its lowest mass (read as a
 prefix series) or from its highest mass (read as a suffix series). A landing is returned as protein, first and one-past-last
-residue, and the tag masses, which is what the extension needs to anchor a path (FLASHHelperClasses::Tag with an explicit length).
+residue, and the tag masses, which is what the extension needs to anchor a path (TopDownHelperClasses::Tag with an explicit length).
 
 Port of GappedFiltration (T. D. Mueller, https://github.com/t0mdavid-m/GappedFiltration) following its C++ form GappedFiltrationPP
 (O. Kohlbacher, https://github.com/okohlbacher/GappedFiltrationPP): every window of 1 to max_gap_mass / 57 residues is binned by mass

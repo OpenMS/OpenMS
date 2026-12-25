@@ -50,9 +50,9 @@ namespace OpenMS
     /**
      * @brief Constructor to create a matrix with specified dimensions and fill value.
      *
-     * @param rows Number of rows in the matrix.
-     * @param cols Number of columns in the matrix.
-     * @param value Initial value to fill the matrix.
+     * @param[in] rows Number of rows in the matrix.
+     * @param[in] cols Number of columns in the matrix.
+     * @param[in] value Initial value to fill the matrix.
      */
     Matrix(Size rows, Size cols, Value value = Value())
       : data_(rows * cols, value), rows_(rows), cols_(cols) {}

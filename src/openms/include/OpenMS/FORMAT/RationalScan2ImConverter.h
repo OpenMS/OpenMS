@@ -53,8 +53,8 @@ namespace OpenMS
       // assigns them meaning. Retained for forward compatibility.
     };
 
-    /// @param calibrations  Map of calibration ID -> coefficients (from TimsCalibration table)
-    /// @param frame_to_cal  Calibration ID for each frame, indexed by frame_id (1-based; index 0 unused)
+    /// @param[in] calibrations  Map of calibration ID -> coefficients (from TimsCalibration table)
+    /// @param[in] frame_to_cal  Calibration ID for each frame, indexed by frame_id (1-based; index 0 unused)
     RationalScan2ImConverter(
       std::unordered_map<uint32_t, Coefficients> calibrations,
       std::vector<uint32_t> frame_to_cal);

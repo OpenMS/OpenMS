@@ -25,7 +25,7 @@ namespace OpenMS
   {
   public:
     /**
-      @param filename Path to a Modomics JSON file (resolved via File::find)
+      @param[in] filename Path to a Modomics JSON file (resolved via File::find)
     */
     explicit ModomicsJSONDataProvider(const std::string& filename);
 

@@ -506,7 +506,7 @@ namespace OpenMS
     buildElement_("Iridium", "Ir", 77u, iridium_abundance, iridium_mass);
 
 
-    // Pt-190 is radioactive but with a very long half-life. Since its natural occurence is very low, we neglect it by default (m=189.959930 abund.frac.=0.00014)
+    // Pt-190 is radioactive but with a very long half-life. Since its natural occurrence is very low, we neglect it by default (m=189.959930 abund.frac.=0.00014)
     // TODO re-evaluate inclusion?
     map<unsigned int, double> platinum_abundance = {{192u, 0.00782}, {194u, 0.32966999999999996}, {195u, 0.33832}, {196u, 0.25242000000000003}, {198u, 0.07163}};
     map<unsigned int, double> platinum_mass = {{192u, 191.961038000000002}, {194u, 193.962680299999988}, {195u, 194.964791100000014}, {196u, 195.964951500000012}, {198u, 197.967893000000004}};

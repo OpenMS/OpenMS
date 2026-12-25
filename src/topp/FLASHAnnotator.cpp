@@ -13,6 +13,7 @@
 #include <OpenMS/CHEMISTRY/ProForma.h>
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/FORMAT/FileHandler.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/SYSTEM/PathUtils.h>
@@ -574,10 +575,10 @@ protected:
         // annotated without it, those on its side of the site do not match. Both count in the mass of the ion (rowMasses).
         try
         {
-          using Site = FLASHHelperClasses::ProFormaModification::Site;
-          const ProForma::PeptidoformIon proforma = FLASHHelperClasses::parseProForma(StringUtils::trimmed(field(row, col_proforma)));
+          using Site = TopDownHelperClasses::ProFormaModification::Site;
+          const ProForma::PeptidoformIon proforma = TopDownHelperClasses::parseProForma(StringUtils::trimmed(field(row, col_proforma)));
           std::string sequence;
-          const auto modifications = FLASHHelperClasses::getProFormaModifications(proforma, sequence);
+          const auto modifications = TopDownHelperClasses::getProFormaModifications(proforma, sequence);
           prsm.sequence = sequence;
           const int last = (int)prsm.sequence.size() - 1;
           for (const auto& m : modifications)
@@ -695,14 +696,14 @@ protected:
       std::map<std::string, Size> counts;
       for (const auto& spec : raw_spectra)
       {
-        counts[FLASHHelperClasses::fragmentationOf(spec)]++;
+        counts[TopDownHelperClasses::fragmentationOf(spec)]++;
       }
       std::string summary;
-      const auto pool = FLASHHelperClasses::resolveIonTypes(given_ion_types, fragmentation, counts, true, summary);
+      const auto pool = TopDownHelperClasses::resolveIonTypes(given_ion_types, fragmentation, counts, true, summary);
       OPENMS_LOG_INFO << "Annotating " << summary << endl;
       for (Size s = 0; s < raw_spectra.size(); s++)
       {
-        slot_ion_types[s] = pool.empty() ? FLASHHelperClasses::ionTypesOf(FLASHHelperClasses::fragmentationOf(raw_spectra[s])) : pool;
+        slot_ion_types[s] = pool.empty() ? TopDownHelperClasses::ionTypesOf(TopDownHelperClasses::fragmentationOf(raw_spectra[s])) : pool;
       }
     }
     std::map<std::vector<std::string>, std::vector<Size>> groups; // ion types -> PrSM rows

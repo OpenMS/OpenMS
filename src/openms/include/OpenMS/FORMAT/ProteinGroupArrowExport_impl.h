@@ -59,8 +59,8 @@ class QuantificationUnits
 public:
   QuantificationUnits() = default;
 
-  /// @param design  the design that drove quantification
-  /// @param known_cells the (QPX run name, label) cells the ConsensusMap has a column header
+  /// @param[in] design  the design that drove quantification
+  /// @param[in] known_cells the (QPX run name, label) cells the ConsensusMap has a column header
   ///        for. A design row for a file that is not in the map contributed nothing, so naming
   ///        it in grouped_runs would claim an aggregation that did not happen -- and would put a
   ///        run in the pg view that the psm and feature views cannot join to.

@@ -426,7 +426,7 @@ namespace OpenMS
         {
           throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
             "Protein hit '" + hit.getAccession() + "' has no q-value. Run the protein inference with protein FDR "
-            "(e.g. Epifany -protein_fdr true, or FalseDiscoveryRate -protein true).");
+            "(e.g. ProteinInference -protein_fdr true, or FalseDiscoveryRate -protein true).");
         }
         if (q > q_threshold) continue;
         ++r.accepted;
@@ -441,7 +441,7 @@ namespace OpenMS
         "The protein groups carry no q-values: no groups, or their score type ('" +
         prot_id.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE, "").toString() +
         "', recorded by FalseDiscoveryRate) is not a q-value. Calculate the FDR for the groups too "
-        "(e.g. Epifany -protein_fdr true, or FalseDiscoveryRate -proteingroup true).");
+        "(e.g. ProteinInference -protein_fdr true, or FalseDiscoveryRate -proteingroup true).");
     }
     for (const auto& group : prot_id.getIndistinguishableProteins())
     {

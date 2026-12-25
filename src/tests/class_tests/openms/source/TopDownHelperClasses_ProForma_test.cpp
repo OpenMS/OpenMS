@@ -10,7 +10,7 @@
 #include <OpenMS/test_config.h>
 
 ///////////////////////////
-#include <OpenMS/ANALYSIS/TOPDOWN/FLASHHelperClasses.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CHEMISTRY/ProForma.h>
 ///////////////////////////
@@ -18,14 +18,14 @@
 using namespace OpenMS;
 using namespace std;
 
-using PFM = FLASHHelperClasses::ProFormaModification;
+using PFM = TopDownHelperClasses::ProFormaModification;
 
 namespace
 {
   /// the modifications of a ProForma string as FLASHAnnotator reads them
   std::vector<PFM> read(const std::string& proforma, std::string& sequence)
   {
-    return FLASHHelperClasses::getProFormaModifications(ProForma::parseIon(proforma), sequence);
+    return TopDownHelperClasses::getProFormaModifications(ProForma::parseIon(proforma), sequence);
   }
 
   std::vector<PFM> read(const std::string& proforma)
@@ -39,7 +39,7 @@ namespace
   {
     std::string sequence;
     const auto mods = read(proforma, sequence);
-    return ProForma::toString(FLASHHelperClasses::toPeptidoform(sequence, mods));
+    return ProForma::toString(TopDownHelperClasses::toPeptidoform(sequence, mods));
   }
 
   PFM residueMod(int start, int end, double mass, const std::string& tag = "")
@@ -53,7 +53,7 @@ namespace
   }
 }
 
-START_TEST(FLASHHelperClasses_ProForma, "$Id$")
+START_TEST(TopDownHelperClasses_ProForma, "$Id$")
 
 START_SECTION(static std::vector<ProFormaModification> getProFormaModifications(const ProForma::PeptidoformIon& ion, std::string& sequence))
 {
@@ -103,7 +103,7 @@ START_SECTION(static std::vector<ProFormaModification> getProFormaModifications(
   TEST_EQUAL(ranges, 1)
   TEST_EQUAL(n_term, 1)
   TEST_EQUAL(c_term, 1)
-  TEST_EQUAL(ProForma::toString(FLASHHelperClasses::toPeptidoform(sequence, mods)), "<[Carbamidomethyl]@C>[Acetyl]-PC(EMK)[+15.9949]S[Phospho]C-[Amidated]")
+  TEST_EQUAL(ProForma::toString(TopDownHelperClasses::toPeptidoform(sequence, mods)), "<[Carbamidomethyl]@C>[Acetyl]-PC(EMK)[+15.9949]S[Phospho]C-[Amidated]")
 
   // unknown position with a count, a localisation group (the tag with the name carries the mass)
   TEST_EQUAL(read("[Phospho]^2?PEPTIDE").size(), 2)
@@ -127,7 +127,7 @@ START_SECTION(static ProForma::PeptidoformIon parseProForma(const std::string& t
 {
   // FLASHTnT's fixed modification without an accession: the "-" alternative is dropped, the mass stays on its residue
   std::string sequence;
-  const auto mods = FLASHHelperClasses::getProFormaModifications(FLASHHelperClasses::parseProForma("PEPC[+57.021464|-]TIDEK[+42.010565|-|INFO:x]"), sequence);
+  const auto mods = TopDownHelperClasses::getProFormaModifications(TopDownHelperClasses::parseProForma("PEPC[+57.021464|-]TIDEK[+42.010565|-|INFO:x]"), sequence);
   TEST_EQUAL(sequence, "PEPCTIDEK")
   TEST_EQUAL(mods.size(), 2)
   TEST_REAL_SIMILAR(mods[0].mass, 57.021464)
@@ -146,40 +146,40 @@ START_SECTION(static ProForma::Peptidoform toPeptidoform(const std::string& sequ
   acetyl.mass = 42.010565;
   acetyl.tag = "Acetyl";
   mods.push_back(acetyl);
-  TEST_EQUAL(ProForma::toString(FLASHHelperClasses::toPeptidoform("PEPTIDEK", mods)), "[Acetyl]-PE[+15.994915]P(TID)[-18.010565][+1.0]EK")
+  TEST_EQUAL(ProForma::toString(TopDownHelperClasses::toPeptidoform("PEPTIDEK", mods)), "[Acetyl]-PE[+15.994915]P(TID)[-18.010565][+1.0]EK")
   auto overlapping = mods;
   overlapping.push_back(residueMod(4, 6, 1.0));
-  TEST_EXCEPTION(Exception::InvalidValue, FLASHHelperClasses::toPeptidoform("PEPTIDEK", overlapping))
+  TEST_EXCEPTION(Exception::InvalidValue, TopDownHelperClasses::toPeptidoform("PEPTIDEK", overlapping))
   auto outside = mods;
   outside.push_back(residueMod(7, 8, 1.0));
-  TEST_EXCEPTION(Exception::InvalidValue, FLASHHelperClasses::toPeptidoform("PEPTIDEK", outside))
+  TEST_EXCEPTION(Exception::InvalidValue, TopDownHelperClasses::toPeptidoform("PEPTIDEK", outside))
   mods.push_back(residueMod(4, 4, 2.0)); // a residue inside a range
-  TEST_EQUAL(ProForma::toString(FLASHHelperClasses::toPeptidoform("PEPTIDEK", mods)), "[Acetyl]-PE[+15.994915]P(TI[+2.0]D)[-18.010565][+1.0]EK")
-  TEST_EXCEPTION(Exception::ParseError, FLASHHelperClasses::toPeptidoform("PEPTXDE", {}))
+  TEST_EQUAL(ProForma::toString(TopDownHelperClasses::toPeptidoform("PEPTIDEK", mods)), "[Acetyl]-PE[+15.994915]P(TI[+2.0]D)[-18.010565][+1.0]EK")
+  TEST_EXCEPTION(Exception::ParseError, TopDownHelperClasses::toPeptidoform("PEPTXDE", {}))
 
   // the tags FLASHTnT writes: a mass with an accession as an alternative, also one OpenMS::ProForma does not read
   const std::vector<PFM> with_accession = {residueMod(1, 1, 42.010565, "+42.010565|MOD:00064")};
-  TEST_EQUAL(ProForma::toString(FLASHHelperClasses::toPeptidoform("AKK", with_accession)), "AK[+42.010565|MOD:00064]K")
+  TEST_EQUAL(ProForma::toString(TopDownHelperClasses::toPeptidoform("AKK", with_accession)), "AK[+42.010565|MOD:00064]K")
   const std::vector<PFM> without_accession = {residueMod(1, 1, 42.010565, "+42.010565|-")};
-  TEST_EQUAL(ProForma::toString(FLASHHelperClasses::toPeptidoform("AKK", without_accession)), "AK[+42.010565|-]K")
+  TEST_EQUAL(ProForma::toString(TopDownHelperClasses::toPeptidoform("AKK", without_accession)), "AK[+42.010565|-]K")
 }
 END_SECTION
 
 START_SECTION(static double getProFormaTagMass(const std::string& tag, char residue = 0))
 {
-  TEST_REAL_SIMILAR(FLASHHelperClasses::getProFormaTagMass("Oxidation", 'M'), 15.994915)
-  TEST_REAL_SIMILAR(FLASHHelperClasses::getProFormaTagMass("UNIMOD:35"), 15.994915)
-  TEST_REAL_SIMILAR(FLASHHelperClasses::getProFormaTagMass("UniMod:35"), 15.994915)
-  TEST_REAL_SIMILAR(FLASHHelperClasses::getProFormaTagMass("MOD:00719"), 15.994915)
-  TEST_REAL_SIMILAR(FLASHHelperClasses::getProFormaTagMass("Formula:O"), 15.994915)
-  TEST_REAL_SIMILAR(FLASHHelperClasses::getProFormaTagMass("Glycan:Hex1HexNAc1"), 365.132197)
-  TEST_REAL_SIMILAR(FLASHHelperClasses::getProFormaTagMass("INFO:x|Phospho|+79.97", 'S'), 79.966331)
-  TEST_REAL_SIMILAR(FLASHHelperClasses::getProFormaTagMass("Obs:+79.97"), 79.97)
-  TEST_REAL_SIMILAR(FLASHHelperClasses::getProFormaTagMass("Cation:Ca[II]", 'K'), 37.946941)
-  TEST_REAL_SIMILAR(FLASHHelperClasses::getProFormaTagMass("+14.01565|MOD:00080", 'Q'), 14.01565)
-  TEST_REAL_SIMILAR(FLASHHelperClasses::getProFormaTagMass("2-methylbutyryl", 'K'), 84.057515)
-  TEST_EXCEPTION(Exception::ParseError, FLASHHelperClasses::getProFormaTagMass("U:35"))
-  TEST_EXCEPTION(Exception::ParseError, FLASHHelperClasses::getProFormaTagMass("NoSuchModification"))
+  TEST_REAL_SIMILAR(TopDownHelperClasses::getProFormaTagMass("Oxidation", 'M'), 15.994915)
+  TEST_REAL_SIMILAR(TopDownHelperClasses::getProFormaTagMass("UNIMOD:35"), 15.994915)
+  TEST_REAL_SIMILAR(TopDownHelperClasses::getProFormaTagMass("UniMod:35"), 15.994915)
+  TEST_REAL_SIMILAR(TopDownHelperClasses::getProFormaTagMass("MOD:00719"), 15.994915)
+  TEST_REAL_SIMILAR(TopDownHelperClasses::getProFormaTagMass("Formula:O"), 15.994915)
+  TEST_REAL_SIMILAR(TopDownHelperClasses::getProFormaTagMass("Glycan:Hex1HexNAc1"), 365.132197)
+  TEST_REAL_SIMILAR(TopDownHelperClasses::getProFormaTagMass("INFO:x|Phospho|+79.97", 'S'), 79.966331)
+  TEST_REAL_SIMILAR(TopDownHelperClasses::getProFormaTagMass("Obs:+79.97"), 79.97)
+  TEST_REAL_SIMILAR(TopDownHelperClasses::getProFormaTagMass("Cation:Ca[II]", 'K'), 37.946941)
+  TEST_REAL_SIMILAR(TopDownHelperClasses::getProFormaTagMass("+14.01565|MOD:00080", 'Q'), 14.01565)
+  TEST_REAL_SIMILAR(TopDownHelperClasses::getProFormaTagMass("2-methylbutyryl", 'K'), 84.057515)
+  TEST_EXCEPTION(Exception::ParseError, TopDownHelperClasses::getProFormaTagMass("U:35"))
+  TEST_EXCEPTION(Exception::ParseError, TopDownHelperClasses::getProFormaTagMass("NoSuchModification"))
 }
 END_SECTION
 
@@ -196,10 +196,10 @@ END_SECTION
 
 START_SECTION(static std::string formatProFormaMass(double mass))
 {
-  TEST_EQUAL(FLASHHelperClasses::formatProFormaMass(15.994915), "+15.994915")
-  TEST_EQUAL(FLASHHelperClasses::formatProFormaMass(-18.010565), "-18.010565")
-  TEST_EQUAL(FLASHHelperClasses::formatProFormaMass(80.9787), "+80.9787")
-  TEST_EQUAL(FLASHHelperClasses::formatProFormaMass(1.0), "+1.0")
+  TEST_EQUAL(TopDownHelperClasses::formatProFormaMass(15.994915), "+15.994915")
+  TEST_EQUAL(TopDownHelperClasses::formatProFormaMass(-18.010565), "-18.010565")
+  TEST_EQUAL(TopDownHelperClasses::formatProFormaMass(80.9787), "+80.9787")
+  TEST_EQUAL(TopDownHelperClasses::formatProFormaMass(1.0), "+1.0")
 }
 END_SECTION
 

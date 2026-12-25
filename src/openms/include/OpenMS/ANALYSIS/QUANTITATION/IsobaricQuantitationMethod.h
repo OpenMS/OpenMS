@@ -65,7 +65,7 @@ public:
     /**
       @brief Factory: creates a new instance of the concrete quantitation method identified by @p mt.
 
-      @param mt The quantitation method to instantiate.
+      @param[in] mt The quantitation method to instantiate.
       @return An owning pointer to the newly created method, or @c nullptr if @p mt is MethodType::UNKNOWN (the disabled/none sentinel).
       @throws Exception::IllegalArgument if @p mt is not a concrete method, i.e. MethodType::SIZE_OF_METHODTYPE or any value outside the enum range.
     */

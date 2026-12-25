@@ -60,7 +60,7 @@ namespace OpenMS
         Silverman BW. (1986) "Density Estimation for Statistics and Data Analysis."
         Chapman & Hall/CRC. ISBN 978-0412246203
 
-        @param x Vector of data values for which bandwidth is computed
+        @param[in] x Vector of data values for which bandwidth is computed
         @return Bandwidth value (positive scalar)
 
         @note This is equivalent to R's bw.nrd0() and Python statsmodels' bw_silverman()
@@ -83,11 +83,11 @@ namespace OpenMS
         Scott DW. (1992) "Multivariate Density Estimation: Theory, Practice, and Visualization."
         Wiley. ISBN 978-0471547709 (Section on binned kernel estimation)
 
-        @param x Vector of data values to be binned
-        @param xmin Minimum value of grid (inclusive)
-        @param xmax Maximum value of grid (inclusive)
-        @param nbins Number of bins in the grid
-        @param weights Optional vector of weights for each data point. If nullptr, uniform weights are used.
+        @param[in] x Vector of data values to be binned
+        @param[in] xmin Minimum value of grid (inclusive)
+        @param[in] xmax Maximum value of grid (inclusive)
+        @param[in] nbins Number of bins in the grid
+        @param[in] weights Optional vector of weights for each data point. If nullptr, uniform weights are used.
         @return Vector of length @p nbins containing (weighted) counts at each grid point
 
         @note Values outside [xmin, xmax] are ignored (not binned)
@@ -185,9 +185,9 @@ namespace OpenMS
 
         Also implemented in: Python statsmodels.nonparametric.kdetools.silverman_transform
 
-        @param bw Bandwidth of the Gaussian kernel (standard deviation)
-        @param M Length of the FFT grid (number of frequency bins)
-        @param RANGE Range of the spatial domain over which the kernel will be applied
+        @param[in] bw Bandwidth of the Gaussian kernel (standard deviation)
+        @param[in] M Length of the FFT grid (number of frequency bins)
+        @param[in] RANGE Range of the spatial domain over which the kernel will be applied
         @return Munro-packed FFT coefficients of the Gaussian kernel
 
         @ingroup MathFunctionsStatistics
@@ -225,10 +225,10 @@ namespace OpenMS
         Silverman BW. (1982) "Algorithm AS 176: Kernel density estimation using the Fast
         Fourier Transform." J. R. Statist. Soc. C 31(1):93-99. DOI: 10.2307/2347084
 
-        @param x Data values for which to estimate density
-        @param bw Bandwidth of the Gaussian kernel
-        @param gridsize Number of equally-spaced grid points (M). Should be power of 2 for FFT efficiency
-        @param cut Extension factor: grid extends cut*bw beyond data range on each side
+        @param[in] x Data values for which to estimate density
+        @param[in] bw Bandwidth of the Gaussian kernel
+        @param[in] gridsize Number of equally-spaced grid points (M). Should be power of 2 for FFT efficiency
+        @param[in] cut Extension factor: grid extends cut*bw beyond data range on each side
         @return Pair of vectors: (density_values, grid_points), each of length @p gridsize
 
         @note Returns uniform density if data range is zero (all identical values)
@@ -251,10 +251,10 @@ namespace OpenMS
         The function first computes KDE on a regular grid using gridKdeFFT(), then
         interpolates these grid values to the query points using cubic spline interpolation.
 
-        @param x Data values at which to evaluate the density
-        @param bw Bandwidth of the Gaussian kernel
-        @param gridsize Number of grid points for FFT computation (default 512)
-        @param cut Extension factor for grid range (default 3.0)
+        @param[in] x Data values at which to evaluate the density
+        @param[in] bw Bandwidth of the Gaussian kernel
+        @param[in] gridsize Number of grid points for FFT computation (default 512)
+        @param[in] cut Extension factor for grid range (default 3.0)
         @return Vector of KDE values, one for each point in @p x
 
         @see gridKdeFFT() for the underlying grid-based KDE computation
