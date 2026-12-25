@@ -196,12 +196,7 @@ namespace OpenMS
       const Peak2D::IntensityType intensity = cleaned(it_elements->getIntensity());
       if (ref_intensity == 0) //avoid nan's and inf's
       {
-        if (intensity == 0) // 0/0 will give 'nan'
-        {
-          //so leave it out completely (there is no information to be gained)
-          continue;
-        }
-        else // x/0 is 'inf' but std::sort() has problems with that
+        if (intensity != 0) // 0/0 has no information for ratios; x/0 is 'inf' which breaks std::sort()
         {
           peptide_ratios_[vec_idx].push_back(std::numeric_limits<Peak2D::IntensityType>::max());
         }
@@ -211,7 +206,7 @@ namespace OpenMS
         peptide_ratios_[vec_idx].push_back(intensity / ref_intensity);
       }
 
-      // control
+      // control (record every channel intensity including 0/0 so numerator matches reference_intensities_)
       peptide_intensities_[vec_idx].push_back(it_elements->getIntensity());
     }
 

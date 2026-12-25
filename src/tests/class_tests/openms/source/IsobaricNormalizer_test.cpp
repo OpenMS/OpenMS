@@ -553,6 +553,22 @@ START_SECTION([EXTRA] computeNormalizationFactors_ reports median deviation and 
     TEST_TRUE(log_text.find("max ratio deviation of alternative method is 0%") != std::string::npos)
   }
 
+  // Positive reference median with 0/0 observations: keep 0/0 in control intensities so both control distributions match
+  {
+    ConsensusMap cm = make_fourplex_map({
+      {0.0f, 0.0f, 0.0f, 0.0f},
+      {0.0f, 0.0f, 0.0f, 0.0f},
+      {100.0f, 100.0f, 100.0f, 100.0f},
+      {200.0f, 200.0f, 200.0f, 200.0f},
+      {300.0f, 300.0f, 300.0f, 300.0f}
+    });
+    LogCaptureGuard capture;
+    IsobaricNormalizer(&quant_meth).normalize(cm);
+    const std::string log_text = capture.str();
+    TEST_TRUE(log_text.find("has factor 1 (control: 1)") != std::string::npos)
+    TEST_TRUE(log_text.find("max ratio deviation of alternative method is 0%") != std::string::npos)
+  }
+
   // Median reference intensity is 0 while channel 115 still has a valid ratio -> must not divide by zero (nan/inf)
   {
     ConsensusMap cm = make_fourplex_map({
@@ -562,8 +578,10 @@ START_SECTION([EXTRA] computeNormalizationFactors_ reports median deviation and 
     });
     LogCaptureGuard capture;
     IsobaricNormalizer(&quant_meth).normalize(cm);
-    std::string log_lower = capture.str();
+    const std::string log_text = capture.str();
+    std::string log_lower = log_text;
     std::transform(log_lower.begin(), log_lower.end(), log_lower.begin(), ::tolower);
+    TEST_TRUE(log_text.find("control: n/a, median reference intensity is 0") != std::string::npos)
     TEST_TRUE(log_lower.find("nan") == std::string::npos)
     TEST_TRUE(log_lower.find("inf") == std::string::npos)
   }
