@@ -1132,7 +1132,7 @@ namespace OpenMS
         // fragmentIndexParameters_()). A candidate below it stays in the pool's distribution but is not its best or
         // runner-up: it cannot be reported.
         const bool reportable = detail.matched_prefix_ions + detail.matched_suffix_ions >= min_matched_ions_;
-        pool_stats[scan_index].add(score, reportable);
+        pool_stats[scan_index].add(score, mod_candidate, reportable);
 
         if (score == 0 || ! reportable) continue;
 

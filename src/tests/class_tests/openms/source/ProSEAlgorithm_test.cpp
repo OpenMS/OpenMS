@@ -5404,18 +5404,21 @@ START_SECTION(([EXTRA] every hit gets its own delta score and z-score, not those
   // The z-score of any score against the pool; zScore() is that of the best one. Pool 9, 6, 3: mean 6, population
   // SD sqrt(6).
   ProSEAlgorithm_test::CandidatePoolStats_ stats;
-  for (double score : {6.0, 9.0, 3.0}) stats.add(score);
+  const vector<AASequence> peptides = {AASequence::fromString("PEPTIDEK"), AASequence::fromString("SAMPLER"), AASequence::fromString("THQPSK")};
+  stats.add(6.0, peptides[0]);
+  stats.add(9.0, peptides[1]);
+  stats.add(3.0, peptides[2]);
   TEST_REAL_SIMILAR(stats.zScore(), 3.0 / std::sqrt(6.0))
   TEST_EQUAL(stats.zScore(), stats.zScore(stats.best))
   TEST_EQUAL(stats.zScore(6.0), 0.0)
   TEST_REAL_SIMILAR(stats.zScore(3.0), -3.0 / std::sqrt(6.0))
   // fewer than two candidates, or all of them scored the same: 0 for every score
   ProSEAlgorithm_test::CandidatePoolStats_ single;
-  single.add(5.0);
+  single.add(5.0, peptides[0]);
   TEST_EQUAL(single.zScore(5.0), 0.0)
   ProSEAlgorithm_test::CandidatePoolStats_ flat;
-  flat.add(5.0);
-  flat.add(5.0);
+  flat.add(5.0, peptides[0]);
+  flat.add(5.0, peptides[1]);
   TEST_EQUAL(flat.zScore(5.0), 0.0)
 
   // Three peptides of the same mass compete for one spectrum of the first; all three are reported (report:top_hits).
@@ -5488,13 +5491,98 @@ START_SECTION(([EXTRA] every hit gets its own delta score and z-score, not those
 }
 END_SECTION
 
+START_SECTION(([EXTRA] the same peptide with I instead of L is no competitor of the best hit))
+{
+  // I and L have the same mass, so a spectrum cannot tell THQPSANLDIK from THQPSANIDIK: both get the same score. The
+  // margin of the best hit is the one to the best other peptide (THQPSALNDIK), whether or not its twin is searched.
+  const AASequence peptide = AASequence::fromString("THQPSANLDIK");
+  const vector<FASTAFile::FASTAEntry> without_twin = {{"P1", "", peptide.toString()}, {"P2", "", "THQPSALNDIK"}};
+  vector<FASTAFile::FASTAEntry> with_twin = without_twin;
+  with_twin.emplace_back("P3", "", "THQPSANIDIK");
+  MSSpectrum spectrum;
+  TheoreticalSpectrumGenerator().getSpectrum(spectrum, peptide, 1, 1);
+  spectrum.setMSLevel(2);
+  spectrum.setNativeID("scan=1");
+  Precursor precursor;
+  precursor.setMZ(peptide.getMZ(2));
+  precursor.setCharge(2);
+  spectrum.setPrecursors({precursor});
+  ProSEAlgorithm algo;
+  Param p = algo.getParameters();
+  p.setValue("fragment:mass_tolerance", 20.0);
+  p.setValue("fragment:mass_tolerance_unit", "ppm");
+  p.setValue("fragment:deisotope", "false");
+  p.setValue("fragment:min_mz", 0);
+  p.setValue("fragment:min_ion_index", 0);
+  p.setValue("fragment:min_matched_ions", 3);
+  p.setValue("peptide:missed_cleavages", 0);
+  p.setValue("report:top_hits", 10);
+  p.setValue("rescore", "false");
+  p.setValue("decoys", "ignore");
+  p.setValue("calibration:enabled", "false");
+  p.setValue("FDR:PSM", 0.0);
+  p.setValue("FDR:protein", 0.0);
+  p.setValue("modifications:fixed", vector<string> {});
+  p.setValue("modifications:variable", vector<string> {});
+  algo.setParameters(p);
+  auto hits_of = [&](const vector<FASTAFile::FASTAEntry>& db)
+  {
+    PeakMap spectra;
+    spectra.addSpectrum(spectrum);
+    vector<ProteinIdentification> proteins;
+    PeptideIdentificationList ids;
+    algo.search(spectra, db, proteins, ids);
+    return ids.empty() ? vector<PeptideHit> {} : ids[0].getHits();
+  };
+  auto delta = [](const PeptideHit& hit) { return static_cast<double>(hit.getMetaValue(Constants::UserParam::DELTA_SCORE)); };
+
+  // The summary itself, in every order of the candidates; the twins may also differ in score (another precursor charge)
+  vector<pair<double, AASequence>> candidates = {{9.0, peptide}, {9.0, AASequence::fromString("THQPSANIDIK")},
+                                                 {7.0, AASequence::fromString("THQPSANIDLK")}, {5.0, AASequence::fromString("THQPSALNDIK")},
+                                                 {4.0, AASequence::fromString("THQPSAIN(Deamidated)DLK")}};
+  auto by_score_and_sequence = [](const auto& a, const auto& b)
+  {
+    return a.first != b.first ? a.first < b.first : a.second.toString() < b.second.toString();
+  };
+  sort(candidates.begin(), candidates.end(), by_score_and_sequence);
+  bool same_margin = true;
+  do
+  {
+    ProSEAlgorithm_test::CandidatePoolStats_ stats;
+    for (const auto& [score, sequence] : candidates) { stats.add(score, sequence); }
+    same_margin = same_margin && stats.count == 5 && stats.best == 9.0 && stats.second_best == 5.0
+      && stats.deltaScore(7.0, peptide) == 2.0 && stats.deltaScore(5.0, AASequence::fromString("THQPSALNDLK")) == -4.0;
+  } while (next_permutation(candidates.begin(), candidates.end(), by_score_and_sequence));
+  TEST_TRUE(same_margin)
+  // a modification makes another peptide
+  using Pool = ProSEAlgorithm_test::CandidatePoolStats_;
+  TEST_TRUE(Pool::peptideKey(AASequence::fromString("PEPTIDEM(Oxidation)K")) == Pool::peptideKey(AASequence::fromString("PEPTLDEM(Oxidation)K")))
+  TEST_TRUE(Pool::peptideKey(AASequence::fromString("PEPTIDEM(Oxidation)K")) != Pool::peptideKey(AASequence::fromString("PEPTIDEMK")))
+
+  const vector<PeptideHit> alone = hits_of(without_twin);
+  ABORT_IF(alone.size() != 2)
+  const double margin = alone[0].getScore() - alone[1].getScore();
+  TEST_TRUE(margin > 1.0)
+  TEST_REAL_SIMILAR(delta(alone[0]), margin)
+
+  const vector<PeptideHit> hits = hits_of(with_twin);
+  ABORT_IF(hits.size() != 3)
+  TEST_REAL_SIMILAR(hits[0].getScore(), hits[1].getScore())
+  // both twins lead the other peptide by the same margin, which has its own (negative) distance to them
+  TEST_REAL_SIMILAR(delta(hits[0]), margin)
+  TEST_REAL_SIMILAR(delta(hits[1]), margin)
+  TEST_EQUAL(hits[2].getSequence().toString(), "THQPSALNDIK")
+  TEST_REAL_SIMILAR(delta(hits[2]), -margin)
+}
+END_SECTION
+
 START_SECTION(([EXTRA] a candidate that fragment:min_matched_ions drops is in its pool, but not its best or runner-up))
 {
   // Pool 9 (not reportable), 6, 3: mean, SD and count over all three, best and runner-up over the other two
   ProSEAlgorithm_test::CandidatePoolStats_ stats;
-  stats.add(9.0, false);
-  stats.add(6.0);
-  stats.add(3.0);
+  stats.add(9.0, AASequence::fromString("PEPTIDEK"), false);
+  stats.add(6.0, AASequence::fromString("SAMPLER"));
+  stats.add(3.0, AASequence::fromString("THQPSK"));
   TEST_EQUAL(stats.count, 3)
   TEST_EQUAL(stats.best, 6.0)
   TEST_EQUAL(stats.second_best, 3.0)

@@ -37,6 +37,8 @@
 #include <array>
 #include <cmath>
 #include <exception>
+#include <functional>
+#include <string>
 #include <utility>
 
 #ifdef _OPENMP
@@ -48,6 +50,21 @@ using namespace std;
 namespace OpenMS
 {
   using namespace Internal::ProSEAlgorithmHelpers;
+
+  UInt64 ProSEAlgorithm::CandidatePoolStats_::peptideKey(const AASequence& peptide)
+  {
+    // The one-letter codes outside the brackets of modifications are the residues. (I and L with a modification keep
+    // its name, so "I(Label:13C(6))" and "L(Label:13C(6))" are the same peptide too.)
+    std::string sequence = peptide.toString();
+    int depth = 0;
+    for (char& c : sequence)
+    {
+      if (c == '(' || c == '[') { ++depth; }
+      else if (c == ')' || c == ']') { --depth; }
+      else if (depth == 0 && (c == 'I' || c == 'J')) { c = 'L'; }
+    }
+    return std::hash<std::string>{}(sequence);
+  }
 
   double ProSEAlgorithm::CandidatePoolStats_::zScore(double score) const
   {
@@ -662,11 +679,12 @@ namespace OpenMS
 
           // The pool features describe the hit they are on: the best hit gets best minus runner-up and the z-score of
           // the best score; a hit below it (the runner-up that rescoring:top_hits 2 gives Percolator, or a hit of
-          // report:top_hits > 1) gets its own score minus the best (<= 0, as Sage's delta_best) and the z-score of
+          // report:top_hits > 1) gets its own score minus the best (<= 0, as Sage's delta_best; its I/L twin has the
+          // same runner-up as the best hit) and the z-score of
           // its own score against the same pool. With the values of the best hit, the runner-up looked as well
           // separated from the other candidates as the best hit to Percolator. (The best score of the pool is that of
           // the best hit, except for a co-isolated precursor, whose hits leave out the peptide of its spectrum.)
-          ph.setMetaValue(mv_delta_score, best_hit ? delta_scores[scan_index] : static_cast<float>(ah.score - stats.best));
+          ph.setMetaValue(mv_delta_score, best_hit ? delta_scores[scan_index] : static_cast<float>(stats.deltaScore(ah.score, sequence)));
 
           if (annotation_hyperscore_zscore)
           {
