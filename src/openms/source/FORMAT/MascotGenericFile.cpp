@@ -27,6 +27,7 @@
 #include <iomanip>     // setw
 #include <regex>
 #include <string_view>
+#include <unordered_set>
 
 #define HIGH_PRECISION 5
 #define LOW_PRECISION 3
@@ -503,9 +504,16 @@ namespace OpenMS
     auto sign = [&]() -> char { return pos < text.size() && (text[pos] == '+' || text[pos] == '-') ? text[pos++] : '\0'; };
 
     std::vector<Int> charges;
+    std::unordered_set<Int> known;
     while (true)
     {
-      while (const Size length = separator()) { pos += length; }
+      bool needs_charge = false; // a comma or "and" stands between two charges
+      while (const Size length = separator())
+      {
+        needs_charge |= length == 3 || text[pos] == ',';
+        pos += length;
+      }
+      if (needs_charge && (charges.empty() || pos == text.size())) { fail(); }
       if (pos == text.size()) { break; }
       // one charge: digits with a sign after or before them ("-2-": older OpenMS versions wrote both)
       const char before = sign();
@@ -524,7 +532,7 @@ namespace OpenMS
         fail();
       }
       if (before == '-' || after == '-') { charge = -charge; }
-      if (std::find(charges.begin(), charges.end(), charge) == charges.end()) { charges.push_back(charge); }
+      if (known.insert(charge).second) { charges.push_back(charge); }
     }
     if (charges.empty()) { fail(); }
     return charges;

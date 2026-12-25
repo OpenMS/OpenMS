@@ -665,9 +665,11 @@ START_SECTION((precursor charges: signs on either side and lists of possible cha
     TEST_EQUAL(precursor.getCharge(), 0)
     TEST_TRUE(precursor.getPossibleChargeStates() == vector<Int>({2, 3}))
   }
+  TEST_TRUE(precursor_of("CHARGE=2+, 3+, and 4+").getPossibleChargeStates() == vector<Int>({2, 3, 4}))
   TEST_TRUE(precursor_of("CHARGE=8-,5-,4- and 3-").getPossibleChargeStates() == vector<Int>({-8, -5, -4, -3}))
   // no charge at all, or contradicting signs: an error as before
-  for (const string line : {"CHARGE=two", "CHARGE=", "CHARGE=2+-", "CHARGE=+2-", "CHARGE=2.5"})
+  for (const string line : {"CHARGE=two", "CHARGE=", "CHARGE=2+-", "CHARGE=+2-", "CHARGE=2.5",
+                            "CHARGE=2+,", "CHARGE=,2+", "CHARGE=and 2+", "CHARGE=2+ and 3+ and", "CHARGE=2+, "})
   {
     TEST_EXCEPTION(Exception::ParseError, precursor_of(line))
   }
