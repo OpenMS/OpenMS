@@ -49,6 +49,9 @@ foreach(_class_test ${cli_executables_list})
   endif()
 endforeach(_class_test)
 
+target_compile_definitions(ToolHandler_test PRIVATE
+  OPENMS_TEST_BUILD_TOPP_TOOLS=$<BOOL:${BUILD_TOPP_TOOLS}>
+)
 #------------------------------------------------------------------------------
 # restore old compiler flags
 if (CMAKE_COMPILER_IS_INTELCXX OR CMAKE_COMPILER_IS_GNUCXX OR CMAKE_COMPILER_IS_CLANG)
