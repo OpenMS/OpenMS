@@ -1217,6 +1217,11 @@ START_SECTION(([EXTRA] resolveDecoyStrategy_ / buildDecoyAugmentedDB_: auto/gene
       stop_db[0].sequence += "*";
       stop_db[1].sequence += "*";
       TEST_EXCEPTION(Exception::InvalidParameter, algo.resolveDecoyStrategy_(stop_db))
+      // nor do lowercase residues, which are searched as uppercase ones
+      std::vector<FASTAFile::FASTAEntry> lowercase_db = unknown_db;
+      lowercase_db[2].sequence = "raakeditpep";
+      lowercase_db[3].sequence = "keditpeprelpmas";
+      TEST_EXCEPTION(Exception::InvalidParameter, algo.resolveDecoyStrategy_(lowercase_db))
       // named by the user, they are known
       p.setValue("decoy_prefix", "zz");
       algo.setParameters(p);
@@ -1242,6 +1247,10 @@ START_SECTION(([EXTRA] resolveDecoyStrategy_ / buildDecoyAugmentedDB_: auto/gene
       FASTAFile::FASTAEntry("sp|P6|F", "", "ACDEFGHIK") };
     ProSEAlgorithm_test algo;
     TEST_EQUAL(algo.resolveDecoyStrategy_(targets).generate, true) // 2 of 6
+    // repeated entries of an in-memory database are searched once, and counted once
+    targets.push_back(targets[0]);
+    targets.push_back(targets[0]);
+    TEST_EQUAL(algo.resolveDecoyStrategy_(targets).generate, true) // 2 of 6, not 4 of 8
     targets = {FASTAFile::FASTAEntry("sp|P1|A", "", "PEPTIDEKAAR")};
     for (const std::string& pair : {"EI", "GT", "AV", "LK", "MN", "DS", "FW", "HY", "PQ", "CR", "AE"})
     {
