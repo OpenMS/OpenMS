@@ -22,9 +22,11 @@
 #include <filesystem>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <iomanip>     // setw
 #include <regex>
+#include <string_view>
 
 #define HIGH_PRECISION 5
 #define LOW_PRECISION 3
@@ -488,29 +490,40 @@ namespace OpenMS
         + " (expected one or more charges like '2+', '3-' or '2', separated by commas or 'and')!", "");
     };
 
-    // one charge: digits with a sign after or before them ("-2-": older OpenMS versions wrote both)
-    static const std::regex charge_pattern("([+-]?)([0-9]+)([+-]?)");
-    static const std::regex separator_pattern("(,|\\s|and)+");
-    const std::string text = line.size() > 7 ? line.substr(7) : std::string(); // without "CHARGE="
-    std::vector<Int> charges;
-    for (std::sregex_token_iterator it(text.begin(), text.end(), separator_pattern, -1), last; it != last; ++it)
+    // Read by hand: std::regex recurses for every character, so a very long line would overflow the stack.
+    const std::string_view text = std::string_view(line).substr(std::min<Size>(line.size(), 7)); // without "CHARGE="
+    Size pos = 0;
+    // the length of the separator at pos, 0 if there is none
+    auto separator = [&]() -> Size
     {
-      const std::string token = it->str();
-      if (token.empty()) { continue; } // (before a leading separator)
-      std::smatch match;
-      if (!std::regex_match(token, match, charge_pattern)) { fail(); }
-      const std::string before = match[1].str(), after = match[3].str();
-      if (!before.empty() && !after.empty() && before != after) { fail(); }
+      if (text.substr(pos, 3) == "and") { return 3; }
+      return pos < text.size() && (text[pos] == ',' || std::isspace(static_cast<unsigned char>(text[pos]))) ? 1 : 0;
+    };
+    // the sign at pos, 0 if there is none
+    auto sign = [&]() -> char { return pos < text.size() && (text[pos] == '+' || text[pos] == '-') ? text[pos++] : '\0'; };
+
+    std::vector<Int> charges;
+    while (true)
+    {
+      while (const Size length = separator()) { pos += length; }
+      if (pos == text.size()) { break; }
+      // one charge: digits with a sign after or before them ("-2-": older OpenMS versions wrote both)
+      const char before = sign();
+      const Size digits = pos;
+      while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') { ++pos; }
+      const std::string number(text.substr(digits, pos - digits));
+      const char after = sign();
+      if (number.empty() || (before && after && before != after) || (pos < text.size() && separator() == 0)) { fail(); }
       Int charge = 0;
       try
       {
-        charge = StringUtils::toInt32(match[2].str());
+        charge = StringUtils::toInt32(number);
       }
       catch (const Exception::ConversionError& /*e*/) // out of range
       {
         fail();
       }
-      if (before == "-" || after == "-") { charge = -charge; }
+      if (before == '-' || after == '-') { charge = -charge; }
       if (std::find(charges.begin(), charges.end(), charge) == charges.end()) { charges.push_back(charge); }
     }
     if (charges.empty()) { fail(); }

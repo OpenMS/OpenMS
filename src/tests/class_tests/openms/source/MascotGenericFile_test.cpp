@@ -672,6 +672,14 @@ START_SECTION((precursor charges: signs on either side and lists of possible cha
     TEST_EXCEPTION(Exception::ParseError, precursor_of(line))
   }
 
+  // very long lines (e.g. of a damaged file) are read, or an error, as any other
+  const std::string zeros(200000, '0'), blanks(200000, ' '), nines(200000, '9');
+  TEST_EQUAL(precursor_of("CHARGE=" + zeros + "2+").getCharge(), 2)
+  TEST_TRUE(precursor_of("CHARGE=2+" + blanks + "and" + blanks + "3+").getPossibleChargeStates() == vector<Int>({2, 3}))
+  TEST_EXCEPTION(Exception::ParseError, precursor_of("CHARGE=" + nines))
+  // charges without a separator between them
+  TEST_EXCEPTION(Exception::ParseError, precursor_of("CHARGE=2+3+"))
+
   // a negative charge is written as Mascot defines it, and read back
   PeakMap out;
   MSSpectrum spectrum;
