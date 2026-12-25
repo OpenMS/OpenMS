@@ -67,7 +67,7 @@ struct Quantification
   std::vector<QuantifiedEntity> peptides;
   std::vector<QuantifiedEntity> protein_groups;
   std::vector<std::uint32_t> precursor_peptide; ///< UINT32_MAX for unmappable peptide sequences.
-  /// UINT32_MAX when the modified peptide maps to multiple accessions or has no mapping.
+  /// Shared mappings receive their assigned group index. UINT32_MAX is reserved for peptides with no mapping.
   std::vector<std::uint32_t> precursor_protein_group;
   std::vector<std::string> inference_warnings;
 };

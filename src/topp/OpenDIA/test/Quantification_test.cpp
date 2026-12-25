@@ -268,6 +268,61 @@ int main()
   check(decoy_group.decoy && decoy_group.proteins == std::vector<std::string> {"DECOY_A", "DECOY_B"},
         "decoy mirrors indistinguishable structure");
 
+  // Protein score sums all positive peptide log-odds, not only the best or top two.
+  {
+    AnalysisLibrary lib;
+    std::vector<RunResult> one(1);
+    const float targets[20] = {4, 3.75, 3.5, 3.25, 3, 2.75, 2.5, 2.25, 2, 1.75, 1, .75, .5, .25, 0, -.25, -.5, -.75, -1, -1.25};
+    for (std::uint32_t i = 0; i < 20; ++i)
+    {
+      pair(lib, sequence(i), i < 3 ? "P0" : "P" + std::to_string(i), sequence(i + 1000), "DECOY_P" + std::to_string(i));
+      hit(one[0], 2 * i, targets[i]);
+      hit(one[0], 2 * i + 1, 1.25f - .25f * static_cast<float>(i));
+    }
+    const auto result_sum = quantify(lib, one, permissive);
+    double sum = 0.0;
+    for (std::uint32_t p : {0u, 2u, 4u})
+    {
+      const double pep = peptide(result_sum, p).runs.at(0).pep;
+      check(pep < 0.5, "sum fixture peptide is positive evidence");
+      sum += std::log10((1.0 - pep) / pep);
+    }
+    check(protein(result_sum, 0).runs.at(0).score >= sum - 1e-12, "protein score uses the sum of positive log-odds");
+  }
+
+  // A shared peptide follows observed evidence, not library peptide count.
+  {
+    AnalysisLibrary lib;
+    std::vector<RunResult> one(1);
+    pair(lib, sequence(0), "ABSENT;PRESENT", sequence(1000), "DECOY_ABSENT;DECOY_PRESENT");
+    pair(lib, sequence(1), "PRESENT", sequence(1001), "DECOY_PRESENT");
+    hit(one[0], 0, 4.f);
+    hit(one[0], 2, 3.75f);
+    for (std::uint32_t i = 2; i < 5; ++i) pair(lib, sequence(i), "ABSENT", sequence(i + 1000), "DECOY_ABSENT");
+    for (std::uint32_t i = 5; i < 25; ++i)
+    {
+      pair(lib, sequence(i), "P" + std::to_string(i), sequence(i + 1000), "DECOY_P" + std::to_string(i));
+      hit(one[0], 2 * i, 3.5f - .25f * static_cast<float>(i - 5));
+      hit(one[0], 2 * i + 1, 1.25f - .25f * static_cast<float>(i - 5));
+    }
+    check(protein(quantify(lib, one, permissive), 0).id == "PRESENT", "razor follows observed evidence");
+  }
+
+  // Matched rev_ decoys mirror one indistinguishable target group.
+  {
+    AnalysisLibrary lib;
+    std::vector<RunResult> one(1);
+    pair(lib, sequence(0), "A;B", sequence(1000), "rev_A;rev_B");
+    pair(lib, sequence(1), "A;B", sequence(1001), "rev_A;rev_B");
+    hit(one[0], 0, 4.f);
+    hit(one[0], 2, 3.f);
+    const auto result_rev = quantify(lib, one, permissive);
+    std::size_t decoys = 0;
+    for (const auto& group : result_rev.protein_groups)
+      if (group.decoy) ++decoys;
+    check(decoys == 1, "rev_ decoys form one mirrored group");
+  }
+
   // Exact unchanged precursor oracle, including legacy rank order and tie behavior.
   AnalysisLibrary legacy;
   std::vector<RunResult> legacy_runs(1);
