@@ -284,8 +284,11 @@ namespace OpenMS
     */
     void refuseReversedEntries(const std::vector<FASTAFile::FASTAEntry>& db, const std::string& prefix_parameter)
     {
+      std::unordered_set<std::string_view> accessions; // a repeated entry is searched, and counted, once
+      accessions.reserve(db.size());
+      for (const FASTAFile::FASTAEntry& e : db) { accessions.insert(e.identifier); }
       Size min_length = 1;
-      const double n_pairs = static_cast<double>(db.size()) * static_cast<double>(db.size());
+      const double n_pairs = static_cast<double>(accessions.size()) * static_cast<double>(accessions.size());
       for (double n_sequences = 20.0; n_sequences <= n_pairs; n_sequences *= 20.0) { ++min_length; }
 
       // the residues of every entry, as they are searched: without stop codons at the ends, in uppercase
@@ -308,7 +311,7 @@ namespace OpenMS
         residues.push_back(v);
         if (v.size() >= min_length) { sequences.insert(v); }
       }
-      std::unordered_set<std::string_view> reversed_entries; // accessions: a repeated entry is searched, and counted, once
+      std::unordered_set<std::string_view> reversed_entries; // their accessions
       std::string example; // the last one: decoys mostly follow their targets
       std::string reversed;
       for (Size i = 0; i < db.size(); ++i)
@@ -323,9 +326,6 @@ namespace OpenMS
       }
       const Size n_reversed = reversed_entries.size();
       if (n_reversed == 0) { return; }
-      std::unordered_set<std::string_view> accessions;
-      accessions.reserve(db.size());
-      for (const FASTAFile::FASTAEntry& e : db) { accessions.insert(e.identifier); }
 
       const std::string found = StringUtils::toStr(n_reversed) + " of " + StringUtils::toStr(accessions.size())
         + " entries of the protein database are the exact reverse of another entry (e.g. '" + example + "')";

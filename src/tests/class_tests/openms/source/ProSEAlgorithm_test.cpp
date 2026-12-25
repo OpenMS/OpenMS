@@ -1251,6 +1251,10 @@ START_SECTION(([EXTRA] resolveDecoyStrategy_ / buildDecoyAugmentedDB_: auto/gene
     targets.push_back(targets[0]);
     targets.push_back(targets[0]);
     TEST_EQUAL(algo.resolveDecoyStrategy_(targets).generate, true) // 2 of 6, not 4 of 8
+    // (nor do the repeats raise the length from which on sequences count)
+    std::vector<FASTAFile::FASTAEntry> repeats(19, FASTAFile::FASTAEntry("sp|P1|A", "", "AC"));
+    repeats.emplace_back("zz1", "", "CA");
+    TEST_EXCEPTION(Exception::InvalidParameter, algo.resolveDecoyStrategy_(repeats))
     targets = {FASTAFile::FASTAEntry("sp|P1|A", "", "PEPTIDEKAAR")};
     for (const std::string& pair : {"EI", "GT", "AV", "LK", "MN", "DS", "FW", "HY", "PQ", "CR", "AE"})
     {
