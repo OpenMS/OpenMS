@@ -648,8 +648,8 @@ perf report
 - https://github.com/OpenMS/OpenMS/wiki/Coding-conventions
 - https://github.com/OpenMS/OpenMS/wiki/Write-tests
 - https://github.com/OpenMS/OpenMS/wiki/pyOpenMS#wrap
-- https://pyopenms.readthedocs.io/en/latest/wrap_classes.html
-- https://openms.readthedocs.io/en/latest/contribute-to-openms/pull-request-checklist.html
+- https://pyopenms.readthedocs.io/en/latest/community/wrapping_workflows_new_classes.html
+- https://openms.readthedocs.io/en/latest/manual/contribute/pull-request-checklist.html
 - https://github.com/OpenMS/OpenMS/wiki/Pull-Request-Checklist
 - https://github.com/OpenMS/OpenMS/wiki/Preparation-of-a-new-OpenMS-release#release_developer
 - http://nvie.com/posts/a-successful-git-branching-model/
@@ -685,7 +685,7 @@ perf report
 - https://nanobind.readthedocs.io/
 
 ### Testing and Profiling Tools
-- https://openms.readthedocs.io/en/latest/docs/topp/adding-new-tool-to-topp.html#how-do-I-add-a-new-TOPP-test
+- https://openms.readthedocs.io/en/latest/manual/develop/adding-new-tool-to-topp.html
 - https://perf.wiki.kernel.org/index.php/Main_Page
 - https://github.com/KDAB/hotspot
 - http://sandsoftwaresound.net/perf/perf-tutorial-hot-spots/

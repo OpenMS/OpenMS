@@ -34,8 +34,6 @@ OpenMS itself does not use Qt. The GUI library (`OpenMS_GUI`), the GUI tools and
 [OpenMS-TOPP-GUI](https://github.com/OpenMS/OpenMS-TOPP-GUI) repository, which is built against an installed OpenMS of
 the same version. See its README for building it and for developer notes (e.g. Qt Designer `.ui` files).
 
-Derive the class `Widget` from `WidgetTemplate`. For further details, see the `Widget.h` and `Widget.cpp` files.
-
 ### Can the START_SECTION-macro not handle template methods that have two or more arguments?
 
 Insert round brackets around the method declaration.
@@ -108,7 +106,6 @@ The following options are of interest:
     prefixes for the required libraries)
    ```
 - `STL_DEBUG` Enables STL debug mode.
--  `DB_TEST` (deprecated) Enables database testing.
 
 View the description for each option by calling `ccmake`.
 
@@ -160,16 +157,15 @@ This happens whenever the Build-System calls `CMake` (which can be quite often, 
 1. Create two new `sources.cmake` files (one for `src/<sub-project>/include/OpenMS/MYDIR`, 
   one for `src/<sub-project>/source/MYDIR`), using existing `sources.cmake` files as template.
 2. Add the new `sources.cmake` files to `src/<sub-project>/includes.cmake`
-3. If you created a new directory directly under `src/openms/source`, then have a look 
-  at `src/tests/class_tests/openms/executables.cmake`.
-4. Add a new section that makes the unit testing system aware of the new (upcoming) tests.
-5. Look at the very bottom and augment `TEST_executables`.
-6. Add a new group target to `src/tests/class_tests/openms/CMakeLists.txt`.
+3. To add class tests for the new directory, define a list such as `mydir_executables_list` in
+  `src/tests/class_tests/<sub-project>/executables.cmake`.
+4. Add that list to `TEST_executables` at the bottom of the same file.
 
 ### How can I speed up the compile process of OpenMS?
 
 To speed up the compile process of OpenMS, use several threads. If you have several processors/cores, build OpenMS
-classes/tests and `TOPP` tools in several threads. On Linux, use the `make option -j: make -j8 OpenMS TOPP test_build`.
+classes/tests and `TOPP` tools in several threads, e.g. with `cmake --build <build directory> -j8`. To build only the
+library and the `TOPP` tools, add `--target OpenMS TOPP`.
 
 On Windows, Visual Studio solution files are automatically build with the `/MP` flag, such that Visual Studio uses all
 available cores of the machine.
@@ -182,7 +178,7 @@ to learn more about contributing to releases.
 
 ## Working in Integrated Development Environments (IDEs)
 
-### Why are there no `source/TEST` and `source/APPLICATIONS/TOPP` folder?
+### Why are there no `src/tests` and `src/topp` folders in my IDE?
 
 All source files added to an IDE are associated with their targets. Find the source files for each test within
 its own subproject. The same is true for the `TOPP` classes.
@@ -227,9 +223,9 @@ Execute an OpenMS class test using the CTest regular expressions:
 
 $ ctest -V -R "^<class>_test"
 
-# To build a class test, call the respective make target in ./source/TEST:
+# To build a class test, call the respective target in the build directory:
 
-$ make <class>_test
+$ cmake --build . --target <class>_test
 ```
 To run a TOPP test, use:
 
