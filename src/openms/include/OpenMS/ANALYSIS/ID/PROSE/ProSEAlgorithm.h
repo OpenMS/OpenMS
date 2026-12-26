@@ -1123,13 +1123,17 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      * `second_best` only count the candidates that can be reported (those with
      * fragment:min_matched_ions): a candidate that the minimum drops must not
      * lend the reported best hit its margin (delta score) or its z-score.
+     * `second_best` is the best score of another *peptide*: the best peptide with
+     * I instead of L (or the reverse) has the same mass and the same fragments, so
+     * it always scores the same and says nothing about how well the hit stands out.
      */
     struct OPENMS_DLLAPI CandidatePoolStats_ // exported: the class test calls zScore() (MSVC links nothing of a nested struct without it)
     {
       double sum = 0.0;         ///< sum of all candidate scores
       double sumsq = 0.0;       ///< sum of squared candidate scores
       double best = 0.0;        ///< best reportable candidate score (HyperScore is non-negative, so 0 doubles as "none seen")
-      double second_best = 0.0; ///< runner-up reportable candidate score
+      double second_best = 0.0; ///< best reportable score of a peptide other than that of `best` (see peptideKey())
+      UInt64 best_peptide = 0;  ///< peptideKey() of the candidate with the best score; 0 = none seen
       Size count = 0;           ///< number of candidates scored
       /// Bounded global shortlist for chunked fragment indexes. No pointers into expired partitions.
       std::vector<FragmentIndex::RankedPeptide> shortlist;
@@ -1139,23 +1143,49 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       /// OpenMP thread number that last scored this spectrum (its hits are freed on that thread: see search())
       int scoring_thread = 0;
 
-      /// Fold one freshly scored candidate into the summary. A candidate that cannot be reported (@p reportable false:
-      /// fewer than fragment:min_matched_ions) counts in the pool's mean, SD and count, not in best and runner-up.
-      void add(double score, bool reportable = true)
+      /**
+       * @brief Identifies a peptide by what a spectrum can tell of it: its modified sequence with I and J read as L.
+       *
+       * A 64-bit hash of that sequence, so that the summary of a spectrum stays small.
+       */
+      static UInt64 peptideKey(const AASequence& peptide);
+
+      /**
+       * @brief Fold one freshly scored candidate into the summary.
+       *
+       * @param[in] score The score of the candidate
+       * @param[in] peptide The candidate. It competes with the best one only if it is another peptide (peptideKey())
+       * @param[in] reportable False for a candidate that cannot be reported (fewer than fragment:min_matched_ions): it
+       *                       counts in the pool's mean, SD and count, not in best and runner-up
+       */
+      void add(double score, const AASequence& peptide, bool reportable = true)
       {
-        if (reportable)
+        // (a candidate that scores at most as the runner-up changes neither: no key needed)
+        if (reportable && score > second_best)
         {
-          if (score > best) { second_best = best; best = score; }
-          else if (score > second_best) { second_best = score; }
+          const UInt64 key = peptideKey(peptide);
+          if (score > best)
+          {
+            if (key != best_peptide) { second_best = best; }
+            best = score;
+            best_peptide = key;
+          }
+          else if (key != best_peptide) { second_best = score; }
         }
         sum += score;
         sumsq += score * score;
         ++count;
       }
 
-      /// Best minus runner-up over the full pool: the delta score of the best hit (a hit below it gets its own
-      /// score minus `best`, see postProcessHits_()).
+      /// Best minus runner-up over the full pool: the delta score of the best hit.
       double deltaScore() const { return best - second_best; }
+
+      /// The delta score of a hit below the best one: its own score minus that of the best other peptide. For the best
+      /// peptide itself (its I/L twin) that is the runner-up, for all others `best` (<= 0, as Sage's delta_best).
+      double deltaScore(double score, const AASequence& peptide) const
+      {
+        return score - (peptideKey(peptide) == best_peptide ? second_best : best);
+      }
 
       /**
        * @brief How much of an outlier the best score is within its own candidate pool.
@@ -2320,6 +2350,19 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     /// Helper: keeps the first @p n hits of each spectrum (the top n of the search engine score, in the order of
     /// postProcessHits_()); changes nothing if no spectrum has more.
     static void keepTopHits_(PeptideIdentificationList& peptide_ids, Size n);
+
+    /// Helper: removes the decoy hits that are the I/L twin (CandidatePoolStats_::peptideKey()) of a target hit of the
+    /// same spectrum, before the rescoring. The spectrum cannot tell the two apart, so such a decoy says as little about
+    /// false matches as one with the sequence of a target ('target+decoy', which counts as target); but Percolator gives
+    /// a tie to the decoy. Expects the target/decoy labels.
+    /// Returns the removed hits of each spectrum with their positions, for restoreDecoyTwins_().
+    static std::vector<std::vector<std::pair<Size, PeptideHit>>> dropDecoyTwins_(PeptideIdentificationList& peptide_ids);
+
+    /// Helper: puts the hits that dropDecoyTwins_() removed back to where they were
+    static void restoreDecoyTwins_(PeptideIdentificationList& peptide_ids, std::vector<std::vector<std::pair<Size, PeptideHit>>>& twins);
+
+    /// Helper: the positions of the hits that dropDecoyTwins_() removes from @p hits, in ascending order
+    static std::vector<Size> decoyTwins_(const std::vector<PeptideHit>& hits);
 
     /// Helper: sorts the hits of @p pid by their (new) score and puts Percolator's best hit first among those tied with
     /// the first: one with Percolator scores, a scored one before one Percolator did not score (SVM score -100, q-value

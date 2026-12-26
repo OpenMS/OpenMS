@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <deque>
 #include <exception>
 #include <functional>
 #include <limits>
@@ -258,6 +259,89 @@ namespace OpenMS
     return n_repeated;
   }
 
+  namespace
+  {
+    /**
+      @brief Refuses a database that already holds reversed decoys which their accessions do not show.
+
+      Such decoys would be searched as targets, so their matches would be reported as identifications, and the decoys
+      generated from them repeat target peptides: with decoy_method 'reverse' about 40 % of the reported PSMs matched
+      both a target and a generated decoy in two test searches, at the cost of correct identifications.
+
+      An entry counts if its sequence is the exact reverse of another entry's (without stop codons at the ends, in
+      either case; repeated entries count once). A
+      sequence that reads the same both ways does not count, nor does one short enough to meet its reverse by chance:
+      the sequences of its length must outnumber the pairs of entries. In a database of targets and their reversed
+      decoys every entry counts; half of them suffice, which leaves room for entries added afterwards. Fewer are only
+      a warning.
+
+      Decoys made in another way (shuffled, reversed per peptide) are not recognised.
+
+      @param[in] db The protein database
+      @param[in] prefix_parameter Name of the parameter that names the decoys, for the message
+
+      @throws Exception::InvalidParameter if at least half of the entries are the reverse of another one
+    */
+    void refuseReversedEntries(const std::vector<FASTAFile::FASTAEntry>& db, const std::string& prefix_parameter)
+    {
+      std::unordered_set<std::string_view> accessions; // a repeated entry is searched, and counted, once
+      accessions.reserve(db.size());
+      for (const FASTAFile::FASTAEntry& e : db) { accessions.insert(e.identifier); }
+      Size min_length = 1;
+      const double n_pairs = static_cast<double>(accessions.size()) * static_cast<double>(accessions.size());
+      for (double n_sequences = 20.0; n_sequences <= n_pairs; n_sequences *= 20.0) { ++min_length; }
+
+      // the residues of every entry, as they are searched: without stop codons at the ends, in uppercase
+      std::deque<std::string> uppercase; // (a deque: the views of its strings stay valid)
+      std::vector<std::string_view> residues;
+      residues.reserve(db.size());
+      std::unordered_set<std::string_view> sequences;
+      sequences.reserve(db.size());
+      for (const FASTAFile::FASTAEntry& e : db)
+      {
+        std::string_view v = e.sequence;
+        if (std::any_of(v.begin(), v.end(), [](char c) { return c >= 'a' && c <= 'z'; }))
+        {
+          uppercase.push_back(e.sequence);
+          StringUtils::toUpper(uppercase.back());
+          v = uppercase.back();
+        }
+        while (!v.empty() && v.front() == '*') { v.remove_prefix(1); }
+        while (!v.empty() && v.back() == '*') { v.remove_suffix(1); }
+        residues.push_back(v);
+        if (v.size() >= min_length) { sequences.insert(v); }
+      }
+      std::unordered_set<std::string_view> reversed_entries; // their accessions
+      std::string example; // the last one: decoys mostly follow their targets
+      std::string reversed;
+      for (Size i = 0; i < db.size(); ++i)
+      {
+        if (residues[i].size() < min_length) { continue; }
+        reversed.assign(residues[i].rbegin(), residues[i].rend());
+        if (reversed != residues[i] && sequences.contains(reversed))
+        {
+          reversed_entries.insert(db[i].identifier);
+          example = db[i].identifier;
+        }
+      }
+      const Size n_reversed = reversed_entries.size();
+      if (n_reversed == 0) { return; }
+
+      const std::string found = StringUtils::toStr(n_reversed) + " of " + StringUtils::toStr(accessions.size())
+        + " entries of the protein database are the exact reverse of another entry (e.g. '" + example + "')";
+      const std::string remedy = "Set '" + prefix_parameter + "' to the prefix or suffix that marks the decoys, or use a "
+        "database without decoys.";
+      if (2 * n_reversed >= accessions.size())
+      {
+        throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+          found + ": it already contains decoys, but not under a name that ProSE knows. They would be searched and reported "
+          "as targets, and the decoys generated from them would repeat target peptides. " + remedy);
+      }
+      OPENMS_LOG_WARN << "[ProSE] " << found << ". If these are decoys, they are searched and reported as "
+                      << "targets. " << remedy << std::endl;
+    }
+  }
+
   ProSEAlgorithm::DecoyStrategy_
   ProSEAlgorithm::resolveDecoyStrategy_(const std::vector<FASTAFile::FASTAEntry>& db) const
   {
@@ -295,6 +379,9 @@ namespace OpenMS
     {
       n_decoys = countDecoyEntries_(db, ext_string, ext_is_prefix);
     }
+
+    // Decoys would be generated from all entries: they must not hold decoys under a name that is not known above.
+    if (!existing && decoy_mode_ != DecoyMode_::IGNORE) { refuseReversedEntries(db, paramName_("decoy_prefix")); }
 
     DecoyStrategy_ s;
     switch (decoy_mode_)
@@ -1132,7 +1219,7 @@ namespace OpenMS
         // fragmentIndexParameters_()). A candidate below it stays in the pool's distribution but is not its best or
         // runner-up: it cannot be reported.
         const bool reportable = detail.matched_prefix_ions + detail.matched_suffix_ions >= min_matched_ions_;
-        pool_stats[scan_index].add(score, reportable);
+        pool_stats[scan_index].add(score, mod_candidate, reportable);
 
         if (score == 0 || ! reportable) continue;
 

@@ -18,6 +18,10 @@
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
+#include <OpenMS/FORMAT/TextFile.h>
+
+#include <algorithm>
+#include <fstream>
 
 using namespace OpenMS;
 using namespace std;
@@ -626,6 +630,114 @@ START_SECTION((a block without peak lines is read as an empty spectrum and not m
     TEST_STRING_EQUAL(StringUtils::toStr(exp[1].getMetaValue("TITLE")), "last_empty_index=1")
     TEST_REAL_SIMILAR(exp[1].getPrecursors()[0].getMZ(), 600.0)
     TEST_EQUAL(exp[1].size(), 0)
+  }
+}
+END_SECTION
+
+START_SECTION((precursor charges: signs on either side and lists of possible charges))
+{
+  // Reads one block with the given CHARGE line
+  auto precursor_of = [&](const std::string& charge_line)
+  {
+    std::string tmp_in("MascotGenericFile_charges.mgf");
+    NEW_TMP_FILE(tmp_in)
+    std::ofstream ofs(tmp_in.c_str());
+    ofs << "BEGIN IONS\nPEPMASS=500.0\n" << charge_line << "\n100 10\nEND IONS\n";
+    ofs.close();
+    PeakMap exp;
+    MascotGenericFile().load(tmp_in, exp);
+    return exp.size() == 1 ? exp[0].getPrecursors()[0] : Precursor();
+  };
+  for (const auto& [line, charge] : vector<pair<string, Int>> {{"CHARGE=2", 2}, {"CHARGE=2+", 2}, {"CHARGE=+2", 2}, {"CHARGE= 3+ ", 3},
+                                                               {"CHARGE=2-", -2}, {"CHARGE=-2", -2}, {"CHARGE=0", 0},
+                                                               {"CHARGE=-2-", -2}, // as older OpenMS versions wrote it
+                                                               {"CHARGE=2+,2+", 2},
+                                                               {"CHARGE=-2147483648", numeric_limits<Int>::min()}})
+  {
+    const Precursor precursor = precursor_of(line);
+    TEST_REAL_SIMILAR(precursor.getMZ(), 500.0)
+    TEST_EQUAL(precursor.getCharge(), charge)
+    TEST_EQUAL(precursor.getPossibleChargeStates().size(), 0)
+  }
+  // several charges: the charge is unknown (0), and the listed ones are possible
+  for (const string line : {"CHARGE=2+ and 3+", "CHARGE=2+,3+", "CHARGE=2,3", "CHARGE=2+, 3+", "CHARGE=2+ 3+"})
+  {
+    const Precursor precursor = precursor_of(line);
+    TEST_EQUAL(precursor.getCharge(), 0)
+    TEST_TRUE(precursor.getPossibleChargeStates() == vector<Int>({2, 3}))
+  }
+  TEST_TRUE(precursor_of("CHARGE=2+, 3+, and 4+").getPossibleChargeStates() == vector<Int>({2, 3, 4}))
+  TEST_TRUE(precursor_of("CHARGE=8-,5-,4- and 3-").getPossibleChargeStates() == vector<Int>({-8, -5, -4, -3}))
+  // no charge at all, or contradicting signs: an error as before
+  for (const string line : {"CHARGE=two", "CHARGE=", "CHARGE=2+-", "CHARGE=+2-", "CHARGE=2.5",
+                            "CHARGE=2+,", "CHARGE=,2+", "CHARGE=and 2+", "CHARGE=2+ and 3+ and", "CHARGE=2+, ",
+                            "CHARGE=2+,,3+", "CHARGE=2+ and and 3+", "CHARGE=2+ and, 3+"})
+  {
+    TEST_EXCEPTION(Exception::ParseError, precursor_of(line))
+  }
+
+  // very long lines (e.g. of a damaged file) are read, or an error, as any other
+  const std::string zeros(200000, '0'), blanks(200000, ' '), nines(200000, '9');
+  TEST_EQUAL(precursor_of("CHARGE=" + zeros + "2+").getCharge(), 2)
+  TEST_TRUE(precursor_of("CHARGE=2+" + blanks + "and" + blanks + "3+").getPossibleChargeStates() == vector<Int>({2, 3}))
+  TEST_EXCEPTION(Exception::ParseError, precursor_of("CHARGE=" + nines))
+  // charges without a separator between them
+  TEST_EXCEPTION(Exception::ParseError, precursor_of("CHARGE=2+3+"))
+
+  // a negative charge is written as Mascot defines it, and read back
+  PeakMap out;
+  MSSpectrum spectrum;
+  spectrum.setMSLevel(2);
+  spectrum.setNativeID("index=0");
+  spectrum.emplace_back(100.0, 10.0f);
+  Precursor precursor;
+  precursor.setMZ(500.0);
+  precursor.setCharge(-2);
+  spectrum.setPrecursors({precursor});
+  out.addSpectrum(spectrum);
+  std::string tmp_out;
+  NEW_TMP_FILE(tmp_out)
+  MascotGenericFile().store(tmp_out, out);
+  TextFile written(tmp_out);
+  TEST_EQUAL(std::count(written.begin(), written.end(), "CHARGE=2-"), 1)
+  PeakMap in;
+  MascotGenericFile().load(tmp_out, in);
+  ABORT_IF(in.size() != 1)
+  TEST_EQUAL(in[0].getPrecursors()[0].getCharge(), -2)
+
+  // possible charges are written if the charge is unknown, and read back
+  for (const auto& [possible, line] : vector<pair<vector<Int>, string>> {{{2, 3}, "CHARGE=2+ and 3+"},
+                                                                         {{2, 3, 4}, "CHARGE=2+, 3+ and 4+"},
+                                                                         {{-3, -2}, "CHARGE=3- and 2-"},
+                                                                         {{numeric_limits<Int>::min(), 2}, "CHARGE=2147483648- and 2+"}})
+  {
+    Precursor listed;
+    listed.setMZ(500.0);
+    listed.setPossibleChargeStates(possible);
+    PeakMap list_out;
+    list_out.addSpectrum(MSSpectrum());
+    list_out[0].setMSLevel(2);
+    list_out[0].setPrecursors({listed});
+    list_out[0].push_back(Peak1D(100.0, 10.0f));
+
+    std::string list_tmp;
+    NEW_TMP_FILE(list_tmp)
+    MascotGenericFile().store(list_tmp, list_out);
+    const TextFile lines(list_tmp);
+    TEST_EQUAL(std::count(lines.begin(), lines.end(), line), 1)
+    PeakMap list_in;
+    MascotGenericFile().load(list_tmp, list_in);
+    ABORT_IF(list_in.size() != 1)
+    TEST_EQUAL(list_in[0].getPrecursors()[0].getCharge(), 0)
+    TEST_TRUE(list_in[0].getPrecursors()[0].getPossibleChargeStates() == possible)
+
+    // a known charge wins over the possible ones
+    list_out[0].getPrecursors()[0].setCharge(possible[0]);
+    MascotGenericFile().store(list_tmp, list_out);
+    MascotGenericFile().load(list_tmp, list_in);
+    ABORT_IF(list_in.size() != 1)
+    TEST_EQUAL(list_in[0].getPrecursors()[0].getCharge(), possible[0])
+    TEST_EQUAL(list_in[0].getPrecursors()[0].getPossibleChargeStates().size(), 0)
   }
 }
 END_SECTION
