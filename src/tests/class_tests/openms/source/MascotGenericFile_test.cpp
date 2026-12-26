@@ -651,6 +651,7 @@ START_SECTION((precursor charges: signs on either side and lists of possible cha
   for (const auto& [line, charge] : vector<pair<string, Int>> {{"CHARGE=2", 2}, {"CHARGE=2+", 2}, {"CHARGE=+2", 2}, {"CHARGE= 3+ ", 3},
                                                                {"CHARGE=2-", -2}, {"CHARGE=-2", -2}, {"CHARGE=0", 0},
                                                                {"CHARGE=-2-", -2}, // as older OpenMS versions wrote it
+                                                               {"CHARGE=-2+", -2}, // as ProteoWizard can write it
                                                                {"CHARGE=2+,2+", 2},
                                                                {"CHARGE=-2147483648", numeric_limits<Int>::min()}})
   {
@@ -667,6 +668,7 @@ START_SECTION((precursor charges: signs on either side and lists of possible cha
     TEST_TRUE(precursor.getPossibleChargeStates() == vector<Int>({2, 3}))
   }
   TEST_TRUE(precursor_of("CHARGE=2+, 3+, and 4+").getPossibleChargeStates() == vector<Int>({2, 3, 4}))
+  TEST_TRUE(precursor_of("CHARGE=2+ and 3+ and 4+").getPossibleChargeStates() == vector<Int>({2, 3, 4}))
   TEST_TRUE(precursor_of("CHARGE=8-,5-,4- and 3-").getPossibleChargeStates() == vector<Int>({-8, -5, -4, -3}))
   // no charge at all, or contradicting signs: an error as before
   for (const string line : {"CHARGE=two", "CHARGE=", "CHARGE=2+-", "CHARGE=+2-", "CHARGE=2.5",
@@ -705,9 +707,9 @@ START_SECTION((precursor charges: signs on either side and lists of possible cha
   ABORT_IF(in.size() != 1)
   TEST_EQUAL(in[0].getPrecursors()[0].getCharge(), -2)
 
-  // possible charges are written if the charge is unknown, and read back
+  // possible charges are written on request only (some search engines read just the first one), and read back
   for (const auto& [possible, line] : vector<pair<vector<Int>, string>> {{{2, 3}, "CHARGE=2+ and 3+"},
-                                                                         {{2, 3, 4}, "CHARGE=2+, 3+ and 4+"},
+                                                                         {{2, 3, 4}, "CHARGE=2+ and 3+ and 4+"},
                                                                          {{-3, -2}, "CHARGE=3- and 2-"},
                                                                          {{numeric_limits<Int>::min(), 2}, "CHARGE=2147483648- and 2+"}})
   {
@@ -722,9 +724,27 @@ START_SECTION((precursor charges: signs on either side and lists of possible cha
 
     std::string list_tmp;
     NEW_TMP_FILE(list_tmp)
+    // the CHARGE lines of the spectrum (the header of the file may have one, too)
+    auto charge_lines = [&]()
+    {
+      vector<string> found;
+      bool in_block = false;
+      for (const string& l : TextFile(list_tmp))
+      {
+        in_block = in_block || l == "BEGIN IONS";
+        if (in_block && StringUtils::hasPrefix(l, "CHARGE")) { found.push_back(l); }
+      }
+      return found;
+    };
     MascotGenericFile().store(list_tmp, list_out);
-    const TextFile lines(list_tmp);
-    TEST_EQUAL(std::count(lines.begin(), lines.end(), line), 1)
+    TEST_EQUAL(charge_lines().size(), 0)
+
+    MascotGenericFile with_list;
+    Param param = with_list.getParameters();
+    param.setValue("write_possible_charges", "true");
+    with_list.setParameters(param);
+    with_list.store(list_tmp, list_out);
+    TEST_TRUE(charge_lines() == vector<string>({line}))
     PeakMap list_in;
     MascotGenericFile().load(list_tmp, list_in);
     ABORT_IF(list_in.size() != 1)
@@ -733,11 +753,20 @@ START_SECTION((precursor charges: signs on either side and lists of possible cha
 
     // a known charge wins over the possible ones
     list_out[0].getPrecursors()[0].setCharge(possible[0]);
-    MascotGenericFile().store(list_tmp, list_out);
+    with_list.store(list_tmp, list_out);
     MascotGenericFile().load(list_tmp, list_in);
     ABORT_IF(list_in.size() != 1)
     TEST_EQUAL(list_in[0].getPrecursors()[0].getCharge(), possible[0])
     TEST_EQUAL(list_in[0].getPrecursors()[0].getPossibleChargeStates().size(), 0)
+
+    // without any charges of the spectra, neither is written
+    param.setValue("skip_spectrum_charges", "true");
+    with_list.setParameters(param);
+    with_list.store(list_tmp, list_out);
+    TEST_EQUAL(charge_lines().size(), 0)
+    list_out[0].getPrecursors()[0].setCharge(0);
+    with_list.store(list_tmp, list_out);
+    TEST_EQUAL(charge_lines().size(), 0)
   }
 }
 END_SECTION

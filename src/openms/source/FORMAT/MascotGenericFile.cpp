@@ -76,6 +76,8 @@ namespace OpenMS
     defaults_.setMinInt("number_of_hits", 0);
     defaults_.setValue("skip_spectrum_charges", "false", "Sometimes precursor charges are given for each spectrum but are wrong, setting this to 'true' does not write any charge information to the spectrum, the general charge information is however kept.");
     defaults_.setValidStrings("skip_spectrum_charges", {"true","false"});
+    defaults_.setValue("write_possible_charges", "false", "If the charge of a precursor is unknown but its possible charges are known, write them as a list, e.g. 'CHARGE=2+ and 3+'. By default no charge is written for such a spectrum: some search engines read only the first charge of a list and would not search the others.", {"advanced"});
+    defaults_.setValidStrings("write_possible_charges", {"true","false"});
     defaults_.setValue("decoy", "false", "Set to true if mascot should generate the decoy database.");
     defaults_.setValidStrings("decoy", {"true","false"});
 
@@ -374,14 +376,16 @@ namespace OpenMS
         }
       }
 
-      // an unknown charge: write the possible ones, if there are any (e.g. "2+, 3+ and 4+")
-      const std::vector<Int> charges = precursor.getCharge() != 0 ? std::vector<Int>{precursor.getCharge()} : precursor.getPossibleChargeStates();
+      std::vector<Int> charges;
+      if (precursor.getCharge() != 0) { charges = {precursor.getCharge()}; }
+      // an unknown charge: the possible ones, if requested (e.g. "2+ and 3+ and 4+")
+      else if (param_.getValue("write_possible_charges").toBool()) { charges = precursor.getPossibleChargeStates(); }
       if (!charges.empty() && !param_.getValue("skip_spectrum_charges").toBool())
       {
         os << "CHARGE=";
         for (Size i = 0; i < charges.size(); ++i)
         {
-          if (i > 0) { os << (i + 1 == charges.size() ? " and " : ", "); }
+          if (i > 0) { os << " and "; } // ProteoWizard does not read "2+, 3+ and 4+"
           // the sign stands after the charge only ("2-", not "-2-")
           os << std::abs(static_cast<Int64>(charges[i])) << (charges[i] < 0 ? "-" : "+");
         }
@@ -522,14 +526,15 @@ namespace OpenMS
       }
       if (needs_charge && (charges.empty() || pos == text.size())) { fail(); }
       if (pos == text.size()) { break; }
-      // one charge: digits with a sign after or before them ("-2-": older OpenMS versions wrote both)
+      // one charge: digits with a sign after or before them, or both: older OpenMS versions wrote "-2-", ProteoWizard
+      // can write "-2+" (a '+' after a negative number)
       const char before = sign();
       const Size digits = pos;
       while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') { ++pos; }
       const std::string number(text.substr(digits, pos - digits));
       const char after = sign();
       const bool negative = before == '-' || after == '-';
-      if (number.empty() || (before && after && before != after) || (pos < text.size() && separator() == 0)) { fail(); }
+      if (number.empty() || (before == '+' && after == '-') || (pos < text.size() && separator() == 0)) { fail(); }
       Int charge = 0;
       try
       {
