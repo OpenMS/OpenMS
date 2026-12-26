@@ -110,6 +110,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       bool fdr_applied = false;                ///< true if PSM-level FDR filtering ran
       double achieved_psm_fdr = -1.0;          ///< max retained q-value after FDR (<0 = n/a)
       Size psm_fdr_targets = 0;                ///< target PSMs before FDR:PSM filtered (0 if it was not applied)
+      bool psm_fdr_charge_groups = false;      ///< the PSMs may have competed in charge groups (FDR:PSM_groups), each with its own targets
       double lowest_psm_q_value = -1.0;        ///< lowest PSM q-value before FDR:PSM filtered (<0 = n/a); above FDR:PSM, no PSM passes
       Size unique_peptides = 0;                ///< distinct peptide sequences among top hits
       Size unique_proteins = 0;                ///< distinct protein accessions among top hits
@@ -217,7 +218,7 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       bool single_cneg = false;    ///< one Cneg candidate instead of three
       std::string solver = "newton"; ///< Percolator's SVM solver (parameter 'rescore_solver', default 'newton')
       std::string use_pi0 = "false"; ///< pi0 estimate in the q-values and PEPs ('rescoring:use_pi0': true, false (the executable with TDC), auto)
-      bool train_use_pi0 = true;   ///< pi0 estimate in the q-values that the training uses, not in the reported ones ('rescoring:train_use_pi0')
+      bool train_use_pi0 = true;   ///< pi0 estimate in the q-values that scale the scores of Percolator's cross-validation folds, not in the reported ones ('rescoring:train_use_pi0')
       bool calc_mass_feature = false; ///< Percolator trains on CalcMass ('rescoring:calc_mass_feature'; off, as the tool's default and OpenMS develop since #10717)
       bool fixed_enzyme_termini = false; ///< protein termini are enzymatic sites for enzN/enzC ('rescoring:fixed_enzyme_termini'; UNSAFE: breaks FDR control with Met clipping, keep false)
       bool peptide_level = true;   ///< also Percolator's peptide-level q-values and PEPs (parameter 'rescoring:peptide_level', default)

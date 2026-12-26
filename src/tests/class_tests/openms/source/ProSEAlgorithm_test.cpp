@@ -8072,11 +8072,12 @@ START_SECTION(([EXTRA] PSM q-values are (decoys + 1) / targets whether Percolato
     Param p = algo.getParameters();
     p.setValue("FDR:PSM", 0.01);
     algo.setParameters(p);
-    const auto warning = [&algo](Size targets, double lowest)
+    const auto warning = [&algo](Size targets, double lowest, bool charge_groups = false)
     {
       ProSEAlgorithm::RunStatistics stats;
       stats.fdr_applied = true;
       stats.psm_fdr_targets = targets;
+      stats.psm_fdr_charge_groups = charge_groups;
       stats.lowest_psm_q_value = lowest;
       std::ostringstream captured;
       OPENMS_LOG_WARN.insert(captured);
@@ -8085,7 +8086,8 @@ START_SECTION(([EXTRA] PSM q-values are (decoys + 1) / targets whether Percolato
       return captured.str();
     };
     TEST_EQUAL(occurrences(warning(50, 0.02), "(50 target PSMs). These are too few for this threshold"), 1)
-    TEST_EQUAL(occurrences(warning(270, 0.942), "(270 target PSMs). Too many decoys rank among the best PSMs"), 1)
+    TEST_EQUAL(occurrences(warning(270, 0.942), "(270 target PSMs). Too many decoys rank among the best PSMs."), 1)
+    TEST_EQUAL(occurrences(warning(120, 1.0 / 60.0, true), "or each charge group (FDR:PSM_groups) has too few target PSMs."), 1)
     TEST_TRUE(warning(270, 0.005).empty())
   }
 

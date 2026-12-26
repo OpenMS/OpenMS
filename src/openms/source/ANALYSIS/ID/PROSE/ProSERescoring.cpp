@@ -168,7 +168,8 @@ namespace OpenMS
     }
     else
     {
-      message << "Too many decoys rank among the best PSMs.";
+      message << "Too many decoys rank among the best PSMs"
+              << (stats.psm_fdr_charge_groups ? ", or each charge group (FDR:PSM_groups) has too few target PSMs." : ".");
     }
     OPENMS_LOG_WARN << message.str() << std::endl;
   }
@@ -1361,6 +1362,7 @@ namespace OpenMS
     {
       StopWatch sw_fdr; sw_fdr.start();
       if (!rescored && !peptide_ids.empty()) { annotatePsmQValues(peptide_ids); }
+      stats.psm_fdr_charge_groups = !rescored && fdr_psm_by_scored_charges_ && scoring_multiple_charges_;
       recordPsmFdrInput_(peptide_ids, stats);
       // The PSMs the filter removes but the protein inference uses (FDR:protein_inference_PSM), on the same q-values.
       if (inference_only_psms != nullptr) { collectInferenceOnlyPsms_(peptide_ids, fdr_psm_, *inference_only_psms); }
@@ -1719,6 +1721,7 @@ namespace OpenMS
       // The filter is never lifted: a threshold that the run cannot reach reports no PSM.
       StopWatch sw_fdr; sw_fdr.start();
       if (!rescoring.applied && !peptide_ids.empty()) { annotatePsmQValues(peptide_ids); }
+      stats.psm_fdr_charge_groups = !rescoring.applied && fdr_psm_by_scored_charges_ && scoring_multiple_charges_;
       recordPsmFdrInput_(peptide_ids, stats);
       if (inference_only != nullptr) { collectInferenceOnlyPsms_(peptide_ids, fdr_psm_, *inference_only); }
       filterHitsByScoreInParallel(peptide_ids, fdr_psm_);

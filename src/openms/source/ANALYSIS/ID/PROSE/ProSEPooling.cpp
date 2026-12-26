@@ -341,6 +341,7 @@ namespace OpenMS
       bool filtered = false;
       pf.stats.lowest_psm_q_value = -1.0;
       pf.stats.psm_fdr_targets = 0;
+      pf.stats.psm_fdr_charge_groups = false; // (one competition of the file)
       if (fdr_psm_ > 0.0)
       {
         recordPsmFdrInput_(ids, pf.stats);

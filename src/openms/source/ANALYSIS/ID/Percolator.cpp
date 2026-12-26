@@ -453,10 +453,11 @@ Percolator::Percolator()
   defaults_.setValidStrings("use_pi0", {"auto","true","false"});
 
   defaults_.setValue("train_use_pi0", "same",
-                     "pi0 correction of the q-values that the training uses: they select the positive training "
-                     "examples and the best model, and scale the scores of the folds. 'same' (default): as 'use_pi0', like the percolator "
-                     "executable. 'true' or 'false' set it for the training only; the reported q-values and PEPs "
-                     "always follow 'use_pi0'. Not used by algorithm 'reset'.",
+                     "pi0 correction of the q-values that merge the cross-validation folds: the score at test_fdr of "
+                     "each fold sets the scale of its scores. It does not change which positive training examples are "
+                     "selected (always without pi0). 'same' (default): as 'use_pi0', like the percolator executable. "
+                     "'true' or 'false' set it for the merge only; the reported q-values and PEPs always follow "
+                     "'use_pi0'. Not used by algorithm 'reset'.",
                      {"advanced"});
   defaults_.setValidStrings("train_use_pi0", {"same","true","false"});
 
@@ -1005,7 +1006,7 @@ static bool resolveUsePi0(const std::string& use_pi0, bool post_processing_tdc, 
   return false;
 }
 
-// Whether the training estimates pi0 (train_use_pi0); @p use_pi0 is the setting of the reported q-values and PEPs.
+// Whether the merge of the cross-validation folds estimates pi0 (train_use_pi0); @p use_pi0 is the setting of the reported q-values and PEPs.
 static bool resolveTrainUsePi0(const std::string& train_use_pi0, bool use_pi0)
 {
   return train_use_pi0 == "same" ? use_pi0 : train_use_pi0 == "true";

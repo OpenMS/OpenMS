@@ -485,9 +485,10 @@ namespace OpenMS
                        {"advanced"});
     defaults_.setValidStrings("rescoring:use_pi0", {"true", "false", "auto"});
     defaults_.setValue("rescoring:train_use_pi0", "true",
-                       "Percolator trains with its pi0 estimate: the q-values that select the positive training examples and the "
-                       "model are lower, so that files with few PSMs train on more of them and rank better. The reported q-values "
-                       "and PEPs do not contain it (see 'rescoring:use_pi0'). 'false': as the percolator executable with "
+                       "Percolator uses its pi0 estimate when it merges the scores of the cross-validation folds: the score at 1 % FDR "
+                       "of each fold sets the scale of its scores, and the lower q-values with pi0 reach it in files with few PSMs "
+                       "as well, which then rank better. The positive training examples are selected without pi0 either way. The "
+                       "reported q-values and PEPs do not contain it (see 'rescoring:use_pi0'). 'false': as the percolator executable with "
                        "target-decoy competition (-Y).",
                        {"advanced"});
     defaults_.setValidStrings("rescoring:train_use_pi0", {"true", "false"});
