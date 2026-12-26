@@ -224,9 +224,9 @@ std::shared_ptr<arrow::Table> FeatureMapArrowIO::exportFeaturesToArrow(
       (void)width_builder.Append(w);
     }
 
-    // === bounding box (nullable: null if no convex hulls) ===
+    // === bounding box (nullable: null if no, or only empty, convex hulls) ===
     const auto& hulls = feature.getConvexHulls();
-    if (hulls.empty())
+    if (feature.getConvexHull().getHullPoints().empty())
     {
       (void)rt_bb_min_builder.AppendNull();
       (void)rt_bb_max_builder.AppendNull();

@@ -212,6 +212,46 @@ START_SECTION(exportFeaturesToArrow - single feature with convex hulls and metav
 }
 END_SECTION
 
+START_SECTION([EXTRA] exportFeaturesToArrow - bounding box of features with empty convex hulls)
+{
+  ConvexHull2D trace;
+  trace.addPoint(DPosition<2>(99.0, 499.5));
+  trace.addPoint(DPosition<2>(102.0, 501.0));
+  const ConvexHull2D no_points;
+
+  FeatureMap fm;
+  fm.resize(4);
+  fm[0].setConvexHulls({trace, no_points});
+  fm[1].setConvexHulls({no_points, no_points});
+  fm[2].setConvexHulls({no_points});
+  // fm[3] has no hulls
+
+  auto table = FeatureMapArrowIO::exportFeaturesToArrow(fm);
+  ABORT_IF(table == nullptr)
+  TEST_EQUAL(table->num_rows(), 4)
+
+  const std::vector<std::pair<std::string, double>> expected = {{"rt_bb_min", 99.0}, {"rt_bb_max", 102.0}, {"mz_bb_min", 499.5}, {"mz_bb_max", 501.0}};
+  for (const auto& [name, value] : expected)
+  {
+    auto col = std::static_pointer_cast<arrow::DoubleArray>(table->GetColumnByName(name)->chunk(0));
+    // the empty hull next to a valid one is ignored
+    TEST_EQUAL(col->IsNull(0), false)
+    TEST_REAL_SIMILAR(col->Value(0), value)
+    // only empty hulls: null, as for a feature without hulls
+    TEST_EQUAL(col->IsNull(1), true)
+    TEST_EQUAL(col->IsNull(2), true)
+    TEST_EQUAL(col->IsNull(3), true)
+  }
+
+  // the hulls themselves are still exported
+  auto col_hulls = std::static_pointer_cast<arrow::ListArray>(table->GetColumnByName("convex_hulls")->chunk(0));
+  TEST_EQUAL(col_hulls->value_length(0), 2)
+  TEST_EQUAL(col_hulls->value_length(1), 2)
+  TEST_EQUAL(col_hulls->value_length(2), 1)
+  TEST_EQUAL(col_hulls->value_length(3), 0)
+}
+END_SECTION
+
 START_SECTION(exportFeaturesToArrow - subordinate features)
 {
   FeatureMap fm;
