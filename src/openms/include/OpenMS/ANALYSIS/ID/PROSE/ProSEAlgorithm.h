@@ -2354,8 +2354,15 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     /// Helper: removes the decoy hits that are the I/L twin (CandidatePoolStats_::peptideKey()) of a target hit of the
     /// same spectrum, before the rescoring. The spectrum cannot tell the two apart, so such a decoy says as little about
     /// false matches as one with the sequence of a target ('target+decoy', which counts as target); but Percolator gives
-    /// a tie to the decoy. Expects the target/decoy labels, and hits with the same score next to each other.
-    static void dropDecoyTwins_(PeptideIdentificationList& peptide_ids);
+    /// a tie to the decoy. Expects the target/decoy labels.
+    /// Returns the removed hits of each spectrum with their positions, for restoreDecoyTwins_().
+    static std::vector<std::vector<std::pair<Size, PeptideHit>>> dropDecoyTwins_(PeptideIdentificationList& peptide_ids);
+
+    /// Helper: puts the hits that dropDecoyTwins_() removed back to where they were
+    static void restoreDecoyTwins_(PeptideIdentificationList& peptide_ids, std::vector<std::vector<std::pair<Size, PeptideHit>>>& twins);
+
+    /// Helper: the positions of the hits that dropDecoyTwins_() removes from @p hits, in ascending order
+    static std::vector<Size> decoyTwins_(const std::vector<PeptideHit>& hits);
 
     /// Helper: sorts the hits of @p pid by their (new) score and puts Percolator's best hit first among those tied with
     /// the first: one with Percolator scores, a scored one before one Percolator did not score (SVM score -100, q-value

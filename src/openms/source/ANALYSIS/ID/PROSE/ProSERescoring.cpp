@@ -526,9 +526,14 @@ namespace OpenMS
       int run_max_charge = 0;
       for (const PeptideIdentification& pid : *run.peptide_ids)
       {
+        if (!has_decoys)
+        {
+          const std::vector<PeptideHit>& hits = pid.getHits();
+          const auto decoys = std::count_if(hits.begin(), hits.end(), [](const PeptideHit& hit) { return hit.isDecoy(); });
+          has_decoys = static_cast<Size>(decoys) > decoyTwins_(hits).size();
+        }
         for (const PeptideHit& hit : pid.getHits())
         {
-          has_decoys = has_decoys || hit.isDecoy();
           run_min_charge = std::min(run_min_charge, hit.getCharge());
           run_max_charge = std::max(run_max_charge, hit.getCharge());
         }
@@ -613,6 +618,7 @@ namespace OpenMS
 #pragma omp parallel for schedule(dynamic, 1024) num_threads(std::max(1, threads))
       for (SignedSize i = 0; i < static_cast<SignedSize>(spectra.size()); ++i) { drawn_ids[i] = ids[spectra[i]]; }
       if (drawn_ids.empty()) { continue; }
+      dropDecoyTwins_(drawn_ids); // as before the rescoring
       RescoreInput ri;
       Percolator::PSMRowLocations rows;
       Percolator::buildPSMRescoreInput(drawn_ids, feature_set, enzyme, min_charge, max_charge, ri, rows,
@@ -879,7 +885,7 @@ namespace OpenMS
       return outcome;
     }
 
-    dropDecoyTwins_(peptide_ids);
+    std::vector<std::vector<std::pair<Size, PeptideHit>>> twins = dropDecoyTwins_(peptide_ids);
 
     bool has_decoys = false;
     int min_charge = 10;
@@ -895,6 +901,7 @@ namespace OpenMS
     }
     if (!has_decoys)
     {
+      restoreDecoyTwins_(peptide_ids, twins);
       // The search's decoy mode is not known here: name both causes.
       outcome.skipped_reason = "No decoy PSMs for the target/decoy competition of Percolator. A search without "
                                "decoys needs decoys 'auto' or 'generate', or a FASTA with decoy proteins; with "
@@ -936,6 +943,7 @@ namespace OpenMS
     }
     catch (const Exception::BaseException& e)
     {
+      restoreDecoyTwins_(peptide_ids, twins);
       outcome.skipped_reason = std::string("Percolator failed: ") + e.what();
       return outcome;
     }
@@ -1518,8 +1526,26 @@ namespace OpenMS
     }
   }
 
-  void ProSEAlgorithm::dropDecoyTwins_(PeptideIdentificationList& peptide_ids)
+  std::vector<Size> ProSEAlgorithm::decoyTwins_(const std::vector<PeptideHit>& hits)
   {
+    std::vector<Size> twins;
+    const auto is_decoy = [](const PeptideHit& hit) { return hit.isDecoy(); };
+    if (std::none_of(hits.begin(), hits.end(), is_decoy) || std::all_of(hits.begin(), hits.end(), is_decoy)) { return twins; }
+    std::unordered_set<UInt64> targets;
+    for (const PeptideHit& hit : hits)
+    {
+      if (!hit.isDecoy()) { targets.insert(CandidatePoolStats_::peptideKey(hit.getSequence())); }
+    }
+    for (Size i = 0; i < hits.size(); ++i)
+    {
+      if (hits[i].isDecoy() && targets.count(CandidatePoolStats_::peptideKey(hits[i].getSequence())) > 0) { twins.push_back(i); }
+    }
+    return twins;
+  }
+
+  std::vector<std::vector<std::pair<Size, PeptideHit>>> ProSEAlgorithm::dropDecoyTwins_(PeptideIdentificationList& peptide_ids)
+  {
+    std::vector<std::vector<std::pair<Size, PeptideHit>>> dropped(peptide_ids.size());
     std::vector<std::exception_ptr> errors(peptide_ids.size());
 #pragma omp parallel for schedule(dynamic, 1024)
     for (SignedSize i = 0; i < static_cast<SignedSize>(peptide_ids.size()); ++i)
@@ -1527,19 +1553,10 @@ namespace OpenMS
       try
       {
         std::vector<PeptideHit>& hits = peptide_ids[i].getHits();
-        // Twins have the same score, so they are neighbours: most spectra need no look at the sequences.
-        const auto same_score = [](const PeptideHit& a, const PeptideHit& b) { return a.getScore() == b.getScore(); };
-        if (std::adjacent_find(hits.begin(), hits.end(), same_score) == hits.end()) { continue; }
-        std::unordered_set<UInt64> targets;
-        for (const PeptideHit& hit : hits)
-        {
-          if (!hit.isDecoy()) { targets.insert(CandidatePoolStats_::peptideKey(hit.getSequence())); }
-        }
-        if (targets.empty()) { continue; }
-        hits.erase(std::remove_if(hits.begin(), hits.end(), [&targets](const PeptideHit& hit)
-          {
-            return hit.isDecoy() && targets.count(CandidatePoolStats_::peptideKey(hit.getSequence())) > 0;
-          }), hits.end());
+        const std::vector<Size> twins = decoyTwins_(hits);
+        dropped[i].reserve(twins.size());
+        for (const Size t : twins) { dropped[i].emplace_back(t, std::move(hits[t])); }
+        for (Size t = twins.size(); t-- > 0;) { hits.erase(hits.begin() + static_cast<SignedSize>(twins[t])); }
       }
       catch (...)
       {
@@ -1550,6 +1567,17 @@ namespace OpenMS
     {
       if (error) { std::rethrow_exception(error); }
     }
+    return dropped;
+  }
+
+  void ProSEAlgorithm::restoreDecoyTwins_(PeptideIdentificationList& peptide_ids, std::vector<std::vector<std::pair<Size, PeptideHit>>>& twins)
+  {
+    for (Size i = 0; i < twins.size(); ++i)
+    {
+      std::vector<PeptideHit>& hits = peptide_ids[i].getHits();
+      for (auto& [position, hit] : twins[i]) { hits.insert(hits.begin() + static_cast<SignedSize>(position), std::move(hit)); }
+    }
+    twins.clear();
   }
 
   ProSEAlgorithm::PercolatorRescoring ProSEAlgorithm::applyPsmFDR_(std::vector<ProteinIdentification>& protein_ids,

@@ -164,6 +164,9 @@ public:
   using ProSEAlgorithm::bestRescoredHitFirst_;
   using ProSEAlgorithm::refreshToleranceEstimates_;
   using ProSEAlgorithm::rescoreFilesTogether_;
+  using ProSEAlgorithm::ReuseRun_;
+  using ProSEAlgorithm::trainReuseModel_;
+  using ProSEAlgorithm::rescoreWithReuseModel_;
   using ProSEAlgorithm::pool_files_;
   using ProSEAlgorithm::CalibrationResult_;
   using ProSEAlgorithm::MzRecalibration_;
@@ -7393,13 +7396,53 @@ START_SECTION((static PercolatorRescoring rescoreWithPercolator(std::vector<Prot
     if (sequence == twin.getSequence().toString()) { continue; }
     twin.setSequence(AASequence::fromString(sequence));
     twin.setTargetDecoyType(PeptideHit::TargetDecoyType::DECOY);
-    id.getHits().insert(id.getHits().begin(), twin);
+    // tied with the target, or found with another charge and score
+    const bool tied = twins % 2 == 0;
+    if (!tied)
+    {
+      twin.setCharge(twin.getCharge() == 2 ? 3 : 2);
+      twin.setScore(twin.getScore() - 0.5);
+    }
+    id.getHits().insert(id.getHits().begin() + (tied ? 0 : 1), twin);
     ++twins;
   }
   TEST_TRUE(twins > 50)
+  const PeptideIdentificationList with_twins = twin_peptides;
   rescoring = ProSEAlgorithm::rescoreWithPercolator(twin_proteins, twin_peptides, 2);
   TEST_TRUE(rescoring.applied)
   TEST_TRUE(twin_peptides == percolator_rescored_peptides)
+
+  // The same holds for the training of the models that rescore_reuse shares between files.
+  {
+    ProSEAlgorithm_test reuse;
+    auto rescored_by_model_of = [&](PeptideIdentificationList training)
+    {
+      const auto model = reuse.trainReuseModel_({ProSEAlgorithm_test::ReuseRun_{0, &percolator_search_proteins, &training}}, 2);
+      std::vector<ProteinIdentification> model_proteins = percolator_search_proteins;
+      PeptideIdentificationList model_peptides = percolator_search_peptides;
+      TEST_TRUE(reuse.rescoreWithReuseModel_(model_proteins, model_peptides, 0, *model, false, 2, nullptr).applied)
+      return model_peptides;
+    };
+    TEST_TRUE(rescored_by_model_of(with_twins) == rescored_by_model_of(percolator_search_peptides))
+  }
+
+  // A run that is not rescored keeps these decoys: if there are no other decoys, and if Percolator fails.
+  for (const bool other_decoys : {false, true})
+  {
+    make_ids(150, other_decoys, proteins, peptides);
+    PeptideHit twin = peptides[1].getHits()[0];
+    TEST_FALSE(twin.isDecoy())
+    twin.setSequence(AASequence::fromString("PEPTLDEK"));
+    twin.setTargetDecoyType(PeptideHit::TargetDecoyType::DECOY);
+    peptides[1].getHits().insert(peptides[1].getHits().begin(), twin);
+    peptides[4].getHits().push_back(twin);
+    proteins_before = proteins;
+    peptides_before = peptides;
+    rescoring = ProSEAlgorithm::rescoreWithPercolator(proteins, peptides, 1);
+    TEST_FALSE(rescoring.applied)
+    TEST_TRUE(rescoring.skipped_reason.starts_with(other_decoys ? "Percolator failed: " : "No decoy PSMs"))
+    TEST_TRUE(unchanged(proteins, peptides, proteins_before, peptides_before))
+  }
 }
 END_SECTION
 
