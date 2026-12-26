@@ -7373,6 +7373,33 @@ START_SECTION((static PercolatorRescoring rescoreWithPercolator(std::vector<Prot
   // the search engine's own search parameters are kept
   TEST_EQUAL(sp.db, percolator_search_proteins[0].getSearchParameters().db)
   TEST_TRUE(sp.metaValueExists("extra_features"))
+
+  // A decoy with I instead of L (or the reverse) of a target hit of the same spectrum is that target for the spectrum, as
+  // an identical decoy is ('target+decoy'): the result is the one without it. Percolator would give the decoy the tie.
+  std::vector<ProteinIdentification> twin_proteins = percolator_search_proteins;
+  PeptideIdentificationList twin_peptides = percolator_search_peptides;
+  Size twins = 0;
+  for (PeptideIdentification& id : twin_peptides)
+  {
+    if (id.getHits().empty() || id.getHits()[0].isDecoy()) { continue; }
+    PeptideHit twin = id.getHits()[0];
+    std::string sequence = twin.getSequence().toString();
+    int depth = 0;
+    for (char& c : sequence)
+    {
+      depth += (c == '(') - (c == ')');
+      if (depth == 0 && (c == 'I' || c == 'L')) { c = c == 'I' ? 'L' : 'I'; }
+    }
+    if (sequence == twin.getSequence().toString()) { continue; }
+    twin.setSequence(AASequence::fromString(sequence));
+    twin.setTargetDecoyType(PeptideHit::TargetDecoyType::DECOY);
+    id.getHits().insert(id.getHits().begin(), twin);
+    ++twins;
+  }
+  TEST_TRUE(twins > 50)
+  rescoring = ProSEAlgorithm::rescoreWithPercolator(twin_proteins, twin_peptides, 2);
+  TEST_TRUE(rescoring.applied)
+  TEST_TRUE(twin_peptides == percolator_rescored_peptides)
 }
 END_SECTION
 

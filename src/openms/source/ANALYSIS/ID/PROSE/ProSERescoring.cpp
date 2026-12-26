@@ -879,6 +879,8 @@ namespace OpenMS
       return outcome;
     }
 
+    dropDecoyTwins_(peptide_ids);
+
     bool has_decoys = false;
     int min_charge = 10;
     int max_charge = 0;
@@ -1513,6 +1515,40 @@ namespace OpenMS
         sp.setMetaValue("rescoring:terminal_features", "true");
         prot.setSearchParameters(std::move(sp));
       }
+    }
+  }
+
+  void ProSEAlgorithm::dropDecoyTwins_(PeptideIdentificationList& peptide_ids)
+  {
+    std::vector<std::exception_ptr> errors(peptide_ids.size());
+#pragma omp parallel for schedule(dynamic, 1024)
+    for (SignedSize i = 0; i < static_cast<SignedSize>(peptide_ids.size()); ++i)
+    {
+      try
+      {
+        std::vector<PeptideHit>& hits = peptide_ids[i].getHits();
+        // Twins have the same score, so they are neighbours: most spectra need no look at the sequences.
+        const auto same_score = [](const PeptideHit& a, const PeptideHit& b) { return a.getScore() == b.getScore(); };
+        if (std::adjacent_find(hits.begin(), hits.end(), same_score) == hits.end()) { continue; }
+        std::unordered_set<UInt64> targets;
+        for (const PeptideHit& hit : hits)
+        {
+          if (!hit.isDecoy()) { targets.insert(CandidatePoolStats_::peptideKey(hit.getSequence())); }
+        }
+        if (targets.empty()) { continue; }
+        hits.erase(std::remove_if(hits.begin(), hits.end(), [&targets](const PeptideHit& hit)
+          {
+            return hit.isDecoy() && targets.count(CandidatePoolStats_::peptideKey(hit.getSequence())) > 0;
+          }), hits.end());
+      }
+      catch (...)
+      {
+        errors[i] = std::current_exception();
+      }
+    }
+    for (const std::exception_ptr& error : errors)
+    {
+      if (error) { std::rethrow_exception(error); }
     }
   }
 
