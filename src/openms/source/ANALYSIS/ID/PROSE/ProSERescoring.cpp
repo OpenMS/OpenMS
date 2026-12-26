@@ -162,9 +162,9 @@ namespace OpenMS
     message << "[ProSE] No PSM" << (stats.input_file.empty() ? std::string() : " of " + File::basename(stats.input_file))
             << " passes FDR:PSM " << fdr_psm_ << ": the lowest PSM q-value is " << std::setprecision(3) << stats.lowest_psm_q_value
             << " (" << stats.psm_fdr_targets << " target PSMs).";
-    if (percolator_training_.use_pi0 == "true")
+    if (percolator_training_.use_pi0 == "true" || percolator_extra_.exists("algorithm"))
     {
-      // no cause: the q-values with pi0 are not (decoys + 1) / targets
+      // no cause: the q-values with pi0 and those of RESET are not (decoys + 1) / targets
     }
     else if (static_cast<double>(stats.psm_fdr_targets) * fdr_psm_ < 1.0)
     {
