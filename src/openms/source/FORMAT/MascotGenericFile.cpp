@@ -383,7 +383,7 @@ namespace OpenMS
         {
           if (i > 0) { os << (i + 1 == charges.size() ? " and " : ", "); }
           // the sign stands after the charge only ("2-", not "-2-")
-          os << std::abs(charges[i]) << (charges[i] < 0 ? "-" : "+");
+          os << std::abs(static_cast<Int64>(charges[i])) << (charges[i] < 0 ? "-" : "+");
         }
         os << "\n";
       }
@@ -507,10 +507,17 @@ namespace OpenMS
     std::unordered_set<Int> known;
     while (true)
     {
-      bool needs_charge = false; // a comma or "and" stands between two charges
+      bool needs_charge = false; // a comma, "and" or ", and" stands between two charges
+      bool has_and = false;
       while (const Size length = separator())
       {
-        needs_charge |= length == 3 || text[pos] == ',';
+        const bool is_and = length == 3;
+        if (is_and || text[pos] == ',')
+        {
+          if (has_and || (needs_charge && !is_and)) { fail(); }
+          needs_charge = true;
+          has_and = is_and;
+        }
         pos += length;
       }
       if (needs_charge && (charges.empty() || pos == text.size())) { fail(); }
@@ -521,17 +528,17 @@ namespace OpenMS
       while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') { ++pos; }
       const std::string number(text.substr(digits, pos - digits));
       const char after = sign();
+      const bool negative = before == '-' || after == '-';
       if (number.empty() || (before && after && before != after) || (pos < text.size() && separator() == 0)) { fail(); }
       Int charge = 0;
       try
       {
-        charge = StringUtils::toInt32(number);
+        charge = StringUtils::toInt32((negative ? "-" : "") + number);
       }
       catch (const Exception::ConversionError& /*e*/) // out of range
       {
         fail();
       }
-      if (before == '-' || after == '-') { charge = -charge; }
       if (known.insert(charge).second) { charges.push_back(charge); }
     }
     if (charges.empty()) { fail(); }

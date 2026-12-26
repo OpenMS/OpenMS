@@ -651,7 +651,8 @@ START_SECTION((precursor charges: signs on either side and lists of possible cha
   for (const auto& [line, charge] : vector<pair<string, Int>> {{"CHARGE=2", 2}, {"CHARGE=2+", 2}, {"CHARGE=+2", 2}, {"CHARGE= 3+ ", 3},
                                                                {"CHARGE=2-", -2}, {"CHARGE=-2", -2}, {"CHARGE=0", 0},
                                                                {"CHARGE=-2-", -2}, // as older OpenMS versions wrote it
-                                                               {"CHARGE=2+,2+", 2}})
+                                                               {"CHARGE=2+,2+", 2},
+                                                               {"CHARGE=-2147483648", numeric_limits<Int>::min()}})
   {
     const Precursor precursor = precursor_of(line);
     TEST_REAL_SIMILAR(precursor.getMZ(), 500.0)
@@ -669,7 +670,8 @@ START_SECTION((precursor charges: signs on either side and lists of possible cha
   TEST_TRUE(precursor_of("CHARGE=8-,5-,4- and 3-").getPossibleChargeStates() == vector<Int>({-8, -5, -4, -3}))
   // no charge at all, or contradicting signs: an error as before
   for (const string line : {"CHARGE=two", "CHARGE=", "CHARGE=2+-", "CHARGE=+2-", "CHARGE=2.5",
-                            "CHARGE=2+,", "CHARGE=,2+", "CHARGE=and 2+", "CHARGE=2+ and 3+ and", "CHARGE=2+, "})
+                            "CHARGE=2+,", "CHARGE=,2+", "CHARGE=and 2+", "CHARGE=2+ and 3+ and", "CHARGE=2+, ",
+                            "CHARGE=2+,,3+", "CHARGE=2+ and and 3+", "CHARGE=2+ and, 3+"})
   {
     TEST_EXCEPTION(Exception::ParseError, precursor_of(line))
   }
@@ -706,7 +708,8 @@ START_SECTION((precursor charges: signs on either side and lists of possible cha
   // possible charges are written if the charge is unknown, and read back
   for (const auto& [possible, line] : vector<pair<vector<Int>, string>> {{{2, 3}, "CHARGE=2+ and 3+"},
                                                                          {{2, 3, 4}, "CHARGE=2+, 3+ and 4+"},
-                                                                         {{-3, -2}, "CHARGE=3- and 2-"}})
+                                                                         {{-3, -2}, "CHARGE=3- and 2-"},
+                                                                         {{numeric_limits<Int>::min(), 2}, "CHARGE=2147483648- and 2+"}})
   {
     Precursor listed;
     listed.setMZ(500.0);
