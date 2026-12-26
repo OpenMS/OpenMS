@@ -24,14 +24,25 @@ namespace OpenMS
 
   namespace
   {
-    /// Generates the theoretical spectrum of @p ph (charges 1 to min(2, hit charge)) and aligns it to @p spec,
-    /// which is sorted by position first if necessary.
+    /// Generates the theoretical spectrum of @p ph (charges 1 to min(2, hit charge)) with ion metadata enabled
+    /// and aligns it to @p spec, which is sorted by position first if necessary.
     void alignToTheoretical(PeakSpectrum& spec, const PeptideHit& ph, const TheoreticalSpectrumGenerator& tg, const SpectrumAlignment& sa,
                             PeakSpectrum& theoretical_spec, vector<pair<Size, Size>>& alignment)
     {
       const Int zmin = 1;
       const Int zmax = 2;
-      tg.getSpectrum(theoretical_spec, ph.getSequence(), zmin, min(ph.getCharge(), zmax));
+      if (tg.getParameters().exists("add_metainfo") && !tg.getParameters().getValue("add_metainfo").toBool())
+      {
+        TheoreticalSpectrumGenerator tg_with_metainfo(tg);
+        Param tg_param(tg_with_metainfo.getParameters());
+        tg_param.setValue("add_metainfo", "true");
+        tg_with_metainfo.setParameters(tg_param);
+        tg_with_metainfo.getSpectrum(theoretical_spec, ph.getSequence(), zmin, min(ph.getCharge(), zmax));
+      }
+      else
+      {
+        tg.getSpectrum(theoretical_spec, ph.getSequence(), zmin, min(ph.getCharge(), zmax));
+      }
       OPENMS_PRECONDITION(theoretical_spec.isSorted(), "TheoreticalSpectrumGenerator::getSpectrum did not yield a sorted spectrum!")
 
       if (!spec.isSorted()) { spec.sortByPosition(); }

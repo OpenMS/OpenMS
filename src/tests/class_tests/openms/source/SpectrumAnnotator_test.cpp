@@ -425,26 +425,70 @@ START_SECTION([EXTRA] annotateMatches and addIonMatchStatistics handle empty seq
     TEST_REAL_SIMILAR(static_cast<double>(pid.getHits()[0].getMetaValue("sn_by_matched_intensity")), 0.0)
   }
 
-  // TheoreticalSpectrumGenerator with default add_metainfo = "false" must not crash
+  // TheoreticalSpectrumGenerator with add_metainfo = "false" must preserve real ion matches and caller parameters
   {
     TheoreticalSpectrumGenerator tg_default;
-    PeakSpectrum s_matches = spec;
-    annot.annotateMatches(s_matches, hit, tg_default, sa);
-    TEST_EQUAL(s_matches.getStringDataArrays().size(), 1)
-    TEST_EQUAL(s_matches.getFloatDataArrays().size(), 1)
-    TEST_EQUAL(s_matches.getIntegerDataArrays().size(), 1)
+    TheoreticalSpectrumGenerator tg_expected(tg_default);
+    Param tg_expected_p(tg_expected.getParameters());
+    tg_expected_p.setValue("add_metainfo", "true");
+    tg_expected.setParameters(tg_expected_p);
 
-    PeakSpectrum s_stats = spec;
-    PeptideIdentification pid;
-    pid.setHits({hit});
-    annot.addIonMatchStatistics(pid, s_stats, tg_default, sa);
-    ABORT_IF(pid.getHits().empty())
-    TEST_TRUE(std::isfinite(static_cast<double>(pid.getHits()[0].getMetaValue("NTermIonCurrentRatio"))))
-    TEST_TRUE(std::isfinite(static_cast<double>(pid.getHits()[0].getMetaValue("sn_by_matched_intensity"))))
+    PeakSpectrum s_default = spec;
+    PeakSpectrum s_expected = spec;
+    annot.annotateMatches(s_default, hit, tg_default, sa);
+    annot.annotateMatches(s_expected, hit, tg_expected, sa);
+    ABORT_IF(s_default.getStringDataArrays().size() != 1 || s_expected.getStringDataArrays().size() != 1)
+    ABORT_IF(s_default.getIntegerDataArrays().size() != 1 || s_expected.getIntegerDataArrays().size() != 1)
+    TEST_EQUAL(s_default.getStringDataArrays()[0].size(), s_expected.getStringDataArrays()[0].size())
+    for (Size i = 0; i < s_expected.getStringDataArrays()[0].size(); ++i)
+    {
+      TEST_STRING_EQUAL(s_default.getStringDataArrays()[0][i], s_expected.getStringDataArrays()[0][i])
+      TEST_EQUAL(s_default.getIntegerDataArrays()[0][i], s_expected.getIntegerDataArrays()[0][i])
+    }
 
-    PeptideHit hit_pa = hit;
-    annot.addPeakAnnotationsToPeptideHit(hit_pa, spec, tg_default, sa, true);
-    TEST_EQUAL(hit_pa.getPeakAnnotations().size(), spec.size())
+    PeakSpectrum s_stats_default = spec;
+    PeakSpectrum s_stats_expected = spec;
+    PeptideIdentification pid_default, pid_expected;
+    pid_default.setHits({hit});
+    pid_expected.setHits({hit});
+    annot.addIonMatchStatistics(pid_default, s_stats_default, tg_default, sa);
+    annot.addIonMatchStatistics(pid_expected, s_stats_expected, tg_expected, sa);
+    ABORT_IF(pid_default.getHits().empty() || pid_expected.getHits().empty())
+    const PeptideHit& h_def = pid_default.getHits()[0];
+    const PeptideHit& h_exp = pid_expected.getHits()[0];
+    TEST_EQUAL(static_cast<Size>(h_def.getMetaValue("matched_ion_number")), static_cast<Size>(h_exp.getMetaValue("matched_ion_number")))
+    TEST_TRUE(static_cast<Size>(h_def.getMetaValue("matched_ion_number")) > 0)
+    TEST_REAL_SIMILAR(static_cast<double>(h_def.getMetaValue("matched_intensity")), static_cast<double>(h_exp.getMetaValue("matched_intensity")))
+    TEST_STRING_EQUAL(h_def.getMetaValue("matched_ions"), h_exp.getMetaValue("matched_ions"))
+    TEST_REAL_SIMILAR(static_cast<double>(h_def.getMetaValue("NTermIonCurrentRatio")), static_cast<double>(h_exp.getMetaValue("NTermIonCurrentRatio")))
+    TEST_REAL_SIMILAR(static_cast<double>(h_def.getMetaValue("CTermIonCurrentRatio")), static_cast<double>(h_exp.getMetaValue("CTermIonCurrentRatio")))
+
+    PeptideHit hit_pa_default = hit;
+    PeptideHit hit_pa_expected = hit;
+    annot.addPeakAnnotationsToPeptideHit(hit_pa_default, spec, tg_default, sa, false);
+    annot.addPeakAnnotationsToPeptideHit(hit_pa_expected, spec, tg_expected, sa, false);
+    TEST_EQUAL(hit_pa_default.getPeakAnnotations().size(), hit_pa_expected.getPeakAnnotations().size())
+    for (Size i = 0; i < hit_pa_expected.getPeakAnnotations().size(); ++i)
+    {
+      TEST_STRING_EQUAL(hit_pa_default.getPeakAnnotations()[i].annotation, hit_pa_expected.getPeakAnnotations()[i].annotation)
+      TEST_EQUAL(hit_pa_default.getPeakAnnotations()[i].charge, hit_pa_expected.getPeakAnnotations()[i].charge)
+    }
+
+    // Preserve other non-default parameters and keep the caller's generator unchanged
+    TheoreticalSpectrumGenerator tg_b_only;
+    Param b_only_p(tg_b_only.getParameters());
+    b_only_p.setValue("add_y_ions", "false");
+    tg_b_only.setParameters(b_only_p);
+    PeakSpectrum s_b_only = spec;
+    PeptideIdentification pid_b_only;
+    pid_b_only.setHits({hit});
+    annot.addIonMatchStatistics(pid_b_only, s_b_only, tg_b_only, sa);
+    ABORT_IF(pid_b_only.getHits().empty())
+    const std::string matched_b = pid_b_only.getHits()[0].getMetaValue("matched_ions").toString();
+    TEST_TRUE(matched_b.find("b") != std::string::npos)
+    TEST_TRUE(matched_b.find("y") == std::string::npos)
+    TEST_STRING_EQUAL(tg_default.getParameters().getValue("add_metainfo"), "false")
+    TEST_STRING_EQUAL(tg_b_only.getParameters().getValue("add_metainfo"), "false")
   }
 
   // Single-peak and all-zero-intensity matched spectra stay finite
