@@ -462,36 +462,20 @@ namespace OpenMS
 
     map<std::string, unsigned> ExperimentalDesign::getSampleToConditionMapping() const
     {
+      // Derived from getConditionToSampleMapping(), so both mappings always agree on the
+      // conditions, also when the sample section has no non-replicate factors (then every
+      // sample shares condition 0).
       map<std::string, unsigned> res;
-      // could happen when the Experimental Design was loaded from an idXML or consensusXML
-      // without additional Experimental Design file
-      if (sample_section_.getFactors().empty())
+      const map<vector<std::string>, set<unsigned>>& rowContent2RowIdx = getConditionToSampleMapping();
+      const auto row_to_name = sampleRowToName_();
+      Size s(0);
+      for (const auto &condition : rowContent2RowIdx)
       {
-        // no information about the origin of the samples -> assume uniqueness of all.
-        // Key by sample NAME, like getSampleToPrefractionationMapping(): the previous version
-        // enumerated stringified row indices, which only matched a design whose sample names
-        // happen to be "0", "1", ... - i.e. one OpenMS inferred itself. It also ran to
-        // i <= getNumberOfSamples(), reporting one sample more than the section holds.
-        Size i(0);
-        for (const auto& name : sample_section_.getSamples())
+        for (auto &sample : condition.second)
         {
-          res[name] = i;
-          ++i;
+          res.emplace(row_to_name.at(sample), s);
         }
-      }
-      else
-      {
-        const map<vector<std::string>, set<unsigned>>& rowContent2RowIdx = getConditionToSampleMapping();
-        const auto row_to_name = sampleRowToName_();
-        Size s(0);
-        for (const auto &condition : rowContent2RowIdx)
-        {
-          for (auto &sample : condition.second)
-          {
-            res.emplace(row_to_name.at(sample), s);
-          }
-          ++s;
-        }
+        ++s;
       }
       return res;
     }

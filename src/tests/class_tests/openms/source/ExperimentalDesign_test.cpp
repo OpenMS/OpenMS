@@ -957,4 +957,177 @@ START_SECTION(([EXTRA] fromIdentifications numbers fraction groups from 1, sampl
 }
 END_SECTION
 
+START_SECTION(([EXTRA] condition mappings agree when the sample section has no non-replicate factors))
+{
+  // #9911: getSampleToConditionMapping() used to give every sample of a factor-less section its
+  // own condition, while getConditionToSampleMapping() and getConditionToPathLabelVector() put
+  // all samples into one. Without a non-replicate factor there is no condition information, so
+  // all samples share condition 0 in every condition mapping.
+  auto checkAllSameCondition = [](const ExperimentalDesign& design, Size n_samples)
+  {
+    const auto& ss = design.getSampleSection();
+    const auto c2s = design.getConditionToSampleMapping();
+    TEST_EQUAL(c2s.size(), 1)
+    if (c2s.size() == 1)
+    {
+      TEST_EQUAL(c2s.begin()->second.size(), n_samples)
+    }
+
+    const auto s2c = design.getSampleToConditionMapping();
+    TEST_EQUAL(s2c.size(), n_samples)
+    for (const auto& name : ss.getSamples())
+    {
+      TEST_TRUE(s2c.find(name) != s2c.end())
+      if (s2c.find(name) != s2c.end())
+      {
+        TEST_EQUAL(s2c.at(name), 0)
+      }
+    }
+
+    const auto c2pl = design.getConditionToPathLabelVector();
+    TEST_EQUAL(c2pl.size(), 1)
+
+    // With an MS file section, every (path, label) belongs to the single condition 0 as well.
+    const auto pl2c = design.getPathLabelToConditionMapping(false);
+    TEST_EQUAL(pl2c.size(), design.getMSFileSection().size())
+    for (const auto& entry : pl2c)
+    {
+      TEST_EQUAL(entry.second, 0)
+    }
+    if (c2pl.size() == 1)
+    {
+      TEST_EQUAL(c2pl[0].size(), pl2c.size())
+    }
+  };
+
+  auto msFileSectionFor = [](const std::vector<std::string>& names)
+  {
+    ExperimentalDesign::MSFileSection fs;
+    for (Size i = 0; i < names.size(); ++i)
+    {
+      ExperimentalDesign::MSFileSectionEntry e;
+      e.fraction_group = static_cast<unsigned>(i) + 1;
+      e.fraction = 1;
+      e.label = 1;
+      e.path = "/data/run_" + StringUtils::toStr(i) + ".mzML";
+      e.sample = static_cast<unsigned>(i);
+      e.sample_name = names[i];
+      fs.push_back(e);
+    }
+    return fs;
+  };
+
+  // 1. Several samples added with addSample(), so no factor columns at all (the shape
+  //    fromConsensusMap() and fromIdentifications() build).
+  {
+    ExperimentalDesign::SampleSection ss;
+    ss.addSample("BSA1");
+    ss.addSample("BSA2");
+    ss.addSample("BSA3");
+    ExperimentalDesign ed;
+    ed.setSampleSection(ss);
+    TEST_TRUE(ss.getFactors().empty())
+    checkAllSameCondition(ed, 3);
+
+    // Same section with an MS file section present.
+    const ExperimentalDesign with_files(msFileSectionFor({"BSA1", "BSA2", "BSA3"}), ss);
+    checkAllSameCondition(with_files, 3);
+  }
+
+  // 2. Several samples whose only factor columns are "Sample" and a replicate column.
+  {
+    const ExperimentalDesign::SampleSection ss(
+      {{"BSA1", "1"}, {"BSA2", "2"}, {"BSA3", "3"}},
+      {{"BSA1", 0}, {"BSA2", 1}, {"BSA3", 2}},
+      {{"Sample", 0}, {"MSstats_BioReplicate", 1}});
+    const ExperimentalDesign ed(msFileSectionFor({"BSA1", "BSA2", "BSA3"}), ss);
+    checkAllSameCondition(ed, 3);
+  }
+
+  // 3. A single sample added with addSample() and no factors.
+  {
+    ExperimentalDesign::SampleSection ss;
+    ss.addSample("BSA1");
+    const ExperimentalDesign ed(msFileSectionFor({"BSA1"}), ss);
+    checkAllSameCondition(ed, 1);
+  }
+
+  // 5. A completely empty design: every condition mapping is empty and nothing throws.
+  {
+    const ExperimentalDesign ed;
+    TEST_EQUAL(ed.getConditionToSampleMapping().size(), 0)
+    TEST_EQUAL(ed.getSampleToConditionMapping().size(), 0)
+    TEST_EQUAL(ed.getConditionToPathLabelVector().size(), 0)
+    TEST_EQUAL(ed.getPathLabelToConditionMapping(false).size(), 0)
+  }
+
+  // A design inferred from identifications has an MS file section and a factor-less sample
+  // section, so it is the real-world case of #9911.
+  {
+    ProteinIdentification protein_id;
+    protein_id.setPrimaryMSRunPath({"a.mzML", "b.mzML", "c.mzML"});
+    const ExperimentalDesign ed = ExperimentalDesign::fromIdentifications({protein_id});
+    checkAllSameCondition(ed, 3);
+  }
+}
+END_SECTION
+
+START_SECTION(([EXTRA] condition mappings agree when the sample section has a non-replicate factor))
+{
+  // 4. A real non-replicate factor keeps the existing behavior: one condition per distinct value,
+  //    and the sample-keyed and condition-keyed mappings agree for every sample.
+  const ExperimentalDesign::SampleSection ss(
+    {{"BSA1", "control"}, {"BSA2", "control"}, {"BSA3", "treated"}},
+    {{"BSA1", 0}, {"BSA2", 1}, {"BSA3", 2}},
+    {{"Sample", 0}, {"MSstats_Condition", 1}});
+
+  ExperimentalDesign::MSFileSection fs;
+  for (Size i = 0; i < 3; ++i)
+  {
+    ExperimentalDesign::MSFileSectionEntry e;
+    e.fraction_group = static_cast<unsigned>(i) + 1;
+    e.fraction = 1;
+    e.label = 1;
+    e.path = "/data/run_" + StringUtils::toStr(i) + ".mzML";
+    e.sample = static_cast<unsigned>(i);
+    e.sample_name = ss.getSampleName(static_cast<unsigned>(i));
+    fs.push_back(e);
+  }
+  const ExperimentalDesign ed(fs, ss);
+
+  const auto c2s = ed.getConditionToSampleMapping();
+  TEST_EQUAL(c2s.size(), 2)
+
+  const auto s2c = ed.getSampleToConditionMapping();
+  TEST_EQUAL(s2c.size(), 3)
+  TEST_EQUAL(s2c.at("BSA1"), s2c.at("BSA2"))
+  TEST_NOT_EQUAL(s2c.at("BSA1"), s2c.at("BSA3"))
+
+  // Every sample row of a condition carries that condition's index, keyed by sample NAME.
+  const auto pl2s = ed.getPathLabelToSampleMapping(false);
+  const auto pl2c = ed.getPathLabelToConditionMapping(false);
+  const auto c2pl = ed.getConditionToPathLabelVector();
+  TEST_EQUAL(c2pl.size(), c2s.size())
+  TEST_EQUAL(pl2c.size(), 3)
+  Size cond(0);
+  for (const auto& entry : c2s)
+  {
+    for (const auto row : entry.second)
+    {
+      TEST_EQUAL(s2c.at(ss.getSampleName(row)), cond)
+    }
+    if (cond < c2pl.size())
+    {
+      TEST_EQUAL(c2pl[cond].size(), entry.second.size())
+      for (const auto& pl : c2pl[cond])
+      {
+        TEST_EQUAL(pl2c.at(pl), cond)
+        TEST_EQUAL(entry.second.count(pl2s.at(pl)), 1)
+      }
+    }
+    ++cond;
+  }
+}
+END_SECTION
+
 END_TEST
