@@ -279,10 +279,12 @@ namespace OpenMS
 
       @param[in] db The protein database
       @param[in] prefix_parameter Name of the parameter that names the decoys, for the message
+      @param[in] repeats_targets The decoys generated from the reversed entries would repeat target peptides
+                                 (those made with decoy_method 'reverse'), for the message
 
       @throws Exception::InvalidParameter if at least half of the entries are the reverse of another one
     */
-    void refuseReversedEntries(const std::vector<FASTAFile::FASTAEntry>& db, const std::string& prefix_parameter)
+    void refuseReversedEntries(const std::vector<FASTAFile::FASTAEntry>& db, const std::string& prefix_parameter, bool repeats_targets)
     {
       std::unordered_set<std::string_view> accessions; // a repeated entry is searched, and counted, once
       accessions.reserve(db.size());
@@ -335,11 +337,17 @@ namespace OpenMS
       {
         throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
           found + ": it already contains decoys, but not under a name that ProSE knows. They would be searched and reported "
-          "as targets, and the decoys generated from them would repeat target peptides. " + remedy);
+          "as targets" + (repeats_targets ? ", and the decoys generated from them would repeat target peptides. " : ". ") + remedy);
       }
       OPENMS_LOG_WARN << "[ProSE] " << found << ". If these are decoys, they are searched and reported as "
                       << "targets. " << remedy << std::endl;
     }
+  }
+
+  bool ProSEAlgorithm::generatesWithKeepTermini_() const
+  {
+    return decoy_keep_termini_ && peptide_enzyme_specificity_ == EnzymaticDigestion::SPEC_FULL
+           && enzyme_ != EnzymaticDigestion::UnspecificCleavage && enzyme_ != EnzymaticDigestion::NoCleavage;
   }
 
   ProSEAlgorithm::DecoyStrategy_
@@ -381,7 +389,7 @@ namespace OpenMS
     }
 
     // Decoys would be generated from all entries: they must not hold decoys under a name that is not known above.
-    if (!existing && decoy_mode_ != DecoyMode_::IGNORE) { refuseReversedEntries(db, paramName_("decoy_prefix")); }
+    if (!existing && decoy_mode_ != DecoyMode_::IGNORE) { refuseReversedEntries(db, paramName_("decoy_prefix"), !generatesWithKeepTermini_()); }
 
     DecoyStrategy_ s;
     switch (decoy_mode_)
@@ -673,10 +681,7 @@ namespace OpenMS
       DecoyGenerator decoy_generator;
       const size_t old_size = db.size();
       db.reserve(old_size * 2);
-      // decoy_method 'keep_termini' (fully specific digestion only: the candidates are unions of whole segments; otherwise
-      // 'reverse')
-      const bool keep_termini = decoy_keep_termini_ && peptide_enzyme_specificity_ == EnzymaticDigestion::SPEC_FULL
-                                && enzyme_ != EnzymaticDigestion::UnspecificCleavage && enzyme_ != EnzymaticDigestion::NoCleavage;
+      const bool keep_termini = generatesWithKeepTermini_();
       if (decoy_keep_termini_ && !keep_termini)
       {
         OPENMS_LOG_WARN << "[ProSE] decoy_method keep_termini needs a fully specific digestion with a cleaving enzyme; "

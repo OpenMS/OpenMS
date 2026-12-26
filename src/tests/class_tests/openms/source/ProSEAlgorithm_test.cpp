@@ -56,6 +56,7 @@
 #include <set>
 #include <sstream>
 #include <string_view>
+#include <tuple>
 #include <iomanip>
 #include <cerrno>
 #include <cstdio>
@@ -1230,6 +1231,22 @@ START_SECTION(([EXTRA] resolveDecoyStrategy_ / buildDecoyAugmentedDB_: auto/gene
       algo.setParameters(p);
       TEST_EQUAL(algo.resolveDecoyStrategy_(unknown_db).have_decoys, true)
       TEST_EQUAL(algo.resolveDecoyStrategy_(unknown_db).generate, mode == "generate")
+    }
+    // the message names repeated target peptides only where the generated decoys repeat them: decoys made with 'reverse',
+    // also as the fallback of 'keep_termini' in a semi-specific search
+    for (const auto& [method, specificity, repeats] : std::vector<std::tuple<std::string, std::string, bool>> {
+           {"reverse", "full", true}, {"keep_termini", "full", false}, {"keep_termini", "semi", true}})
+    {
+      ProSEAlgorithm_test algo;
+      Param p = algo.getParameters();
+      p.setValue("decoy_method", method);
+      p.setValue("peptide:enzyme_specificity", specificity);
+      algo.setParameters(p);
+      std::string message;
+      try { algo.resolveDecoyStrategy_(unknown_db); }
+      catch (const Exception::InvalidParameter& e) { message = e.what(); }
+      TEST_EQUAL(StringUtils::hasSubstring(message, "reported as targets"), true)
+      TEST_EQUAL(StringUtils::hasSubstring(message, "would repeat target peptides"), repeats)
     }
     // no decoys are used or made: nothing to refuse
     ProSEAlgorithm_test algo;

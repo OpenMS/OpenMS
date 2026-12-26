@@ -1144,7 +1144,10 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       int scoring_thread = 0;
 
       /**
-       * @brief Identifies a peptide by what a spectrum can tell of it: its modified sequence with I and J read as L.
+       * @brief Identifies a peptide by its modified sequence with I and J read as L, which have the same mass.
+       *
+       * Other peptides with the same fragments get different keys: the same modification on the N-terminus or on the
+       * first residue (or on the C-terminus or the last residue), and Deamidated (N) and D, or Deamidated (Q) and E.
        *
        * A 64-bit hash of that sequence, so that the summary of a spectrum stays small.
        */
@@ -1781,6 +1784,9 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     DecoyMode_ decoy_mode_{DecoyMode_::AUTO};
     std::string decoy_prefix_;
     bool decoy_keep_termini_ = false;   ///< decoy_method 'keep_termini'
+    /// Are generated decoys made with 'keep_termini'? It needs a fully specific digestion with a cleaving enzyme (the
+    /// candidates are unions of whole segments); otherwise 'reverse' is used.
+    bool generatesWithKeepTermini_() const;
     bool decoy_parity_report_ = false;  ///< decoy_parity_report
     // The effective values of the current search: buildDecoyAugmentedDB_() (a const step) re-derives them from the
     // parameters at every database build and switches both off when the reused decoys rarely start with M (the
