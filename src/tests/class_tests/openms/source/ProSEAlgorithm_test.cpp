@@ -6982,6 +6982,37 @@ START_SECTION((void annotatePsmQValues(PeptideIdentificationList& peptide_ids) c
 }
 END_SECTION
 
+// Adds a decoy with I instead of L (or the reverse) to the spectra whose best hit is a target with one of them.
+const auto add_decoy_twins = [](PeptideIdentificationList& peptides)
+{
+  Size twins = 0;
+  for (PeptideIdentification& id : peptides)
+  {
+    if (id.getHits().empty() || id.getHits()[0].isDecoy()) { continue; }
+    PeptideHit twin = id.getHits()[0];
+    std::string sequence = twin.getSequence().toString();
+    int depth = 0;
+    for (char& c : sequence)
+    {
+      depth += (c == '(') - (c == ')');
+      if (depth == 0 && (c == 'I' || c == 'L')) { c = c == 'I' ? 'L' : 'I'; }
+    }
+    if (sequence == twin.getSequence().toString()) { continue; }
+    twin.setSequence(AASequence::fromString(sequence));
+    twin.setTargetDecoyType(PeptideHit::TargetDecoyType::DECOY);
+    // tied with the target, or found with another charge and score
+    const bool tied = twins % 2 == 0;
+    if (!tied)
+    {
+      twin.setCharge(twin.getCharge() == 2 ? 3 : 2);
+      twin.setScore(twin.getScore() - 0.5);
+    }
+    id.getHits().insert(id.getHits().begin() + (tied ? 0 : 1), twin);
+    ++twins;
+  }
+  return twins;
+};
+
 // Search results shared by the rescoreWithPercolator() and applyDeferredPsmFDR() sections: the ProSE search of
 // TOPP_ProSE_11_rescore, before and after Percolator rescoring.
 std::vector<ProteinIdentification> percolator_search_proteins;
@@ -7381,31 +7412,7 @@ START_SECTION((static PercolatorRescoring rescoreWithPercolator(std::vector<Prot
   // an identical decoy is ('target+decoy'): the result is the one without it. Percolator would give the decoy the tie.
   std::vector<ProteinIdentification> twin_proteins = percolator_search_proteins;
   PeptideIdentificationList twin_peptides = percolator_search_peptides;
-  Size twins = 0;
-  for (PeptideIdentification& id : twin_peptides)
-  {
-    if (id.getHits().empty() || id.getHits()[0].isDecoy()) { continue; }
-    PeptideHit twin = id.getHits()[0];
-    std::string sequence = twin.getSequence().toString();
-    int depth = 0;
-    for (char& c : sequence)
-    {
-      depth += (c == '(') - (c == ')');
-      if (depth == 0 && (c == 'I' || c == 'L')) { c = c == 'I' ? 'L' : 'I'; }
-    }
-    if (sequence == twin.getSequence().toString()) { continue; }
-    twin.setSequence(AASequence::fromString(sequence));
-    twin.setTargetDecoyType(PeptideHit::TargetDecoyType::DECOY);
-    // tied with the target, or found with another charge and score
-    const bool tied = twins % 2 == 0;
-    if (!tied)
-    {
-      twin.setCharge(twin.getCharge() == 2 ? 3 : 2);
-      twin.setScore(twin.getScore() - 0.5);
-    }
-    id.getHits().insert(id.getHits().begin() + (tied ? 0 : 1), twin);
-    ++twins;
-  }
+  const Size twins = add_decoy_twins(twin_peptides);
   TEST_TRUE(twins > 50)
   const PeptideIdentificationList with_twins = twin_peptides;
   rescoring = ProSEAlgorithm::rescoreWithPercolator(twin_proteins, twin_peptides, 2);
@@ -8441,6 +8448,33 @@ START_SECTION(([EXTRA] a file rescored with the other files gets the tolerance e
     check_tolerances(algo, small);
     if (open_search) { check_analysis(small, tolerance); }
     else { TEST_EQUAL(small.modification_analysis.delta_mass_stats.total_psms, 99999) } // (closed search: none)
+
+    // Decoy I/L twins of targets take part neither in the training of the model of the other files nor in the scoring
+    // with it: the result is the one without them.
+    if (!open_search)
+    {
+      Param p = algo.getParameters();
+      p.setValue("rescoring:top_hits", 0); // no cut, which would count the twins
+      p.setValue("FDR:PSM", 0.0);
+      p.setValue("FDR:protein", 0.0);
+      algo.setParameters(p);
+      algo.pool_files_ = files.size();
+      const auto rescored = [&](bool in_training, bool in_small)
+      {
+        ProSEAlgorithm::MultiFileSearchResult copy = result;
+        copy.per_file[1].percolator = ProSEAlgorithm::PercolatorRescoring();
+        copy.per_file[1].percolator.skipped_reason = "test";
+        if (in_training) { TEST_TRUE(add_decoy_twins(copy.per_file[0].pre_fdr_peptide_ids) > 50) }
+        if (in_small) { TEST_TRUE(add_decoy_twins(copy.per_file[1].pre_fdr_peptide_ids) > 5) }
+        algo.rescoreFilesTogether_(copy, files, {});
+        TEST_TRUE(copy.per_file[1].percolator.applied)
+        return copy.per_file[1].peptide_ids;
+      };
+      const PeptideIdentificationList without = rescored(false, false);
+      TEST_FALSE(without.empty())
+      TEST_TRUE(rescored(true, false) == without)
+      TEST_TRUE(rescored(false, true) == without)
+    }
   }
   // rescore_reuse joint (closed searches only): every file is rescored after all are searched
   // (finishDeferredRescoring_()); its tolerance estimates are those of its final PSMs
