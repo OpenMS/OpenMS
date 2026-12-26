@@ -453,7 +453,7 @@ Percolator::Percolator()
   defaults_.setValidStrings("use_pi0", {"auto","true","false"});
 
   defaults_.setValue("train_use_pi0", "same",
-                     "pi0 correction of the q-values that merge the cross-validation folds: the score at test_fdr of "
+                     "pi0 correction of the q-values that merge the cross-validation folds: the score at train_fdr (0: test_fdr) of "
                      "each fold sets the scale of its scores. It does not change which positive training examples are "
                      "selected (always without pi0). 'same' (default): as 'use_pi0', like the percolator executable. "
                      "'true' or 'false' set it for the merge only; the reported q-values and PEPs always follow "

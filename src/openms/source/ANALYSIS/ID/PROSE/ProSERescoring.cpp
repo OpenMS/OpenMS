@@ -161,14 +161,18 @@ namespace OpenMS
     std::ostringstream message; // (the precision of the log stream may be set by others)
     message << "[ProSE] No PSM" << (stats.input_file.empty() ? std::string() : " of " + File::basename(stats.input_file))
             << " passes FDR:PSM " << fdr_psm_ << ": the lowest PSM q-value is " << std::setprecision(3) << stats.lowest_psm_q_value
-            << " (" << stats.psm_fdr_targets << " target PSMs). ";
-    if (static_cast<double>(stats.psm_fdr_targets) * fdr_psm_ < 1.0)
+            << " (" << stats.psm_fdr_targets << " target PSMs).";
+    if (percolator_training_.use_pi0 == "true")
     {
-      message << "These are too few for this threshold: (decoys + 1) / targets cannot be lower than 1 / (number of target PSMs).";
+      // no cause: the q-values with pi0 are not (decoys + 1) / targets
+    }
+    else if (static_cast<double>(stats.psm_fdr_targets) * fdr_psm_ < 1.0)
+    {
+      message << " These are too few for this threshold: (decoys + 1) / targets cannot be lower than 1 / (number of target PSMs).";
     }
     else
     {
-      message << "Too many decoys rank among the best PSMs"
+      message << " Too many decoys rank among the best PSMs"
               << (stats.psm_fdr_charge_groups ? ", or each charge group (FDR:PSM_groups) has too few target PSMs." : ".");
     }
     OPENMS_LOG_WARN << message.str() << std::endl;

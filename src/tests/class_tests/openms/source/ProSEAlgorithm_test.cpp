@@ -8089,6 +8089,12 @@ START_SECTION(([EXTRA] PSM q-values are (decoys + 1) / targets whether Percolato
     TEST_EQUAL(occurrences(warning(270, 0.942), "(270 target PSMs). Too many decoys rank among the best PSMs."), 1)
     TEST_EQUAL(occurrences(warning(120, 1.0 / 60.0, true), "or each charge group (FDR:PSM_groups) has too few target PSMs."), 1)
     TEST_TRUE(warning(270, 0.005).empty())
+    // with pi0 in the q-values, neither cause has to hold
+    p.setValue("rescoring:use_pi0", "true");
+    algo.setParameters(p);
+    const std::string with_pi0 = warning(50, 0.02);
+    TEST_EQUAL(occurrences(with_pi0, "(50 target PSMs)."), 1)
+    TEST_EQUAL(occurrences(with_pi0, "too few") + occurrences(with_pi0, "Too many"), 0)
   }
 
   // pooled PSM FDR: the threshold does not apply to each file, so no file is named
