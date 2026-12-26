@@ -132,11 +132,20 @@ namespace OpenMS
     charge_annotations.setName("Charges");
     charge_annotations.resize(spec.size());
 
+    const PeakSpectrum::StringDataArray* ion_names = findDataArray(theoretical_spec.getStringDataArrays(), "IonNames");
+    const PeakSpectrum::IntegerDataArray* ion_charges = findDataArray(theoretical_spec.getIntegerDataArrays(), "Charges");
+
     for (const auto& [theo_idx, spec_idx] : al)
     {
       error_annotations[spec_idx] = std::fabs(spec[spec_idx].getMZ() - theoretical_spec[theo_idx].getMZ());
-      type_annotations[spec_idx] = theoretical_spec.getStringDataArrays()[0][theo_idx];
-      charge_annotations[spec_idx] = theoretical_spec.getIntegerDataArrays()[0][theo_idx];
+      if (ion_names != nullptr && theo_idx < ion_names->size())
+      {
+        type_annotations[spec_idx] = (*ion_names)[theo_idx];
+      }
+      if (ion_charges != nullptr && theo_idx < ion_charges->size())
+      {
+        charge_annotations[spec_idx] = (*ion_charges)[theo_idx];
+      }
     }
 
     const Param& sap = sa.getParameters();
@@ -171,9 +180,10 @@ namespace OpenMS
       double cint = 0;
 
       map<std::string, vector<bool>> ion_series;
+      const Size series_len = ph.getSequence().size() > 1 ? ph.getSequence().size() - 1 : 0;
       for (const std::string& type : allowed_types)
       {
-        ion_series.emplace(type, vector<bool>(ph.getSequence().size() - 1, false));
+        ion_series.emplace(type, vector<bool>(series_len, false));
       }
 
       // annotateMatches() always adds these arrays (and sortByIntensity() keeps them in sync with the peaks)
@@ -234,8 +244,8 @@ namespace OpenMS
       }
       if (terminal_series_match_ratio_)
       {
-        ph.setMetaValue("NTermIonCurrentRatio", nint/match_intensity);
-        ph.setMetaValue("CTermIonCurrentRatio", cint/match_intensity);
+        ph.setMetaValue("NTermIonCurrentRatio", match_intensity > 0.0 ? nint / match_intensity : 0.0);
+        ph.setMetaValue("CTermIonCurrentRatio", match_intensity > 0.0 ? cint / match_intensity : 0.0);
       }
       if (topNmatch_fragmenterrors_)
       {
@@ -289,12 +299,13 @@ namespace OpenMS
       //TODO parent peak intensity complement pairs number
       if (SN_statistics_)
       {
-        float sn_by_matched_intensity = (match_intensity / ions.size()) /
-                ((sum_intensity-match_intensity) / (spec.size()-ions.size()));
-        // Avoid division by zero when all peaks are matched
-        if (spec.size() == ions.size())
+        float sn_by_matched_intensity = 0;
+        const double unmatched_intensity = sum_intensity - match_intensity;
+        if (!ions.empty() && spec.size() > ions.size() && unmatched_intensity > 0.0)
         {
-          sn_by_matched_intensity = 0;
+          const double mean_matched = match_intensity / static_cast<double>(ions.size());
+          const double mean_unmatched = unmatched_intensity / static_cast<double>(spec.size() - ions.size());
+          sn_by_matched_intensity = static_cast<float>(mean_matched / mean_unmatched);
         }
         ph.setMetaValue("sn_by_matched_intensity", sn_by_matched_intensity);
 
@@ -321,10 +332,10 @@ namespace OpenMS
             sign_int += peak.getIntensity();
           }
         }
-        float sn_by_median_intensity = (sign_int / sign_count) / (nois_int / nois_count);
-        if (nois_count == 0 || sign_count == 0)
+        float sn_by_median_intensity = 0;
+        if (nois_count > 0 && sign_count > 0 && nois_int > 0)
         {
-          sn_by_median_intensity = 0;
+          sn_by_median_intensity = (sign_int / sign_count) / (nois_int / nois_count);
         }
         ph.setMetaValue("sn_by_median_intensity", sn_by_median_intensity);
       }

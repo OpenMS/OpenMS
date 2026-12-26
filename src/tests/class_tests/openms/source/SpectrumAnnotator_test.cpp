@@ -12,7 +12,7 @@
 #include <OpenMS/CHEMISTRY/SpectrumAnnotator.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <algorithm>
-#include <algorithm>
+#include <cmath>
 ///////////////////////////
 
 using namespace OpenMS;
@@ -323,6 +323,145 @@ START_SECTION((SpectrumAnnotator& operator=(const SpectrumAnnotator& source)))
   ABORT_IF(pi_assigned.getHits().empty())
   TEST_EQUAL(pi_assigned.getHits()[0].metaValueExists("peak_number"), true)
   TEST_EQUAL(pi_assigned.getHits()[0].metaValueExists("max_series_type"), false)
+}
+END_SECTION
+
+START_SECTION([EXTRA] addIonMatchStatistics handles zero matches and zero noise intensities without NaN or Inf)
+{
+  // 1. Non-empty spectrum with zero matched ions: NTermIonCurrentRatio, CTermIonCurrentRatio,
+  //    and sn_by_matched_intensity must be 0 rather than NaN.
+  {
+    PeakSpectrum unmatched_spec;
+    unmatched_spec.setMSLevel(2);
+    unmatched_spec.push_back(Peak1D(50.0, 10.0f));
+    unmatched_spec.push_back(Peak1D(60.0, 20.0f));
+    unmatched_spec.push_back(Peak1D(70.0, 30.0f));
+
+    PeptideIdentification pid;
+    pid.setHits({hit});
+    annot.addIonMatchStatistics(pid, unmatched_spec, tg, sa);
+    ABORT_IF(pid.getHits().empty())
+    const PeptideHit& h = pid.getHits()[0];
+    TEST_EQUAL(static_cast<Size>(h.getMetaValue("matched_ion_number")), 0)
+    const double n_ratio = h.getMetaValue("NTermIonCurrentRatio");
+    const double c_ratio = h.getMetaValue("CTermIonCurrentRatio");
+    const double sn_matched = h.getMetaValue("sn_by_matched_intensity");
+    const double sn_median = h.getMetaValue("sn_by_median_intensity");
+    TEST_TRUE(std::isfinite(n_ratio))
+    TEST_TRUE(std::isfinite(c_ratio))
+    TEST_TRUE(std::isfinite(sn_matched))
+    TEST_TRUE(std::isfinite(sn_median))
+    TEST_REAL_SIMILAR(n_ratio, 0.0)
+    TEST_REAL_SIMILAR(c_ratio, 0.0)
+    TEST_REAL_SIMILAR(sn_matched, 0.0)
+    // median = 20.0; noise = {10, 20} (avg 15), signal = {30} (avg 30) -> 30 / 15 = 2.0
+    TEST_REAL_SIMILAR(sn_median, 2.0)
+  }
+
+  // 2. Partial match where unmatched noise peaks all have 0 intensity: median = 0 and unmatched intensity = 0
+  //    must yield finite 0 instead of Inf for sn_by_matched_intensity and sn_by_median_intensity.
+  {
+    PeakSpectrum zero_noise_spec;
+    zero_noise_spec.setMSLevel(2);
+    zero_noise_spec.push_back(Peak1D(50.0, 0.0f));
+    zero_noise_spec.push_back(Peak1D(60.0, 0.0f));
+    zero_noise_spec.push_back(Peak1D(peaklist[0], 100.0f)); // y1+
+
+    PeptideIdentification pid;
+    pid.setHits({hit});
+    annot.addIonMatchStatistics(pid, zero_noise_spec, tg, sa);
+    ABORT_IF(pid.getHits().empty())
+    const PeptideHit& h = pid.getHits()[0];
+    TEST_EQUAL(static_cast<Size>(h.getMetaValue("matched_ion_number")), 1)
+    const double sn_matched = h.getMetaValue("sn_by_matched_intensity");
+    const double sn_median = h.getMetaValue("sn_by_median_intensity");
+    TEST_TRUE(std::isfinite(sn_matched))
+    TEST_TRUE(std::isfinite(sn_median))
+    TEST_REAL_SIMILAR(sn_matched, 0.0)
+    TEST_REAL_SIMILAR(sn_median, 0.0)
+  }
+
+  // 3. Zero-intensity lower half (median == 0) with both positive matched and positive unmatched signal:
+  //    sn_by_median_intensity must stay finite (0.0), while sn_by_matched_intensity stays valid.
+  {
+    PeakSpectrum mixed_spec;
+    mixed_spec.setMSLevel(2);
+    mixed_spec.push_back(Peak1D(50.0, 0.0f));
+    mixed_spec.push_back(Peak1D(60.0, 0.0f));
+    mixed_spec.push_back(Peak1D(70.0, 0.0f));
+    mixed_spec.push_back(Peak1D(80.0, 10.0f));
+    mixed_spec.push_back(Peak1D(peaklist[0], 100.0f)); // y1+
+
+    PeptideIdentification pid;
+    pid.setHits({hit});
+    annot.addIonMatchStatistics(pid, mixed_spec, tg, sa);
+    ABORT_IF(pid.getHits().empty())
+    const PeptideHit& h = pid.getHits()[0];
+    const double sn_matched = h.getMetaValue("sn_by_matched_intensity");
+    const double sn_median = h.getMetaValue("sn_by_median_intensity");
+    TEST_TRUE(std::isfinite(sn_matched))
+    TEST_TRUE(std::isfinite(sn_median))
+    TEST_REAL_SIMILAR(sn_median, 0.0)
+    // matched mean = 100 / 1 = 100; unmatched mean = 10 / 4 = 2.5 -> 40.0
+    TEST_REAL_SIMILAR(sn_matched, 40.0)
+  }
+}
+END_SECTION
+
+START_SECTION([EXTRA] annotateMatches and addIonMatchStatistics handle empty sequence and generator without metainfo)
+{
+  // Empty peptide sequence must not underflow size() - 1
+  {
+    PeakSpectrum s;
+    s.setMSLevel(2);
+    s.push_back(Peak1D(150.0, 10.0f));
+    PeptideHit empty_hit;
+    empty_hit.setCharge(2);
+    PeptideIdentification pid;
+    pid.setHits({empty_hit});
+    annot.addIonMatchStatistics(pid, s, tg, sa);
+    ABORT_IF(pid.getHits().empty())
+    TEST_EQUAL(static_cast<Size>(pid.getHits()[0].getMetaValue("matched_ion_number")), 0)
+    TEST_REAL_SIMILAR(static_cast<double>(pid.getHits()[0].getMetaValue("sn_by_matched_intensity")), 0.0)
+  }
+
+  // TheoreticalSpectrumGenerator with default add_metainfo = "false" must not crash
+  {
+    TheoreticalSpectrumGenerator tg_default;
+    PeakSpectrum s_matches = spec;
+    annot.annotateMatches(s_matches, hit, tg_default, sa);
+    TEST_EQUAL(s_matches.getStringDataArrays().size(), 1)
+    TEST_EQUAL(s_matches.getFloatDataArrays().size(), 1)
+    TEST_EQUAL(s_matches.getIntegerDataArrays().size(), 1)
+
+    PeakSpectrum s_stats = spec;
+    PeptideIdentification pid;
+    pid.setHits({hit});
+    annot.addIonMatchStatistics(pid, s_stats, tg_default, sa);
+    ABORT_IF(pid.getHits().empty())
+    TEST_TRUE(std::isfinite(static_cast<double>(pid.getHits()[0].getMetaValue("NTermIonCurrentRatio"))))
+    TEST_TRUE(std::isfinite(static_cast<double>(pid.getHits()[0].getMetaValue("sn_by_matched_intensity"))))
+
+    PeptideHit hit_pa = hit;
+    annot.addPeakAnnotationsToPeptideHit(hit_pa, spec, tg_default, sa, true);
+    TEST_EQUAL(hit_pa.getPeakAnnotations().size(), spec.size())
+  }
+
+  // Single-peak and all-zero-intensity matched spectra stay finite
+  {
+    PeakSpectrum single_peak;
+    single_peak.setMSLevel(2);
+    single_peak.push_back(Peak1D(peaklist[0], 0.0f));
+    PeptideIdentification pid;
+    pid.setHits({hit});
+    annot.addIonMatchStatistics(pid, single_peak, tg, sa);
+    ABORT_IF(pid.getHits().empty())
+    const PeptideHit& h = pid.getHits()[0];
+    TEST_REAL_SIMILAR(static_cast<double>(h.getMetaValue("NTermIonCurrentRatio")), 0.0)
+    TEST_REAL_SIMILAR(static_cast<double>(h.getMetaValue("CTermIonCurrentRatio")), 0.0)
+    TEST_REAL_SIMILAR(static_cast<double>(h.getMetaValue("sn_by_matched_intensity")), 0.0)
+    TEST_REAL_SIMILAR(static_cast<double>(h.getMetaValue("sn_by_median_intensity")), 0.0)
+  }
 }
 END_SECTION
 
