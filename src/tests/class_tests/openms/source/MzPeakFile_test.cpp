@@ -1609,6 +1609,54 @@ START_SECTION([EXTRA] the chunked layout of the reference implementation)
 }
 END_SECTION
 
+START_SECTION([EXTRA] archives whose array index lists the index column)
+{
+  // The current mzPeak specification lists the column of the spectrum index in the array index as well: with the buffer
+  // format "index", no unit, and sorting_rank 0, so that m/z has rank 1.
+  // MzPeakFile_index_nulls.mzpeak: spectrum 28 of small.mzpeak of https://github.com/HUPO-PSI/mzPeak (revision 30b1495),
+  // also spectrum 28 of MzPeakFile_small.mzpeak. Its null m/z values are reconstructed; for those beside a single point
+  // (e.g. 8769 and 8771) this takes the interpolation model, whose column has a new name in the current specification.
+  PeakMap exp, expected;
+  MzPeakFile file;
+  file.load(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_index_nulls.mzpeak"), exp);
+  file.load(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_small.mzpeak"), expected);
+  TEST_EQUAL(exp.getNrSpectra(), 1)
+  ABORT_IF(exp.getNrSpectra() != 1 || expected.getNrSpectra() != 48)
+  TEST_STRING_EQUAL(exp[0].getNativeID(), expected[28].getNativeID())
+  TEST_EQUAL(exp[0].size(), 13955)
+  ABORT_IF(exp[0].size() != expected[28].size())
+  Size differ = 0;
+  for (Size k = 0; k < exp[0].size(); ++k)
+  {
+    // (a reconstructed m/z depends on where the pages of the column end: up to 3e-6 here)
+    const double allowed = exp[0][k].getIntensity() == 0 ? 1e-5 : 0.0;
+    differ += exp[0][k].getIntensity() != expected[28][k].getIntensity() || std::abs(exp[0][k].getMZ() - expected[28][k].getMZ()) > allowed;
+  }
+  TEST_EQUAL(differ, 0)
+  TEST_REAL_SIMILAR(exp[0][8769].getMZ(), 810.773502)
+  TEST_REAL_SIMILAR(exp[0][8771].getMZ(), 810.781462)
+
+  // MzPeakFile_index_numpress.mzpeak: spectrum=1191 of share/OpenMS/examples/BSA/BSA1.mzML, written by mzPeakConverter
+  // 0.19.6 (chunked layout). Its m/z chunks are Numpress encoded, except one of a single point, which is stored
+  // uncompressed: the last one, m/z 758.22, only as the start of its chunk.
+  file.load(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_index_numpress.mzpeak"), exp);
+  TEST_EQUAL(exp.getNrSpectra(), 1)
+  ABORT_IF(exp.getNrSpectra() != 1)
+  TEST_STRING_EQUAL(exp[0].getNativeID(), "spectrum=1191")
+  TEST_EQUAL(exp[0].size(), 236)
+  ABORT_IF(exp[0].size() != 236)
+  TEST_EQUAL(exp[0].isSorted(), true)
+  TEST_REAL_SIMILAR(exp[0][0].getMZ(), 300.0896878)
+  TEST_REAL_SIMILAR(exp[0][0].getIntensity(), 2870.8875)
+  TEST_REAL_SIMILAR(exp[0][118].getMZ(), 433.1732556)
+  TEST_REAL_SIMILAR(exp[0][118].getIntensity(), 6585.5576)
+  TEST_REAL_SIMILAR(exp[0][234].getMZ(), 749.2820409)
+  TEST_REAL_SIMILAR(exp[0][234].getIntensity(), 4878.063)
+  TEST_REAL_SIMILAR(exp[0][235].getMZ(), 758.2220621)
+  TEST_REAL_SIMILAR(exp[0][235].getIntensity(), 8222.9824)
+}
+END_SECTION
+
 START_SECTION([EXTRA] CV parameter values are numbers in any C locale)
 {
   // MzPeakFile_cv_numbers.mzpeak: MzPeakFile_1.mzpeak with a parameters column (of the reference writer's type) added to

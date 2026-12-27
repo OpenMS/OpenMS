@@ -148,6 +148,16 @@ the OpenMS interface.
   (`uint64_t`, `uint8_t`, ...) without including it; they relied on other standard headers to pull it in, which
   libstdc++ of GCC 16 no longer does (`src/metadata/scans.cpp`, `src/metadata/spectrum.cpp` failed to compile).
   Also proposed for the fork; drop this entry when an update brings it.
+- Reader, array index of the current specification (`src/data/array_index.cpp`): an entry with the buffer format
+  `index` (the column of the spectrum index) is skipped, `unit` may be null or missing, and the sorting ranks are
+  counted from the lowest one, because the index column takes rank 0 there and `needs_delta_model()` looks for the
+  main axis at rank 0. Such archives did not open ("value is not a string").
+- Reader, m/z interpolation model (`src/util/metadata_model.cpp`): the column is also found under its later names,
+  `polynomial_delta_coordinate_interpolation` and `polynomial_delta_coordinate_interpolation_parameters` (current).
+- Reader, Numpress and uncompressed m/z chunks in one spectrum (`include/mzpeak/data/encoding.h`): a main axis with
+  both columns is decoded row by row by its `chunk_encoding` (`Decoder::grid()`). Only the Numpress column was read
+  before, so that a spectrum with a chunk of one point, which mzPeakConverter stores uncompressed, failed with a
+  count error.
 - `sources.cmake`, `CMakeLists.txt`, this file.
 
 ## Updating
