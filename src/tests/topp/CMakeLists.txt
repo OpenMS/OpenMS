@@ -3750,6 +3750,13 @@ if (NOT MSVC) # currently some minor numeric differences on windows. needs fixin
     -DABSENT_FILE=${TESTS_TEMP_DIR}/OpenNuXL_oligo_not_xl.tmp.idXML
     -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
 
+  # only the prefix DECOY_ marks a decoy: identifiers shorter than it and targets with '_' as 6th character are targets
+  add_test(NAME "TOPP_OpenNuXL_decoy_prefix" COMMAND ${CMAKE_COMMAND}
+    "-DCOMMAND=${TOPP_BIN_PATH}/OpenNuXL;-test;-precursor:mass_tolerance;10.0;-in;${DATA_DIR_TOPP}/OpenNuXL_1_input.mzML;-database;${DATA_DIR_TOPP}/OpenNuXL_decoy_prefix.fasta;-out;${TESTS_TEMP_DIR}/OpenNuXL_decoy_prefix.tmp.idXML;-NuXL:decoys;false"
+    -DEXPECTED_CODE=0
+    "-DEXPECTED_OUTPUT_REGEX=Peptides \\(targets\\): [1-9][0-9]*[^0-9]+Peptides \\(decoys\\): 0[^0-9]"
+    -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+
   # -out_qpx: the QPX mz view of the spectra of the PSMs of -out (runs/<basename>.mz.parquet). The search of
   # TOPP_OpenNuXL_2 with -out_qpx and a small peak filter: its -out is that of TOPP_OpenNuXL_2 (compared where that one
   # is), the stale file of an earlier run in the place of the view is replaced, the log has the phase lines, and

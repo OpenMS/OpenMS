@@ -6164,7 +6164,7 @@ protected:
 
       auto const & current_fasta_entry = fasta_db[fasta_index];
 
-      bool is_decoy = current_fasta_entry.identifier[5] == '_'; // faster check than current_fasta_entry.StringUtils::hasPrefix(identifier, "DECOY_")
+      const bool is_decoy = StringUtils::hasPrefix(current_fasta_entry.identifier, "DECOY_");
 
       // digest the protein into peptides (filter out too short or too long peptides), also without its initial methionine
       NuXLSiteLocalization::digestProtein(digestor, current_fasta_entry.sequence, min_peptide_length, max_peptide_length,
