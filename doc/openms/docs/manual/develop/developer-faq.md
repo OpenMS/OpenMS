@@ -149,7 +149,8 @@ This happens whenever the Build-System calls `CMake` (which can be quite often, 
 3. Add the corresponding class test to `src/tests/class_tests/<sub-project>/` 
   (e.g., `src/tests/class_tests/openms/source/NewFileFormat_test.cpp`).
 4. Add the test to the `executables.cmake` file in the test folder 
-  (e.g., `src/tests/class_tests/openms/executables.cmake`).
+  (e.g., `src/tests/class_tests/openms/executables.cmake`). The sub-projects `openms_cli` and `openswathalgo` have no
+  such file: their tests are listed in the `CMakeLists.txt` of the test folder.
 5. Add them to git by using the command `git add`.
 
 ### How do I add a new directory to the build system?
@@ -158,7 +159,7 @@ This happens whenever the Build-System calls `CMake` (which can be quite often, 
   one for `src/<sub-project>/source/MYDIR`), using existing `sources.cmake` files as template.
 2. Add the new `sources.cmake` files to `src/<sub-project>/includes.cmake`
 3. To add class tests for the new directory, define a list such as `mydir_executables_list` in
-  `src/tests/class_tests/<sub-project>/executables.cmake`.
+  `src/tests/class_tests/openms/executables.cmake`.
 4. Add that list to `TEST_executables` at the bottom of the same file.
 
 ### How can I speed up the compile process of OpenMS?

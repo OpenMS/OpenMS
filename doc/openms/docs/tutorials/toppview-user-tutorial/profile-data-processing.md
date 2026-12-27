@@ -44,7 +44,7 @@ Please notice that this method is still **experimental** since it has not been t
 
 This peak-picking algorithm uses the PeakPickerHiRes to find candidate peaks. It then improves the center and the borders
 of each peak iteratively, and removes peaks that lie within the borders of other peaks. The reported intensity is the
-area under the peak.
+sum of the intensities of the data points within these borders.
 
 - **Input Data**: profile data (high resolution)
 - **Application**: This algorithm was designed for TOF-MS data and mainly tested on high-resolution TOF-MS data.

@@ -254,7 +254,7 @@ namespace OpenMS
     /// @param[in] lvl the level to start reporting from
     /// @param[in] stop_at_first do you want to stop at the first node <= lvl or also report its
     ///    upstream "predecessors"
-    /// @param[out] result vector of reported nodes
+    /// @param[out] result vector of reported nodes. Appended to, so pass an empty container for a fresh result.
     void getUpstreamNodesNonRecursive(std::queue<vertex_t>& q, const Graph& graph, int lvl,
                                       bool stop_at_first, std::vector<vertex_t>& result);
 
@@ -265,7 +265,7 @@ namespace OpenMS
     /// @param[in] lvl the level to start reporting from
     /// @param[in] stop_at_first do you want to stop at the first node >= lvl or also report its
     ///    downstream "successors"
-    /// @param[out] result vector of reported nodes
+    /// @param[out] result vector of reported nodes. Appended to, so pass an empty container for a fresh result.
     void getDownstreamNodesNonRecursive(std::queue<vertex_t>& q, const Graph& graph, int lvl,
                                         bool stop_at_first, std::vector<vertex_t>& result);
 

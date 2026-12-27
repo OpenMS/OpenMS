@@ -116,7 +116,7 @@ public:
       Iteration over all @p peptides. For each annotated file origin create a map entry and store the
       respective @p peptides and @p proteins.
 
-      @param[out] ripped Contains the protein identification and peptide identification for each file origin annotated in proteins and peptides
+      @param[out] ripped Contains the protein identification and peptide identification for each file origin annotated in proteins and peptides. Existing entries are kept and extended, so pass an empty map for a fresh result.
       @param[in] proteins Protein identification
       @param[in] peptides Peptide identification annotated with file origin
       @param[in] numeric_filenames If false, deduce output files using basenames of origin annotations. Throws an exception if they are not unique. If true, assemble output files based on numerical IDs only.

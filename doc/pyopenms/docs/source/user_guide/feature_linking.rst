@@ -93,13 +93,13 @@ Now, we can print some summary information:
     ## how many consensus features are there which contain features from 1, 2, or all 3 feature maps?
     print("ConsensusFeature Size Distribution:", dict(stats), "\n\n")
 
-    for (i, cfeature) in enumerate(consensus_map):
-        if i > 3:
-            break
+    # print the first four consensus features which contain a feature from each of the three maps
+    triplets = [cf for cf in consensus_map if cf.size() == 3]
+    for cfeature in triplets[:4]:
         print(
             f"ConsensusFeature: average int: {cfeature.getIntensity()}, RT: {cfeature.getRT()}, m/z: {cfeature.getMZ()}"
         )
-        # The two features in map 1 and map 2 represent the same analyte at
+        # The features in the three maps represent the same analyte at
         # slightly different RT and m/z
         for fh in cfeature.getFeatureList():
             print(f" -- Feature: map#: {fh.getMapIndex()}, int: {fh.getIntensity()}, RT: {fh.getRT()}")
@@ -115,16 +115,24 @@ This then prints:
     ConsensusFeature Size Distribution: {1: 308, 2: 111, 3: 55}
 
 
-    ConsensusFeature: average int: 101176.0, RT: 1514.6284675317, m/z: 405.300000494305
-     -- Feature: map#: 0, int: 101176.0, RT: 1514.6284675317
-    ConsensusFeature: average int: 1341530.0, RT: 1514.97666012609, m/z: 612.181774608208
-     -- Feature: map#: 1, int: 1341530.0, RT: 1514.97666012609
-    ConsensusFeature: average int: 112067.0, RT: 1515.12746547674, m/z: 636.200139842
-     -- Feature: map#: 1, int: 112067.0, RT: 1515.12746547674
-    ConsensusFeature: average int: 4289540.0, RT: 1515.16115201097, m/z: 610.18432591977
-     -- Feature: map#: 1, int: 4289540.0, RT: 1515.16115201097
+    ConsensusFeature: average int: 394987.34375, RT: 1568.7096778532534, m/z: 558.8631901833377
+     -- Feature: map#: 0, int: 695131.0, RT: 1586.04579155797
+     -- Feature: map#: 1, int: 313896.0, RT: 1528.95438040937
+     -- Feature: map#: 2, int: 175935.0, RT: 1591.12886159242
+    ConsensusFeature: average int: 554025.0, RT: 1575.1112060800833, m/z: 581.2042867186727
+     -- Feature: map#: 0, int: 800172.0, RT: 1611.30929596283
+     -- Feature: map#: 1, int: 676954.0, RT: 1549.77382330563
+     -- Feature: map#: 2, int: 184949.0, RT: 1564.25049897179
+    ConsensusFeature: average int: 585110.3125, RT: 1583.2257239875134, m/z: 581.2042745688631
+     -- Feature: map#: 0, int: 761048.0, RT: 1587.25757721129
+     -- Feature: map#: 1, int: 803340.0, RT: 1575.07421885867
+     -- Feature: map#: 2, int: 190943.0, RT: 1587.34537589258
+    ConsensusFeature: average int: 1132803.375, RT: 1604.3494791564733, m/z: 389.16134696613227
+     -- Feature: map#: 0, int: 1374430.0, RT: 1631.81554563512
+     -- Feature: map#: 1, int: 1621270.0, RT: 1579.03110428986
+     -- Feature: map#: 2, int: 402710.0, RT: 1602.20178754444
 
-The consensus features are sorted by position (RT first), and the first four contain a feature from only one map.
+The consensus features are sorted by position (RT first).
 
 The results here are not ideal, since we only found 55 features which are present in all three feature maps. The remaining consensus features have a missing value for at least one feature map.
 We could tweak the parameters used for grouping, but you should make sure that the, for example, acceptable RT deltas are sensible. There is a tradeoff between sensitivity and specificity here.

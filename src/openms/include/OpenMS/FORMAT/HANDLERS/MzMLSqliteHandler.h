@@ -81,7 +81,7 @@ public:
       /**
           @brief Read an set of spectra (potentially restricted to a subset)
 
-          @param[out] exp The result
+          @param[out] exp The result. Has to be empty, otherwise IllegalArgument is thrown.
           @param[in] indices A list of indices restricting the resulting spectra only to those specified here
           @param[in] meta_only Only read the meta data
       */
@@ -90,7 +90,7 @@ public:
       /**
           @brief Read an set of chromatograms (potentially restricted to a subset)
 
-          @param[out] exp The result
+          @param[out] exp The result. Has to be empty, otherwise IllegalArgument is thrown.
           @param[in] indices A list of indices restricting the resulting chromatograms only to those specified here
           @param[in] meta_only Only read the meta data
       */

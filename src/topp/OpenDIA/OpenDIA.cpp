@@ -77,7 +77,7 @@ namespace
         best survey evidence) to
         estimate the retention-time mapping, fragment and precursor m/z offsets and tolerances, ion-mobility mapping when available,
         and peak-boundary limits. If that panel fails, a spectrum-centric search of the run chooses a new panel
-        (@p -calibration:panel search uses it first). The fitted values are written to a per-run calibration Parquet sidecar.</li>
+        (@p -calibration:panel search uses it first, if the search pool is larger than the panel). The fitted values are written to a per-run calibration Parquet sidecar.</li>
     <li><b>Survey the run.</b> A calibrated spectrum-centric search of every target-decoy pair of the library, then a
         fragment and MS1 search around the best spectrum of each pair, scored by a survey model trained on this run
         only. The pair winners at a fixed q <= 0.01 (independent of @p -report:q) train a sequence-composition RT

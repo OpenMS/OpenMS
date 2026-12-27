@@ -38,7 +38,7 @@ public:
     /**
       @brief Load the content of the xquest.xml file into the provided data structures.
       @param[in] filename Filename of the file which is to be loaded.
-      @param[out] pep_ids Where the spectra with identifications of the input file will be loaded to.
+      @param[out] pep_ids Where the spectra with identifications of the input file will be loaded to. Appended to, so pass an empty container for a fresh result.
       @param[out] prot_ids Where the protein identification of the input file will be loaded to.
      */
     void load(const std::string & filename,

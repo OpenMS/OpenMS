@@ -109,7 +109,9 @@ double-list spectrum meta value with the corresponding name from the table above
 set); storing the experiment again retains these CV-annotated binary arrays.
 They are not per-peak S/N values. `IsobaricSpectrumQuantifier` interpolates the
 noise grid at the reporter ions to report their S/N; the reporter intensities do
-not depend on these arrays.
+not depend on these arrays. With `IsobaricWorkflow -quantification:quant_value sn`,
+the S/N replaces the intensity in the normalization and the peptide and protein
+quantification (spectra without noise arrays are then not quantified).
 
 The target is comparable mzML content, not identical XML bytes: OpenMS writes
 retention times in seconds, has its own software/data-processing records and

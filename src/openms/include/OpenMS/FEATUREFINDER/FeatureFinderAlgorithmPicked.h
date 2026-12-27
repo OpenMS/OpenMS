@@ -230,7 +230,7 @@ protected:
         - Add the starting peak to the @p trace
         - Indicate using @c increase_rt whether to extend in downstream or upstream direction
 
-      @param[in] trace The trace that should be extended
+      @param[in,out] trace The trace that should be extended
       @param[in] spectrum_index The index of the spectrum from which on the mass trace should be extended
       @param[in] mz The mz location (center) of the trace
       @param[in] increase_rt Indicator whether the extension is done in forward or backward direction (with respect to the current spectrum)
@@ -251,9 +251,9 @@ protected:
 
       @param[in] pos m/z position of the searched for peak
       @param[in] spectrum_index index of the central spectrum
-      @param[in] pattern IsotopePattern to store found peaks
+      @param[in,out] pattern IsotopePattern to store found peaks
       @param[in] pattern_index index of the isotope in the pattern
-      @param[in] peak_index starting index of the search (to avoid multiple binary searches)
+      @param[in,out] peak_index starting index of the search, set to the nearest peak (to avoid multiple binary searches)
     */
     void findIsotope_(double pos, Size spectrum_index, IsotopePattern& pattern, Size pattern_index, Size& peak_index) const;
 

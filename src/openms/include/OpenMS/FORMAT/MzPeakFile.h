@@ -180,9 +180,10 @@ public:
       warning for each names the number of spectra concerned.
 
       @param[in] filename The archive to write; an existing file is replaced
-      @param[in] settings The run metadata (e.g. source files and software)
-      @param[in] next Returns the next spectrum, or nullptr at the end. An exception it throws ends the writing, and an
-                      existing file at @p filename is kept.
+      @param[in] settings The run metadata (source files, start time, instrument model and its software)
+      @param[in] next Returns the next spectrum, or nullptr at the end. An OpenMS exception it throws is passed on, any
+                      other std::exception is reported as Exception::UnableToCreateFile with its message. Both end the
+                      writing, and an existing file at @p filename is kept.
 
       @exception Exception::IllegalArgument is thrown if a spectrum has an ion mobility per peak
       @exception Exception::UnableToCreateFile is thrown if the file could not be created

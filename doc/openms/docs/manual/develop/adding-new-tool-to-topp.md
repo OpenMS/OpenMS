@@ -46,7 +46,9 @@ conventions. For automatic file type recognition, you need to
 - add your new file type to the `Type` enum in `src/openms/include/OpenMS/FORMAT/FileTypes.h` (before `SIZE_OF_TYPE`),
 - add its extension, description and properties to the table `type_with_annotation__` in
   `src/openms/source/FORMAT/FileTypes.cpp`; `FileHandler::getTypeByFileName()` recognizes the extension from this table,
-- update the `typesWithProperties` section of `FileTypes_test` to match.
+- update the `typesWithProperties` section of `FileTypes_test` to match,
+- add the type to the `FileType` enum of the pyOpenMS bindings (`src/pyOpenMS/bindings/`) and to the list in
+  `src/pyOpenMS/tests/unittests/test_FileTypes.py`, which fails if a type is missing.
 
 If the new file is a peak or feature file format you should also add it to loadExperiment or loadFeatures, respectively,
 of the FileHandler class. To add the file format to the TOPPView open dialog, add its type to `supported_types` in

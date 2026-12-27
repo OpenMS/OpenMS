@@ -204,9 +204,9 @@ namespace OpenMS
      * 2. update all clusters accordingly by removing neighbors used by the current best
      * 3. invalidate clusters whose center has been used by the current best
      * 
-     * @param[in] element_mapping the element mapping is used to update clusters and updated itself
+     * @param[in,out] element_mapping the element mapping is used to update clusters and updated itself
      * @param[in] grid the grid is used to find new features for clusters that have to be updated
-     * @param[in] cluster_heads the heap is updated for changing clusters and popped in the end
+     * @param[in,out] cluster_heads the heap is updated for changing clusters and popped in the end
      * @param[in] elements the features that now have to be removed from other clusters than the current best
      * @param[in] handles used to access clusters if we know their id from the element mapping
      * @param[in] best_id id of the current best cluster, will be removed from the element mapping

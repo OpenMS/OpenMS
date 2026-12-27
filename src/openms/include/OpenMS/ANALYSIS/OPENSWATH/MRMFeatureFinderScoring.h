@@ -122,7 +122,7 @@ public:
      * @param[in] swath_maps Optional SWATH-MS (DIA) map corresponding from which
      *                  the chromatograms were extracted. Use empty map if no
      *                  data is available.
-     * @param[out] transition_group_map Output mapping of transition groups
+     * @param[out] transition_group_map Output mapping of transition groups. Existing groups are kept and scored as well, so pass an empty map for a fresh result.
      *
     */
     void pickExperiment(const OpenSwath::SpectrumAccessPtr& input,

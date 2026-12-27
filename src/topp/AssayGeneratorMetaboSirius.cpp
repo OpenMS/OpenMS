@@ -61,14 +61,14 @@ using namespace OpenMS;
 
   - Use the SiriusExport TOPP tool with each samples mzML and featureXML files to generate a SIRIUS input ms file.
   @code
-    SiriusExport -in sample.mzML -in_featureinfo sample.featureXML -out sample.ms
+    SiriusExport -in sample.mzML -in_featureinfo sample.featureXML -out sample.ms -out_compoundinfo sample.tsv
   @endcode
   - Run SIRIUS externally with "--no-compression" flag and the formula, passatutto (optional, for decoy generation) and write-summaries tools.
   - This tool was tested with the SIRIUS project directory generated with SIRIUS versions >= 5.5.1 and <= 5.8.6.
   @code
     sirius --input sample.ms --project sirius-project --maxmz 300 --no-compression formula passatutto write-summaries
   @endcode
-  - Provide the path to SIRIUS project as input parameter for this tool.
+  - Provide the path to SIRIUS project and the compound info table (@p -in_compoundinfo sample.tsv) as input parameters for this tool.
 
   <B>The command line parameters of this tool are:</B>
   @verbinclude TOPP_AssayGeneratorMetaboSirius.cli

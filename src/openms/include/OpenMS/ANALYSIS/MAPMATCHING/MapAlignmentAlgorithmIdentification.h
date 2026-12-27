@@ -207,7 +207,7 @@ protected:
     /**
       @brief Compute the median retention time for each peptide sequence
 
-      @param[in] rt_data Lists of RT values for diff. peptide sequences (input, will be sorted)
+      @param[in,out] rt_data Lists of RT values for diff. peptide sequences (input, will be sorted)
       @param[out] medians Median RT values for the peptide sequences (output)
       @param[in] sorted Are RT lists already sorted?
 
@@ -316,7 +316,7 @@ protected:
     /**
       @brief Compute retention time transformations from RT data grouped by peptide sequence
 
-      @param[in] rt_data Lists of RT values for diff. peptide sequences, per dataset (input, will be sorted)
+      @param[in,out] rt_data Lists of RT values for diff. peptide sequences, per dataset (input, will be sorted)
       @param[out] transforms Resulting transformations, per dataset (output)
       @param[in] sorted Are RT lists already sorted?
       @param[in] verbose Log the number of alignment points per dataset?

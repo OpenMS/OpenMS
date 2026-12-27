@@ -249,15 +249,11 @@ Within the ANALYSIS folder, you can find several important tools
 <caption>Directory structure of the algorithmic part of the library (/src/openms/include/OpenMS/ANALYSIS)</caption>
  <tr><th>Folder        <th>Description
  <tr><td>DECHARGING</td><td>Algorithms for de-charging (charge analysis) for peptides and metabolites</td></tr>
- <tr><td>DENOVO</td><td>Algorithms for "de-novo" identification tools including CompNovo</td></tr>
  <tr><td>ID</td><td>Source code dealing with identifications including ID conflict resolvers, metabolite spectrum matching and target-decoy models</td></tr>
  <tr><td>MAPMATCHING</td><td>Algorithms for retention time correction and feature matching (matching between runs)</td></tr>
  <tr><td>MRM</td><td>Algorithms for MRM Fragment selection</td></tr>
  <tr><td>OPENSWATH</td><td>OpenSWATH algorithms for targeted, chromatogram-based analysis of MRM, SRM, PRM, DIA and SWATH-MS data</td></tr>
- <tr><td>PIP</td><td>Peak intensity predictor</td></tr>
  <tr><td>QUANTITATION</td><td>Algorithms for quantitative analysis including isobaric labelling</td></tr>
- <tr><td>RNPXL</td><td>Algorithms for RNA cross-linking</td></tr>
- <tr><td>SVM</td><td>Algorithms for SVM</td></tr>
  <tr><td>TARGETED</td><td>Algorithms for targeted proteomics (MRM, SRM)</td></tr>
  <tr><td>XLMS</td><td>Algorithms for Cross-link mass spectrometry</td></tr>
 </table>

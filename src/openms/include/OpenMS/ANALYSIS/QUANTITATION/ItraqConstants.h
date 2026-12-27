@@ -108,7 +108,7 @@ public:
       Each input string must have the format &lt;channel&gt;:&lt;description&gt;, e.g. "114:myref","115:liver"
 
       @param[in] active_channels StringList with channel and description
-      @param[in] map Storage to update
+      @param[in,out] map Storage to update
     */
     static void updateChannelMap(const StringList & active_channels, ChannelMapType & map);
 
@@ -116,7 +116,9 @@ public:
       @brief translate isotope correction matrix in -2,-1,+1,+2 form into 114,115,116,117 format
 
       Translates e.g. ItraqConstants::ISOTOPECORRECTIONS_EIGHTPLEX matrix into a 8x8 matrix which
-      maps how a channel (column) distributes its tags onto the channels (rows); each column sums to 1.
+      maps how a channel (column) distributes its tags onto the channels (rows). The diagonal
+      is 1 minus all corrections of the channel, but a correction is only entered if it falls on a channel of the kit. So a
+      column sums to less than 1 if a part of its channel falls outside (e.g. above the last channel, or on 120 in 8-plex).
 
       The corrections are read as shares of all ions of a label, for TMT_SIXPLEX as well. This differs from
       IsobaricQuantitationMethod, which reads those of TMT relative to the main peak.

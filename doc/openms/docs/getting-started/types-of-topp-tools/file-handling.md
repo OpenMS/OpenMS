@@ -45,10 +45,13 @@ to the output file name.
 
 To combine several files (e.g. DTA files) to an `mzML` file use the `FileMerger`:
 
-`FileMerger -in infile1.dta infile2.dta -out outfile.mzML`
+`FileMerger -in infile1.dta infile2.dta -raw:rt_auto -raw:ms_level 2 -out outfile.mzML`
 
-The retention times of the scans can be generated (`-raw:rt_auto`), given as a list (`-raw:rt_custom`) or extracted from
-the DTA file names (`-raw:rt_filename`). See the FileMerger documentation for details.
+DTA files contain neither the retention time nor the MS level. The retention times of the scans can be generated
+(`-raw:rt_auto`), given as a list (`-raw:rt_custom`) or extracted from the DTA file names (`-raw:rt_filename`). The
+latter needs a lower-case `rt` followed by the number, so files of the `DTAExtractor` (`_RT`) have to be renamed first.
+`-raw:ms_level` is assigned to all scans, so merge the scans of each MS level separately. See the FileMerger
+documentation for details.
 
 ## Extracting part of the data from a file
 
@@ -79,9 +82,9 @@ The use of the `TextExporter` is is very simple:
 ### Import of feature data to OpenMS
 
 OpenMS offers a lot of visualization and analysis functionality for feature data.
-Feature data in text format, e.g. from other analysis tools, can be imported using the `TextImporter`. The default
-mode accepts comma separated values containing the following columns: RT, m/z, intensity. Additionally meta data
-columns may follow. If meta data is used, meta data column names have to be specified in a header line. Without headers:
+Feature data in text format, e.g. from other analysis tools, can be imported using the `FileConverter`. An
+`edta` file contains tab, space or comma separated values with the following columns: RT, m/z, intensity. The charge and
+additional meta data columns may follow, which requires a header line with the column names. Without headers:
 
 ```bash
 1201	503.123	1435000
@@ -91,17 +94,17 @@ columns may follow. If meta data is used, meta data column names have to be spec
 Or with headers:
 
 ```bash
-RT	m/z	Int	isHeavy	myMeta
-1201	503.123	1435000	true	2
-1201	1006.246	1235200	maybe	1
+RT	m/z	Int	charge	isHeavy	myMeta
+1201	503.123	1435000	1	true	2
+1201	1006.246	1235200	1	maybe	1
 ```
 
 Example invocation:
 
-`TextImporter -in infile.txt -out outfile.featureXML`
+`FileConverter -in infile.edta -out outfile.featureXML`
 
-The tool also supports data from msInspect,SpecArray and Kroenik(Hardkloer sibling), just specify the `-mode` option
-accordingly.
+The tool also supports data from msInspect (`tsv`), SpecArray (`peplist`) and Kroenik (`kroenik`, a Hardkloer sibling).
+The format is chosen by the file extension or with `-in_type`.
 
 ### Import of protein/peptide identification data to OpenMS
 
