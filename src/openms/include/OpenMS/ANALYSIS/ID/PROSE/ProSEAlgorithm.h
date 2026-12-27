@@ -1495,9 +1495,16 @@ class OPENMS_DLLAPI ProSEAlgorithm :
 
     /// Whether a single-use context may index only the peptides the searched spectra can reach: not with chimeric search,
     /// whose co-isolated precursors the index restriction does not know, and not with calibration:recalibrate linear,
-    /// whose line in m/z may move a precursor further than any window. With calibration, the restriction covers the
-    /// windows of the calibration pass and the shift of calibration:recalibrate offset (see buildFragmentIndex_()).
-    bool restrictIndexToSpectra_() const { return !chimeric_enabled_ && !(calibration_enabled_ && calibration_recalibrate_ == "linear"); }
+    /// whose line in m/z may move a precursor further than any window, nor with another recalibration in Da: an offset
+    /// of the precursor m/z moves the precursor mass by charge times as much, further than the window of the calibration
+    /// pass. With calibration, the restriction covers the windows of the calibration pass and the shift of
+    /// calibration:recalibrate offset in ppm (see buildFragmentIndex_()).
+    bool restrictIndexToSpectra_() const
+    {
+      return !chimeric_enabled_
+             && !(calibration_enabled_
+                  && (calibration_recalibrate_ == "linear" || (calibration_recalibrate_ != "none" && precursor_mass_tolerance_unit_ == "Da")));
+    }
 
     /// Sets @p params on the fragment index of @p ctx and builds it from ctx.db; with @p searched_spectra and calibration,
     /// restricted to the peptides in the precursor windows of the calibration pass (calibrationPassWindow_())

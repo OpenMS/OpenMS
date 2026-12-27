@@ -4644,6 +4644,43 @@ START_SECTION(([EXTRA] calibration:recalibrate corrects the precursor m/z and th
 }
 END_SECTION
 
+START_SECTION(([EXTRA] calibration:recalibrate offset in Da finds highly charged precursors in the index of a single run))
+{
+  // Precursors measured 0.018 m/z too high, tolerance 0.02 Da. The correction moves the precursor mass at charge 4 by
+  // 0.072 Da, further than the windows of the calibration pass (0.04 Da) and of the search (0.02 Da) add up to: the
+  // index, which holds the peptides that the spectra can reach, must hold this one.
+  const auto fasta_db = calibration_fasta_db_();
+  const auto search_shifted = [&](double mz_shift)
+  {
+    PeakMap spectra = build_calibration_spectra_(vector<double>(12, 0.0));
+    Precursor& last = spectra[spectra.size() - 1].getPrecursors()[0];
+    last.setMZ((last.getMZ() + Constants::PROTON_MASS_U) / 2.0); // charge 2 -> 4
+    last.setCharge(4);
+    for (MSSpectrum& spec : spectra) { spec.getPrecursors()[0].setMZ(spec.getPrecursors()[0].getMZ() + mz_shift); }
+
+    ProSEAlgorithm_test algo;
+    configure_calibration_params_(algo, 20.0, 20.0, /*min_psms*/ 3);
+    Param p = algo.getParameters();
+    p.setValue("precursor:mass_tolerance_unit", "Da");
+    p.setValue("precursor:mass_tolerance_lower", 0.02);
+    p.setValue("precursor:mass_tolerance_upper", 0.02);
+    p.setValue("calibration:recalibrate", "offset");
+    p.setValue("calibration:precursor_sigma_factor", 0.0);
+    algo.setParameters(p);
+    vector<ProteinIdentification> prot_ids;
+    PeptideIdentificationList pep_ids;
+    TEST_TRUE(algo.search(spectra, fasta_db, prot_ids, pep_ids) == ProSEAlgorithm::ExitCodes::EXECUTION_OK)
+    TEST_TRUE(algo.last_calibration_result_.recalibrated())
+    std::map<std::string, std::string> sequences;
+    for (const auto& [reference, hit] : top_hits_by_spectrum_(pep_ids)) { sequences[reference] = hit.getSequence().toString(); }
+    return sequences;
+  };
+  const auto expected = search_shifted(0.0);
+  TEST_EQUAL(expected.count("spectrum=11"), 1) // the one of charge 4
+  TEST_TRUE(search_shifted(0.018) == expected)
+}
+END_SECTION
+
 START_SECTION(([EXTRA] calibration:recalibrate corrects the co-isolated precursors by the precursor model, keeping their observed m/z))
 {
   ProSEAlgorithm_test algo;
