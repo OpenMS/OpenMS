@@ -345,16 +345,17 @@ namespace
       return (peptide_.size() < rhs.peptide_.size());
     }
 
-    // compare terminal mods: "no mod" is less than "any mod"; std::nullopt if identical
-    auto term_mod_less = [](const ResidueModification* a, const ResidueModification* b) -> std::optional<bool>
+    // compare modifications by content, because addresses change from run to run and ids are not unique:
+    // "no mod" is less than "any mod"; std::nullopt if identical
+    auto mod_less = [](const ResidueModification* a, const ResidueModification* b) -> std::optional<bool>
     {
       if (a == b) return std::nullopt;
       if (a == nullptr) return true;
       if (b == nullptr) return false;
-      return a->getId() < b->getId();
+      return *a < *b;
     };
 
-    if (const auto less = term_mod_less(n_term_mod_, rhs.n_term_mod_))
+    if (const auto less = mod_less(n_term_mod_, rhs.n_term_mod_))
     {
       return *less;
     }
@@ -366,14 +367,14 @@ namespace
       {
         return (a->getOneLetterCode() < b->getOneLetterCode());
       }
-      if (a->getModification() != b->getModification())
+      if (const auto less = mod_less(a->getModification(), b->getModification()))
       {
-        return (a->getModification() < b->getModification());
+        return *less;
       }
     }
 
     // c-term
-    return term_mod_less(c_term_mod_, rhs.c_term_mod_).value_or(false);
+    return mod_less(c_term_mod_, rhs.c_term_mod_).value_or(false);
   }
 
   void AASequence::validateSatelliteIon_(Residue::ResidueType type) const
