@@ -130,6 +130,19 @@ namespace OpenMS
         Without OpenMP: false.
       */
       static bool ompThreadCountIsGlobal();
+
+      /**
+        @brief Whether OpenMP runs on LLVM's runtime (libomp, or Intel's libiomp5, which is built from the same code)
+
+        True for a build with Clang (as on macOS), and for a build with GCC if the process has libomp loaded: conda
+        environments can put it in the place of libgomp (as those with PyTorch or MKL do). A process with both runtimes
+        counts as one with libomp. Without OpenMP: false.
+
+        In this runtime, a thread that created OpenMP tasks must not end while other OpenMP threads go on: they still
+        use the memory of its tasks (see ProSEAlgorithm.cpp).
+      */
+      static bool ompRuntimeIsLLVM();
+
       /**
         @brief A convenience class to report either absolute or delta (between two timepoints) RAM usage
 
