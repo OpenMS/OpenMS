@@ -95,17 +95,25 @@ namespace OpenMS::OpenDIA
       // inside the window boundaries, a wrong peak otherwise. The decoy class is not a label.
       Fit out;
       std::vector<std::array<double, N_FEATURES>> pos, neg;
+      std::unordered_map<std::uint32_t, std::pair<bool, bool>> claimant_labels;
       for (const auto& c : candidates)
       {
         if (c.decoy) continue;
         const double apex = surveyApex(claim_rank, c.precursor);
         if (!std::isfinite(apex)) continue;
-        (apex >= c.peak.rt_start && apex <= c.peak.rt_end ? pos : neg).push_back(features(c, rt_tolerance_s));
+        const bool right = apex >= c.peak.rt_start && apex <= c.peak.rt_end;
+        (right ? pos : neg).push_back(features(c, rt_tolerance_s));
+        auto& labels = claimant_labels[c.precursor];
+        labels.first = labels.first || right;
+        labels.second = labels.second || !right;
       }
       out.positives = pos.size();
       out.negatives = neg.size();
       // With too few rows there is no fit, and keep() keeps all windows.
       if (pos.size() < 2 || neg.size() < 2) return out;
+      if (std::none_of(claimant_labels.begin(), claimant_labels.end(),
+                       [](const auto& item) { return item.second.first && item.second.second; }))
+        return out;
       // Standardize each feature by its pooled standard deviation, so the shrinkage target (a multiple of I) does not
       // depend on the feature units.
       const double n = double(pos.size() + neg.size());
@@ -208,6 +216,20 @@ namespace OpenMS::OpenDIA
       for (auto& s : sd) s = s > 0.0 ? std::sqrt(s) : 1.0;
       for (auto& row : x) for (std::size_t j = 0; j < COLS.size(); ++j) row[j] = (row[j] - mean[j]) / sd[j];
       std::array<double, P> w {};
+      const auto loss = [&](const std::array<double, P>& weights)
+      {
+        double value = 0.0;
+        for (std::size_t r = 0; r < x.size(); ++r)
+        {
+          double eta = 0.0;
+          for (std::size_t j = 0; j < P; ++j) eta += weights[j] * x[r][j];
+          if (!std::isfinite(eta)) return std::numeric_limits<double>::infinity();
+          value += std::max(eta, 0.0) - y[r] * eta + std::log1p(std::exp(-std::abs(eta)));
+        }
+        for (std::size_t j = 0; j + 1 < P; ++j) value += 0.5e-6 * weights[j] * weights[j];
+        return value;
+      };
+      bool converged = false;
       for (std::size_t iteration = 1; iteration <= 50; ++iteration)
       {
         double g[P] {}, h[P][P + 1] {};
@@ -236,15 +258,54 @@ namespace OpenMS::OpenDIA
             for (std::size_t j = col; j <= P; ++j) h[r][j] -= factor * h[col][j];
           }
         }
-        double step_max = 0.0;
+        std::array<double, P> step_values {};
+        double step_inf = 0.0;
         for (std::size_t j = 0; j < P; ++j)
         {
-          const double step = h[j][P] / h[j][j];
-          w[j] -= step;
-          step_max = std::max(step_max, std::abs(step));
+          step_values[j] = h[j][P] / h[j][j];
+          if (!std::isfinite(step_values[j])) return Fit {};
+          step_inf = std::max(step_inf, std::abs(step_values[j]));
         }
-        if (step_max < 1e-8) break;
+        // A negligible Newton step means the optimum is reached.
+        if (step_inf < 1e-8)
+        {
+          converged = true;
+          break;
+        }
+        const double current_loss = loss(w);
+        bool accepted = false;
+        std::array<double, P> candidate {};
+        double accepted_scale = 0.0;
+        for (std::size_t halving = 0; halving <= 30; ++halving)
+        {
+          const double scale = std::ldexp(1.0, -static_cast<int>(halving));
+          for (std::size_t j = 0; j < P; ++j) candidate[j] = w[j] - scale * step_values[j];
+          if (std::all_of(candidate.begin(), candidate.end(), [](double value) { return std::isfinite(value); })
+              && loss(candidate) < current_loss)
+          {
+            accepted = true;
+            accepted_scale = scale;
+            break;
+          }
+        }
+        // The Newton direction decreases this strictly convex objective whenever the gradient is not zero, and every
+        // earlier step decreased the loss. When no scaled step decreases it further, the limit of double precision is
+        // reached: the current weights are the numerical optimum.
+        if (!accepted)
+        {
+          converged = true;
+          break;
+        }
+        w = candidate;
+        double accepted_step_max = 0.0;
+        for (const double step : step_values) accepted_step_max = std::max(accepted_step_max, std::abs(accepted_scale * step));
+        if (accepted_step_max < 1e-8)
+        {
+          converged = true;
+          break;
+        }
       }
+      if (!converged) return Fit {};
       for (std::size_t j = 0; j < COLS.size(); ++j) out.weights[COLS[j]] = w[j] / sd[j];
       out.valid = true;
       return out;
