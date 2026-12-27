@@ -212,6 +212,17 @@ int main(int argc, char** argv)
     require(exact(extensionNumber(features, "rt_end", 0), sample.windows[0].peak.rt_end), "end exact double");
     require(extensionNumber(features, "peptide_experiment_qvalue", 0) == peptide.runs[0].experiment_q_value,
             "experiment-wide peptide q is distinct from run q");
+    // QPX unique: true only if every source accession of the peptide is in the assigned group.
+    for (const auto& [sources, expected] : std::vector<std::pair<std::vector<std::string>, bool>> {{{"P1", "P2"}, true}, {{"P1", "P3"}, false}})
+    {
+      auto shared = quant;
+      shared.peptides[0].proteins = sources;
+      const auto dir = output / ("unique_" + std::to_string(expected));
+      fs::create_directories(dir);
+      writeQpxDataset(dir.string(), lib, {sample}, shared, genes, {});
+      require(column<arrow::BooleanArray>(read(dir / "opendia.feature.parquet"), "unique")->Value(0) == expected,
+              "QPX unique uses the source accessions of the peptide");
+    }
     auto inference = read(output / "opendia/inference.parquet");
     require(inference->num_rows() == 6, "two entity levels, three contexts each");
     const auto contexts = column<arrow::StringArray>(inference, "context");

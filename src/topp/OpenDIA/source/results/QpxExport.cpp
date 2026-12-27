@@ -125,7 +125,7 @@ namespace
       {"opendia_entity_inference_context", options.inference_context},
       {"opendia_entity_inference_contexts", "run-specific,experiment-wide,global"},
       {"opendia_peptide_identity", "canonical modified sequence and target/decoy class; charge collapsed"},
-      {"opendia_protein_identity", "supplied accession and target/decoy class; only uniquely mapped modified peptides"},
+      {"opendia_protein_identity", "inferred protein group and target/decoy class; shared modified peptides use razor assignment"},
       {"opendia_entity_error_model", "empirical p-values; bootstrap pi0; lambda=0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.45; FDR; probit local FDR adj=1.5 eps=1e-8"},
       {"opendia_area_semantics", "raw MS2 precursor area; not LFQ"}};
   }
@@ -706,7 +706,7 @@ void writeQpxDataset(const std::string& directory,
       warnings += warning;
     }
     result["opendia_entity_inference_warnings"] = warnings;
-    result["opendia_decoy_accession_policy"] = "source accessions preserved; target/decoy collisions only are prefixed";
+    result["opendia_decoy_accession_policy"] = "decoy groups are DECOY_ plus the target-space group name; matched decoys take their candidate groups from the target precursor; peptide mappings keep the source decoy accessions";
     return result;
   };
   // OpenDIA's columns of the feature view: those it has of QPXFeatureSchema (the other fields are null), then its own.
@@ -931,7 +931,14 @@ void writeQpxDataset(const std::string& directory,
          })},
         {"unique", rowsColumn(&ParquetColumn::int64_values, [&](ParquetColumn& c, std::size_t i, std::size_t k) {
            const auto* g = group(k);
-           if (g) c.int64_values[i] = g->proteins.size() == 1;
+           const auto* e = peptide(k);
+           if (g && e)
+           {
+             const auto& original = e->proteins;
+             c.int64_values[i] = std::all_of(original.begin(), original.end(), [&](const auto& accession) {
+               return std::find(g->proteins.begin(), g->proteins.end(), accession) != g->proteins.end();
+             });
+           }
            else
              setNull(c, i, c.int64_values.size());
          })},
