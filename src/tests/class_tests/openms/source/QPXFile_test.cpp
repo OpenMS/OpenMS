@@ -646,6 +646,14 @@ START_SECTION([EXTRA] PSMs of timsTOF spectra with the same scan number in diffe
   TEST_EQUAL(scan->value_length(0), 3)
   auto id = table->GetColumnByName("psm_id")->chunk(0);
   TEST_FALSE(id->RangeEquals(*id, 0, 1, 1))
+
+  // the internal format has one number per spectrum: the scan number, not the frame
+  std::vector<ProteinIdentification> proteins_read;
+  PeptideIdentificationList peptides_read;
+  TEST_TRUE(QPXFile::importFromArrow(QPXFile::exportToArrow({protein_id}, peptide_ids), proteins_read, peptides_read))
+  TEST_EQUAL(peptides_read.size(), 2)
+  ABORT_IF(peptides_read.empty())
+  TEST_EQUAL(static_cast<int>(peptides_read[0].getHits()[0].getMetaValue("scan")), 691)
 }
 END_SECTION
 

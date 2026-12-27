@@ -566,8 +566,14 @@ std::vector<Int32> qpxScanComponents(const std::string& spectrum_reference)
   // All numbers of a composite ID: the scan number of a timsTOF spectrum repeats in every frame, and PSMs told apart
   // only by the frame would get the same psm_id.
   if (std::vector<Int32> numbers = compositeNativeIDNumbers(spectrum_reference); !numbers.empty()) { return numbers; }
+  const std::optional<Int32> scan = scanNumber(spectrum_reference);
+  return scan ? std::vector<Int32>{*scan} : std::vector<Int32>{};
+}
+
+std::optional<Int32> scanNumber(const std::string& spectrum_reference)
+{
   const std::string regex_str = SpectrumNativeIDParser::getRegExFromNativeID(spectrum_reference);
-  if (regex_str.empty()) { return {}; }
+  if (regex_str.empty()) { return std::nullopt; }
 
   // getRegExFromNativeID() maps every native-ID convention onto one of a handful of fixed
   // patterns, but compiling a RegularExpression parses the pattern each time -- and this runs once per
@@ -578,8 +584,8 @@ std::vector<Int32> qpxScanComponents(const std::string& spectrum_reference)
   if (entry == compiled.end()) { entry = compiled.emplace(regex_str, RegularExpression(regex_str)).first; }
 
   const Int scan = SpectrumNativeIDParser::extractScanNumber(spectrum_reference, entry->second, true);
-  if (scan < 0) { return {}; }
-  return {static_cast<Int32>(scan)};
+  if (scan < 0) { return std::nullopt; }
+  return static_cast<Int32>(scan);
 }
 
 QPXRunFileNameKeys::QPXRunFileNameKeys() :

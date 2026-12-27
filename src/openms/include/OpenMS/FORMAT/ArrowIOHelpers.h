@@ -500,6 +500,10 @@ namespace ArrowIOHelpers
   */
   OPENMS_DLLAPI std::vector<Int32> qpxScanComponents(const std::string& spectrum_reference);
 
+  /// The scan number (or index) alone, for columns that hold one number per spectrum: 475 for
+  /// <tt>frame=120 scan=475 precursor=3</tt>. Nothing if @p spectrum_reference has none.
+  OPENMS_DLLAPI std::optional<Int32> scanNumber(const std::string& spectrum_reference);
+
   /**
     @brief MetaInfo indices qpxPsmRunFileName() consults, resolved once
 
