@@ -87,7 +87,9 @@ namespace OpenMS::Internal
   IndexedMzMLHandler::IndexedMzMLHandler(const IndexedMzMLHandler& source) :
     filename_(source.filename_),
     spectra_offsets_(source.spectra_offsets_),
+    spectra_native_ids_(source.spectra_native_ids_),
     chromatograms_offsets_(source.chromatograms_offsets_),
+    chromatograms_native_ids_(source.chromatograms_native_ids_),
     index_offset_(source.index_offset_),
     spectra_before_chroms_(source.spectra_before_chroms_),
     parsing_success_(source.parsing_success_),
@@ -108,6 +110,12 @@ namespace OpenMS::Internal
     {
       filestream_.close();
     }
+    // forget the index of the file opened before
+    parsing_success_ = false;
+    spectra_offsets_.clear();
+    spectra_native_ids_.clear();
+    chromatograms_offsets_.clear();
+    chromatograms_native_ids_.clear();
     filename_ = filename;
     if (!IndexedMzMLRemote::isRemote(filename_))
     {

@@ -100,6 +100,10 @@ namespace OpenMS
 
   bool OnDiscMSExperiment::openFile(const std::string& filename, bool skipMetaData)
   {
+    // forget the meta data of the file opened before
+    meta_ms_experiment_.reset();
+    spectra_native_ids_.clear();
+    chromatograms_native_ids_.clear();
     filename_ = filename;
     indexed_mzml_file_.openFile(filename);
     if (!filename.empty() && !skipMetaData)

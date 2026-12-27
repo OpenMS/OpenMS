@@ -52,6 +52,9 @@ START_SECTION((OnDiscMSExperiment(const OnDiscMSExperiment& filename)))
   TEST_EQUAL(tmp2.getExperimentalSettings()->getInstrument().getModel(), tmp.getExperimentalSettings()->getInstrument().getModel() )
   TEST_EQUAL(tmp2.getExperimentalSettings()->getInstrument().getMassAnalyzers().size(), tmp.getExperimentalSettings()->getInstrument().getMassAnalyzers().size() )
   TEST_EQUAL(tmp2.size(),tmp.size());
+  // the copy finds spectra and chromatograms by native id as well
+  TEST_EQUAL(tmp2.getSpectrumByNativeId("controllerType=0 controllerNumber=1 scan=2").size(), 19800)
+  TEST_EQUAL(tmp2.getChromatogramByNativeId("TIC").size(), 48)
 }
 END_SECTION
 
@@ -114,6 +117,27 @@ START_SECTION(( bool openFile(const std::string& filename, bool skipMetaData = f
 
   res = failed.openFile(OPENMS_GET_TEST_DATA_PATH("MzMLFile_1.mzML"), true);
   TEST_EQUAL(res, false)
+
+  // opening another file leaves nothing of the first one
+  const std::string first_id = "controllerType=0 controllerNumber=1 scan=1";
+  OnDiscPeakMap expected;
+  expected.openFile(OPENMS_GET_TEST_DATA_PATH("MzMLFile_4_indexed.mzML"));
+  OnDiscPeakMap reused;
+  reused.openFile(OPENMS_GET_TEST_DATA_PATH("IndexedmzMLFile_1.mzML"));
+  TEST_EQUAL(reused.getSpectrumByNativeId(first_id).size(), 19914)
+  TEST_EQUAL(reused.openFile(OPENMS_GET_TEST_DATA_PATH("MzMLFile_4_indexed.mzML")), true)
+  TEST_EQUAL(reused.getNrSpectra(), 4)
+  TEST_EQUAL(reused.getNrChromatograms(), expected.getNrChromatograms())
+  for (Size i = 0; i < expected.getNrSpectra(); ++i)
+  {
+    TEST_TRUE(reused.getSpectrum(i) == expected.getSpectrum(i))
+  }
+  TEST_TRUE(reused.getSpectrumByNativeId("index=20") == expected.getSpectrumByNativeId("index=20"))
+  TEST_EXCEPTION(Exception::IllegalArgument, reused.getSpectrumByNativeId(first_id))
+  reused.openFile(OPENMS_GET_TEST_DATA_PATH("IndexedmzMLFile_1.mzML"), true);
+  TEST_TRUE(reused.getMetaData() == nullptr)
+  TEST_EXCEPTION(Exception::FileNotFound, reused.openFile(OPENMS_GET_TEST_DATA_PATH("fileDoesNotExist")))
+  TEST_EQUAL(reused.getNrSpectra(), 0)
 }
 END_SECTION
 
