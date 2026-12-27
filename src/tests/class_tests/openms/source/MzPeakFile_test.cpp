@@ -1874,7 +1874,7 @@ START_SECTION([EXTRA] archives whose array index lists the index column)
   {
     // (a reconstructed m/z depends on where the pages of the column end: up to 3e-6 here)
     const double allowed = exp[0][k].getIntensity() == 0 ? 1e-5 : 0.0;
-    differ += exp[0][k].getIntensity() != expected[28][k].getIntensity() || std::abs(exp[0][k].getMZ() - expected[28][k].getMZ()) > allowed;
+    differ += exp[0][k].getIntensity() != expected[28][k].getIntensity() || !(std::abs(exp[0][k].getMZ() - expected[28][k].getMZ()) <= allowed);
   }
   TEST_EQUAL(differ, 0)
   TEST_REAL_SIMILAR(exp[0][8769].getMZ(), 810.773502)
@@ -1898,6 +1898,21 @@ START_SECTION([EXTRA] archives whose array index lists the index column)
   TEST_REAL_SIMILAR(exp[0][234].getIntensity(), 4878.063)
   TEST_REAL_SIMILAR(exp[0][235].getMZ(), 758.2220621)
   TEST_REAL_SIMILAR(exp[0][235].getIntensity(), 8222.9824)
+
+  // MzPeakFile_index_delta.mzpeak: the same spectrum, written by the reference implementation (revision 30b1495) with
+  // delta encoded m/z chunks. It records an end of 0 for the chunk of a single point. The unit of the intensities was
+  // set to null afterwards, as the array index of the chromatograms has it in some archives.
+  PeakMap delta;
+  file.load(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_index_delta.mzpeak"), delta);
+  ABORT_IF(delta.getNrSpectra() != 1)
+  TEST_EQUAL(delta[0].size(), 236)
+  ABORT_IF(delta[0].size() != 236)
+  TEST_EQUAL(delta[0].isSorted(), true)
+  for (Size k : {0, 118, 234, 235})
+  {
+    TEST_REAL_SIMILAR(delta[0][k].getMZ(), exp[0][k].getMZ())
+    TEST_REAL_SIMILAR(delta[0][k].getIntensity(), exp[0][k].getIntensity())
+  }
 }
 END_SECTION
 
