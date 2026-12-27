@@ -4946,6 +4946,33 @@ START_SECTION(([EXTRA] collectRunStatistics_: the MS2 spectra recorded as profil
 }
 END_SECTION
 
+START_SECTION(([EXTRA] rescore_reuse joint: a file rescored after all searches keeps the spectra counts of its search))
+{
+  // three MS2 spectra: one recorded as profile spectrum, one of a precursor charge outside precursor:min_charge..max_charge
+  PeakMap spectra;
+  MzMLFile().load(OPENMS_GET_TEST_DATA_PATH("../../../topp/SimpleSearchEngine_1.mzML"), spectra);
+  ABORT_IF(spectra.size() != 3)
+  spectra[0].setType(SpectrumSettings::SpectrumType::PROFILE);
+  spectra[1].getPrecursors()[0].setCharge(6);
+  std::string file;
+  NEW_TMP_FILE_EXT(file, ".mzML");
+  MzMLFile().store(file, spectra);
+  ProSEAlgorithm algo;
+  Param p = algo.getParameters();
+  p.setValue("rescore_reuse:mode", "joint");
+  algo.setParameters(p);
+  const auto results = algo.searchWithModificationAnalysis(StringList{file, file},
+                                                           OPENMS_GET_TEST_DATA_PATH("../../../topp/SimpleSearchEngine_1.fasta"));
+  TEST_EQUAL(results.per_file.size(), 2)
+  for (const auto& result : results.per_file)
+  {
+    TEST_EQUAL(result.stats.ms2_spectra, 3)
+    TEST_EQUAL(result.stats.profile_spectra, 1)
+    TEST_EQUAL(result.stats.charge_out_of_range_spectra, 1)
+  }
+}
+END_SECTION
+
 START_SECTION((void setParameterNamePrefix(const std::string& prefix)))
 {
   // the parameters a search refuses are named as the user sets them (e.g. in the ProSE tool, under 'Search:')
