@@ -6020,6 +6020,19 @@ protected:
     fastaFile.load(in_db, fasta_db);
     progresslogger.endProgress();
 
+    // Supplied decoys are recognized as in PeptideIndexing below (e.g. DECOY_, decoy_, rev_, XXX_), generated ones by DECOY_
+    DecoyHelper::Result decoy_affix{true, "DECOY_", true};
+    if (!generate_decoys)
+    {
+      FASTAContainer<TFI_Vector> proteins(fasta_db);
+      const DecoyHelper::Result found = DecoyHelper::findDecoyString(proteins, true);
+      if (found.success) { decoy_affix = found; }
+    }
+    const auto is_decoy_protein = [&decoy_affix](const std::string& identifier)
+    {
+      return decoy_affix.is_prefix ? StringUtils::hasPrefix(identifier, decoy_affix.name) : StringUtils::hasSuffix(identifier, decoy_affix.name);
+    };
+
     // Supplied decoys often don't start with M (a reversed protein ends with it): then clipping the initial
     // methionine adds target peptides without decoy counterparts. Warn if the share of decoys starting with M
     // is below half that of targets (as ProSE does).
@@ -6028,7 +6041,7 @@ protected:
       Size targets = 0, targets_with_met = 0, decoys = 0, decoys_with_met = 0;
       for (const auto& e : fasta_db)
       {
-        const bool is_decoy = StringUtils::hasPrefix(e.identifier, "DECOY_");
+        const bool is_decoy = is_decoy_protein(e.identifier);
         (is_decoy ? decoys : targets) += 1;
         (is_decoy ? decoys_with_met : targets_with_met) += (e.sequence.size() > 1 && e.sequence[0] == 'M') ? 1 : 0;
       }
@@ -6175,7 +6188,7 @@ protected:
 
       auto const & current_fasta_entry = fasta_db[fasta_index];
 
-      bool is_decoy = current_fasta_entry.identifier[5] == '_'; // faster check than current_fasta_entry.StringUtils::hasPrefix(identifier, "DECOY_")
+      const bool is_decoy = is_decoy_protein(current_fasta_entry.identifier);
 
       // digest the protein into peptides (filter out too short or too long peptides), also without its initial methionine
       NuXLSiteLocalization::digestProtein(digestor, current_fasta_entry.sequence, min_peptide_length, max_peptide_length,
