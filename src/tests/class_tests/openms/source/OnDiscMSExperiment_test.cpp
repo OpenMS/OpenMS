@@ -136,6 +136,11 @@ START_SECTION(( bool openFile(const std::string& filename, bool skipMetaData = f
   TEST_EXCEPTION(Exception::IllegalArgument, reused.getSpectrumByNativeId(first_id))
   reused.openFile(OPENMS_GET_TEST_DATA_PATH("IndexedmzMLFile_1.mzML"), true);
   TEST_TRUE(reused.getMetaData() == nullptr)
+  // the path can come from the meta data that is dropped
+  reused.openFile(OPENMS_GET_TEST_DATA_PATH("IndexedmzMLFile_1.mzML"));
+  const std::string& own_path = reused.getMetaData()->getLoadedFilePath();
+  TEST_EQUAL(reused.openFile(own_path, true), true)
+  TEST_EQUAL(reused.getNrSpectra(), 2)
   TEST_EXCEPTION(Exception::FileNotFound, reused.openFile(OPENMS_GET_TEST_DATA_PATH("fileDoesNotExist")))
   TEST_EQUAL(reused.getNrSpectra(), 0)
 }
