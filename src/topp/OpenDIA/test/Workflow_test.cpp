@@ -1101,6 +1101,47 @@ void runLogTests()
   require(printed == std::vector<std::string>{"first", "second"}, "blocks print in start order");
 }
 
+void windowPruneTests()
+{
+  std::vector<WindowPrune::Candidate> c;
+  std::vector<double> claim;
+  for (std::uint32_t p = 0; p < 20; ++p)
+  {
+    claim.push_back(1.0);
+    claim.push_back(100.0);
+    for (int j = 0; j < 12; ++j)
+    {
+      WindowPrune::Candidate x;
+      x.precursor = p;
+      x.peak.rt_apex = j == 0 ? 100.5 : 100.0 + 20.0 * j;
+      x.peak.rt_start = x.peak.rt_apex - 2.0;
+      x.peak.rt_end = x.peak.rt_apex + 2.0;
+      x.peak.coelution = (j == 0 ? 0.9 : 0.3) + 0.001 * (p % 7) + 0.01 * j;
+      x.peak.transition_support = 3 + (p + j) % 3;
+      c.push_back(x);
+    }
+  }
+  const auto fit = WindowPrune::fit(c, claim, 5.0);
+  require(fit.valid && fit.weights[0] > 0.0, "fit learns that coelution marks the right peak");
+  const auto kept = WindowPrune::keep(c, 10, fit, 5.0);
+  require(kept.size() == 200 && std::is_sorted(kept.begin(), kept.end()), "keep returns the top K windows in input order");
+  for (std::size_t p = 0; p < 20; ++p)
+    require(std::count_if(kept.begin(), kept.end(), [&](std::size_t i) { return c[i].precursor == p; }) == 10,
+            "each precursor keeps exactly the top K windows");
+  std::vector<WindowPrune::Candidate> decoys = c;
+  for (auto& x : decoys) x.decoy = true;
+  require(WindowPrune::keep(decoys, 10, fit, 5.0) == kept, "decoy windows with the same features keep the same windows");
+  const auto decoy_fit = WindowPrune::fit(decoys, claim, 5.0);
+  require(!decoy_fit.valid && decoy_fit.positives == 0 && decoy_fit.negatives == 0, "decoys are not training labels");
+  std::vector<WindowPrune::Candidate> small(c.begin(), c.begin() + 4);
+  for (auto& x : small) x.precursor = 100;
+  require(WindowPrune::keep(small, 10, fit, 5.0).size() == 4, "a precursor with at most K windows keeps all windows");
+  std::vector<WindowPrune::Candidate> few(c.begin(), c.begin() + 3);
+  const auto fixed_fit = WindowPrune::fit(few, claim, 5.0);
+  require(!fixed_fit.valid && WindowPrune::keep(few, 2, fixed_fit, 5.0).size() == 3,
+          "too few training rows give no fit, and all windows are kept");
+}
+
 int main(int argc, char** argv)
 {
   if (argc < 2) return 2;
@@ -1109,6 +1150,7 @@ int main(int argc, char** argv)
   runPoolTests();
   runLogTests();
   adaptivePeakTests();
+  windowPruneTests();
   const fs::path dir = fs::path(argv[1]) / "OpenDIAWorkflow_test";
   fs::remove_all(dir);
   fs::create_directories(dir);

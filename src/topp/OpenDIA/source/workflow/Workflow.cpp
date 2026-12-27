@@ -59,6 +59,222 @@
 
 namespace OpenMS::OpenDIA
 {
+  namespace WindowPrune
+  {
+    namespace
+    {
+      constexpr std::size_t N_FEATURES = 7;
+      // Search-only window features. All are the same for target and decoy windows.
+      std::array<double, N_FEATURES> features(const Candidate& c, double rt_tolerance_s)
+      {
+        const auto finite = [](double x) { return std::isfinite(x) ? x : 0.0; };
+        const double rt = rt_tolerance_s > 0.0 ? std::abs(finite(c.peak.apex_rt_error_seconds)) / rt_tolerance_s : 0.0;
+        return {finite(c.peak.coelution), finite(c.peak.transition_support), std::log1p(std::max(0.0, finite(c.peak.matched_scans))),
+                std::log1p(std::max(0.0, finite(c.peak.area))), std::log1p(std::max(0.0, finite(c.peak.apex_intensity))),
+                std::log1p(static_cast<double>(c.peak.peaks_in_window)), rt};
+      }
+
+      double score(const Candidate& c, double rt_tolerance_s, const std::array<double, N_FEATURES>& w)
+      {
+        const auto f = features(c, rt_tolerance_s);
+        double x = 0.0;
+        for (std::size_t i = 0; i < N_FEATURES; ++i) x += w[i] * f[i];
+        return x;
+      }
+
+      double surveyApex(const std::vector<double>& claim_rank, std::uint32_t precursor)
+      {
+        const std::size_t i = 2 * std::size_t(precursor) + 1;
+        return i < claim_rank.size() ? claim_rank[i] : std::numeric_limits<double>::quiet_NaN();
+      }
+    }
+
+    Fit fitLda(const std::vector<Candidate>& candidates, const std::vector<double>& claim_rank, double rt_tolerance_s)
+    {
+      // Labels from the run survey only: a window of a target survey claimant is a right peak when the survey apex is
+      // inside the window boundaries, a wrong peak otherwise. The decoy class is not a label.
+      Fit out;
+      std::vector<std::array<double, N_FEATURES>> pos, neg;
+      for (const auto& c : candidates)
+      {
+        if (c.decoy) continue;
+        const double apex = surveyApex(claim_rank, c.precursor);
+        if (!std::isfinite(apex)) continue;
+        (apex >= c.peak.rt_start && apex <= c.peak.rt_end ? pos : neg).push_back(features(c, rt_tolerance_s));
+      }
+      out.positives = pos.size();
+      out.negatives = neg.size();
+      // With too few rows there is no fit, and keep() keeps all windows.
+      if (pos.size() < 2 || neg.size() < 2) return out;
+      // Standardize each feature by its pooled standard deviation, so the shrinkage target (a multiple of I) does not
+      // depend on the feature units.
+      const double n = double(pos.size() + neg.size());
+      std::array<double, N_FEATURES> mp {}, mn {}, sd {};
+      for (const auto& f : pos) for (std::size_t i = 0; i < N_FEATURES; ++i) mp[i] += f[i] / pos.size();
+      for (const auto& f : neg) for (std::size_t i = 0; i < N_FEATURES; ++i) mn[i] += f[i] / neg.size();
+      for (const auto& f : pos) for (std::size_t i = 0; i < N_FEATURES; ++i) sd[i] += std::pow(f[i] - mp[i], 2) / n;
+      for (const auto& f : neg) for (std::size_t i = 0; i < N_FEATURES; ++i) sd[i] += std::pow(f[i] - mn[i], 2) / n;
+      for (auto& s : sd) s = s > 0.0 ? std::sqrt(s) : 1.0;
+      // Ledoit-Wolf (2004) shrinkage of the pooled within-class covariance: the shrinkage intensity comes from the data.
+      double s[N_FEATURES][N_FEATURES] {};
+      double sum_x4 = 0.0;
+      const auto accumulate = [&](const auto& rows, const auto& mean)
+      {
+        for (const auto& f : rows)
+        {
+          std::array<double, N_FEATURES> x {};
+          double norm2 = 0.0;
+          for (std::size_t i = 0; i < N_FEATURES; ++i) x[i] = (f[i] - mean[i]) / sd[i], norm2 += x[i] * x[i];
+          sum_x4 += norm2 * norm2;
+          for (std::size_t i = 0; i < N_FEATURES; ++i)
+            for (std::size_t j = 0; j < N_FEATURES; ++j) s[i][j] += x[i] * x[j] / n;
+        }
+      };
+      accumulate(pos, mp);
+      accumulate(neg, mn);
+      double mu = 0.0, s_norm2 = 0.0, delta2 = 0.0;
+      for (std::size_t i = 0; i < N_FEATURES; ++i) mu += s[i][i] / N_FEATURES;
+      for (std::size_t i = 0; i < N_FEATURES; ++i)
+        for (std::size_t j = 0; j < N_FEATURES; ++j)
+        {
+          s_norm2 += s[i][j] * s[i][j];
+          delta2 += std::pow(s[i][j] - (i == j ? mu : 0.0), 2);
+        }
+      const double beta2 = std::min(delta2, (sum_x4 / n - s_norm2) / n);
+      out.shrinkage = delta2 > 0.0 ? std::max(0.0, beta2) / delta2 : 1.0;
+      // LDA direction: solve the shrunk covariance against the class mean difference (Gauss-Jordan, partial pivoting).
+      double a[N_FEATURES][N_FEATURES + 1] {};
+      for (std::size_t i = 0; i < N_FEATURES; ++i)
+      {
+        for (std::size_t j = 0; j < N_FEATURES; ++j) a[i][j] = (1.0 - out.shrinkage) * s[i][j] + (i == j ? out.shrinkage * mu : 0.0);
+        a[i][N_FEATURES] = (mp[i] - mn[i]) / sd[i];
+      }
+      for (std::size_t col = 0; col < N_FEATURES; ++col)
+      {
+        std::size_t pivot = col;
+        for (std::size_t r = col + 1; r < N_FEATURES; ++r) if (std::abs(a[r][col]) > std::abs(a[pivot][col])) pivot = r;
+        if (a[pivot][col] == 0.0) return out;
+        for (std::size_t j = 0; j <= N_FEATURES; ++j) std::swap(a[col][j], a[pivot][j]);
+        for (std::size_t r = 0; r < N_FEATURES; ++r)
+        {
+          if (r == col) continue;
+          const double factor = a[r][col] / a[col][col];
+          for (std::size_t j = col; j <= N_FEATURES; ++j) a[r][j] -= factor * a[col][j];
+        }
+      }
+      for (std::size_t i = 0; i < N_FEATURES; ++i) out.weights[i] = a[i][N_FEATURES] / a[i][i] / sd[i];
+      out.valid = true;
+      return out;
+    }
+
+    Fit fit(const std::vector<Candidate>& candidates, const std::vector<double>& claim_rank, double rt_tolerance_s)
+    {
+      Fit out;
+      const auto lda = fitLda(candidates, claim_rank, rt_tolerance_s);
+      if (!lda.valid) return out;
+      std::uint32_t max_precursor = 0;
+      for (const auto& c : candidates) max_precursor = std::max(max_precursor, c.precursor);
+      std::vector<std::int64_t> best(std::size_t(max_precursor) + 1, -1);
+      std::vector<double> best_score(std::size_t(max_precursor) + 1, -std::numeric_limits<double>::infinity());
+      for (std::size_t i = 0; i < candidates.size(); ++i)
+      {
+        const auto& c = candidates[i];
+        const double apex = surveyApex(claim_rank, c.precursor);
+        if (c.decoy || !std::isfinite(apex)) continue;
+        const double s = score(c, rt_tolerance_s, lda.weights);
+        if (s > best_score[c.precursor]) best_score[c.precursor] = s, best[c.precursor] = static_cast<std::int64_t>(i);
+      }
+      constexpr std::array<std::size_t, 3> COLS {0, 3, 6};
+      constexpr std::size_t P = COLS.size() + 1;
+      std::vector<std::array<double, P>> x;
+      std::vector<double> y;
+      std::array<double, COLS.size()> mean {}, sd {};
+      for (std::size_t i = 0; i < candidates.size(); ++i)
+      {
+        const auto& c = candidates[i];
+        if (c.decoy || best[c.precursor] < 0) continue;
+        const auto f = features(c, rt_tolerance_s);
+        std::array<double, P> row {};
+        for (std::size_t j = 0; j < COLS.size(); ++j) row[j] = f[COLS[j]], mean[j] += f[COLS[j]];
+        row[COLS.size()] = 1.0;
+        x.push_back(row);
+        y.push_back(best[c.precursor] == static_cast<std::int64_t>(i) ? 1.0 : 0.0);
+        (y.back() > 0.0 ? out.positives : out.negatives) += 1;
+      }
+      if (out.positives < 2 || out.negatives < 2) return Fit {};
+      const double n = static_cast<double>(x.size());
+      for (auto& m : mean) m /= n;
+      for (const auto& row : x) for (std::size_t j = 0; j < COLS.size(); ++j) sd[j] += std::pow(row[j] - mean[j], 2) / n;
+      for (auto& s : sd) s = s > 0.0 ? std::sqrt(s) : 1.0;
+      for (auto& row : x) for (std::size_t j = 0; j < COLS.size(); ++j) row[j] = (row[j] - mean[j]) / sd[j];
+      std::array<double, P> w {};
+      for (std::size_t iteration = 1; iteration <= 50; ++iteration)
+      {
+        double g[P] {}, h[P][P + 1] {};
+        for (std::size_t r = 0; r < x.size(); ++r)
+        {
+          double eta = 0.0;
+          for (std::size_t j = 0; j < P; ++j) eta += w[j] * x[r][j];
+          const double q = 1.0 / (1.0 + std::exp(-std::clamp(eta, -30.0, 30.0)));
+          for (std::size_t j = 0; j < P; ++j)
+          {
+            g[j] += (q - y[r]) * x[r][j];
+            for (std::size_t k = 0; k < P; ++k) h[j][k] += q * (1.0 - q) * x[r][j] * x[r][k];
+          }
+        }
+        for (std::size_t j = 0; j < P; ++j) h[j][j] += 1e-6, h[j][P] = g[j] + (j + 1 < P ? 1e-6 * w[j] : 0.0);
+        for (std::size_t col = 0; col < P; ++col)
+        {
+          std::size_t pivot = col;
+          for (std::size_t r = col + 1; r < P; ++r) if (std::abs(h[r][col]) > std::abs(h[pivot][col])) pivot = r;
+          if (h[pivot][col] == 0.0) return Fit {};
+          for (std::size_t j = 0; j <= P; ++j) std::swap(h[col][j], h[pivot][j]);
+          for (std::size_t r = 0; r < P; ++r)
+          {
+            if (r == col) continue;
+            const double factor = h[r][col] / h[col][col];
+            for (std::size_t j = col; j <= P; ++j) h[r][j] -= factor * h[col][j];
+          }
+        }
+        double step_max = 0.0;
+        for (std::size_t j = 0; j < P; ++j)
+        {
+          const double step = h[j][P] / h[j][j];
+          w[j] -= step;
+          step_max = std::max(step_max, std::abs(step));
+        }
+        if (step_max < 1e-8) break;
+      }
+      for (std::size_t j = 0; j < COLS.size(); ++j) out.weights[COLS[j]] = w[j] / sd[j];
+      out.valid = true;
+      return out;
+    }
+
+    std::vector<std::size_t> keep(const std::vector<Candidate>& candidates, std::size_t k, const Fit& fit, double rt_tolerance_s)
+    {
+      std::vector<std::size_t> order(candidates.size());
+      std::iota(order.begin(), order.end(), std::size_t {0});
+      // Without a fitted pre-score there is no ranking: keep all windows.
+      if (!fit.valid) return order;
+      std::vector<double> scores(candidates.size());
+      for (std::size_t i = 0; i < candidates.size(); ++i) scores[i] = score(candidates[i], rt_tolerance_s, fit.weights);
+      std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b)
+      {
+        if (candidates[a].precursor != candidates[b].precursor) return candidates[a].precursor < candidates[b].precursor;
+        return scores[a] != scores[b] ? scores[a] > scores[b] : a < b;
+      });
+      std::vector<std::size_t> result;
+      for (std::size_t begin = 0; begin < order.size();)
+      {
+        std::size_t end = begin;
+        while (end < order.size() && candidates[order[end]].precursor == candidates[order[begin]].precursor) ++end;
+        result.insert(result.end(), order.begin() + begin, order.begin() + std::min(end, begin + k));
+        begin = end;
+      }
+      std::sort(result.begin(), result.end());
+      return result;
+    }
+  }
   namespace
   {
     constexpr std::size_t K12 = FragmentGrid::FRAGMENTS;
@@ -1735,6 +1951,31 @@ namespace OpenMS::OpenDIA
         w.candidate = static_cast<std::uint32_t>(row);
         w.peak = c.peak;
       }
+    }
+    // Window pruning: with a run survey, keep the K best windows of each precursor under a pre-score that is fitted on
+    // the survey claimants of this run (WindowPrune::fit). Without a valid fit, the run keeps all windows.
+    if (claim_rank != nullptr && !result.windows.empty())
+    {
+      std::vector<WindowPrune::Candidate> input;
+      input.reserve(result.windows.size());
+      for (const auto& w : result.windows) input.push_back({w.precursor, w.peak, lib.precursors[w.precursor].decoy});
+      const auto fit = WindowPrune::fit(input, *claim_rank, rt_tolerance_s);
+      const auto kept = WindowPrune::keep(input, WINDOW_PRUNE_K, fit, rt_tolerance_s);
+      const std::size_t before = result.windows.size();
+      if (kept.size() < before)
+      {
+        std::vector<RunWindow> reduced;
+        reduced.reserve(kept.size());
+        for (const auto i : kept) reduced.push_back(std::move(result.windows[i]));
+        result.windows = std::move(reduced);
+      }
+      say("Window prune fit: " + std::string(fit.valid ? "fitted weights" : "too few rows, all windows kept") +
+          " positives=" + std::to_string(fit.positives) + " negatives=" + std::to_string(fit.negatives));
+      std::set<std::uint32_t> precursors;
+      for (const auto& c : input) precursors.insert(c.precursor);
+      say("Window prune: k=" + std::to_string(WINDOW_PRUNE_K) + " windows_before=" + std::to_string(before) +
+          " windows_after=" + std::to_string(result.windows.size()) + " precursors=" + std::to_string(precursors.size()) +
+          " train_pos=" + std::to_string(fit.positives) + " train_neg=" + std::to_string(fit.negatives));
     }
     auto& windows = result.windows;
     const std::size_t n = windows.size();
