@@ -161,7 +161,7 @@ START_SECTION((void queryByMZ(const double& observed_mz, const Int& observed_cha
       std::vector<AccurateMassSearchResult> results;
       ams.queryByMZ(mz, 1, "positive", results);
       const auto hit
-        = std::find_if(results.begin(), results.end(), [&adduct](const AccurateMassSearchResult& r) { return r.getFoundAdduct() == adduct; });
+        = std::find_if(results.begin(), results.end(), [&adduct = adduct](const AccurateMassSearchResult& r) { return r.getFoundAdduct() == adduct; });
       TEST_TRUE(hit != results.end())
       ABORT_IF(hit == results.end())
       TEST_STRING_EQUAL(hit->getFormulaString(), "C10H9NO2")
