@@ -12,6 +12,9 @@
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 
+#include <algorithm>
+#include <cstdlib>
+
 namespace OpenMS
 {
   AdductInfo::AdductInfo(const std::string& name, const EmpiricalFormula& adduct, int charge, UInt mol_multiplier)
@@ -40,13 +43,13 @@ namespace OpenMS
   double AdductInfo::getNeutralMass(double observed_mz) const
   {
     // decharge and remove adduct (charge is guaranteed != 0; see C'tor)
-    double mass = observed_mz * abs(charge_) - mass_;
+    double mass = observed_mz * std::abs(charge_) - mass_;
 
     // correct for electron masses
     // (positive charge means there are electrons missing!)
     // (negative charge requires increasing the mass by X electrons)
     // --> looking at observed m/z, we thus need to decharge to get equal protons and electrons
-    mass += charge_ * 1 * Constants::ELECTRON_MASS_U;
+    mass += charge_ * Constants::ELECTRON_MASS_U;
 
     // the Mol multiplier determines if we assume to be looking at dimers or higher
     // Currently, we just want the monomer, to compare its mass to a DB entry
@@ -65,7 +68,7 @@ namespace OpenMS
     // (negative charge requires increasing the mass by X electrons)
     neutral_nmer_mass_with_adduct -= charge_ * Constants::ELECTRON_MASS_U;
 
-    return neutral_nmer_mass_with_adduct / abs(charge_);
+    return neutral_nmer_mass_with_adduct / std::abs(charge_);
   }
 
   double AdductInfo::getMassShift(bool use_avg_mass) const
@@ -78,7 +81,10 @@ namespace OpenMS
 
   bool AdductInfo::isCompatible(const EmpiricalFormula& db_entry) const
   {
-    return db_entry.contains(ef_ * -1);
+    // equivalent to db_entry.contains(ef_ * -1), without building the negated formula (hot path in AccurateMassSearchEngine);
+    // zero counts are skipped, as operator* removes them (a programmatically built ef_ may contain some)
+    return std::all_of(ef_.begin(), ef_.end(),
+                       [&db_entry](const auto& elem) { return elem.second == 0 || db_entry.getNumberOf(elem.first) >= -elem.second; });
   }
 
   int AdductInfo::getCharge() const
@@ -113,24 +119,18 @@ namespace OpenMS
     // M+2K-H;1+   or
     // 2M+CH3CN+Na;1+  (i.e. multimers are supported)
 
-    // do some sanity checks on the string
-
     // retrieve adduct and charge
     std::string cp_str(adduct);
     StringUtils::removeWhitespaces(cp_str);
     StringList list;
     StringUtils::split(cp_str, ";", list);
     // split term into formula and charge, e.g. "M-H" and "1-"
-    std::string mol_formula, charge_str;
-    if (list.size() == 2)
-    {
-      mol_formula = list[0];
-      charge_str = list[1];
-    }
-    else
+    if (list.size() != 2)
     {
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Could not detect molecular ion; charge in '" + cp_str + "'. Got semicolon right?", cp_str);
     }
+    const std::string mol_formula = std::move(list[0]);
+    const std::string charge_str = std::move(list[1]);
 
     // check if charge string is formatted correctly
     if ((!StringUtils::hasSuffix(charge_str, "+")) && (!StringUtils::hasSuffix(charge_str, "-")))
@@ -141,44 +141,33 @@ namespace OpenMS
     // get charge and sign (throws ConversionError if not an integer)
     int charge = StringUtils::toInt32(StringUtils::substr(charge_str, 0, charge_str.size() - 1));
 
-    if (StringUtils::suffix(charge_str, 1) == "+")
+    // the trailing sign determines the polarity; flip only if the number disagrees with it
+    // (not via std::abs, which is undefined for INT_MIN)
+    if ((charge_str.back() == '-') != (charge < 0))
     {
-      if (charge < 0)
-      {
-        charge *= -1;
-      }
-    }
-    else
-    {
-      if (charge > 0)
-      {
-        charge *= -1;
-      }
+      charge = -charge;
     }
 
     // not allowing double ++ or -- or +- or -+
-    std::string op_str(mol_formula);
-    StringUtils::substitute(op_str, '-', '+');
-    if (StringUtils::hasSubstring(op_str, "++") || StringUtils::hasSuffix(op_str, "+") || StringUtils::hasPrefix(op_str, "+"))
+    const std::string ops_only_plus = StringUtils::substituted(mol_formula, '-', '+');
+    if (StringUtils::hasSubstring(ops_only_plus, "++") || StringUtils::hasSuffix(ops_only_plus, "+") || StringUtils::hasPrefix(ops_only_plus, "+"))
     {
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "+/- operator must be surrounded by a chemical formula. Offending string: ", mol_formula);
     }
 
     // split by + and -
-    op_str = mol_formula;
-    if (StringUtils::has(op_str, '%'))
+    if (StringUtils::has(mol_formula, '%'))
     {
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Character '%' not allowed within chemical formula. Offending string: ", mol_formula);
     }
     // ... we want to keep the - and +, so we add extra chars around, which we use as splitter later
-    StringUtils::substitute(op_str, "-", "%-%");
+    std::string op_str = StringUtils::substituted(mol_formula, "-", "%-%");
     StringUtils::substitute(op_str, "+", "%+%");
     // split while keeping + and - as separate entries
     StringUtils::split(op_str, "%", list);
 
     // some further sanity check if adduct formula is correct
-    std::string m_part(list[0]);
-    // std::cout << m_part.at(m_part.size() - 1) << std::endl;
+    const std::string& m_part = list[0];
 
     if (!StringUtils::hasSuffix(m_part, "M"))
     {
@@ -198,41 +187,27 @@ namespace OpenMS
     EmpiricalFormula ef; // will remain empty if there are no explicit adducts (e.g. 'M;+1')
     for (Size part_idx = 1 /* omit 0 index, since its 'M' */; part_idx < list.size(); ++part_idx)
     {
-      if (list[part_idx] == "+")
+      std::string& formula_str = list[part_idx];
+      if (formula_str == "+" || formula_str == "-")
       {
-        op_plus = true;
+        op_plus = (formula_str == "+");
         continue;
       }
-      else if (list[part_idx] == "-")
-      {
-        op_plus = false;
-        continue;
-      }
-
-      // std::cout << "putting " << tmpvec2[part_idx] << " into a formula with mass ";
 
       // check if formula has got a stoichiometry factor in front
-      std::string formula_str(list[part_idx]);
       int stoichio_factor(1);
-      int idx(0);
+      Size idx(0);
       while (isdigit(formula_str[idx])) ++idx;
       if (idx > 0)
       {
-        stoichio_factor = StringUtils::toInt32(StringUtils::substr(formula_str, 0, idx));
-        formula_str = StringUtils::substr(formula_str, idx, formula_str.size());
+        stoichio_factor = StringUtils::toInt32(formula_str.substr(0, idx));
+        formula_str.erase(0, idx);
       }
 
       EmpiricalFormula ef_part(formula_str);
       OPENMS_LOG_DEBUG << "Adducts: " << stoichio_factor << "*" << formula_str << " == " << stoichio_factor * ef_part.getMonoWeight() << std::endl;
 
-      if (op_plus)
-      {
-        ef += ef_part * stoichio_factor;
-      }
-      else // "-" operator
-      {
-        ef -= ef_part * stoichio_factor;
-      }
+      ef += ef_part * (op_plus ? stoichio_factor : -stoichio_factor);
     }
 
     return AdductInfo(cp_str, ef, charge, mol_multiplier);

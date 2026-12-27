@@ -25,9 +25,6 @@ namespace OpenMS
       The results as well as the initial guess are specified using the struct
           GumbelDistributionFitResult.
 
-      The formula with the fitted parameters can be transformed into a
-      gnuplot formula using getGnuplotFormula() after fitting.
-
           @ingroup Math
       */
     class OPENMS_DLLAPI GumbelDistributionFitter
@@ -48,14 +45,16 @@ public:
         /// scale parameter b
         double b;
 
-        double eval(double x) const;
-        double log_eval_no_normalize(double x) const ;
+        double log_eval_no_normalize(double x) const;
       };
 
       /// Default constructor
       GumbelDistributionFitter();
       /// Destructor
       virtual ~GumbelDistributionFitter();
+
+      GumbelDistributionFitter(const GumbelDistributionFitter&) = delete;
+      GumbelDistributionFitter& operator=(const GumbelDistributionFitter&) = delete;
 
       /// sets the gumbel distribution start parameters a and b for the fitting
       void setInitialParameters(const GumbelDistributionFitResult & result);
@@ -69,26 +68,9 @@ public:
       */
       GumbelDistributionFitResult fit(std::vector<DPosition<2> > & points) const;
 
-      /**
-          @brief Fits a gumbel distribution to the given data x values. Fills a
-          weighted histogram first and generates y values.
-
-          @param[in] x Input x values
-          @param[in] w Input weights
-
-          @exception Exception::UnableToFit is thrown if fitting cannot be performed
-      */
-      GumbelDistributionFitResult fitWeighted(const std::vector<double> & x, const std::vector<double> & w);
-
 protected:
 
       GumbelDistributionFitResult init_param_;
-
-private:
-      /// Copy constructor (not implemented)
-      GumbelDistributionFitter(const GumbelDistributionFitter & rhs);
-      /// assignment operator (not implemented)
-      GumbelDistributionFitter & operator=(const GumbelDistributionFitter & rhs);
     };
   }
 }

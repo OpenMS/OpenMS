@@ -69,11 +69,11 @@ namespace OpenMS
     /**
       @brief Construct a USI from its components.
 
-      @param collection ProteomeXchange dataset identifier or spectral library name
-      @param ms_run Name of the MS run file
-      @param index_type Type of spectrum index (scan, index, or nativeId)
-      @param index Numeric identifier of the spectrum
-      @param interpretation Optional peptide interpretation (sequence/charge)
+      @param[in] collection ProteomeXchange dataset identifier or spectral library name
+      @param[in] ms_run Name of the MS run file
+      @param[in] index_type Type of spectrum index (scan, index, or nativeId)
+      @param[in] index Numeric identifier of the spectrum
+      @param[in] interpretation Optional peptide interpretation (sequence/charge)
     */
     USI(const std::string& collection,
         const std::string& ms_run,
@@ -84,7 +84,7 @@ namespace OpenMS
     /**
       @brief Construct a USI from its string representation.
 
-      @param usi_string Complete USI string to parse
+      @param[in] usi_string Complete USI string to parse
       @throw Exception::ParseError if the USI string is malformed
     */
     explicit USI(const std::string& usi_string);
@@ -136,7 +136,7 @@ namespace OpenMS
 
       Validates that the string follows the USI specification format.
 
-      @param usi_string std::string to validate
+      @param[in] usi_string std::string to validate
       @return True if the string is a valid USI, false otherwise
     */
     static bool isValidUSI(const std::string& usi_string);
@@ -147,7 +147,7 @@ namespace OpenMS
       This is the preferred method when you want to validate and use a USI
       in a single operation, avoiding double-parsing.
 
-      @param usi_string std::string to parse
+      @param[in] usi_string std::string to parse
       @return Parsed USI if valid, std::nullopt otherwise
 
       @code
@@ -213,7 +213,7 @@ namespace OpenMS
     /**
       @brief Parse a USI string and populate this object.
 
-      @param usi_string USI string to parse
+      @param[in] usi_string USI string to parse
       @return True if parsing succeeded, false otherwise
     */
     bool fromString(const std::string& usi_string);
@@ -227,10 +227,10 @@ namespace OpenMS
       This is a convenience method for creating a USI from commonly available
       spectrum information.
 
-      @param dataset_id ProteomeXchange dataset identifier (e.g., "PXD000561")
-      @param filename MS file name (e.g., "sample.mzML")
-      @param scan_number Scan number
-      @param interpretation Optional ProForma interpretation (e.g., "PEPTIDEK/2")
+      @param[in] dataset_id ProteomeXchange dataset identifier (e.g., "PXD000561")
+      @param[in] filename MS file name (e.g., "sample.mzML")
+      @param[in] scan_number Scan number
+      @param[in] interpretation Optional ProForma interpretation (e.g., "PEPTIDEK/2")
       @return Constructed USI object
     */
     static USI createFromScanNumber(const std::string& dataset_id,
@@ -241,9 +241,9 @@ namespace OpenMS
     /**
       @brief Create a USI from a native spectrum identifier.
 
-      @param dataset_id ProteomeXchange dataset identifier
-      @param filename MS file name
-      @param native_id Native spectrum identifier from the instrument
+      @param[in] dataset_id ProteomeXchange dataset identifier
+      @param[in] filename MS file name
+      @param[in] native_id Native spectrum identifier from the instrument
       @return Constructed USI object
     */
     static USI createFromNativeID(const std::string& dataset_id,
@@ -262,7 +262,7 @@ namespace OpenMS
       and index-based native IDs return std::nullopt — callers should use
       nativeIdToUSIIndex() for the full USI-spec-compliant mapping.
 
-      @param native_id Native spectrum identifier
+      @param[in] native_id Native spectrum identifier
       @return Scan number if this is a standard scan format, std::nullopt otherwise
     */
     static std::optional<int> extractScanNumberFromNativeID(const std::string& native_id);
@@ -280,7 +280,7 @@ namespace OpenMS
       - `function=10 process=1 scan=345` → (NATIVEID, "10,1,345")
       - `sample=1 period=1 cycle=2740 experiment=10` → (NATIVEID, "1,1,2740,10")
 
-      @param native_id Native spectrum identifier
+      @param[in] native_id Native spectrum identifier
       @return Pair of (IndexType, index string), or nullopt if native_id is empty
     */
     static std::optional<std::pair<IndexType, std::string>> nativeIdToUSIIndex(const std::string& native_id);
@@ -288,7 +288,7 @@ namespace OpenMS
     /**
       @brief Get the index type string representation.
 
-      @param index_type Index type enum value
+      @param[in] index_type Index type enum value
       @return std::string representation ("scan", "index", or "nativeId")
     */
     static std::string indexTypeToString(IndexType index_type);
@@ -296,7 +296,7 @@ namespace OpenMS
     /**
       @brief Parse index type from string.
 
-      @param type_string std::string representation of index type
+      @param[in] type_string std::string representation of index type
       @return Index type enum value
       @throw Exception::InvalidValue if the string is not a valid index type
     */
@@ -310,7 +310,7 @@ namespace OpenMS
       Example: "/path/to/sample.mzML" -> "sample"
       Example: "file:///C:/data/sample.raw" -> "sample"
 
-      @param filepath Full file path or URI
+      @param[in] filepath Full file path or URI
       @return Root name without path or extension
     */
     static std::string extractBasename(const std::string& filepath);

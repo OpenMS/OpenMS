@@ -69,7 +69,8 @@ public:
      * @param[in] type  Type of the stream (e.g. FILE)
      * @param[in] stream_name Name of the stream (e.g. the file name for a file stream).
      *
-     * @return An integer indicating if the operation was completed successfully (@p value != 1 means a failure occurred).
+     * @return 1 on success; 0 if the stream could not be created (e.g. a file that cannot be opened for writing).
+     *         A stream that could not be created is not registered.
      */
     Int registerStream(StreamType const type, const std::string & stream_name);
 

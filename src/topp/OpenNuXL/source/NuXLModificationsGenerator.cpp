@@ -319,7 +319,7 @@ NuXLModificationMassesResult NuXLModificationsGenerator::initModificationMassesN
         else
         {
           OPENMS_LOG_WARN << "WARNING:\tNucleotide + formula combination: " << nt << "\t\t" << sum_formula.toString() 
-            << " occured several times. Did you specify it multiple times in the ini file?. Will consider skip this entry." << endl;
+            << " occurred several times. Did you specify it multiple times in the ini file?. Will consider skip this entry." << endl;
         }        
       }
     }
@@ -367,7 +367,7 @@ NuXLModificationMassesResult NuXLModificationsGenerator::initModificationMassesN
   // 1) do not contain a cross-linkable nucleotide
   // 2) or contain no cross-linkable nucleotide that is part of the restricted target sequences
   // 3) exceed maximum number of nucleotides
-  // 4) has multiple occurances of lower-case nucleotides/sugars 
+  // 4) has multiple occurrences of lower-case nucleotides/sugars 
   //      - (e.g, "d" may only occur once to model binding to deoxyribose)
 
   // keep track if a sorted nucleotide composition and modification has already been added

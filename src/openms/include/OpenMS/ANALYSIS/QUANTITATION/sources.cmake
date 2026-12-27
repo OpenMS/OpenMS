@@ -11,6 +11,7 @@ IsobaricNormalizer.h
 IsobaricQuantifier.h
 IsobaricQuantifierStatistics.h
 IsobaricQuantitationMethod.h
+IsobaricSpectrumQuantifier.h
 IsotopeLabelingMDVs.h
 ItraqConstants.h
 ItraqEightPlexQuantitationMethod.h

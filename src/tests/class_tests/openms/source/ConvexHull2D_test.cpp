@@ -414,6 +414,39 @@ START_SECTION(([EXTRA] std::hash<ConvexHull2D>))
 }
 END_SECTION
 
+START_SECTION(([EXTRA] encloses() on scan RTs, single scan; compress() ends))
+{
+  ConvexHull2D h;
+  h.addPoints(vec);
+  h.addPoints(vec2); // scans RT 1:[1,3], 3:[1,4], 5:[0,0]
+  TEST_EQUAL(h.encloses(DPosition<2>(1.0, 3.5)), false) // first scan, outside its range
+  TEST_EQUAL(h.encloses(DPosition<2>(1.0, 0.5)), false)
+  TEST_EQUAL(h.encloses(DPosition<2>(5.0, 0.5)), false) // last scan, outside its range
+  // on a middle scan's RT outside its range, the neighbouring scans are interpolated ([0.5,1.5] at RT 3)
+  TEST_EQUAL(h.encloses(DPosition<2>(3.0, 0.7)), true)
+  TEST_EQUAL(h.encloses(DPosition<2>(3.0, 4.5)), false)
+  TEST_EQUAL(h.encloses(DPosition<2>(4.0, 2.0)), true)   // between RT 3 and 5: [0.5, 2.0]
+  TEST_EQUAL(h.encloses(DPosition<2>(4.0, 2.01)), false)
+  TEST_EQUAL(h.encloses(DPosition<2>(4.0, 0.49)), false)
+  ConvexHull2D single;
+  single.addPoint(DPosition<2>(2.0, 10.0));
+  single.addPoint(DPosition<2>(2.0, 12.0));
+  TEST_EQUAL(single.encloses(DPosition<2>(2.0, 11.0)), true)
+  TEST_EQUAL(single.encloses(DPosition<2>(2.0, 12.5)), false)
+  TEST_EQUAL(single.encloses(DPosition<2>(2.1, 11.0)), false)
+  ConvexHull2D c;
+  for (double rt : {1.0, 2.0, 3.0, 4.0, 5.0})
+  {
+    c.addPoint(DPosition<2>(rt, 1.0));
+    c.addPoint(DPosition<2>(rt, 10.0));
+  }
+  TEST_EQUAL(c.compress(), 3)
+  TEST_EQUAL(c.getMapPoints().size(), 2)
+  TEST_REAL_SIMILAR(c.getMapPoints().begin()->first, 1.0)
+  TEST_REAL_SIMILAR(c.getMapPoints().rbegin()->first, 5.0)
+}
+END_SECTION
+
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 END_TEST

@@ -110,7 +110,7 @@ namespace OpenMS
       /// The line number the exception was thrown in
       int line_;
 
-      /// The source file the exception was thrown in
+      /// The function the exception was thrown in
       const char* function_;
 
       /// The name of the exception.

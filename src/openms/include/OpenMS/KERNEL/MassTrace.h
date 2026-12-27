@@ -19,6 +19,7 @@
 #include <vector>
 #include <list>
 #include <map>
+#include <span>
 
 namespace OpenMS
 {
@@ -219,14 +220,9 @@ public:
     /// Returns the length of the trace (as difference in RT)
     double getTraceLength() const
     {
-        double length(0.0);
+      if (trace_peaks_.size() <= 1) return 0.0;
 
-        if (trace_peaks_.size() > 1)
-        {
-            length = std::fabs(trace_peaks_.rbegin()->getRT() - trace_peaks_.begin()->getRT());
-        }
-
-        return length;
+      return std::fabs(trace_peaks_.back().getRT() - trace_peaks_.front().getRT());
     }
 
     std::pair<Size, Size> getFWHMborders() const
@@ -243,13 +239,7 @@ public:
     /// Set smoothed intensities (smoothing is done externally, e.g. by LowessSmoothing).
     void setSmoothedIntensities(const std::vector<double> & db_vec)
     {
-      if (trace_peaks_.size() != db_vec.size())
-      {
-        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-            "Number of smoothed intensities deviates from mass trace size! Aborting...",StringUtils::toStr(db_vec.size()));
-      }
-
-      smoothed_intensities_ = db_vec;
+      setSmoothedIntensities(std::vector<double>(db_vec));
     }
 
     /// Set smoothed intensities, taking over the vector without copying it.
@@ -313,8 +303,6 @@ public:
     /// (but a FWHM range).
     double computeFwhmAreaSmooth() const;
     double computeFwhmArea() const;
-    // double computeFwhmAreaSmoothRobust() const;
-    // double computeFwhmAreaRobust() const;
 
     /**
       @brief Returns the quantitated value of the mass trace according to the configured quantitation method (see setQuantMethod()).
@@ -326,7 +314,7 @@ public:
         - MT_QUANT_MEDIAN: median of the (raw) peak intensities. The @p smoothed flag is ignored in this mode.
         - MT_QUANT_HEIGHT: apex (maximum) intensity (see getMaxIntensity()).
 
-      @param smoothed If true, smoothed intensities are used where applicable (ignored for MT_QUANT_MEDIAN).
+      @param[in] smoothed If true, smoothed intensities are used where applicable (ignored for MT_QUANT_MEDIAN).
     */
     double getIntensity(bool smoothed) const;
 
@@ -335,8 +323,8 @@ public:
 
       As getIntensity(bool), but independent of the method configured with setQuantMethod().
 
-      @param smoothed If true, smoothed intensities are used where applicable (ignored for MT_QUANT_MEDIAN).
-      @param method The quantitation method to use.
+      @param[in] smoothed If true, smoothed intensities are used where applicable (ignored for MT_QUANT_MEDIAN).
+      @param[in] method The quantitation method to use.
 
       @throw Exception::InvalidValue if @p method is SIZE_OF_MT_QUANTMETHOD
     */
@@ -409,6 +397,12 @@ public:
     ///@}
 
 private:
+
+    /// @throw Exception::InvalidValue if the mass trace has no smoothed intensities (see setSmoothedIntensities())
+    void checkSmoothed_() const;
+
+    /// The peaks within the FWHM borders (both inclusive); see estimateFWHM()
+    std::span<const PeakType> fwhmPeaks_() const;
 
     /// Actual MassTrace container for doing centroid calculation, peak width estimation etc.
     std::vector<PeakType> trace_peaks_;

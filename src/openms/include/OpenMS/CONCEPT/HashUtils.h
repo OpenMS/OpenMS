@@ -41,8 +41,8 @@ namespace OpenMS
    * - Simple: Easy to implement and verify
    * - Good distribution: Well-tested for hash table use
    *
-   * @param data Pointer to data bytes
-   * @param size Number of bytes
+   * @param[in] data Pointer to data bytes
+   * @param[in] size Number of bytes
    * @return Hash value (size_t)
    */
   inline std::size_t fnv1a_hash_bytes(const void* data, std::size_t size) noexcept
@@ -64,7 +64,7 @@ namespace OpenMS
    * Consistent alternative to std::hash<std::string> which may vary
    * between standard library implementations.
    *
-   * @param s std::string to hash
+   * @param[in] s std::string to hash
    * @return Hash value
    */
   inline std::size_t fnv1a_hash_string(const std::string& s) noexcept
@@ -81,8 +81,8 @@ namespace OpenMS
    * The constant 0x9e3779b97f4a7c15 is derived from the 64-bit golden ratio
    * (2^64 / phi) and provides good bit mixing properties on 64-bit systems.
    *
-   * @param seed The existing hash value (modified in place)
-   * @param value The new hash value to combine
+   * @param[in,out] seed The existing hash value (modified in place)
+   * @param[in] value The new hash value to combine
    */
   inline void hash_combine(std::size_t& seed, std::size_t value) noexcept
   {
@@ -113,7 +113,7 @@ namespace OpenMS
   /**
    * @brief Hash for a character.
    *
-   * @param c Character to hash
+   * @param[in] c Character to hash
    * @return Hash value (same as fnv1a of single byte)
    */
   inline std::size_t hash_char(char c) noexcept
@@ -135,7 +135,7 @@ namespace OpenMS
    *       bit patterns. This ensures the hash contract is satisfied.
    *
    * @tparam T Must be a floating point type (float, double)
-   * @param value Floating point value to hash
+   * @param[in] value Floating point value to hash
    * @return Hash value
    */
   template<typename T>

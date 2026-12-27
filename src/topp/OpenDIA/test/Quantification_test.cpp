@@ -351,7 +351,7 @@ int main()
       runs[0].superseded.push_back(earlier);
     }
     const auto at = [&](double cut) { return quantify(lib, runs, ReportingOptions {cut, cut, cut}); };
-    const auto strict = at(0.005), standard = at(0.01), loose = at(0.05);
+    const auto strict = at(0.004), standard = at(0.01), loose = at(0.05);
     for (const auto* other : {&strict, &loose})
     {
       check(std::memcmp(other->global_precursor_q.data(), standard.global_precursor_q.data(), standard.global_precursor_q.size() * sizeof(double)) == 0,
@@ -374,7 +374,8 @@ int main()
 
   // Areas follow the reported windows. A transferred target above TRANSFER_Q (run q 0.02, not accepted) whose earlier
   // window (q 0.5) still wins its pair in the statistics: at -report:q 0.05 the precursor report writes the transferred
-  // window, so its area is also the peptide and protein-group area. At 0.01 neither has an area.
+  // window, so its area is also the peptide and protein-group area. The precursor passes the global cut, so its run q is
+  // that of the confident library (1 / 200), not its window q: it also has an area at 0.01, and none at 0.004.
   {
     AnalysisLibrary lib;
     std::vector<RunResult> runs(1);
@@ -400,12 +401,15 @@ int main()
     }
     const auto loose = quantify(lib, runs, ReportingOptions {0.05, 0.05, 0.05});
     const auto standard = quantify(lib, runs, ReportingOptions {0.01, 0.01, 0.01});
+    const auto strict = quantify(lib, runs, ReportingOptions {0.004, 0.004, 0.004});
     near(loose.global_precursor_q[398], 0.005, "area window: the earlier target wins its pair in the statistics");
     check(peptide(loose, 398).runs[0].has_area && peptide(loose, 398).runs[0].area == 7 && protein(loose, 398).runs[0].area == 7,
           "area window: the reported transferred window gives the entity area");
     check(std::memcmp(&peptide(loose, 398).runs[0].q_value, &peptide(standard, 398).runs[0].q_value, sizeof(double)) == 0,
           "area window: entity q unchanged by the cut");
-    check(! peptide(standard, 398).runs[0].has_area, "area window: no area above the cut");
+    check(std::abs(standard.runQ(0, 398, 1.0) - 1.0 / 200) < 1e-7, "area window: run q of the confident library");
+    check(peptide(standard, 398).runs[0].area == 7, "area window: area at the cut");
+    check(! peptide(strict, 398).runs[0].has_area, "area window: no area above the cut");
   }
 
   // Missing decoy distribution is explicitly unavailable, never a tuned fallback.
@@ -447,7 +451,7 @@ int main()
     invalid([&] { quantify(collisions, {}, {1, bad, 1}); }, "invalid peptide cutoff rejected");
     invalid([&] { quantify(collisions, {}, {1, 1, bad}); }, "invalid protein cutoff rejected");
   }
-  invalid([&] { quantify(collisions, {}, {1, 1, 1, "global"}); }, "unsupported matrix context rejected");
+  invalid([&] { quantify(collisions, {}, {1, 1, 1, "bogus"}); }, "unsupported matrix context rejected");
   RunResult bad;
   hit(bad, 0, 10);
   for (double area : {-1.0, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()})

@@ -43,8 +43,12 @@ namespace
   using ArrowIOHelpers::ParquetColumn;
   using Type = ParquetColumn::Type;
 
-  /// Rows of a row group of the QPX files.
+  /// Rows of a batch that one thread fills and converts (Writer::appendColumns()).
   constexpr std::size_t BATCH_SIZE = 4096;
+  /// Rows of a row group of the QPX files (the default maximum of Parquet). The footer has about 10 kB per row group
+  /// (74 feature columns with statistics), and Parquet cannot write a footer of 4 GiB or more: row groups of
+  /// BATCH_SIZE rows reached it at about 1.8 billion windows (84 Orbitrap Astral runs).
+  constexpr std::size_t ROW_GROUP_SIZE = 256 * BATCH_SIZE;
   constexpr const char* IDENTITY = "run_file_name,opendia_precursor_id,opendia_candidate_row";
 
   /// The thread share of this run (RunPool sets it per worker; without a share: the OpenMP maximum).
@@ -234,7 +238,7 @@ namespace
       if (! footer) throw std::runtime_error("OpenDIA QPX: cannot create metadata");
       ParquetWriteConfig config;
       config.compression = ParquetWriteConfig::Compression::ZSTD;
-      config.row_group_size = static_cast<int64_t>(BATCH_SIZE);
+      config.row_group_size = static_cast<int64_t>(ROW_GROUP_SIZE);
       config.threads = threads();
       config.validated = true; // (see the class documentation)
       stream_.emplace(from_path(temporary_), config, footer);
@@ -421,6 +425,33 @@ namespace
       {
         const auto& w = run.windows[begin + i];
         out[i] = outputFeatureId(run.run, std::string(library.precursors.at(w.precursor).id), w.candidate);
+      }
+      catch (...)
+      {
+#pragma omp critical(OpenDIA_QpxIds_error)
+        if (!error) error = std::current_exception();
+      }
+    }
+    if (error) std::rethrow_exception(error);
+    for (const auto id : out)
+      if (! ids.insert(id).second) throw std::runtime_error("OpenDIA QPX: duplicate/colliding candidate feature_id " + std::to_string(id));
+    return out;
+  }
+
+  /// Feature IDs of selected windows [begin, end) in the order they will be written.
+  std::vector<std::int64_t> featureIds(const AnalysisLibrary& library, const RunResult& run,
+                                       const std::vector<std::size_t>& selected, std::size_t begin, std::size_t end,
+                                       std::unordered_set<std::int64_t>& ids)
+  {
+    std::vector<std::int64_t> out(end - begin);
+    std::exception_ptr error;
+#pragma omp parallel for schedule(static) num_threads(SysInfo::ompThreadsOfThisThread())
+    for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(out.size()); ++i)
+    {
+      try
+      {
+        const auto& w = run.windows[selected[begin + static_cast<std::size_t>(i)]];
+        out[static_cast<std::size_t>(i)] = outputFeatureId(run.run, std::string(library.precursors.at(w.precursor).id), w.candidate);
       }
       catch (...)
       {
@@ -712,6 +743,7 @@ void writeQpxDataset(const std::string& directory,
   const auto decoy_prefix = decoyPrefix(quant);
   auto feature_metadata = datasetMetadata("feature");
   feature_metadata["opendia_decoy_accession_prefix"] = decoy_prefix;
+  feature_metadata["opendia_unscored_windows_omitted"] = "true";
   Generation generation;
   Writer feature(to_path(directory) / "opendia.feature.parquet", std::move(fields), "feature", feature_metadata, &generation,
                  QPXFeatureSchema::schema());
@@ -723,14 +755,23 @@ void writeQpxDataset(const std::string& directory,
     std::optional<std::vector<std::string>> gene_names;
     bool parsed = false;
   };
-  // Parsed values only for precursors with a window: a compact slot per used precursor, not a record per library entry.
+  const auto kept = [](float score) { return std::isfinite(score) && score > CrossFitScorer::NOT_KEPT; };
+  // The canonical feature view contains only windows with a final scorer score. The diagnostic candidates view above
+  // retains every candidate, including windows with NOT_KEPT, so no scorer evidence is lost.
+  for (const auto& run : runs)
+  {
+    for (const auto& w : run.windows)
+      if (w.precursor >= library.precursors.size()) throw std::out_of_range("OpenDIA QPX: precursor index out of range");
+  }
+
+  // Parsed values only for precursors with a canonical feature row: a compact slot per used precursor, not a record per library entry.
   constexpr std::uint32_t NO_SLOT = std::numeric_limits<std::uint32_t>::max();
   std::vector<std::uint32_t> slot(library.precursors.size(), NO_SLOT);
   std::vector<std::uint32_t> used_precursors;
   for (const auto& run : runs)
     for (const auto& w : run.windows)
     {
-      if (w.precursor >= library.precursors.size()) throw std::out_of_range("OpenDIA QPX: precursor index out of range");
+      if (!kept(w.score)) continue;
       if (slot[w.precursor] != NO_SLOT) continue;
       slot[w.precursor] = static_cast<std::uint32_t>(used_precursors.size());
       used_precursors.push_back(w.precursor);
@@ -780,7 +821,6 @@ void writeQpxDataset(const std::string& directory,
 #pragma omp parallel for schedule(dynamic, 256)
   for (std::ptrdiff_t g = 0; g < static_cast<std::ptrdiff_t>(quant.protein_groups.size()); ++g)
     group_accessions[g] = groupAccessions(quant.protein_groups[g], decoy_prefix, target_accessions);
-  const auto kept = [](float score) { return std::isfinite(score) && score > CrossFitScorer::NOT_KEPT; };
   // Protein groups with evidence per run (sparse, from the groups' run evidence), so a run visits only its own groups.
   std::vector<std::vector<std::uint32_t>> run_groups(runs.size());
   for (std::size_t g = 0; g < quant.protein_groups.size(); ++g)
@@ -811,14 +851,20 @@ void writeQpxDataset(const std::string& directory,
         pg_id_run[g] = r;
       }
     }
-    for (std::size_t chunk = 0; chunk < run.windows.size(); chunk += CHUNK_SIZE)
+    for (std::size_t raw_chunk = 0; raw_chunk < run.windows.size(); raw_chunk += CHUNK_SIZE)
     {
-      const std::size_t chunk_end = std::min(run.windows.size(), chunk + CHUNK_SIZE);
-      const auto chunk_ids = featureIds(library, run, chunk, chunk_end, ids);
-      const auto window = [&](std::size_t k) -> const RunWindow& { return run.windows[chunk + k]; };
+      const std::size_t raw_end = std::min(run.windows.size(), raw_chunk + CHUNK_SIZE);
+      std::vector<std::size_t> selected;
+      selected.reserve(raw_end - raw_chunk);
+      for (std::size_t i = raw_chunk; i < raw_end; ++i)
+        if (kept(run.windows[i].score)) selected.push_back(i);
+      if (selected.empty()) continue;
+      const auto chunk_ids = featureIds(library, run, selected, 0, selected.size(), ids);
+      const auto window = [&](std::size_t k) -> const RunWindow& { return run.windows[selected[k]]; };
+      const auto window_index = [&](std::size_t k) { return selected[k]; };
       const auto precursor = [&](std::size_t k) -> const AnalysisLibrary::Precursor& { return library.precursors[window(k).precursor]; };
       const auto values = [&](std::size_t k) -> const PrecursorValues& { return precursor_values[slot[window(k).precursor]]; };
-      const auto winner = [&](std::size_t k) { return best[window(k).precursor] == chunk + k; };
+      const auto winner = [&](std::size_t k) { return best[window(k).precursor] == window_index(k); };
       const auto peptide = [&](std::size_t k) -> const QuantifiedEntity* {
         const auto p = window(k).precursor;
         return p < quant.precursor_peptide.size() && quant.precursor_peptide[p] < quant.peptides.size() ? &quant.peptides[quant.precursor_peptide[p]] : nullptr;
@@ -914,7 +960,9 @@ void writeQpxDataset(const std::string& directory,
         {"x_opendia_winner", textColumn([&](std::size_t k) { return std::optional<std::string>(extensionBool(winner(k))); })},
         {"global_qvalue", realColumn([&](std::size_t k) {
            return window(k).precursor < quant.global_precursor_q.size() ? quant.global_precursor_q[window(k).precursor] : nan; })},
-        {"precursor_qvalue", realColumn([&](std::size_t k) { return kept(window(k).score) ? window(k).q_value : nan; })},
+        {"precursor_qvalue", realColumn([&](std::size_t k) {
+           if (! kept(window(k).score)) return nan;
+           return winner(k) ? quant.runQ(r, window(k).precursor, window(k).q_value) : window(k).q_value; })},
         {"peptide_qvalue", realColumn([&](std::size_t k) {
            const auto* e = peptide(k) ? entityRun(*peptide(k), r) : nullptr;
            return e ? e->q_value : nan;
@@ -938,7 +986,7 @@ void writeQpxDataset(const std::string& directory,
            else
              c.int64_lists[i] = {pg_ids[g]};
          })}};
-      feature.appendColumns(chunk_end - chunk, fills);
+      feature.appendColumns(selected.size(), fills);
     }
   }
   std::size_t unparsed_precursors = 0;

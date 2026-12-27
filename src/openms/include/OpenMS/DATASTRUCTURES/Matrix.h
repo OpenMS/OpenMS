@@ -45,14 +45,14 @@ namespace OpenMS
     ///@{
 
     /// Default constructor creates empty matrix
-    Matrix() : rows_(0), cols_(0) {}
+    Matrix() = default;
 
     /**
      * @brief Constructor to create a matrix with specified dimensions and fill value.
      *
-     * @param rows Number of rows in the matrix.
-     * @param cols Number of columns in the matrix.
-     * @param value Initial value to fill the matrix.
+     * @param[in] rows Number of rows in the matrix.
+     * @param[in] cols Number of columns in the matrix.
+     * @param[in] value Initial value to fill the matrix.
      */
     Matrix(Size rows, Size cols, Value value = Value())
       : data_(rows * cols, value), rows_(rows), cols_(cols) {}
@@ -105,7 +105,7 @@ namespace OpenMS
      */
     const Value& getValue(size_t const row, size_t const col) const
     {
-      return data_[col * rows_ + row];  // Column-major
+      return (*this)(row, col);
     }
 
     /**
@@ -119,7 +119,7 @@ namespace OpenMS
      */
     Value& getValue(size_t const row, size_t const col)
     {
-      return data_[col * rows_ + row];  // Column-major
+      return (*this)(row, col);
     }
 
     /**
@@ -133,13 +133,13 @@ namespace OpenMS
      */
     void setValue(size_t const row, size_t const col, const Value& value)
     {
-      data_[col * rows_ + row] = value;  // Column-major
+      (*this)(row, col) = value;
     }
 
     /// Unchecked element access (row, col)
     Value& operator()(size_t row, size_t col)
     {
-      return data_[col * rows_ + row];
+      return data_[col * rows_ + row];  // Column-major
     }
 
     /// Unchecked const element access (row, col)
@@ -306,8 +306,8 @@ namespace OpenMS
 
   private:
     std::vector<Value> data_;  ///< Column-major storage
-    Size rows_;                ///< Number of rows
-    Size cols_;                ///< Number of columns
+    Size rows_ = 0;            ///< Number of rows
+    Size cols_ = 0;            ///< Number of columns
   };
 
 } // namespace OpenMS

@@ -28,6 +28,10 @@ namespace OpenMS
     query parameters of the URI, e.g. s3://bucket/key?region=eu-central-1, or
     s3://bucket/key?endpoint_override=localhost:9000&scheme=http for an S3-compatible server.
 
+    Where supported, @c tls_ca_file_path and @c tls_ca_dir_path in the URI override the corresponding TLS trust locations.
+    On Windows and macOS, Arrow 24 may ignore either option, so supplying a path may not change which CAs are trusted.
+    Outside isolated pyOpenMS wheels, unspecified locations use Arrow's global or default settings.
+
     Needs Arrow with S3 support (as in OpenMS' vcpkg build, arrow[s3]); see isAvailable().
 
     @ingroup Format
@@ -81,10 +85,13 @@ public:
     static std::string readRange(const std::string& uri, Int64 offset, Int64 length);
 
     /**
-      @brief Shuts down Arrow's S3 APIs, which OpenMS sets up when it opens its first S3 URI.
+      @brief Shuts down Arrow's S3 APIs if OpenMS initialized them.
 
-      Call it at the end of a program, after its last S3 access: no S3 URI can be opened afterwards. It does nothing if
-      OpenMS did not set up S3, or if it was shut down already.
+      Call it at the end of a program, after its last S3 access. It does nothing
+      if the runtime was initialized by another library or already shut down.
+      When several libraries use the same shared Arrow runtime, this shuts down
+      S3 for all of them if OpenMS initialized it. Do not call it while another
+      consumer of that runtime still needs S3.
 
       On Linux and macOS, OpenMS calls it at exit as well. On Windows it cannot: the exit handlers of OpenMS.dll run after
       Windows has ended the other threads of the process, and the shutdown of the AWS SDK waits for its threads forever.

@@ -94,13 +94,12 @@ START_SECTION(template <typename SpectrumType> void getSpectrumAlignment(std::ve
   TEST_EQUAL(alignment.size(), 100)
 
   // TODO: write better test scenario
-  PeakSpectrum s3, s4;
   Param p;
   p.setValue("tolerance", 1.01);
   sas1.setParameters(p);
 
-  DTAFile().load(OPENMS_GET_TEST_DATA_PATH("SpectrumAlignment_in1.dta"), s3);
-  DTAFile().load(OPENMS_GET_TEST_DATA_PATH("SpectrumAlignment_in2.dta"), s4);
+  PeakSpectrum s3{{300, 10}, {400, 10}, {500, 10}, {600, 10}, {701, 10}, {702, 10}, {703, 10}, {1100, 10}};
+  PeakSpectrum s4{{301, 10}, {399, 10}, {502, 10}, {601, 10}, {661, 10}, {701.1, 10}, {703, 10}, {999, 10}, {1999, 10}};
 
   sas1.getSpectrumAlignment(alignment, s3, s4);	
 

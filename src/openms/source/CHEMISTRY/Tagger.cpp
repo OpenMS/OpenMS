@@ -13,6 +13,8 @@
 #include <OpenMS/MATH/MathFunctions.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 
+#include <algorithm>
+
 #ifdef _OPENMP
 #include <omp.h>
 #endif
@@ -103,48 +105,39 @@ namespace OpenMS
       mass2aa_[mass] = letter;
     }
 
+    // internal mass of the origin residue carrying the given modification
+    auto modifiedResidueMass = [](const ResidueModification* rm)
+    {
+      Residue r = *(ResidueDB::getInstance()->getResidue(rm->getOrigin()));
+      r.setModification(rm->getId());
+      return r.getMonoWeight(Residue::Internal);
+    };
+
     // for fixed modifications, replace the unmodified residue with the modified one
     for (const auto& mod : fixed_mods)
     {
       const ResidueModification* rm = ModificationsDB::getInstance()->getModification(mod);
-      Residue r = *(ResidueDB::getInstance()->getResidue(rm->getOrigin()));
-      r.setModification(rm->getId());
+      const double mass = modifiedResidueMass(rm);
 
       // remove the unmodified residue
       // this requires searching the map by value, but this is only done once when the Tagger is initialized
-      for (std::map<double, char>::iterator it = mass2aa_.begin(); it != mass2aa_.end(); ++it)
-      {
-        if (it->second == rm->getOrigin())
-        {
-          mass2aa_.erase(it);
-          break;
-        }
-      }
-      const char name = rm->getOrigin();
-      const double mass = r.getMonoWeight(Residue::Internal);
-      mass2aa_[mass] = name;
+      const auto it = std::find_if(mass2aa_.begin(), mass2aa_.end(), [&](const auto& m2a) { return m2a.second == rm->getOrigin(); });
+      if (it != mass2aa_.end()) mass2aa_.erase(it);
+
+      mass2aa_[mass] = rm->getOrigin();
     }
 
     // for variable modifications, add an additional instance of the residue with the modified mass to the list
     for (const auto& mod : var_mods)
     {
       const ResidueModification* rm = ModificationsDB::getInstance()->getModification(mod);
-      Residue r = *(ResidueDB::getInstance()->getResidue(rm->getOrigin()));
-      r.setModification(rm->getId());
-      const char name = rm->getOrigin();
-      const double mass = r.getMonoWeight(Residue::Internal);
-      mass2aa_[mass] = name;
+      mass2aa_[modifiedResidueMass(rm)] = rm->getOrigin();
     }
-    if (tol_is_ppm_)
-    {
-      min_gap_ = mass2aa_.begin()->first - Math::ppmToMass(tolerance_, mass2aa_.begin()->first);
-      max_gap_ = mass2aa_.rbegin()->first + Math::ppmToMass(tolerance_, mass2aa_.rbegin()->first);
-    }
-    else
-    {
-      min_gap_ = mass2aa_.begin()->first - tolerance_;
-      max_gap_ = mass2aa_.rbegin()->first + tolerance_;
-    }
+
+    const double min_mass = mass2aa_.begin()->first;
+    const double max_mass = mass2aa_.rbegin()->first;
+    min_gap_ = min_mass - (tol_is_ppm_ ? Math::ppmToMass(tolerance_, min_mass) : tolerance_);
+    max_gap_ = max_mass + (tol_is_ppm_ ? Math::ppmToMass(tolerance_, max_mass) : tolerance_);
   }
 
   void Tagger::getTag(const std::vector<double>& mzs, std::vector<std::string>& tags) const
@@ -170,11 +163,7 @@ namespace OpenMS
 
     // make tags unique
     sort(tags.begin(), tags.end());
-    auto last_unique_tag = unique(tags.begin(), tags.end());
-    if (last_unique_tag != tags.end())
-    {
-      tags.erase(last_unique_tag, tags.end());
-    }
+    tags.erase(unique(tags.begin(), tags.end()), tags.end());
   }
 
   void Tagger::getTag(const MSSpectrum& spec, std::vector<std::string>& tags) const

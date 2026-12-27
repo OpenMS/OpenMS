@@ -34,10 +34,12 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <deque>
 #include <exception>
 #include <functional>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <string_view>
 #include <unordered_map>
@@ -61,23 +63,31 @@ namespace OpenMS
   // =====================================================================
   Param ProSEAlgorithm::fragmentIndexParameters_(bool electron_ions) const
   {
-    Param p = getParameters();
+    // Only the parameters the FragmentIndex defines, with ProSE's values: ProSE defines every one of them in the
+    // same way, except fragmentIndexParametersNotShared(), which are set below (checked in the constructor,
+    // FragmentIndex::checkSharedParameters()). ProSE's other parameters (calibration, rescoring, PeptDeep, ...)
+    // are its own: passed on, each FragmentIndex::setParameters() warned about every one of them as unknown, for
+    // every index built (several per spectrum file).
+    static const Param fragment_index_defaults = FragmentIndex().getDefaults();
+    Param p = fragment_index_defaults;
+    p.updateExisting(getParameters());
+    // The parameters of fragmentIndexParametersNotShared():
     // FragmentIndex has its own boolean 'decoys' flag {true,false}; ProSE's enum
     // value (auto/generate/ignore) would fail its validation. ProSE builds the
     // decoy-augmented database itself, so the FragmentIndex must never generate.
-    p.remove("decoys");
     p.setValue("decoys", "false");
-    p.remove("decoy_method"); // ProSE's own (the decoys of the database it builds)
-    p.remove("decoy_parity_report");
-    // ions:by_activation is resolved by the caller, which knows the spectra. The c and z+1 ions
+    // ProSE's ions:by_activation is resolved by the caller, which knows the spectra. The c and z+1 ions
     // for electron-activated spectra go into a set of their own, which the other spectra are not
     // matched against (see scoreSpectraAgainstIndex_).
-    p.remove("ions:by_activation");
     p.setValue("ions:electron_ions", electron_ions ? "true" : "false");
-    // annotation-only parameters of ProSE (see annotateIonPriors_)
-    p.remove("annotate:self_trained_ion_priors");
-    p.removeAll("annotate:ion_prior_");
-    p.remove("peptide:protein_mapping"); // ProSE's own (FragmentIndex::getProteinOccurrences() serves it)
+    // ProSE's fragment:min_matched_ions counts the matched ions of the scoring (min_matched_ions_), as Sage's
+    // min_matched_peaks does. The index leaves out the ions of fragment:min_ion_index and those outside the fragment
+    // m/z range, so the same minimum on the index matches asked for that many matches among fewer ions and dropped
+    // sparse spectra before they were scored. The index only ranks the candidates by their matched index ions.
+    // With raw retrieval (fragment:query_spectrum), the minimum is not also accepted on the index matches in the raw
+    // peaks: on sparse low-input spectra such candidates, which match few scored peaks, are mostly wrong (on a 250 pg
+    // Astral run, accepting them as well gave 1,067 PSMs at 1% FDR instead of 1,337).
+    p.setValue("fragment:min_matched_ions", 1);
     return p;
   }
 
@@ -249,6 +259,97 @@ namespace OpenMS
     return n_repeated;
   }
 
+  namespace
+  {
+    /**
+      @brief Refuses a database that already holds reversed decoys which their accessions do not show.
+
+      Such decoys would be searched as targets, so their matches would be reported as identifications, and the decoys
+      generated from them repeat target peptides: with decoy_method 'reverse' about 40 % of the reported PSMs matched
+      both a target and a generated decoy in two test searches, at the cost of correct identifications.
+
+      An entry counts if its sequence is the exact reverse of another entry's (without stop codons at the ends, in
+      either case; repeated entries count once). A
+      sequence that reads the same both ways does not count, nor does one short enough to meet its reverse by chance:
+      the sequences of its length must outnumber the pairs of entries. In a database of targets and their reversed
+      decoys every entry counts; half of them suffice, which leaves room for entries added afterwards. Fewer are only
+      a warning.
+
+      Decoys made in another way (shuffled, reversed per peptide) are not recognised.
+
+      @param[in] db The protein database
+      @param[in] prefix_parameter Name of the parameter that names the decoys, for the message
+      @param[in] repeats_targets The decoys generated from the reversed entries would repeat target peptides
+                                 (those made with decoy_method 'reverse'), for the message
+
+      @throws Exception::InvalidParameter if at least half of the entries are the reverse of another one
+    */
+    void refuseReversedEntries(const std::vector<FASTAFile::FASTAEntry>& db, const std::string& prefix_parameter, bool repeats_targets)
+    {
+      std::unordered_set<std::string_view> accessions; // a repeated entry is searched, and counted, once
+      accessions.reserve(db.size());
+      for (const FASTAFile::FASTAEntry& e : db) { accessions.insert(e.identifier); }
+      Size min_length = 1;
+      const double n_pairs = static_cast<double>(accessions.size()) * static_cast<double>(accessions.size());
+      for (double n_sequences = 20.0; n_sequences <= n_pairs; n_sequences *= 20.0) { ++min_length; }
+
+      // the residues of every entry, as they are searched: without stop codons at the ends, in uppercase
+      std::deque<std::string> uppercase; // (a deque: the views of its strings stay valid)
+      std::vector<std::string_view> residues;
+      residues.reserve(db.size());
+      std::unordered_set<std::string_view> sequences;
+      sequences.reserve(db.size());
+      for (const FASTAFile::FASTAEntry& e : db)
+      {
+        std::string_view v = e.sequence;
+        if (std::any_of(v.begin(), v.end(), [](char c) { return c >= 'a' && c <= 'z'; }))
+        {
+          uppercase.push_back(e.sequence);
+          StringUtils::toUpper(uppercase.back());
+          v = uppercase.back();
+        }
+        while (!v.empty() && v.front() == '*') { v.remove_prefix(1); }
+        while (!v.empty() && v.back() == '*') { v.remove_suffix(1); }
+        residues.push_back(v);
+        if (v.size() >= min_length) { sequences.insert(v); }
+      }
+      std::unordered_set<std::string_view> reversed_entries; // their accessions
+      std::string example; // the last one: decoys mostly follow their targets
+      std::string reversed;
+      for (Size i = 0; i < db.size(); ++i)
+      {
+        if (residues[i].size() < min_length) { continue; }
+        reversed.assign(residues[i].rbegin(), residues[i].rend());
+        if (reversed != residues[i] && sequences.contains(reversed))
+        {
+          reversed_entries.insert(db[i].identifier);
+          example = db[i].identifier;
+        }
+      }
+      const Size n_reversed = reversed_entries.size();
+      if (n_reversed == 0) { return; }
+
+      const std::string found = StringUtils::toStr(n_reversed) + " of " + StringUtils::toStr(accessions.size())
+        + " entries of the protein database are the exact reverse of another entry (e.g. '" + example + "')";
+      const std::string remedy = "Set '" + prefix_parameter + "' to the prefix or suffix that marks the decoys, or use a "
+        "database without decoys.";
+      if (2 * n_reversed >= accessions.size())
+      {
+        throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+          found + ": it already contains decoys, but not under a name that ProSE knows. They would be searched and reported "
+          "as targets" + (repeats_targets ? ", and the decoys generated from them would repeat target peptides. " : ". ") + remedy);
+      }
+      OPENMS_LOG_WARN << "[ProSE] " << found << ". If these are decoys, they are searched and reported as "
+                      << "targets. " << remedy << std::endl;
+    }
+  }
+
+  bool ProSEAlgorithm::generatesWithKeepTermini_() const
+  {
+    return decoy_keep_termini_ && peptide_enzyme_specificity_ == EnzymaticDigestion::SPEC_FULL
+           && enzyme_ != EnzymaticDigestion::UnspecificCleavage && enzyme_ != EnzymaticDigestion::NoCleavage;
+  }
+
   ProSEAlgorithm::DecoyStrategy_
   ProSEAlgorithm::resolveDecoyStrategy_(const std::vector<FASTAFile::FASTAEntry>& db) const
   {
@@ -286,6 +387,9 @@ namespace OpenMS
     {
       n_decoys = countDecoyEntries_(db, ext_string, ext_is_prefix);
     }
+
+    // Decoys would be generated from all entries: they must not hold decoys under a name that is not known above.
+    if (!existing && decoy_mode_ != DecoyMode_::IGNORE) { refuseReversedEntries(db, paramName_("decoy_prefix"), !generatesWithKeepTermini_()); }
 
     DecoyStrategy_ s;
     switch (decoy_mode_)
@@ -577,10 +681,7 @@ namespace OpenMS
       DecoyGenerator decoy_generator;
       const size_t old_size = db.size();
       db.reserve(old_size * 2);
-      // decoy_method 'keep_termini' (fully specific digestion only: the candidates are unions of whole segments; otherwise
-      // 'reverse')
-      const bool keep_termini = decoy_keep_termini_ && peptide_enzyme_specificity_ == EnzymaticDigestion::SPEC_FULL
-                                && enzyme_ != EnzymaticDigestion::UnspecificCleavage && enzyme_ != EnzymaticDigestion::NoCleavage;
+      const bool keep_termini = generatesWithKeepTermini_();
       if (decoy_keep_termini_ && !keep_termini)
       {
         OPENMS_LOG_WARN << "[ProSE] decoy_method keep_termini needs a fully specific digestion with a cleaving enzyme; "
@@ -933,9 +1034,28 @@ namespace OpenMS
       std::vector<std::vector<AnnotatedHit_>>& annotated_hits,
       std::vector<CandidatePoolStats_>& pool_stats,
       const std::string& progress_label,
-      const PeakMap* query_spectra) const
+      const PeakMap* query_spectra,
+      const std::vector<FASTAFile::FASTAEntry>* full_db,
+      Size offset, const ScanRoute_* route) const
   {
-    if (pool_stats.size() != annotated_hits.size())
+    if (route && (!full_db || &db != full_db || offset != 0 || route->order.size() != route->final_visit.size()))
+    {
+      throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Invalid mass partition coordinates or scan route");
+    }
+    if (full_db && !route)
+    {
+      if (offset > full_db->size() || db.size() > full_db->size() - offset ||
+          (!db.empty() && (db.front().identifier != (*full_db)[offset].identifier ||
+                           db.back().identifier != (*full_db)[offset + db.size() - 1].identifier)))
+      {
+        throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Protein partition does not match the full database");
+      }
+      if (offset == 0 && std::any_of(pool_stats.begin(), pool_stats.end(), [](const auto& stats) { return !stats.shortlist.empty(); }))
+      {
+        throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "First protein partition requires empty candidate shortlists");
+      }
+    }
+    if (pool_stats.size() != annotated_hits.size() || pool_stats.size() != spectra.size())
     {
       throw Exception::InvalidSize(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, pool_stats.size(),
         "Candidate-pool statistics must hold one entry per spectrum.");
@@ -951,7 +1071,10 @@ namespace OpenMS
     std::atomic<int> scoring_threads{0}; // the team of the first region, for the log (see the end)
     const double proton_mass_u = Constants::PROTON_MASS_U;
     const Size keep = std::max(searchTopHits_(), Size(2)); // keep ≥2 for delta score
-    const bool deduplicate_chunks = param_.getValue("peptide:deduplicate").toBool() && database_chunk_size_ > 0;
+    std::optional<FragmentIndex::ChunkMerger> merger;
+    if (full_db && !fi.isPeptideMassMode()) merger.emplace(fi, *full_db, offset);
+    const bool last_chunk = full_db && offset + db.size() == full_db->size();
+    const bool deduplicate_chunks = full_db && !merger && param_.getValue("peptide:deduplicate").toBool();
 
     // An exception on a worker thread (a modification AASequence rejects, a scorer's parameter check, ...) must not
     // leave the parallel region, which would terminate the process. The one of the SMALLEST failing scan index is
@@ -959,12 +1082,13 @@ namespace OpenMS
     // it are still scored (to find an earlier failure); every other spectrum is skipped. (Spectra after the failing one
     // that came earlier in the scoring order may have been scored: the results are discarded with the exception.)
     std::exception_ptr scoring_error;
-    const SignedSize n_spectra = static_cast<SignedSize>(spectra.size());
-    std::atomic<SignedSize> first_failed{n_spectra};
+    const SignedSize n_spectra = static_cast<SignedSize>(route ? route->order.size() : spectra.size());
+    std::atomic<SignedSize> first_failed{static_cast<SignedSize>(spectra.size())};
     // The spectra are scored in the order of their precursor mass (scoringOrder_()): neighbouring iterations then probe
     // the same precursor-window slices of the fragment index, which stay in the caches. Every spectrum is scored on its
     // own and its results go to its scan index: the same results in any order.
-    const std::vector<SignedSize> order = scoringOrder_(spectra, query_spectra);
+    const auto local_order = route ? std::vector<SignedSize>{} : scoringOrder_(spectra, query_spectra);
+    const auto& order = route ? route->order : local_order;
     // While a background read lends threads of this thread, in slices, between which this thread takes them back once
     // the read has ended (see BackgroundSpectra). The slices run over positions in the scoring order.
     const SignedSize slice = readLendsThreads() ? std::max<SignedSize>(1, (n_spectra + 15) / 16) : std::max<SignedSize>(1, n_spectra);
@@ -978,12 +1102,15 @@ namespace OpenMS
     // grows with the mass, so the last chunks of the ascending-mass order left the other threads idle (at 64 threads the
     // last 2 of 10 s ran on 37 -> 12 cores): one spectrum per chunk then, the dispatch costs nothing against such spectra.
 #ifdef _OPENMP
+    // A small mass slice can hold very different numbers of candidate peptides per scan.
+    // Finer scheduling reduces idle threads at the heavy end while preserving contiguous work.
+    const bool fine = route && route->scheduled;
     const int chunk = fi.isPeptideMassMode() ? 1 : static_cast<int>(std::clamp<SignedSize>(
-      (slice_end - slice_begin) / (SignedSize(8) * std::max(1, omp_get_max_threads())), 1, 64));
+      (slice_end - slice_begin) / (SignedSize(fine ? 16 : 8) * std::max(1, omp_get_max_threads())), 1, fine ? 16 : 64));
 #else
     [[maybe_unused]] const int chunk = 1; // (only the OpenMP directive uses it)
 #endif
-#pragma omp parallel for schedule(dynamic, chunk) default(none) shared(annotated_hits, pool_stats, query_spectra, count_spectra, scoring_threads, fi, generators, db, fragment_mass_tolerance_unit_ppm, spectra, open_search_mode, proton_mass_u, effective_fragment_tol, keep, deduplicate_chunks, scoring_error, first_failed, order, slice_begin, slice_end, chunk)
+#pragma omp parallel for schedule(dynamic, chunk) default(none) shared(annotated_hits, pool_stats, query_spectra, count_spectra, scoring_threads, fi, generators, db, fragment_mass_tolerance_unit_ppm, spectra, open_search_mode, proton_mass_u, effective_fragment_tol, keep, deduplicate_chunks, merger, last_chunk, route, full_db, scoring_error, first_failed, order, slice_begin, slice_end, chunk)
     for (SignedSize position = slice_begin; position < slice_end; ++position)
     {
       const SignedSize scan_index = order[position];
@@ -1009,8 +1136,26 @@ namespace OpenMS
       // ions:by_activation: only electron-activated spectra are matched against the c and z+1 ions,
       // so that these ions do not change which candidates the other spectra keep
       const MSSpectrum& query = query_spectra != nullptr ? (*query_spectra)[scan_index] : exp_spectrum;
+      if (merger) top_sms.match_floor = merger->floor(pool_stats[scan_index].shortlist);
       fi.querySpectrum(query, db, top_sms, generators.electronIons(exp_spectrum));
 
+      auto& shortlist = pool_stats[scan_index].shortlist;
+      if (merger)
+      {
+        merger->merge(top_sms, shortlist);
+        if (route ? !route->final_visit[position] : !last_chunk) continue;
+        // Score only after the final query, with the same ion series, tolerances and pool features
+        // as a one-index search. Chunked protein mapping is performed against the full FASTA.
+        top_sms.clear();
+        for (const auto& candidate : shortlist)
+        {
+          auto& hit = top_sms.hits_.emplace_back();
+          hit.peptide_idx_ = top_sms.hits_.size() - 1;
+          hit.precursor_charge_ = candidate.charge;
+          hit.isotope_error_ = candidate.isotope;
+          hit.num_matched_ = candidate.matches;
+        }
+      }
       const bool peptide_mass_mode = fi.isPeptideMassMode();
 
       // Reused across the candidates of this spectrum and, per thread, across spectra. Avoids per-candidate heap
@@ -1023,13 +1168,13 @@ namespace OpenMS
 
       for (const auto& sms : top_sms.hits_)
       {
-        const FragmentIndex::Peptide& sms_pep = fi.getPeptides()[sms.peptide_idx_];
+        const FragmentIndex::Peptide& sms_pep = merger ? shortlist[sms.peptide_idx_].peptide : fi.getPeptides()[sms.peptide_idx_];
 
         // Peptide-mass mode: the candidate is the prefix of the mother, with the variable modifications, that the index
         // matched to the precursor
         AASequence mod_candidate = peptide_mass_mode
           ? fi.reconstructRealizedSubSequence(sms_pep, db, sms.realized_length_, sms.subset_bitmask_)
-          : fi.reconstructModifiedSequence(sms_pep, db);
+          : fi.reconstructModifiedSequence(sms_pep, merger ? *full_db : db);
 
         // Index construction already removes repeated occurrences within a
         // chunk. Across chunks, skip the same hypothesis before updating either
@@ -1075,9 +1220,13 @@ namespace OpenMS
         // space, so a candidate that scored 0 (no fragment matched) still counts
         // and still belongs in the null distribution the z-score is measured against.
         // Each scan_index is owned by exactly one thread, so this needs no guard.
-        pool_stats[scan_index].add(score);
+        // fragment:min_matched_ions over all scored ions (the index matched only some of them; see
+        // fragmentIndexParameters_()). A candidate below it stays in the pool's distribution but is not its best or
+        // runner-up: it cannot be reported.
+        const bool reportable = detail.matched_prefix_ions + detail.matched_suffix_ions >= min_matched_ions_;
+        pool_stats[scan_index].add(score, mod_candidate, reportable);
 
-        if (score == 0) continue;
+        if (score == 0 || ! reportable) continue;
 
         AnnotatedHit_ ah;
         ah.sequence = std::move(mod_candidate);
@@ -1103,6 +1252,8 @@ namespace OpenMS
 
         annotated_hits[scan_index].push_back(std::move(ah));
       }
+
+      if (merger) std::vector<FragmentIndex::RankedPeptide>().swap(shortlist);
 
       // Prune to top-N per spectrum to bound memory: up to
       // scoring:max_candidates_per_spectrum hits (each owning a heap AASequence)
@@ -1540,27 +1691,8 @@ namespace OpenMS
       scoreSpectraAgainstIndex_(spectra, chunk_fi, chunk_db, generators,
                                 effective_fragment_tol, fragment_mass_tolerance_unit_ppm,
                                 open_search_mode, annotated_hits, pool_stats,
-                                "Scoring chunk " + StringUtils::toStr(chunk_idx) + "...", query_ptr);
+                                "Scoring chunk " + StringUtils::toStr(chunk_idx) + "...", query_ptr, &full_db, start);
 
-      // Prune to top-N per spectrum after each chunk to bound memory growth.
-      // Without this, K chunks × T candidates per spectrum could accumulate
-      // K*T hits before postProcessHits_ truncates — problematic for 100M+
-      // peptide databases with many chunks. The pruning is correct because
-      // scores are independent across chunks: a hit that fails to place in the
-      // current top-N cannot improve when more chunks are added.
-      const Size keep = std::max(searchTopHits_(), Size(2)); // keep ≥2 for delta score
-#pragma omp parallel for default(none) shared(annotated_hits, keep)
-      for (SignedSize si = 0; si < (SignedSize)annotated_hits.size(); ++si)
-      {
-        if (annotated_hits[si].size() > keep)
-        {
-          std::partial_sort(annotated_hits[si].begin(),
-                            annotated_hits[si].begin() + keep,
-                            annotated_hits[si].end(),
-                            AnnotatedHit_::hasBetterScore);
-          annotated_hits[si].resize(keep);
-        }
-      }
     } // end chunk loop
     query_spectra.clear(true);
     for (auto& stats : pool_stats)

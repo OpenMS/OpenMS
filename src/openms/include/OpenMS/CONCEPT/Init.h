@@ -9,15 +9,6 @@
 #pragma once
 
 #include <OpenMS/config.h>
-#include <OpenMS/CONCEPT/Exception.h>
-
-/**
-    @brief Initialization procedures
-
-    Part of the library needs to be initialized to be used properly, these
-    procedures need to be run at startup (and preferably only once).
-
-*/
 
 namespace OpenMS::Internal
 {

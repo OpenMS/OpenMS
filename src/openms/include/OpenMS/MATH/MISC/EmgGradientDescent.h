@@ -107,6 +107,9 @@ public:
       @param[out] output_peak Output peak
       @param[in] left_pos RT or MZ value of the first point of interest
       @param[in] right_pos RT or MZ value of the last point of interest
+
+      @exception Exception::InvalidRange if @p left_pos > @p right_pos (both non-zero)
+      @exception Exception::SizeUnderflow if no point lies within the selected range
     */
     template <typename PeakContainerT>
     void fitEMGPeakModel(
@@ -127,6 +130,8 @@ public:
       @param[out] best_tau `tau` (exponent relaxation time) parameter
 
       @return The number of iterations necessary to reach the best values for the parameters
+
+      @exception Exception::SizeUnderflow if @p xs is empty
     */
     UInt estimateEmgParameters(
       const std::vector<double>& xs,
@@ -420,7 +425,7 @@ private:
     ) const;
 
     /// Alias for OpenMS::Constants:PI
-    const double PI = OpenMS::Constants::PI;
+    static inline const double PI = OpenMS::Constants::PI;
 
     /**
       Level of debug information to print to the terminal

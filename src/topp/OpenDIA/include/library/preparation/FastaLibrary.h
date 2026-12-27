@@ -180,6 +180,7 @@ namespace OpenMS::OpenDIA::Preparation
     float nce = 30.0f;
     bool predict_im = false;
     int threads = 4;
+    std::string store;             ///< Prediction store root (PredictionStore.h); empty = no store.
   };
 
   /// The resolved path of PeptDeep model @p name ("peptdeep_rt_dynamic.onnx") for @p settings.

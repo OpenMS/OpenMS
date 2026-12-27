@@ -11,6 +11,10 @@
 
 ///////////////////////////
 #include <OpenMS/ANALYSIS/ID/EntrapmentEvaluation.h>
+#include <OpenMS/ANALYSIS/ID/FalseDiscoveryRate.h>
+#include <OpenMS/CONCEPT/Constants.h>
+#include <OpenMS/DATASTRUCTURES/StringUtils.h>
+#include <OpenMS/PROCESSING/ID/IDFilter.h>
 
 #include <cmath>
 #include <limits>
@@ -21,6 +25,8 @@
 #include <OpenMS/METADATA/PeptideEvidence.h>
 #include <OpenMS/METADATA/PeptideHit.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
+#include <OpenMS/METADATA/ProteinHit.h>
+#include <OpenMS/METADATA/ProteinIdentification.h>
 
 using namespace OpenMS;
 using namespace std;
@@ -286,4 +292,165 @@ START_SECTION((static std::unordered_set<std::string> targetPeptides(const std::
 END_SECTION
 
 /////////////////////////////////////////////////////////////
+START_SECTION((static double estimateProteinTERatio(const std::vector<FASTAFile::FASTAEntry>& db, const std::string& entrapment_prefix, const std::string& decoy_string, bool decoy_is_prefix)))
+{
+  std::vector<FASTAFile::FASTAEntry> db = {
+    {"P1", "", "PEPTIDEK"}, {"P2", "", "PEPTIDER"}, {"P3", "", "PEPTIDEA"}, {"ENTRAP_P1", "", "PEPTIDEK"},
+    {"DECOY_P1", "", "KEDITPEP"}, {"DECOY_ENTRAP_P1", "", "KEDITPEP"}};
+  TEST_REAL_SIMILAR(EntrapmentEvaluation::estimateProteinTERatio(db, "ENTRAP_", "DECOY_", true), 3.0)
+  db.pop_back();
+  db.pop_back();
+  db.pop_back();
+  // no entrapment proteins
+  TEST_REAL_SIMILAR(EntrapmentEvaluation::estimateProteinTERatio(db, "ENTRAP_", "DECOY_", true), 1.0)
+}
+END_SECTION
+
+START_SECTION((static bool hasProteinQValues(const ProteinIdentification& prot_id)))
+{
+  ProteinIdentification prot_id;
+  prot_id.setScoreType("Posterior Probability");
+  ProteinHit hit;
+  hit.setAccession("P1");
+  prot_id.insertHit(hit);
+  TEST_EQUAL(EntrapmentEvaluation::hasProteinQValues(prot_id), false)
+  prot_id.getHits()[0].setMetaValue("q-value", 0.01);
+  TEST_EQUAL(EntrapmentEvaluation::hasProteinQValues(prot_id), true)
+  prot_id.getHits()[0].removeMetaValue("q-value");
+  prot_id.setScoreType("q-value");
+  TEST_EQUAL(EntrapmentEvaluation::hasProteinQValues(prot_id), true)
+}
+END_SECTION
+
+START_SECTION((static bool hasProteinGroupQValues(const ProteinIdentification& prot_id)))
+{
+  // an inference result: posterior probabilities for proteins and groups
+  ProteinIdentification run;
+  run.setIdentifier("run");
+  run.setScoreType("Posterior Probability");
+  run.setHigherScoreBetter(true);
+  const std::vector<std::pair<std::string, double>> hits {
+    {"P1", 0.999}, {"P2", 0.99}, {"P3", 0.9}, {"P4", 0.5}, {"DECOY_P1", 0.4}, {"P5", 0.3}, {"DECOY_P2", 0.1}};
+  for (const auto& [acc, p] : hits)
+  {
+    ProteinHit hit;
+    hit.setAccession(acc);
+    hit.setScore(p);
+    hit.setTargetDecoyType(StringUtils::hasPrefix(acc, "DECOY_") ? ProteinHit::TargetDecoyType::DECOY : ProteinHit::TargetDecoyType::TARGET);
+    run.insertHit(hit);
+  }
+  for (const auto& [acc, p] : hits)
+  {
+    ProteinIdentification::ProteinGroup g;
+    g.accessions = {acc};
+    g.probability = p;
+    run.getIndistinguishableProteins().push_back(g);
+  }
+  TEST_EQUAL(EntrapmentEvaluation::hasProteinGroupQValues(run), false)
+
+  // regression: an FDR on the protein hits only makes the protein score type a q-value, but keeps the group
+  // posteriors. Read as q-values, they would accept the group with posterior 0.001 and reject the one with 0.999.
+  FalseDiscoveryRate fdr;
+  ProteinIdentification proteins_only = run;
+  fdr.applyBasic(proteins_only, false);
+  TEST_EQUAL(proteins_only.getScoreType(), "q-value")
+  TEST_EQUAL(EntrapmentEvaluation::hasProteinQValues(proteins_only), true)
+  TEST_REAL_SIMILAR(proteins_only.getIndistinguishableProteins()[0].probability, 0.999)
+  TEST_EQUAL(EntrapmentEvaluation::hasProteinGroupQValues(proteins_only), false)
+  TEST_EXCEPTION(Exception::MissingInformation, EntrapmentEvaluation::evaluateProteins(proteins_only, 0.01, "ENTRAP_", 1.0, EntrapmentEvaluation::ProteinLevel::PROTEIN_GROUP, "DECOY_", true))
+  // the protein level is fine
+  // (q-values are (D+1)/T: 1/4 for the four targets above the first decoy)
+  auto r = EntrapmentEvaluation::evaluateProteins(proteins_only, 0.25, "ENTRAP_", 1.0, EntrapmentEvaluation::ProteinLevel::PROTEIN, "DECOY_", true);
+  TEST_EQUAL(r.accepted, 4)
+
+  // with groups, FalseDiscoveryRate records that the group scores are q-values (basic and picked FDR)
+  ProteinIdentification with_groups = run;
+  fdr.applyBasic(with_groups, true);
+  TEST_EQUAL(with_groups.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE, "").toString(), "q-value")
+  TEST_EQUAL(EntrapmentEvaluation::hasProteinGroupQValues(with_groups), true)
+  TEST_REAL_SIMILAR(with_groups.getIndistinguishableProteins()[0].probability, 0.25)
+  r = EntrapmentEvaluation::evaluateProteins(with_groups, 0.25, "ENTRAP_", 1.0, EntrapmentEvaluation::ProteinLevel::PROTEIN_GROUP, "DECOY_", true);
+  TEST_EQUAL(r.accepted, 4) // the four target groups above the first decoy
+  ProteinIdentification picked = run;
+  fdr.applyPickedProteinFDR(picked, "DECOY_", true, true);
+  TEST_EQUAL(EntrapmentEvaluation::hasProteinGroupQValues(picked), true)
+
+  // rebuilding the groups (e.g. a new inference) forgets the group score type
+  IDFilter::removeGroupScoreThreshold(with_groups);
+  TEST_EQUAL(EntrapmentEvaluation::hasProteinGroupQValues(with_groups), false)
+  // no groups: nothing to evaluate
+  picked.getIndistinguishableProteins().clear();
+  TEST_EQUAL(EntrapmentEvaluation::hasProteinGroupQValues(picked), false)
+}
+END_SECTION
+
+START_SECTION((static Result evaluateProteins(const ProteinIdentification& prot_id, double q_threshold, const std::string& entrapment_prefix, double te_ratio, ProteinLevel level = ProteinLevel::PROTEIN, const std::string& decoy_string = "", bool decoy_is_prefix = true)))
+{
+  // q-values as main score, as FalseDiscoveryRate writes them
+  ProteinIdentification prot_id;
+  prot_id.setScoreType("q-value");
+  prot_id.setHigherScoreBetter(false);
+  auto addHit = [&](const std::string& acc, double q, bool decoy = false)
+  {
+    ProteinHit hit;
+    hit.setAccession(acc);
+    hit.setScore(q);
+    hit.setTargetDecoyType(decoy ? ProteinHit::TargetDecoyType::DECOY : ProteinHit::TargetDecoyType::TARGET);
+    prot_id.insertHit(hit);
+  };
+  addHit("P1", 0.001);
+  addHit("P2", 0.001);
+  addHit("P3", 0.004);
+  addHit("ENTRAP_P1", 0.004);
+  addHit("ENTRAP_P2", 0.02);
+  addHit("DECOY_P3", 0.004, true);
+  addHit("DECOY_P4", 0.004); // decoy by accession only
+
+  auto r = EntrapmentEvaluation::evaluateProteins(prot_id, 0.01, "ENTRAP_", 1.0, EntrapmentEvaluation::ProteinLevel::PROTEIN, "DECOY_", true);
+  TEST_EQUAL(r.accepted, 4)
+  TEST_EQUAL(r.entrapment, 1)
+  TEST_REAL_SIMILAR(r.lowerBoundFDP(), 0.25)
+  TEST_REAL_SIMILAR(r.combinedFDP(), 0.5)
+  TEST_EQUAL(r.paired, false)
+  r = EntrapmentEvaluation::evaluateProteins(prot_id, 0.05, "ENTRAP_", 2.0, EntrapmentEvaluation::ProteinLevel::PROTEIN, "DECOY_", true);
+  TEST_EQUAL(r.accepted, 5)
+  TEST_EQUAL(r.entrapment, 2)
+  TEST_REAL_SIMILAR(r.combinedFDP(), 1.2)
+  TEST_REAL_SIMILAR(r.te_ratio, 2.0)
+
+  // groups: entrapment only if all non-decoy members are entrapment
+  ProteinIdentification::ProteinGroup g1, g2, g3, g4, g5;
+  g1.probability = 0.001; g1.accessions = {"P1", "P2"};
+  g2.probability = 0.004; g2.accessions = {"ENTRAP_P1", "P3"};       // mixed: target
+  g3.probability = 0.004; g3.accessions = {"ENTRAP_P1", "DECOY_P3"}; // entrapment (decoy member ignored)
+  g4.probability = 0.004; g4.accessions = {"DECOY_P3"};              // decoy only: skipped
+  g5.probability = 0.02;  g5.accessions = {"ENTRAP_P2"};
+  prot_id.getIndistinguishableProteins() = {g1, g2, g3, g4, g5};
+  // the protein score type does not say what the group scores are: without the recorded group score type, no groups
+  TEST_EXCEPTION(Exception::MissingInformation, EntrapmentEvaluation::evaluateProteins(prot_id, 0.01, "ENTRAP_", 1.0, EntrapmentEvaluation::ProteinLevel::PROTEIN_GROUP, "DECOY_", true))
+  prot_id.setMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE, "q-value");
+  r = EntrapmentEvaluation::evaluateProteins(prot_id, 0.01, "ENTRAP_", 1.0, EntrapmentEvaluation::ProteinLevel::PROTEIN_GROUP, "DECOY_", true);
+  TEST_EQUAL(r.accepted, 3)
+  TEST_EQUAL(r.entrapment, 1)
+  r = EntrapmentEvaluation::evaluateProteins(prot_id, 0.05, "ENTRAP_", 1.0, EntrapmentEvaluation::ProteinLevel::PROTEIN_GROUP, "DECOY_", true);
+  TEST_EQUAL(r.accepted, 4)
+  TEST_EQUAL(r.entrapment, 2)
+
+  // q-values as meta values: proteins work, groups have none
+  ProteinIdentification pp;
+  pp.setScoreType("Posterior Probability");
+  ProteinHit h;
+  h.setAccession("ENTRAP_P1");
+  h.setScore(0.99);
+  h.setMetaValue("q-value", 0.001);
+  pp.insertHit(h);
+  r = EntrapmentEvaluation::evaluateProteins(pp, 0.01, "ENTRAP_", 1.0);
+  TEST_EQUAL(r.accepted, 1)
+  TEST_EQUAL(r.entrapment, 1)
+  TEST_EXCEPTION(Exception::MissingInformation, EntrapmentEvaluation::evaluateProteins(pp, 0.01, "ENTRAP_", 1.0, EntrapmentEvaluation::ProteinLevel::PROTEIN_GROUP))
+  pp.getHits()[0].removeMetaValue("q-value");
+  TEST_EXCEPTION(Exception::MissingInformation, EntrapmentEvaluation::evaluateProteins(pp, 0.01, "ENTRAP_", 1.0))
+}
+END_SECTION
+
 END_TEST

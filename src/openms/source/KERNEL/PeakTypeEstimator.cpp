@@ -7,11 +7,3 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/KERNEL/PeakTypeEstimator.h>
-
-
-using namespace std;
-
-namespace OpenMS
-{
-
-} // namespace OpenMS

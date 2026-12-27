@@ -9,6 +9,7 @@
 #include <OpenMS/FORMAT/MSExperimentArrowExport.h>
 
 #include <OpenMS/FORMAT/ArrowSchemaRegistry.h>
+#include <OpenMS/FORMAT/ArrowTableStream.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/IONMOBILITY/IMTypes.h>
@@ -1076,6 +1077,18 @@ std::vector<std::string> MSExperimentArrowExport::getChromatogramArrowColumnName
   return columns;
 }
 
+
+ArrowTableStream::Ptr ArrowTableStream::exportSpectra(
+  const MSExperiment& experiment, const ArrowSpectraExportConfig& config)
+{
+  return exportTable_(exportSpectraToArrow(experiment, config));
+}
+
+ArrowTableStream::Ptr ArrowTableStream::exportChromatograms(
+  const MSExperiment& experiment, const ArrowChromatogramExportConfig& config)
+{
+  return exportTable_(exportChromatogramsToArrow(experiment, config));
+}
 
 bool MSExperimentArrowExport::exportSpectraToArrowCDataInterface(
   const MSExperiment& exp,

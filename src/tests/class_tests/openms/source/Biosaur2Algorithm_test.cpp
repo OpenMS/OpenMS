@@ -243,35 +243,23 @@ START_SECTION(void run(FeatureMap& feature_map))
   // Create a few spectra
   for (int i = 0; i < 10; ++i)
   {
-    MSSpectrum spec;
+    MSSpectrum spec{
+      // Monoisotopic peak at 1000.0
+      {1000.0, 10000.0},
+      // Isotope 1 at 1001.003355 (approx +1.003355 Da)
+      // We add a "noise" peak very close to it, but with lower intensity
+      // to see if the algorithm picks the correct one (higher intensity)
+      // or just the first one it encounters.
+      // Correct isotope peak
+      {1001.003355, 6000.0}, // High intensity
+      // Distracting peak (noise) slightly shifted but within tolerance
+      // Let's say tolerance is 20ppm.
+      // 20 ppm at 1000 m/z is 0.02 Da.
+      // So we put a peak at 1001.003355 - 0.01 = 1000.993355
+      {1000.993355, 100.0} // Low intensity
+    };
     spec.setRT(i * 1.0);
     spec.setMSLevel(1);
-    
-    // Monoisotopic peak at 1000.0
-    Peak1D p1;
-    p1.setMZ(1000.0);
-    p1.setIntensity(10000.0);
-    spec.push_back(p1);
-
-    // Isotope 1 at 1001.003355 (approx +1.003355 Da)
-    // We add a "noise" peak very close to it, but with lower intensity
-    // to see if the algorithm picks the correct one (higher intensity)
-    // or just the first one it encounters.
-    
-    // Correct isotope peak
-    Peak1D p2;
-    p2.setMZ(1001.003355);
-    p2.setIntensity(6000.0); // High intensity
-    spec.push_back(p2);
-
-    // Distracting peak (noise) slightly shifted but within tolerance
-    // Let's say tolerance is 20ppm. 
-    // 20 ppm at 1000 m/z is 0.02 Da.
-    // So we put a peak at 1001.003355 - 0.01 = 1000.993355
-    Peak1D p3;
-    p3.setMZ(1000.993355);
-    p3.setIntensity(100.0); // Low intensity
-    spec.push_back(p3);
 
     exp.addSpectrum(spec);
   }
@@ -407,21 +395,11 @@ START_SECTION([EXTRA] run() preserves the stored MS data on the FAIMS path)
   {
     for (int g = 0; g < 2; ++g)
     {
-      MSSpectrum spec;
+      MSSpectrum spec{{500.0 + g, 10000.0}, {500.0 + g + 1.003355, 5000.0}};
       spec.setRT(i * 2.0 + g);
       spec.setMSLevel(1);
       spec.setDriftTime(cvs[g]);
       spec.setDriftTimeUnit(DriftTimeUnit::FAIMS_COMPENSATION_VOLTAGE);
-
-      Peak1D p1;
-      p1.setMZ(500.0 + g);
-      p1.setIntensity(10000.0);
-      spec.push_back(p1);
-
-      Peak1D p2;
-      p2.setMZ(500.0 + g + 1.003355);
-      p2.setIntensity(5000.0);
-      spec.push_back(p2);
 
       exp.addSpectrum(spec);
     }

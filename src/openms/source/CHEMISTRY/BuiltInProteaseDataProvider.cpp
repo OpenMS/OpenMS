@@ -15,6 +15,9 @@ namespace OpenMS
 {
   vector<unique_ptr<DigestionEnzymeProtein>> BuiltInProteaseDataProvider::loadEnzymes()
   {
+    // terminal gain formulas shared by most enzymes (parsed once)
+    const EmpiricalFormula h("H"), oh("OH"), none;
+
     vector<unique_ptr<DigestionEnzymeProtein>> enzymes;
 
     // Trypsin
@@ -23,8 +26,8 @@ namespace OpenMS
       "(?<=[KRX])(?!P)",
       set<std::string>(),
       "Trypsin cleaves following a K or R residue unless the next residue is P.",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "MS:1001251",
       "[KR]|{P}",
       1,   // CometID
@@ -38,8 +41,8 @@ namespace OpenMS
       "(?<=[RX])(?!P)",
       set<std::string>{"Clostripain"},
       "Arg-C cleaves following R residue unless the next residue is P.",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "MS:1001303",
       "[R]|{P}",
       5,   // CometID
@@ -53,8 +56,8 @@ namespace OpenMS
       "(?<=[RX])",
       set<std::string>(),
       "Arg-C/P cleaves after R residues.",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "",
       "[R]|[X]",
       12,  // CometID
@@ -68,8 +71,8 @@ namespace OpenMS
       "(?=[DBX])",
       set<std::string>(),
       "Asp-N cleaves before D(or B).",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "MS:1001304",
       "[X]|[BD]",
       6,   // CometID
@@ -83,8 +86,8 @@ namespace OpenMS
       "(?=[DX])",
       set<std::string>(),
       "Asp-N/B cleaves before D(while B is ignored).",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "",
       "[X]|[D]",
       16,  // CometID
@@ -98,8 +101,8 @@ namespace OpenMS
       "(?=[DBEZX])",
       set<std::string>(),
       "Asp-N Ammonium bicarbonate cleaves before D(or B) or E(or Z).",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "MS:1001305",
       "[X]|[DE]",
       17,  // CometID
@@ -113,8 +116,8 @@ namespace OpenMS
       "(?<=[FYWLJX])(?!P)",
       set<std::string>(),
       "Chymotrypsin cleaves following F, Y, W or L(or J) residue unless the next residue is P.",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "MS:1001306",
       "[FYWL]|{P}",
       10,  // CometID
@@ -128,8 +131,8 @@ namespace OpenMS
       "(?<=[FYWLJX])",
       set<std::string>(),
       "Chymotrypsin cleaves following F, Y, W or L(or J) residue.",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "",
       "[FYWL]|[X]",
       15,  // CometID
@@ -143,8 +146,8 @@ namespace OpenMS
       "(?<=[MX])",
       set<std::string>(),
       "CNBr cleaves following M.",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "MS:1001307",
       "[M]|[X]",
       7,   // CometID
@@ -158,8 +161,8 @@ namespace OpenMS
       "(?<=[DBX])(?=[DBX])",
       set<std::string>(),
       "Formic_acid cuts after D(or B) and next residue is D (or B).",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "MS:1001308",
       "[D]|[D]",
       18,  // CometID
@@ -173,8 +176,8 @@ namespace OpenMS
       "(?<=[KX])(?!P)",
       set<std::string>(),
       "Lys-C cuts after K if not followed by P.",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "MS:1001309",
       "[K]|{P}",
       3,   // CometID
@@ -188,8 +191,8 @@ namespace OpenMS
       "(?=[KX])",
       set<std::string>(),
       "Lys-N cuts before K.",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "",
       "[X]|[K]",
       4,   // CometID
@@ -203,8 +206,8 @@ namespace OpenMS
       "(?<=[KX])",
       set<std::string>(),
       "Lys-C/P cuts after K.",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "MS:1001310",
       "[K]|[X]",
       13,  // CometID
@@ -218,8 +221,8 @@ namespace OpenMS
       "(?<=[FLJX])",
       set<std::string>(),
       "PepsinA cuts after F or L(or J).",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "MS:1001311",
       "[FL]|[X]",
       9,   // CometID
@@ -233,8 +236,8 @@ namespace OpenMS
       "(?<=[FYWLJKRX])(?!P)",
       set<std::string>(),
       "TrypChymo cuts after F, Y, W, L(or J), K or R if not followed by P.",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "MS:1001312",
       "[FYWLKR]|{P}",
       19,  // CometID
@@ -248,8 +251,8 @@ namespace OpenMS
       "(?<=[KRX])",
       set<std::string>(),
       "Trypsin/P cuts after K or R.",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "MS:1001313",
       "[KR]|[X]",
       2,   // CometID
@@ -263,8 +266,8 @@ namespace OpenMS
       "(?<=[DBEZX])(?!P)",
       set<std::string>(),
       "V8-DE cuts after D(or B) or E(or Z) if not followed by P.",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "MS:1001314",
       "[BDEZ]|{P}",
       20,  // CometID
@@ -278,8 +281,8 @@ namespace OpenMS
       "(?<=[EZX])(?!P)",
       set<std::string>(),
       "V8-E cuts after E(or Z) if not followed by P.",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "MS:1001315",
       "[EZ]|{P}",
       21,  // CometID
@@ -293,8 +296,8 @@ namespace OpenMS
       "(?<=[ALIJVX])(?!P)",
       set<std::string>(),
       "leukocyte elastase cuts after A or L or I(or J) or V if not followed by P.",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "MS:1001915",
       "[ALIV]|{P}",
       14,  // CometID
@@ -308,8 +311,8 @@ namespace OpenMS
       "(?<=[HKRX][PX])(?!P)",
       set<std::string>(),
       "proline endopeptidase cuts after HP, KP or RP if not followed by P.",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "MS:1001916",
       "",  // No XTandemID available
       22,  // CometID
@@ -323,8 +326,8 @@ namespace OpenMS
       "(?<=[DBEZX])",
       set<std::string>{"Glu-C", "staphylococcal protease"},
       "glutamyl endopeptidase cuts after D(or B) or E(or Z).",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "MS:1001917",
       "[DE]|[X]",
       8,   // CometID
@@ -338,8 +341,8 @@ namespace OpenMS
       "(?<=[TASVX])",
       set<std::string>(),
       "Alpha-lytic protease (aLP) cuts after T, A, S, or V.",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "",
       "[ASTV]|[X]",
       23,  // CometID
@@ -353,8 +356,8 @@ namespace OpenMS
       "(?<=[WX])",
       set<std::string>(),
       "2-iodobenzoate cuts after W.",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "MS:1001918",
       "[W]|[X]",
       24,  // CometID
@@ -368,8 +371,8 @@ namespace OpenMS
       "(?<=W)",
       set<std::string>(),
       "iodosobenzoate cuts after W.",
-      EmpiricalFormula(""),
-      EmpiricalFormula(""),
+      none,
+      none,
       "",
       "",
       25,  // CometID
@@ -383,8 +386,8 @@ namespace OpenMS
       "(?<=[EZX])",
       set<std::string>{"Glu-C/D"},
       "staphylococcal protease/D cuts after E(or Z).",
-      EmpiricalFormula(""),
-      EmpiricalFormula(""),
+      none,
+      none,
       "",
       "",
       26,  // CometID
@@ -398,8 +401,8 @@ namespace OpenMS
       "(?<=[PX])",
       set<std::string>(),
       "proline-endopeptidase/HKR cuts after P.",
-      EmpiricalFormula(""),
-      EmpiricalFormula(""),
+      none,
+      none,
       "",
       "",
       27,  // CometID
@@ -413,8 +416,8 @@ namespace OpenMS
       "(?<=[DBEZX])(?!P)",
       set<std::string>{"staphylococcal protease+P"},
       "Glu-C+P cuts after D(or B) or E(or Z) unless followed by P.",
-      EmpiricalFormula(""),
-      EmpiricalFormula(""),
+      none,
+      none,
       "",
       "",
       28,  // CometID
@@ -428,8 +431,8 @@ namespace OpenMS
       "(?<=[FLJX])(?!P)",
       set<std::string>(),
       "PepsinA + P cuts after F or L(or J) unless followed by P.",
-      EmpiricalFormula(""),
-      EmpiricalFormula(""),
+      none,
+      none,
       "",
       "",
       29,  // CometID
@@ -443,8 +446,8 @@ namespace OpenMS
       "(?<=[MX])",
       set<std::string>(),
       "cyanogen-bromide cuts after M.",
-      EmpiricalFormula(""),
-      EmpiricalFormula(""),
+      none,
+      none,
       "",
       "",
       30,  // CometID
@@ -458,8 +461,8 @@ namespace OpenMS
       "(?<=[RX])",
       set<std::string>(),
       "Clostripain/P cuts after R.",
-      EmpiricalFormula(""),
-      EmpiricalFormula(""),
+      none,
+      none,
       "",
       "",
       31,  // CometID
@@ -473,8 +476,8 @@ namespace OpenMS
       "(?<=[ALIJVKRWFYX])(?!P)",
       set<std::string>(),
       "elastase-trypsin-chymotrypsin cuts after A,L,I(or J),V,K,R,W,F,Y unless followed by P.",
-      EmpiricalFormula(""),
-      EmpiricalFormula(""),
+      none,
+      none,
       "",
       "",
       32,  // CometID
@@ -488,8 +491,8 @@ namespace OpenMS
       "()",
       set<std::string>{"no_cut"},
       "no cleavage.",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "MS:1001955",
       "[Z]|[Z]",
       11,  // CometID
@@ -503,8 +506,8 @@ namespace OpenMS
       "(?<=[A-Z])",
       set<std::string>{"no_enzyme", "nonspecific"},
       "unspecific cleavage cuts at every site.",
-      EmpiricalFormula("H"),
-      EmpiricalFormula("OH"),
+      h,
+      oh,
       "MS:1001956",
       "[X]|[X]",
       0,   // CometID

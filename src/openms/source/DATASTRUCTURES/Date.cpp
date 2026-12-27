@@ -10,16 +10,13 @@
 
 #include <OpenMS/CONCEPT/Exception.h>
 
-#include <chrono>
 #include <cstdio>
 #include <ctime>
-#include <tuple>
 
 using namespace std;
 
 namespace OpenMS
 {
-  // helper: validate date fields
   bool Date::isValidDate(int year, int month, int day)
   {
     if (month < 1 || month > 12 || day < 1 || year < 1)
@@ -40,8 +37,7 @@ namespace OpenMS
 
   bool Date::operator==(const Date& rhs) const
   {
-    return std::tie(fields_.year, fields_.month, fields_.day, fields_.valid)
-        == std::tie(rhs.fields_.year, rhs.fields_.month, rhs.fields_.day, rhs.fields_.valid);
+    return fields_ == rhs.fields_;
   }
 
   bool Date::operator!=(const Date& rhs) const
@@ -60,44 +56,25 @@ namespace OpenMS
     clear();
 
     int year = 0, month = 0, day = 0;
-    bool parsed = false;
 
-    int n = 0; // track how many chars consumed
+    // the first separator found selects the format (german, english or iso) and the field order
+    const char* format = nullptr;
+    int *first = nullptr, *second = nullptr, *third = nullptr;
+    if (StringUtils::has(date, '.'))      { format = "%d.%d.%d%n"; first = &day;   second = &month; third = &year; }
+    else if (StringUtils::has(date, '/')) { format = "%d/%d/%d%n"; first = &month; second = &day;   third = &year; }
+    else if (StringUtils::has(date, '-')) { format = "%d-%d-%d%n"; first = &year;  second = &month; third = &day; }
 
-    if (StringUtils::has(date, '.'))
-    {
-      if (sscanf(date.c_str(), "%d.%d.%d%n", &day, &month, &year, &n) == 3
-          && n == (int)date.size())
-      {
-        parsed = true;
-      }
-    }
-    else if (StringUtils::has(date, '/'))
-    {
-      if (sscanf(date.c_str(), "%d/%d/%d%n", &month, &day, &year, &n) == 3
-          && n == (int)date.size())
-      {
-        parsed = true;
-      }
-    }
-    else if (StringUtils::has(date, '-'))
-    {
-      if (sscanf(date.c_str(), "%d-%d-%d%n", &year, &month, &day, &n) == 3
-          && n == (int)date.size())
-      {
-        parsed = true;
-      }
-    }
+    int n = 0; // number of chars consumed
+    const bool parsed = format != nullptr
+                        && sscanf(date.c_str(), format, first, second, third, &n) == 3
+                        && n == (int)date.size();
 
     if (!parsed || !isValidDate(year, month, day))
     {
       throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, date, "Is no valid german, english or iso date");
     }
 
-    fields_.year = year;
-    fields_.month = month;
-    fields_.day = day;
-    fields_.valid = true;
+    fields_ = Fields{year, month, day, true};
   }
 
   void Date::set(UInt month, UInt day, UInt year)
@@ -108,16 +85,12 @@ namespace OpenMS
                                   StringUtils::toStr(year) + "-" + StringUtils::toStr(month) + "-" + StringUtils::toStr(day), "Invalid date");
     }
 
-    fields_.year = (int)year;
-    fields_.month = (int)month;
-    fields_.day = (int)day;
-    fields_.valid = true;
+    fields_ = Fields{(int)year, (int)month, (int)day, true};
   }
 
   Date Date::today()
   {
-    auto tp = chrono::system_clock::now();
-    time_t tt = chrono::system_clock::to_time_t(tp);
+    time_t tt = std::time(nullptr);
     struct tm local{};
 #ifdef _WIN32
     localtime_s(&local, &tt);
@@ -126,10 +99,7 @@ namespace OpenMS
 #endif
 
     Date d;
-    d.fields_.year = local.tm_year + 1900;
-    d.fields_.month = local.tm_mon + 1;
-    d.fields_.day = local.tm_mday;
-    d.fields_.valid = true;
+    d.fields_ = Fields{local.tm_year + 1900, local.tm_mon + 1, local.tm_mday, true};
     return d;
   }
 

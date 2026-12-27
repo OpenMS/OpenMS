@@ -165,13 +165,24 @@ The project includes a full cibuildwheel configuration in `pyproject.toml` and a
 
 The CI workflow follows this pattern for each platform:
 
-1. Build and install OpenMS C++ library
+1. Build and install OpenMS C++ library, configured with `-DOPENMS_PYTHON_WHEEL=ON`
 2. Run cibuildwheel **once**, for CPython 3.11 only:
    - Creates an isolated build environment
    - Runs py-build-cmake (which finds the installed OpenMS and compiles the nanobind modules)
    - Runs the platform-specific wheel repair tool to bundle shared libraries
-   - Tests the repaired wheel with pytest
-3. Test that one wheel on every supported Python version in a separate job
+   - Tests the repaired wheel: `check_bindings.py --installed` (every extension module imports),
+     then pytest with `PYOPENMS_WHEEL_ISOLATED=1`
+3. Audit the repaired wheel with `tools/ci/check_wheel_native_isolation.py`
+4. Test that one wheel on every supported Python version in a separate job
+
+`OPENMS_PYTHON_WHEEL=ON` builds a core library for the wheel only: Arrow (with S3 support, which
+is then required) must be linked statically, `libOpenMS` exports only the OpenMS and OpenSwath
+symbols and keeps those of its static dependencies (Arrow, Parquet, the AWS SDK, ...) private, and
+the C++ tests are not built. With these private copies, a PyArrow
+installed next to the wheel need not have the Arrow version of the wheel. `check_wheel_native_isolation.py` fails if the wheel bundles a library other than the
+OpenMS ones and the OpenMP and compiler runtimes, or if a library in it exports the symbols of a private
+dependency. `PYOPENMS_WHEEL_ISOLATED=1` makes the PyArrow S3 coexistence test fail instead of skip
+when PyArrow has no S3 support.
 
 The extension modules are built in nanobind's **split mode** against the CPython
 3.11 stable ABI, so each platform produces a single `cp311-abi3` wheel that serves

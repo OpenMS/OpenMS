@@ -17,8 +17,27 @@
 
 #include "PeakContainerHelpers.h"
 
+#include <optional>
+
 namespace OpenMS
 {
+  namespace
+  {
+    /// Index and unit of the first float data array holding ion mobility values, if there is one.
+    std::optional<std::pair<Size, DriftTimeUnit>> findIMArray(const MSSpectrum::FloatDataArrays& fdas)
+    {
+      DriftTimeUnit unit;
+      for (Size index = 0; index < fdas.size(); ++index)
+      {
+        if (IMDataArrayUtils::getIMUnit(fdas[index], unit))
+        {
+          return std::make_pair(index, unit);
+        }
+      }
+      return std::nullopt;
+    }
+  } // namespace
+
   void MSSpectrum::checkDataArraySizes_() const
   {
     Internal::PeakContainerHelpers::checkDataArraySizes(size(), float_data_arrays_, string_data_arrays_, integer_data_arrays_,
@@ -112,12 +131,7 @@ namespace OpenMS
       string_data_arrays_.shrink_to_fit();
       integer_data_arrays_.shrink_to_fit();
 
-      this->SpectrumSettings::operator=(SpectrumSettings()); // no "clear" method
-      retention_time_ = -1.0;
-      drift_time_ = IMTypes::DRIFTTIME_NOT_SET;
-      drift_time_unit_ = DriftTimeUnit::NONE;
-      ms_level_ = 1;
-      name_.clear();
+      copyMetaDataFrom(MSSpectrum()); // resets all meta data to its defaults
       name_.shrink_to_fit();
     }
   }
@@ -125,24 +139,18 @@ namespace OpenMS
   MSSpectrum::ConstIterator
   MSSpectrum::MZEnd(MSSpectrum::ConstIterator begin, MSSpectrum::CoordinateType mz, MSSpectrum::ConstIterator end) const
   {
-    PeakType p;
-    p.setPosition(mz);
-    return upper_bound(begin, end, p, PeakType::PositionLess());
+    return std::upper_bound(begin, end, mz, PeakType::MZLess());
   }
 
   MSSpectrum::ConstIterator MSSpectrum::MZEnd(MSSpectrum::CoordinateType mz) const
   {
-    PeakType p;
-    p.setPosition(mz);
-    return upper_bound(ContainerType::begin(), ContainerType::end(), p, PeakType::PositionLess());
+    return MZEnd(cbegin(), mz, cend());
   }
 
   MSSpectrum::ConstIterator MSSpectrum::MZBegin(MSSpectrum::ConstIterator begin, MSSpectrum::CoordinateType mz,
                                                 MSSpectrum::ConstIterator end) const
   {
-    PeakType p;
-    p.setPosition(mz);
-    return lower_bound(begin, end, p, PeakType::PositionLess());
+    return std::lower_bound(begin, end, mz, PeakType::MZLess());
   }
 
   Int MSSpectrum::findNearest(MSSpectrum::CoordinateType mz, MSSpectrum::CoordinateType tolerance_left,
@@ -195,13 +203,11 @@ namespace OpenMS
 
   void MSSpectrum::sortByPositionPresorted(const std::vector<Chunk>& chunks)
   {
-    if (chunks.empty()) return;
-
-    if (chunks.size() == 1 && chunks[0].is_sorted)
+    if (chunks.empty() || (chunks.size() == 1 && chunks[0].is_sorted))
     {
       return;
     }
-    if (float_data_arrays_.empty() && string_data_arrays_.empty() && integer_data_arrays_.empty())
+    if (!Internal::PeakContainerHelpers::hasDataArrays(*this))
     {
       std::stable_sort(ContainerType::begin(), ContainerType::end(), PeakType::PositionLess());
     }
@@ -213,27 +219,26 @@ namespace OpenMS
       auto comparePos = [this] (Size a, Size b) { return this->ContainerType::operator[](a).getPos() < this->ContainerType::operator[](b).getPos(); };
 
       // sort all chunks, that haven't been sorted yet
-      for (Size i = 0; i < chunks.size(); ++i)
+      for (const Chunk& chunk : chunks)
       {
-        if (!chunks[i].is_sorted)
+        if (!chunk.is_sorted)
         {
-          std::stable_sort(select_indices.begin() + chunks[i].start, select_indices.begin() + chunks[i].end, comparePos);
+          std::stable_sort(select_indices.begin() + chunk.start, select_indices.begin() + chunk.end, comparePos);
         }
       }
 
       // now we can recursively merge all chunks, which is faster than using stable_sort in the first place
-      std::function<void(Size,Size)> rec;
-      rec = [&chunks, &select_indices, &rec, &comparePos] (Size first, Size last)->void {
+      auto merge = [&chunks, &select_indices, &comparePos](const auto& self, Size first, Size last) -> void {
         if (last > first)
         {
           Size mid = first + (last - first) / 2;
-          rec(first, mid);
-          rec(mid + 1, last);
+          self(self, first, mid);
+          self(self, mid + 1, last);
           std::inplace_merge(select_indices.begin() + chunks[first].start, select_indices.begin() + chunks[mid].end, select_indices.begin() + chunks[last].end, comparePos);
         }
       };
 
-      rec(0, chunks.size() - 1);
+      merge(merge, 0, chunks.size() - 1);
 
       // select_indices is a permutation of [0, size): in range and duplicate-free by construction.
       selectUnchecked(select_indices);
@@ -242,59 +247,19 @@ namespace OpenMS
 
   void MSSpectrum::sortByPosition()
   {
-    if (isSorted())
-    {
-      return;
-    }
-    if (float_data_arrays_.empty() && string_data_arrays_.empty() && integer_data_arrays_.empty())
-    {
-      std::stable_sort(ContainerType::begin(), ContainerType::end(), PeakType::PositionLess());
-      return;
-    }
-
-    // sort index list
-    sort([this](const Size i1, const Size i2) -> bool {
-      return this->operator[](i1).getPosition() < this->operator[](i2).getPosition();
-    });
+    Internal::PeakContainerHelpers::sortPeaksBy(*this, PeakType::PositionLess());
   }
 
   void MSSpectrum::sortByIntensity(bool reverse)
   {
-    if (reverse && std::is_sorted(ContainerType::begin(), ContainerType::end(), [](auto &left, auto &right) {PeakType::IntensityLess cmp; return cmp(right, left);}))
-    {
-      return;
-    }
-    else if (!reverse && std::is_sorted(ContainerType::begin(), ContainerType::end(), PeakType::IntensityLess()))
-    {
-      return;
-    }
-    if (float_data_arrays_.empty() && string_data_arrays_.empty() && integer_data_arrays_.empty())
-    {
-      if (reverse)
-      {
-        std::stable_sort(ContainerType::begin(), ContainerType::end(), [](auto &left, auto &right) {PeakType::IntensityLess cmp; return cmp(right, left);});
-      }
-      else
-      {
-        std::stable_sort(ContainerType::begin(), ContainerType::end(), PeakType::IntensityLess());
-      }
-      return;
-    }
-
-    // sort index list
     if (reverse)
     {
-      this->sort([this](const Size i1, const Size i2) -> bool 
-      {
-        return this->operator[](i2).getIntensity() < this->operator[](i1).getIntensity();
-      });
+      Internal::PeakContainerHelpers::sortPeaksBy(*this, [](const PeakType& left, const PeakType& right) { return PeakType::IntensityLess()(right, left); });
     }
     else
     {
-      this->sort([this](const Size i1, const Size i2) -> bool {
-        return this->operator[](i1).getIntensity() < this->operator[](i2).getIntensity();
-      });
-    };
+      Internal::PeakContainerHelpers::sortPeaksBy(*this, PeakType::IntensityLess());
+    }
   }
 
   bool MSSpectrum::isSorted() const
@@ -332,21 +297,7 @@ namespace OpenMS
 #endif
   }
 
-  MSSpectrum &MSSpectrum::operator=(const MSSpectrum &source)
-  {
-    if (&source == this)
-    {
-      return *this;
-    }
-    ContainerType::operator=(source);
-    RangeManagerType::operator=(source);
-    copyMetaDataFrom(source);
-    float_data_arrays_ = source.float_data_arrays_;
-    string_data_arrays_ = source.string_data_arrays_;
-    integer_data_arrays_ = source.integer_data_arrays_;
-
-    return *this;
-  }
+  MSSpectrum& MSSpectrum::operator=(const MSSpectrum& source) = default;
 
   MSSpectrum::MSSpectrum() = default;
 
@@ -375,18 +326,16 @@ namespace OpenMS
     #endif
 
     clearRanges();
-    for (const auto& peak : (ContainerType&)*this)
+    for (const auto& peak : *this)
     {
       extendMZ(peak.getMZ()); 
       extendIntensity(peak.getIntensity());
     }
     // IM
     // if this is an ion mobility frame, consider the binary data array as well
-    if (this->containsIMData())
+    if (const auto im_array = findIMArray(float_data_arrays_))
     {
-      auto [im_array_index, im_unit] = getIMData();
-      const auto& im_data = getFloatDataArrays()[im_array_index];
-      for (const auto& im : im_data)
+      for (const auto& im : float_data_arrays_[im_array->first])
       {
         this->extendMobility(im);
       }
@@ -520,39 +469,29 @@ namespace OpenMS
 
   MSSpectrum::Iterator MSSpectrum::MZBegin(MSSpectrum::CoordinateType mz)
   {
-    PeakType p;
-    p.setPosition(mz);
-    return lower_bound(ContainerType::begin(), ContainerType::end(), p, PeakType::PositionLess());
+    return MZBegin(begin(), mz, end());
   }
 
   MSSpectrum::Iterator
   MSSpectrum::MZBegin(MSSpectrum::Iterator begin, MSSpectrum::CoordinateType mz, MSSpectrum::Iterator end)
   {
-    PeakType p;
-    p.setPosition(mz);
-    return lower_bound(begin, end, p, PeakType::PositionLess());
+    return std::lower_bound(begin, end, mz, PeakType::MZLess());
   }
 
   MSSpectrum::Iterator MSSpectrum::MZEnd(MSSpectrum::CoordinateType mz)
   {
-    PeakType p;
-    p.setPosition(mz);
-    return upper_bound(ContainerType::begin(), ContainerType::end(), p, PeakType::PositionLess());
+    return MZEnd(begin(), mz, end());
   }
 
   MSSpectrum::Iterator
   MSSpectrum::MZEnd(MSSpectrum::Iterator begin, MSSpectrum::CoordinateType mz, MSSpectrum::Iterator end)
   {
-    PeakType p;
-    p.setPosition(mz);
-    return upper_bound(begin, end, p, PeakType::PositionLess());
+    return std::upper_bound(begin, end, mz, PeakType::MZLess());
   }
 
   MSSpectrum::ConstIterator MSSpectrum::MZBegin(MSSpectrum::CoordinateType mz) const
   {
-    PeakType p;
-    p.setPosition(mz);
-    return lower_bound(ContainerType::begin(), ContainerType::end(), p, PeakType::PositionLess());
+    return MZBegin(cbegin(), mz, cend());
   }
 
   MSSpectrum::Iterator MSSpectrum::PosBegin(MSSpectrum::CoordinateType mz)
@@ -608,53 +547,30 @@ namespace OpenMS
     return a.getDriftTime() < b.getDriftTime();
   }
 
-  bool getIonMobilityArray__(const MSSpectrum::FloatDataArrays& fdas, Size& index, DriftTimeUnit& unit)
-  {
-    for (index = 0; index < fdas.size(); ++index)
-    {
-      if (IMDataArrayUtils::getIMUnit(fdas[index], unit))
-      {
-        return true;
-      }
-    }
-    return false;
-  }
-
   bool MSSpectrum::containsIMData() const
   {
-    Size index;
-    DriftTimeUnit unit;
-    return getIonMobilityArray__(this->getFloatDataArrays(), index, unit);
+    return findIMArray(float_data_arrays_).has_value();
   }
 
   std::pair<Size, DriftTimeUnit> MSSpectrum::getIMData() const
   {
-    Size index;
-    DriftTimeUnit unit;
-    bool has_IM = getIonMobilityArray__(this->getFloatDataArrays(), index, unit);
-    
-    if (!has_IM)
+    if (const auto im_array = findIMArray(float_data_arrays_))
     {
-      throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                          "Cannot get ion mobility data. No float array with the correct name available."
-                                          " Number of float arrays: " +
-                                              StringUtils::toStr(this->getFloatDataArrays().size()));
+      return *im_array;
     }
-
-    return {index, unit };
+    throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                        "Cannot get ion mobility data. No float array with the correct name available."
+                                        " Number of float arrays: " +
+                                            StringUtils::toStr(float_data_arrays_.size()));
   }
 
   std::pair<DriftTimeUnit, std::vector<float>> MSSpectrum::maybeGetIMData() const
   {
-    Size index;
-    DriftTimeUnit unit = DriftTimeUnit::NONE;
-    bool has_IM = getIonMobilityArray__(this->getFloatDataArrays(), index, unit);
-
-    if (!has_IM)
+    if (const auto im_array = findIMArray(float_data_arrays_))
     {
-      return {unit, {}}; // empty vector
+      return {im_array->second, float_data_arrays_[im_array->first]};
     }
-    return {unit, this->getFloatDataArrays()[index]};
+    return {DriftTimeUnit::NONE, {}}; // empty vector
   }
 
   void MSSpectrum::rasterizeIMFrame(
@@ -682,11 +598,7 @@ namespace OpenMS
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
         "Number of m/z bins must be positive",StringUtils::toStr(mz_bins));
     }
-    if (min_im >= max_im)
-    {
-      throw Exception::InvalidRange(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION);
-    }
-    if (min_mz >= max_mz)
+    if (min_im >= max_im || min_mz >= max_mz)
     {
       throw Exception::InvalidRange(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION);
     }
@@ -736,19 +648,9 @@ namespace OpenMS
         continue;
       }
 
-      // Compute bin indices
-      Int64 mz_bin = static_cast<Int64>((mz - min_mz) * mz_scale);
-      Int64 im_bin = static_cast<Int64>((im - min_im) * im_scale);
-
-      // Clamp to valid range: values exactly at max should go in last bin
-      if (mz_bin > mz_bins_minus_one)
-      {
-        mz_bin = mz_bins_minus_one;
-      }
-      if (im_bin > im_bins_minus_one)
-      {
-        im_bin = im_bins_minus_one;
-      }
+      // Compute bin indices, clamped to the valid range: values exactly at max go in the last bin
+      const Int64 mz_bin = std::min(static_cast<Int64>((mz - min_mz) * mz_scale), mz_bins_minus_one);
+      const Int64 im_bin = std::min(static_cast<Int64>((im - min_im) * im_scale), im_bins_minus_one);
 
       // Row-major order: mz_bin * im_bins + im_bin
       const Size pixel_idx = static_cast<Size>(mz_bin) * im_bins + static_cast<Size>(im_bin);
@@ -760,10 +662,7 @@ namespace OpenMS
       }
       else // MAX aggregation
       {
-        if (intensity > output[pixel_idx])
-        {
-          output[pixel_idx] = intensity;
-        }
+        output[pixel_idx] = std::max(output[pixel_idx], intensity);
       }
     }
   }

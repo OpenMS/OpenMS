@@ -156,7 +156,7 @@ protected:
        << "fixedModifications = "    << fixed_mod << "\n"
        << "forbiddenResidues = " << forbidden_res << "\n";
   
-    // novorFile for custom alogrithm parameters of nova
+    // novorFile for custom algorithm parameters of nova
     std::string cparamfile = getStringOption_("novorFile");
     ifstream cpfile(to_path(cparamfile));
     if (cpfile)

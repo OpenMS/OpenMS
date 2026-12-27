@@ -51,15 +51,10 @@ public:
       static const mass_type ELECTRON_MASS_IN_U;
 
       /// Empty constructor.
-      IMSElement()
-      {}
+      IMSElement() = default;
 
       /// Copy constructor.
-      IMSElement(const IMSElement & element) :
-        name_(element.name_),
-        sequence_(element.sequence_),
-        isotopes_(element.isotopes_)
-      {}
+      IMSElement(const IMSElement & element) = default;
 
       /// Constructor with name and isotope distribution.
       IMSElement(const name_type & name,
@@ -104,7 +99,7 @@ public:
       */
       void setName(const name_type & name)
       {
-        this->name_ = name;
+        name_ = name;
       }
 
       /**
@@ -124,7 +119,7 @@ public:
       */
       void setSequence(const name_type & sequence)
       {
-        this->sequence_ = sequence;
+        sequence_ = sequence;
       }
 
       /**
@@ -166,7 +161,7 @@ public:
       */
       mass_type getIonMass(int electrons_number = 1) const
       {
-        return this->getMass() - electrons_number * ELECTRON_MASS_IN_U;
+        return getMass() - electrons_number * ELECTRON_MASS_IN_U;
       }
 
       /**
@@ -186,7 +181,7 @@ public:
       */
       void setIsotopeDistribution(const IMSIsotopeDistribution & isotopes)
       {
-        this->isotopes_ = isotopes;
+        isotopes_ = isotopes;
       }
 
       /**
@@ -216,7 +211,7 @@ public:
       bool operator!=(const IMSElement & element) const;
 
       /// Default destructor.
-      virtual ~IMSElement() {}
+      virtual ~IMSElement() = default;
 
 private:
       /// Element's name.

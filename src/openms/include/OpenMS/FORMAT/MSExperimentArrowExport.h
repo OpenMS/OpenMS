@@ -14,6 +14,7 @@
 #include <OpenMS/KERNEL/MSExperiment.h>
 
 #include <cstdint>
+#include <map>
 #include <vector>
 #include <string>
 
@@ -170,6 +171,11 @@ struct OPENMS_DLLAPI ParquetWriteConfig
   /// QPX tables (with QPX schema metadata): allow optional columns after the view's own, which QPX readers ignore
   /// (each view column is still checked in place); false: the table must have the view's columns exactly
   bool qpx_extra_columns = false;
+
+  /// Extra keys of the file metadata (footer) of a QPX view (ArrowIOHelpers::qpxFileMetadata(), after its keys and
+  /// before the exporter's own @p extra, which win for a key both have), e.g. a producer's "intensity_quantity"; not
+  /// used for files that are not QPX views. A key QPX generates (e.g. file_type) must have the generated value.
+  std::map<std::string, std::string> qpx_metadata;
 
   /// Top-level columns whose values are written without dictionary encoding (all their leaves): columns of
   /// mostly distinct values, e.g. peak m/z, which with small row groups would each get a dictionary page

@@ -9,7 +9,6 @@
 #include <OpenMS/METADATA/ChromatogramSettings.h>
 
 #include <OpenMS/CONCEPT/Helpers.h>
-#include <boost/iterator/indirect_iterator.hpp> // for equality
 
 using namespace std;
 
@@ -22,15 +21,6 @@ namespace OpenMS
                                                                   "absorption chromatogram", "emission chromatogram", "unknown chromatogram"}; // last entry should be "unknown", since this is the default in FileInfo.cpp
 
   ChromatogramSettings::ChromatogramSettings() :
-    MetaInfoInterface(),
-    native_id_(),
-    comment_(),
-    instrument_settings_(),
-    source_file_(),
-    acquisition_info_(),
-    precursor_(),
-    product_(),
-    data_processing_(),
     type_(ChromatogramType::MASS_CHROMATOGRAM)
   {
   }
@@ -39,7 +29,8 @@ namespace OpenMS
 
   bool ChromatogramSettings::operator==(const ChromatogramSettings & rhs) const
   {
-    return MetaInfoInterface::operator==(rhs) &&
+    return type_ == rhs.type_ &&
+           MetaInfoInterface::operator==(rhs) &&
            native_id_ == rhs.native_id_ &&
            comment_ == rhs.comment_ &&
            instrument_settings_ == rhs.instrument_settings_ &&
@@ -47,13 +38,8 @@ namespace OpenMS
            source_file_ == rhs.source_file_ &&
            precursor_ == rhs.precursor_ &&
            product_ == rhs.product_ &&
-           // We are not interested whether the pointers are equal but whether
-           // the contents are equal
-           ( data_processing_.size() == rhs.data_processing_.size() &&
-           std::equal( boost::make_indirect_iterator(data_processing_.begin()),
-                       boost::make_indirect_iterator(data_processing_.end()),
-                       boost::make_indirect_iterator(rhs.data_processing_.begin()) ) ) &&
-           type_ == rhs.type_;
+           // compare the pointed-to contents, not the pointers
+           Helpers::cmpPtrContainer(data_processing_, rhs.data_processing_);
   }
 
   bool ChromatogramSettings::operator!=(const ChromatogramSettings & rhs) const

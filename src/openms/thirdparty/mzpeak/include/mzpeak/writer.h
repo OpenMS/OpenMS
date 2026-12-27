@@ -78,6 +78,11 @@ struct SpectrumData {
   /// written to the scans facet's filter_string column, as the reference writer does. (OpenMS addition.)
   std::optional<std::string> filter_string;
 
+  /// Optional spectrum type (MS:1000559) CURIE, e.g. "MS:1000579" (MS1 spectrum) or "MS:1000583" (SRM spectrum),
+  /// written to the spectra metadata table's spectrum_type column, where the reader finds it
+  /// (SpectrumMetadata::spectrum_type). Without it an SRM spectrum is read back as a plain one. (OpenMS addition.)
+  std::optional<std::string> spectrum_type;
+
   /// Optional scan polarity: 1 = positive, -1 = negative.
   std::optional<int> polarity;
 

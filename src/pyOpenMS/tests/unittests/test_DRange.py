@@ -123,6 +123,14 @@ class TestPeakFileOptionsWithDRange1(unittest.TestCase):
         self.assertEqual(mz_back.minX(), 200.0)
         self.assertEqual(mz_back.maxX(), 1000.0)
 
+    def test_precursor_mz_range(self):
+        """Test setPrecursorMZRange/hasPrecursorMZRange/clearPrecursorMZRange"""
+        pfo = pyopenms.PeakFileOptions()
+        pfo.setPrecursorMZRange(pyopenms.DRange1(200.0, 1000.0))
+        self.assertTrue(pfo.hasPrecursorMZRange())
+        pfo.clearPrecursorMZRange()
+        self.assertFalse(pfo.hasPrecursorMZRange())
+
     def test_intensity_range(self):
         """Test setIntensityRange/getIntensityRange/hasIntensityRange"""
         pfo = pyopenms.PeakFileOptions()

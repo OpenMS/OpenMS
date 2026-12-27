@@ -281,21 +281,38 @@ namespace OpenMS
       template<class ConstIterator>
       ConstIterator basePeak(ConstIterator first, ConstIterator last)
       {
-        ConstIterator largest = first;
-        if (first == last)
+        using PeakType = typename std::iterator_traits<ConstIterator>::value_type;
+        return std::max_element(first, last, typename PeakType::IntensityLess());
+      }
+
+      /// True if @p container has at least one (float, string or integer) data array.
+      template<class Container>
+      bool hasDataArrays(const Container& container)
+      {
+        return !container.getFloatDataArrays().empty() || !container.getStringDataArrays().empty() ||
+               !container.getIntegerDataArrays().empty();
+      }
+
+      /**
+        @brief Stable-sorts the peaks of @p container by @p peak_less, permuting its data arrays alongside.
+
+        No-op if the peaks are already sorted: such a call does not inspect the data arrays, so an
+        already-ordered container is never rejected for a mis-sized array. Without data arrays the
+        peaks are sorted in place; otherwise via the container's index-based sort().
+      */
+      template<class Container, class PeakLess>
+      void sortPeaksBy(Container& container, const PeakLess& peak_less)
+      {
+        if (std::is_sorted(container.begin(), container.end(), peak_less))
         {
-          return largest;
+          return;
         }
-        ConstIterator current = first;
-        ++current;
-        for (; current != last; ++current)
+        if (!hasDataArrays(container))
         {
-          if (largest->getIntensity() < current->getIntensity())
-          {
-            largest = current;
-          }
+          std::stable_sort(container.begin(), container.end(), peak_less);
+          return;
         }
-        return largest;
+        container.sort([&container, &peak_less](const Size i1, const Size i2) { return peak_less(container[i1], container[i2]); });
       }
     } // namespace PeakContainerHelpers
   } // namespace Internal

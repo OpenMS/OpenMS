@@ -42,12 +42,10 @@ INOUT_METHODS: Dict[Tuple[str, str], Dict[str, Any]] = {
     # --- 3.5 returned None and updated the list; 3.6 returns the updated copy
     ("AbsoluteQuantitation", "optimizeSingleCalibrationCurve"): {LIST: (1, ("component_concentrations",))},
     ("BasicProteinInferenceAlgorithm", "run"): {LIST: (1, ("prot_ids",))},
-    ("BayesianProteinInferenceAlgorithm", "inferPosteriorProbabilities"): {LIST: (0, ("proteinIDs",))},
     ("FalseDiscoveryRate", "apply"): {
         LIST: (0, ("ids",)),
         TUPLE: {2: ((0, 0, ("fwd_ids",)), (1, 1, ("rev_ids",)))},
     },
-    ("FalseDiscoveryRate", "applyEstimated"): {LIST: (0, ("ids",))},
     ("IDFilter", "removeUnreferencedProteins"): _PROTEINS_0,
     ("ItraqConstants", "updateIsotopeMatrixFromStringList"): {LIST: (2, ("isotope_corrections",))},
     ("MetaboTargetedTargetDecoy", "generateMissingDecoysByMassShift"): {LIST: (1, ("mappings",))},

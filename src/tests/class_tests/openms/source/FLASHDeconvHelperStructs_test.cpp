@@ -17,7 +17,6 @@ using namespace std;
 
 typedef FLASHHelperClasses::LogMzPeak LogMzPeak;
 typedef FLASHHelperClasses::PrecalculatedAveragine PrecalculatedAveragine;
-typedef FLASHHelperClasses::MassFeature MassFeature;
 typedef FLASHHelperClasses::IsobaricQuantities IsobaricQuantities;
 
 START_TEST(FLASHDeconvHelperStructs, "$Id$")
@@ -371,106 +370,6 @@ END_SECTION
 ///
 
 
-/// testing MassFeature
-START_SECTION(([FLASHDeconvHelperStructs::MassFeature] MassFeature default values))
-{
-  MassFeature mf;
-  // Test that MassFeature can be default constructed
-  MassFeature* mf_ptr = new MassFeature();
-  MassFeature* mf_null_ptr = nullptr;
-  TEST_NOT_EQUAL(mf_ptr, mf_null_ptr);
-  delete mf_ptr;
-}
-END_SECTION
-
-START_SECTION(([FLASHDeconvHelperStructs::MassFeature] bool operator<(const MassFeature &a) const))
-{
-  MassFeature mf1;
-  MassFeature mf2;
-  mf1.avg_mass = 1000.0;
-  mf2.avg_mass = 2000.0;
-  TEST_EQUAL(mf1 < mf2, true);
-  TEST_EQUAL(mf2 < mf1, false);
-
-  // Test equal masses
-  mf2.avg_mass = 1000.0;
-  TEST_EQUAL(mf1 < mf2, false);
-}
-END_SECTION
-
-START_SECTION(([FLASHDeconvHelperStructs::MassFeature] bool operator>(const MassFeature &a) const))
-{
-  MassFeature mf1;
-  MassFeature mf2;
-  mf1.avg_mass = 2000.0;
-  mf2.avg_mass = 1000.0;
-  TEST_EQUAL(mf1 > mf2, true);
-  TEST_EQUAL(mf2 > mf1, false);
-
-  // Test equal masses
-  mf2.avg_mass = 2000.0;
-  TEST_EQUAL(mf1 > mf2, false);
-}
-END_SECTION
-
-START_SECTION(([FLASHDeconvHelperStructs::MassFeature] bool operator==(const MassFeature &other) const))
-{
-  MassFeature mf1;
-  MassFeature mf2;
-  mf1.avg_mass = 1000.0;
-  mf2.avg_mass = 1000.0;
-  TEST_EQUAL(mf1 == mf2, true);
-
-  mf2.avg_mass = 2000.0;
-  TEST_EQUAL(mf1 == mf2, false);
-}
-END_SECTION
-
-START_SECTION(([FLASHDeconvHelperStructs::MassFeature] member variables))
-{
-  MassFeature mf;
-  // Test setting and getting member variables
-  mf.index = 42;
-  mf.iso_offset = 1;
-  mf.scan_number = 100;
-  mf.min_scan_number = 90;
-  mf.max_scan_number = 110;
-  mf.rep_charge = 5;
-  mf.avg_mass = 15000.0;
-  mf.min_charge = 3;
-  mf.max_charge = 10;
-  mf.charge_count = 8;
-  mf.isotope_score = 0.95;
-  mf.qscore = 0.88;
-  mf.rep_mz = 1500.5;
-  mf.is_decoy = false;
-  mf.ms_level = 1;
-
-  TEST_EQUAL(mf.index, 42);
-  TEST_EQUAL(mf.iso_offset, 1);
-  TEST_EQUAL(mf.scan_number, 100);
-  TEST_EQUAL(mf.min_scan_number, 90);
-  TEST_EQUAL(mf.max_scan_number, 110);
-  TEST_EQUAL(mf.rep_charge, 5);
-  TEST_REAL_SIMILAR(mf.avg_mass, 15000.0);
-  TEST_EQUAL(mf.min_charge, 3);
-  TEST_EQUAL(mf.max_charge, 10);
-  TEST_EQUAL(mf.charge_count, 8);
-  TEST_REAL_SIMILAR(mf.isotope_score, 0.95);
-  TEST_REAL_SIMILAR(mf.qscore, 0.88);
-  TEST_REAL_SIMILAR(mf.rep_mz, 1500.5);
-  TEST_EQUAL(mf.is_decoy, false);
-  TEST_EQUAL(mf.ms_level, 1);
-
-  // Test per_charge_intensity and per_isotope_intensity vectors
-  mf.per_charge_intensity = {100.0f, 200.0f, 300.0f};
-  mf.per_isotope_intensity = {50.0f, 100.0f, 75.0f, 25.0f};
-  TEST_EQUAL(mf.per_charge_intensity.size(), 3);
-  TEST_EQUAL(mf.per_isotope_intensity.size(), 4);
-  TEST_REAL_SIMILAR(mf.per_charge_intensity[1], 200.0f);
-  TEST_REAL_SIMILAR(mf.per_isotope_intensity[2], 75.0f);
-}
-END_SECTION
 ///
 
 

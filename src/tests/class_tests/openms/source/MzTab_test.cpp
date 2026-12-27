@@ -567,4 +567,126 @@ START_SECTION([EXTRA] exportConsensusMapToMzTab with a peptide identification wi
 }
 END_SECTION
 
+START_SECTION([EXTRA] exportConsensusMapToMzTab skips unidentified features (also at the end of the map))
+{
+  ConsensusMap consensus_map;
+  ConsensusMap::ColumnHeaders headers;
+  ConsensusMap::ColumnHeader header;
+  header.filename = "a.mzML";
+  header.label = "label-free";
+  headers[0] = header;
+  consensus_map.setColumnHeaders(headers);
+
+  ProteinIdentification protein_id;
+  protein_id.setIdentifier("run_0");
+  protein_id.setPrimaryMSRunPath(StringList{"a.mzML"});
+  consensus_map.setProteinIdentifications({protein_id});
+
+  // features: unidentified, identified, unidentified, unidentified (with a hit-less peptide identification)
+  for (Size i = 0; i < 4; ++i)
+  {
+    ConsensusFeature feature;
+    feature.insert(FeatureHandle(0, Peak2D({10.0 + i, 500.0}, 2.0), i));
+    PeptideIdentification pep;
+    pep.setIdentifier("run_0");
+    pep.setRT(10.0 + i);
+    pep.setMZ(500.0);
+    if (i == 1) { pep.setHits({PeptideHit(1.0, 1, 2, AASequence::fromString("PEPTIDE"))}); }
+    if (i != 2) { feature.getPeptideIdentifications().push_back(pep); }
+    consensus_map.push_back(feature);
+  }
+
+  const MzTab identified_only = MzTab::exportConsensusMapToMzTab(consensus_map, "test.consensusXML", false,
+    /* export_unidentified_features */ false, false, false);
+  ABORT_IF(identified_only.getPeptideSectionRows().size() != 1)
+  TEST_EQUAL(identified_only.getPeptideSectionRows()[0].sequence.toCellString(), "PEPTIDE")
+
+  const MzTab all = MzTab::exportConsensusMapToMzTab(consensus_map, "test.consensusXML", false,
+    /* export_unidentified_features */ true, false, false);
+  TEST_EQUAL(all.getPeptideSectionRows().size(), 4)
+}
+END_SECTION
+
+START_SECTION([EXTRA] MzTabModificationList::fromCellString with and without parameters)
+{
+  MzTabModificationList plain;
+  plain.fromCellString("1-UNIMOD:1,5-UNIMOD:35,CHEMMOD:-18.0106");
+  ABORT_IF(plain.get().size() != 3)
+  TEST_EQUAL(plain.get()[0].getPositionsAndParameters()[0].first, 1)
+  TEST_EQUAL(plain.get()[2].getModOrSubstIdentifier().toCellString(), "CHEMMOD:-18.0106")
+  TEST_EQUAL(plain.toCellString(), "1-UNIMOD:1,5-UNIMOD:35,CHEMMOD:-18.0106")
+
+  // commas inside parameter brackets must not split the list
+  // (note: a comma inside quoted text within the brackets is currently not protected)
+  MzTabModificationList with_params;
+  with_params.fromCellString("3|4[a,b,,v]|8[,,\"blabla [bla]\",v]-UNIMOD:21,1|2-UNIMOD:35");
+  ABORT_IF(with_params.get().size() != 2)
+  const auto pp = with_params.get()[0].getPositionsAndParameters();
+  ABORT_IF(pp.size() != 3)
+  TEST_EQUAL(pp[0].first, 3)
+  TEST_EQUAL(pp[0].second.isNull(), true)
+  TEST_EQUAL(pp[1].first, 4)
+  TEST_EQUAL(pp[1].second.getCVLabel(), "a")
+  TEST_EQUAL(pp[1].second.getAccession(), "b")
+  TEST_EQUAL(pp[1].second.getValue(), "v")
+  TEST_EQUAL(pp[2].first, 8)
+  TEST_EQUAL(pp[2].second.getName(), "blabla bla")
+  TEST_EQUAL(with_params.get()[0].getModOrSubstIdentifier().toCellString(), "UNIMOD:21")
+  TEST_EQUAL(with_params.get()[1].getPositionsAndParameters().size(), 2)
+
+  MzTabModificationList null_list;
+  null_list.fromCellString(" NULL ");
+  TEST_EQUAL(null_list.isNull(), true)
+}
+END_SECTION
+
+START_SECTION([EXTRA] MzTabPSMSectionRow::addPepEvidenceToRows)
+{
+  MzTabPSMSectionRow row;
+  vector<PeptideEvidence> evidences;
+  evidences.emplace_back("P1", 0, 7, PeptideEvidence::N_TERMINAL_AA, 'A');
+  evidences.emplace_back("P2", PeptideEvidence::UNKNOWN_POSITION, PeptideEvidence::UNKNOWN_POSITION,
+                         PeptideEvidence::UNKNOWN_AA, PeptideEvidence::C_TERMINAL_AA);
+  evidences.emplace_back("P3", 10, 17, 'K', PeptideEvidence::UNKNOWN_AA);
+  row.addPepEvidenceToRows(evidences);
+  TEST_EQUAL(row.accession.get(), "P1,P2,P3")
+  TEST_EQUAL(row.pre.get(), "-,null,K")
+  TEST_EQUAL(row.post.get(), "A,-,null")
+  TEST_EQUAL(row.start.get(), "1,null,11")
+  TEST_EQUAL(row.end.get(), "8,null,18")
+
+  row.addPepEvidenceToRows({});
+  TEST_EQUAL(row.pre.isNull(), true)
+  TEST_EQUAL(row.start.isNull(), true)
+  TEST_EQUAL(row.accession.get(), "P1,P2,P3") // left unchanged without evidences
+}
+END_SECTION
+
+START_SECTION([EXTRA] extractModificationList)
+{
+  PeptideHit hit(1.0, 1, 2, AASequence::fromString("(Acetyl)PEPM(Oxidation)C(Carbamidomethyl)K.(Amidated)"));
+  hit.setMetaValue("Luciphor_global_flr", 0.05);
+
+  // fixed modifications are not reported
+  MzTabModificationList without_fixed = MzTab::extractModificationList(hit, {"Carbamidomethyl"}, {});
+  TEST_EQUAL(without_fixed.toCellString(), "0-UNIMOD:1,4-UNIMOD:35,7-UNIMOD:2")
+
+  // localized modifications carry the localization score
+  MzTabModificationList all = MzTab::extractModificationList(hit, {}, {"Oxidation (M)"});
+  const auto mods = all.get();
+  ABORT_IF(mods.size() != 4)
+  TEST_EQUAL(mods[0].getPositionsAndParameters()[0].first, 0)
+  TEST_EQUAL(mods[0].getPositionsAndParameters()[0].second.isNull(), true)
+  TEST_EQUAL(mods[1].getPositionsAndParameters()[0].first, 4)
+  TEST_EQUAL(mods[1].getPositionsAndParameters()[0].second.getAccession(), "MS:1002380")
+  TEST_EQUAL(mods[2].getPositionsAndParameters()[0].first, 5)
+  TEST_EQUAL(mods[2].getPositionsAndParameters()[0].second.isNull(), true)
+  TEST_EQUAL(mods[3].getPositionsAndParameters()[0].first, 7)
+  TEST_EQUAL(mods[3].getModOrSubstIdentifier().toCellString(), "UNIMOD:2")
+
+  PeptideHit unmodified(1.0, 1, 2, AASequence::fromString("PEPTIDE"));
+  TEST_EQUAL(MzTab::extractModificationList(unmodified, {}, {}).isNull(), true)
+}
+END_SECTION
+
 END_TEST

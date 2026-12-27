@@ -106,9 +106,9 @@ struct OPENMS_DLLAPI MultipleTesting
     Converts p-values to q-values using the Storey-Tibshirani method. A q-value is
     the minimum FDR at which a test is called significant.
 
-    @param p_values Vector of p-values to be adjusted (must be in range [0,1])
-    @param pi0 Proportion of true null hypotheses (typically estimated by pi0Est())
-    @param pfdr If true, compute positive FDR; if false (default), compute regular FDR
+    @param[in] p_values Vector of p-values to be adjusted (must be in range [0,1])
+    @param[in] pi0 Proportion of true null hypotheses (typically estimated by pi0Est())
+    @param[in] pfdr If true, compute positive FDR; if false (default), compute regular FDR
     @return Vector of q-values corresponding to input p-values. NaN values are propagated.
   */
   static std::vector<double> qValue(const std::vector<double>& p_values, double pi0, bool pfdr = false);
@@ -116,14 +116,14 @@ struct OPENMS_DLLAPI MultipleTesting
   /**
     @brief Estimate the proportion of true null hypotheses (pi0).
 
-    @param p_values Vector of p-values from hypothesis tests (range [0,1])
-    @param lambda_ Vector of lambda threshold values for estimation. If empty, defaults to seq(0.05, 0.95, 0.05).
-    @param method Method for pi0 estimation: Smoother (default) or Bootstrap
-    @param smooth_df Degrees of freedom for smoothing spline (default: 3)
-    @param smooth_log_pi0 If true, perform smoothing in log-space (default: false)
-    @param bootstrap_quantile Bootstrap only: quantile (fraction in [0,1]) of pi0(lambda) used as the
+    @param[in] p_values Vector of p-values from hypothesis tests (range [0,1])
+    @param[in] lambda_ Vector of lambda threshold values for estimation. If empty, defaults to seq(0.05, 0.95, 0.05).
+    @param[in] method Method for pi0 estimation: Smoother (default) or Bootstrap
+    @param[in] smooth_df Degrees of freedom for smoothing spline (default: 3)
+    @param[in] smooth_log_pi0 If true, perform smoothing in log-space (default: false)
+    @param[in] bootstrap_quantile Bootstrap only: quantile (fraction in [0,1]) of pi0(lambda) used as the
            MSE reference. The default 0.1 matches R qvalue::pi0est. PyProphet uses 0.001.
-    @param bootstrap_interpolate Bootstrap only: if false (default), take the nearest-rank quantile.
+    @param[in] bootstrap_interpolate Bootstrap only: if false (default), take the nearest-rank quantile.
            If true, interpolate linearly as numpy.percentile does.
     @return Pi0Result structure with estimation results
     @throws std::invalid_argument if bootstrap_quantile is outside [0,1]
@@ -139,15 +139,15 @@ struct OPENMS_DLLAPI MultipleTesting
   /**
     @brief Estimate local false discovery rate (local FDR) from p-values.
 
-    @param p_values Vector of p-values from hypothesis tests
-    @param pi0 Estimated proportion of true null hypotheses
-    @param trunc If true, truncate lfdr values to [0,1] range (default true)
-    @param monotone If true, enforce monotonicity constraint (default true)
-    @param transf Transformation to apply: Probit (default) or Logit
-    @param adj Bandwidth adjustment factor (default 1.5)
-    @param eps Small constant to avoid division by zero (default 1e-8)
-    @param gridsize Number of FFT grid points for KDE (default 512)
-    @param cut Grid extension factor in units of bandwidth (default 3.0)
+    @param[in] p_values Vector of p-values from hypothesis tests
+    @param[in] pi0 Estimated proportion of true null hypotheses
+    @param[in] trunc If true, truncate lfdr values to [0,1] range (default true)
+    @param[in] monotone If true, enforce monotonicity constraint (default true)
+    @param[in] transf Transformation to apply: Probit (default) or Logit
+    @param[in] adj Bandwidth adjustment factor (default 1.5)
+    @param[in] eps Small constant to avoid division by zero (default 1e-8)
+    @param[in] gridsize Number of FFT grid points for KDE (default 512)
+    @param[in] cut Grid extension factor in units of bandwidth (default 3.0)
     @return Vector of local FDR values
   */
   static std::vector<double> lfdr(const std::vector<double>& p_values,
@@ -163,8 +163,8 @@ struct OPENMS_DLLAPI MultipleTesting
   /**
     @brief Compute tail probabilities under a fitted normal distribution.
 
-    @param stat Vector of test statistics
-    @param stat0 Vector of null statistics used to estimate N(mu, sigma^2)
+    @param[in] stat Vector of test statistics
+    @param[in] stat0 Vector of null statistics used to estimate N(mu, sigma^2)
     @return Vector of upper tail probabilities (p-values)
   */
   static std::vector<double> pNorm(const std::vector<double>& stat, const std::vector<double>& stat0);
@@ -180,7 +180,7 @@ struct OPENMS_DLLAPI MultipleTesting
     positions. Callers must pre-validate inputs (e.g. drop or guard NaN PEPs) if
     partial results are desired.
 
-    @param data_in Vector of posterior error probabilities (PEPs)
+    @param[in] data_in Vector of posterior error probabilities (PEPs)
     @return Vector of FDR estimates (all NaN if any input element is NaN)
   */
   template <class T>
@@ -189,8 +189,8 @@ struct OPENMS_DLLAPI MultipleTesting
   /**
     @brief Compute empirical p-values from test statistics and null distribution.
 
-    @param stat Vector of observed test statistics
-    @param stat0 Vector of null test statistics
+    @param[in] stat Vector of observed test statistics
+    @param[in] stat0 Vector of null test statistics
     @return Vector of empirical p-values
   */
   template <class T>
@@ -207,24 +207,17 @@ inline std::vector<double> MultipleTesting::computeModelFDR(const std::vector<T>
 
   if (n == 0) return fdr;
 
-  auto is_nan_at = [&](std::size_t i) -> bool {
-    if constexpr (std::is_floating_point<T>::value) return std::isnan(data_in[i]);
-    else return false;
-  };
-
-  bool any_nan = false;
   if constexpr (std::is_floating_point<T>::value)
   {
-    for (std::size_t i = 0; i < n; ++i) { if (is_nan_at(i)) { any_nan = true; break; } }
-  }
-  if (any_nan)
-  {
-    return fdr; // propagate
+    if (std::any_of(data_in.begin(), data_in.end(), [](T v) { return std::isnan(v); }))
+    {
+      return fdr; // propagate
+    }
   }
 
   // argsort (stable)
   std::vector<std::size_t> order(n);
-  for (std::size_t i = 0; i < n; ++i) order[i] = i;
+  std::iota(order.begin(), order.end(), std::size_t{0});
   std::stable_sort(order.begin(), order.end(), [&](std::size_t i, std::size_t j)
                    {
                      return static_cast<D>(data_in[i]) < static_cast<D>(data_in[j]);
@@ -246,15 +239,10 @@ inline std::vector<double> MultipleTesting::computeModelFDR(const std::vector<T>
     cumsum[i] = acc;
   }
 
-  // populate fdr in original order
+  // populate fdr in original order (ranks cannot be NaN: NaN input returned early above)
   for (std::size_t i = 0; i < n; ++i)
   {
     const double r_d = ranks[i];
-    if (std::isnan(r_d))
-    {
-      fdr[order[i]] = std::numeric_limits<double>::quiet_NaN();
-      continue;
-    }
     const std::size_t r_idx = static_cast<std::size_t>(static_cast<Int64>(r_d) - 1);
     const double denom = r_d;
     const double numer = cumsum[std::min(r_idx, cumsum.size() - 1)];
@@ -279,27 +267,17 @@ inline std::vector<double> MultipleTesting::pEmp(const std::vector<T>& stat, con
   for (auto v : stat) statc.push_back(static_cast<D>(v));
   for (auto v : stat0) statc.push_back(static_cast<D>(v));
 
-  // v flags: True for stat, False for stat0
-  std::vector<char> v;
-  v.reserve(m + m0);
-  v.insert(v.end(), m, 1);
-  v.insert(v.end(), m0, 0);
-
   // argsort descending (stable)
   const std::size_t N = statc.size();
   std::vector<std::size_t> perm(N);
-  for (std::size_t i = 0; i < N; ++i) perm[i] = i;
+  std::iota(perm.begin(), perm.end(), std::size_t{0});
   std::stable_sort(perm.begin(), perm.end(), [&](std::size_t i, std::size_t j)
                    { return statc[i] > statc[j]; });
 
-  // apply permutation to v
-  std::vector<char> vperm(N);
-  for (std::size_t i = 0; i < N; ++i) vperm[i] = v[perm[i]];
-
-  // u: positions of True entries
+  // u: sorted positions of the entries of stat (= the first m entries of statc)
   std::vector<std::size_t> u;
-  for (std::size_t i = 0; i < N; ++i) if (vperm[i]) u.push_back(i);
-  if (u.size() != m) throw std::runtime_error("pemp: internal error, unexpected u size");
+  u.reserve(m);
+  for (std::size_t i = 0; i < N; ++i) if (perm[i] < m) u.push_back(i);
 
   std::vector<double> p(m);
   for (std::size_t i = 0; i < m; ++i)

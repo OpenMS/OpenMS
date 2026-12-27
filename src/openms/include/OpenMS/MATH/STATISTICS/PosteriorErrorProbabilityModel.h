@@ -449,7 +449,7 @@ private:
           @param[in] scores (finite) scores of the PSMs
           @param[in] use_gumbel use a Gumbel (instead of a Gauss) distribution for the incorrect component
           @param[in] outlier_handling see parameter 'outlier_handling'
-          @return true on success
+          @return true on success (the model type is then ModelType::MIXTURE)
       */
       bool fitMixture_(std::vector<double> scores, bool use_gumbel, const std::string& outlier_handling);
 
@@ -464,6 +464,9 @@ private:
 
       /// log density of the correct component at @p x (in the shifted score space)
       double logCorrectDensity_(double x) const;
+
+      /// gnuplot formula of the incorrect component (getGumbelGnuplotFormula() or getGaussGnuplotFormula(), see incorrect_is_gumbel_)
+      std::string incorrectGnuplotFormula_(const GaussFitter::GaussFitResult& params) const;
 
       /// mode of the incorrect component (in the shifted score space)
       double incorrectMode_() const;
@@ -518,10 +521,6 @@ private:
       double negative_prior_;
       ///smallest score which was used for fitting the model
       double smallest_score_;
-      ///points either to getGumbelGnuplotFormula or getGaussGnuplotFormula depending on whether one uses the gumbel or the gaussian distribution for incorrectly assigned sequences.
-      const std::string (PosteriorErrorProbabilityModel::* getNegativeGnuplotFormula_)(const GaussFitter::GaussFitResult & params) const;
-      ///points to getGumbelGnuplotFormula
-      const std::string (PosteriorErrorProbabilityModel::* getPositiveGnuplotFormula_)(const GaussFitter::GaussFitResult & params) const;
       /// kind of the last estimated model
       ModelType model_type_;
       /// whether the incorrect component of the (last) mixture model is a Gumbel distribution (otherwise Gauss)

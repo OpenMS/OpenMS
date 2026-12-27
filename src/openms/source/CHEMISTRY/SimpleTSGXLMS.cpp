@@ -20,6 +20,39 @@ using namespace std;
 
 namespace OpenMS
 {
+  namespace
+  {
+    // mass to add to an internal fragment to get an ion of the given type
+    double internalToIonMass(Residue::ResidueType res_type)
+    {
+      switch (res_type)
+      {
+        case Residue::AIon: return Residue::getInternalToAIon().getMonoWeight();
+        case Residue::BIon: return Residue::getInternalToBIon().getMonoWeight();
+        case Residue::CIon: return Residue::getInternalToCIon().getMonoWeight();
+        case Residue::XIon: return Residue::getInternalToXIon().getMonoWeight();
+        case Residue::YIon: return Residue::getInternalToYIon().getMonoWeight();
+        case Residue::ZIon: return Residue::getInternalToZIon().getMonoWeight();
+        default: return 0.0;
+      }
+    }
+
+    bool isPrefixIon(Residue::ResidueType res_type)
+    {
+      return res_type == Residue::AIon || res_type == Residue::BIon || res_type == Residue::CIon;
+    }
+
+    void sortByMZ(std::vector<SimpleTSGXLMS::SimplePeak>& spectrum)
+    {
+#ifdef OPENMS_USE_PDQSORT
+      // peaks are generated mostly in descending m/z order, reversing them first speeds up pdqsort
+      std::reverse(spectrum.begin(), spectrum.end());
+      boost::sort::pdqsort_branchless(spectrum.begin(), spectrum.end(), [](const SimpleTSGXLMS::SimplePeak& a, const SimpleTSGXLMS::SimplePeak& b) {return a.mz < b.mz;});
+#else
+      std::sort(spectrum.begin(), spectrum.end(), [](const SimpleTSGXLMS::SimplePeak& a, const SimpleTSGXLMS::SimplePeak& b) {return a.mz < b.mz;});
+#endif
+    }
+  } // namespace
 
   SimpleTSGXLMS::SimpleTSGXLMS() :
     DefaultParamHandler("SimpleTSGXLMS")
@@ -71,30 +104,28 @@ namespace OpenMS
     AASequence residues = AASequence::fromString("RHKDESTNQCUGPAVILMFYW");
     for (Size i = 0; i < residues.size(); ++i)
     {
-      LossIndex residue_losses;
-      loss_db_.insert(std::make_pair(residues[i].getOneLetterCode(), residue_losses));
+      LossIndex& residue_losses = loss_db_[residues[i].getOneLetterCode()];
       if (residues[i].hasNeutralLoss())
       {
-        vector<EmpiricalFormula> loss_formulas = residues[i].getLossFormulas();
-        for (Size k = 0; k != loss_formulas.size(); ++k)
+        for (const EmpiricalFormula& loss_formula : residues[i].getLossFormulas())
         {
-          std::string loss_name = loss_formulas[k].toString();
+          const std::string loss_name = loss_formula.toString();
           if (loss_name == "H2O1") // for now only these most common losses are considered
           {
             if (loss_H2O_ < 1)
             {
-              loss_H2O_ = loss_formulas[k].getMonoWeight();
+              loss_H2O_ = loss_formula.getMonoWeight();
             }
-            loss_db_[residues[i].getOneLetterCode()].has_H2O_loss = true;
+            residue_losses.has_H2O_loss = true;
           }
 
           if (loss_name == "H3N1")
           {
             if (loss_NH3_ < 1)
             {
-              loss_NH3_ = loss_formulas[k].getMonoWeight();
+              loss_NH3_ = loss_formula.getMonoWeight();
             }
-            loss_db_[residues[i].getOneLetterCode()].has_NH3_loss = true;
+            residue_losses.has_NH3_loss = true;
           }
         }
       }
@@ -120,29 +151,12 @@ namespace OpenMS
 
     for (Int z = charge; z >= 1; --z)
     {
-      if (add_b_ions_)
+      for (const auto& [enabled, res_type] : ionTypes_())
       {
-        addLinearPeaks_(spectrum, peptide, link_pos, Residue::BIon, forward_losses, backward_losses, z, link_pos_2);
-      }
-      if (add_y_ions_)
-      {
-        addLinearPeaks_(spectrum, peptide, link_pos, Residue::YIon, forward_losses, backward_losses, z, link_pos_2);
-      }
-      if (add_a_ions_)
-      {
-        addLinearPeaks_(spectrum, peptide, link_pos, Residue::AIon, forward_losses, backward_losses, z, link_pos_2);
-      }
-      if (add_x_ions_)
-      {
-        addLinearPeaks_(spectrum, peptide, link_pos, Residue::XIon, forward_losses, backward_losses, z, link_pos_2);
-      }
-      if (add_c_ions_)
-      {
-        addLinearPeaks_(spectrum, peptide, link_pos, Residue::CIon, forward_losses, backward_losses, z, link_pos_2);
-      }
-      if (add_z_ions_)
-      {
-        addLinearPeaks_(spectrum, peptide, link_pos, Residue::ZIon, forward_losses, backward_losses, z, link_pos_2);
+        if (enabled)
+        {
+          addLinearPeaks_(spectrum, peptide, link_pos, res_type, forward_losses, backward_losses, z, link_pos_2);
+        }
       }
     }
 
@@ -151,8 +165,6 @@ namespace OpenMS
 #else
     std::stable_sort(spectrum.begin(), spectrum.end(), [](const SimplePeak& a, const SimplePeak& b) {return a.mz < b.mz;});
 #endif
-
-    return;
   }
 
   void SimpleTSGXLMS::addLinearPeaks_(std::vector< SimplePeak >& spectrum, AASequence& peptide, Size link_pos, Residue::ResidueType res_type, std::vector< LossIndex >& forward_losses, std::vector< LossIndex >& backward_losses, int charge, Size link_pos_2) const
@@ -170,7 +182,7 @@ namespace OpenMS
       link_pos_B = link_pos;
     }
 
-    if (res_type == Residue::AIon || res_type == Residue::BIon || res_type == Residue::CIon)
+    if (isPrefixIon(res_type))
     {
       double mono_weight(Constants::PROTON_MASS_U * charge);
       if (peptide.hasNTerminalModification())
@@ -178,13 +190,7 @@ namespace OpenMS
         mono_weight += peptide.getNTerminalModification()->getDiffMonoMass();
       }
 
-      switch (res_type)
-      {
-        case Residue::AIon: mono_weight += Residue::getInternalToAIon().getMonoWeight(); break;
-        case Residue::BIon: mono_weight += Residue::getInternalToBIon().getMonoWeight(); break;
-        case Residue::CIon: mono_weight += Residue::getInternalToCIon().getMonoWeight(); break;
-        default: break;
-      }
+      mono_weight += internalToIonMass(res_type);
 
       Size i = 0;
       for (; i < link_pos; ++i)
@@ -212,13 +218,7 @@ namespace OpenMS
         mono_weight += peptide.getCTerminalModification()->getDiffMonoMass();
       }
 
-      switch (res_type)
-      {
-        case Residue::XIon: mono_weight += Residue::getInternalToXIon().getMonoWeight(); break;
-        case Residue::YIon: mono_weight += Residue::getInternalToYIon().getMonoWeight(); break;
-        case Residue::ZIon: mono_weight += Residue::getInternalToZIon().getMonoWeight(); break;
-        default: break;
-      }
+      mono_weight += internalToIonMass(res_type);
 
       for (Size i = peptide.size()-1; i > link_pos_B; --i)
       {
@@ -237,7 +237,6 @@ namespace OpenMS
         }
       }
     }
-    return;
   }
 
   void SimpleTSGXLMS::getXLinkIonSpectrum(std::vector< SimplePeak >& spectrum, AASequence& peptide, Size link_pos, double precursor_mass, int mincharge, int maxcharge, Size link_pos_2) const
@@ -253,29 +252,12 @@ namespace OpenMS
 
     for (Int z = mincharge; z <= maxcharge; ++z)
     {
-      if (add_b_ions_)
+      for (const auto& [enabled, res_type] : ionTypes_())
       {
-        addXLinkIonPeaks_(spectrum, peptide, link_pos, precursor_mass, Residue::BIon, forward_losses, backward_losses, z, link_pos_2);
-      }
-      if (add_y_ions_)
-      {
-        addXLinkIonPeaks_(spectrum, peptide, link_pos, precursor_mass, Residue::YIon, forward_losses, backward_losses, z, link_pos_2);
-      }
-      if (add_a_ions_)
-      {
-        addXLinkIonPeaks_(spectrum, peptide, link_pos, precursor_mass, Residue::AIon, forward_losses, backward_losses, z, link_pos_2);
-      }
-      if (add_x_ions_)
-      {
-        addXLinkIonPeaks_(spectrum, peptide, link_pos, precursor_mass, Residue::XIon, forward_losses, backward_losses, z, link_pos_2);
-      }
-      if (add_c_ions_)
-      {
-        addXLinkIonPeaks_(spectrum, peptide, link_pos, precursor_mass, Residue::CIon, forward_losses, backward_losses, z, link_pos_2);
-      }
-      if (add_z_ions_)
-      {
-        addXLinkIonPeaks_(spectrum, peptide, link_pos, precursor_mass, Residue::ZIon, forward_losses, backward_losses, z, link_pos_2);
+        if (enabled)
+        {
+          addXLinkIonPeaks_(spectrum, peptide, link_pos, precursor_mass, res_type, forward_losses, backward_losses, z, link_pos_2);
+        }
       }
       if (add_k_linked_ions_)
       {
@@ -288,14 +270,7 @@ namespace OpenMS
       addPrecursorPeaks_(spectrum, precursor_mass, maxcharge);
     }
 
-#ifdef OPENMS_USE_PDQSORT
-    std::reverse(spectrum.begin(), spectrum.end());
-    boost::sort::pdqsort_branchless(spectrum.begin(), spectrum.end(), [](const SimplePeak& a, const SimplePeak& b) {return a.mz < b.mz;});
-#else
-    std::sort(spectrum.begin(), spectrum.end(), [](const SimplePeak& a, const SimplePeak& b) {return a.mz < b.mz;});
-#endif
-
-    return;
+    sortByMZ(spectrum);
   }
 
   void SimpleTSGXLMS::addXLinkIonPeaks_(std::vector< SimplePeak >& spectrum, AASequence& peptide, Size link_pos, double precursor_mass, Residue::ResidueType res_type, std::vector< LossIndex >& forward_losses, std::vector< LossIndex >& backward_losses, int charge, Size link_pos_2) const
@@ -313,7 +288,7 @@ namespace OpenMS
       link_pos_B = link_pos;
     }
 
-    if (res_type == Residue::AIon || res_type == Residue::BIon || res_type == Residue::CIon)
+    if (isPrefixIon(res_type))
     {
       // whole mass of both peptides + cross-link (or peptide + mono-link), converted to an internal ion
       double mono_weight((Constants::PROTON_MASS_U * charge) + precursor_mass - Residue::getInternalToFull().getMonoWeight());
@@ -325,13 +300,7 @@ namespace OpenMS
       }
 
       // adjust mass to given residue type
-      switch (res_type)
-      {
-        case Residue::AIon: mono_weight += Residue::getInternalToAIon().getMonoWeight(); break;
-        case Residue::BIon: mono_weight += Residue::getInternalToBIon().getMonoWeight(); break;
-        case Residue::CIon: mono_weight += Residue::getInternalToCIon().getMonoWeight(); break;
-        default: break;
-      }
+      mono_weight += internalToIonMass(res_type);
 
       // subtract one residue at a time
       for (Size i = peptide.size()-1; i > link_pos_B; --i)
@@ -361,13 +330,7 @@ namespace OpenMS
       }
 
       // adjust mass to given residue type
-      switch (res_type)
-      {
-        case Residue::XIon: mono_weight += Residue::getInternalToXIon().getMonoWeight(); break;
-        case Residue::YIon: mono_weight += Residue::getInternalToYIon().getMonoWeight(); break;
-        case Residue::ZIon: mono_weight += Residue::getInternalToZIon().getMonoWeight(); break;
-        default: break;
-      }
+      mono_weight += internalToIonMass(res_type);
 
       // subtract one residue at a time
       for (Size i = 0; i < link_pos; ++i)
@@ -386,59 +349,36 @@ namespace OpenMS
         }
       }
     }
-    return;
   }
 
   void SimpleTSGXLMS::addPrecursorPeaks_(std::vector< SimplePeak >& spectrum, double precursor_mass, int charge) const
   {
-    // precursor peak
-    double mono_pos = precursor_mass + (Constants::PROTON_MASS_U * charge);
-    if (add_isotopes_ && max_isotope_ >= 2) // add second isotopic peak with fast method, if two or more peaks are asked for
+    // precursor peak, then its loss of water and of ammonia
+    for (const double loss : {0.0, loss_H2O_, loss_NH3_})
     {
-      spectrum.emplace_back((mono_pos + Constants::C13C12_MASSDIFF_U) / charge, charge);
+      const double mono_pos = precursor_mass + (Constants::PROTON_MASS_U * charge) - loss;
+      if (add_isotopes_ && max_isotope_ >= 2) // add second isotopic peak with fast method, if two or more peaks are asked for
+      {
+        spectrum.emplace_back((mono_pos + Constants::C13C12_MASSDIFF_U) / charge, charge);
+      }
+      spectrum.emplace_back(mono_pos / charge, charge);
     }
-    spectrum.emplace_back(mono_pos / charge, charge);
-
-    // loss peaks of the precursor
-    // loss of water
-    mono_pos = precursor_mass + (Constants::PROTON_MASS_U * charge) - loss_H2O_;
-    if (add_isotopes_ && max_isotope_ >= 2) // add second isotopic peak with fast method, if two or more peaks are asked for
-    {
-      spectrum.emplace_back((mono_pos + Constants::C13C12_MASSDIFF_U) / charge, charge);
-    }
-    spectrum.emplace_back(mono_pos / charge, charge);
-
-    //loss of ammonia
-    mono_pos = precursor_mass + (Constants::PROTON_MASS_U * charge) - loss_NH3_;
-
-    if (add_isotopes_ && max_isotope_ >= 2) // add second isotopic peak with fast method, if two or more peaks are asked for
-    {
-      spectrum.emplace_back((mono_pos + Constants::C13C12_MASSDIFF_U) / charge, charge);
-    }
-    spectrum.emplace_back(mono_pos / charge, charge);
   }
 
-  void SimpleTSGXLMS::addKLinkedIonPeaks_(std::vector< SimplePeak >& spectrum, AASequence& peptide, Size link_pos, double precursor_mass, int charge) const
+  void SimpleTSGXLMS::addKLinkedIonPeaks_(std::vector< SimplePeak >& spectrum, const AASequence& peptide, Size link_pos, double precursor_mass, int charge) const
   {
-    double mono_weight = precursor_mass;
     // link_pos can be zero, if the cross-link is N-terminal
-    if (link_pos > 0)
-    {
-      mono_weight -= peptide.getPrefix(link_pos).getMonoWeight(Residue::BIon);
-    }
-    else
+    if (link_pos == 0)
     {
       return; // this fragment type is not necessary for links on peptide terminal residues
     }
+    double mono_weight = precursor_mass - peptide.getPrefix(link_pos).getMonoWeight(Residue::BIon);
     // same here for C-terminal links
-    if (link_pos < peptide.size())
-    {
-      mono_weight -= peptide.getSuffix(peptide.size() - link_pos - 1).getMonoWeight(Residue::XIon);
-    }
-    else
+    if (link_pos >= peptide.size())
     {
       return;
     }
+    mono_weight -= peptide.getSuffix(peptide.size() - link_pos - 1).getMonoWeight(Residue::XIon);
 
     mono_weight += Constants::PROTON_MASS_U * charge;
     if (mono_weight < 0)
@@ -476,9 +416,9 @@ namespace OpenMS
     {
       return;
     }
-    AASequence alpha = *crosslink.alpha;
-    AASequence beta;
-    if (crosslink.beta) { beta = *crosslink.beta; }
+    const AASequence no_beta;
+    const AASequence& alpha = *crosslink.alpha;
+    const AASequence& beta = crosslink.beta ? *crosslink.beta : no_beta;
 
     if (add_losses_)
     {
@@ -498,46 +438,17 @@ namespace OpenMS
 
     for (Int z = mincharge; z <= maxcharge; ++z)
     {
-      if (add_b_ions_)
+      for (const auto& [enabled, res_type] : ionTypes_())
       {
-        addXLinkIonPeaks_(spectrum, crosslink, frag_alpha, Residue::BIon, forward_losses, backward_losses, losses_peptide2, z);
-      }
-      if (add_y_ions_)
-      {
-        addXLinkIonPeaks_(spectrum, crosslink, frag_alpha, Residue::YIon, forward_losses, backward_losses, losses_peptide2, z);
-      }
-      if (add_a_ions_)
-      {
-        addXLinkIonPeaks_(spectrum, crosslink, frag_alpha, Residue::AIon, forward_losses, backward_losses, losses_peptide2, z);
-      }
-      if (add_x_ions_)
-      {
-        addXLinkIonPeaks_(spectrum, crosslink, frag_alpha, Residue::XIon, forward_losses, backward_losses, losses_peptide2, z);
-      }
-      if (add_c_ions_)
-      {
-        addXLinkIonPeaks_(spectrum, crosslink, frag_alpha, Residue::CIon, forward_losses, backward_losses, losses_peptide2, z);
-      }
-      if (add_z_ions_)
-      {
-        addXLinkIonPeaks_(spectrum, crosslink, frag_alpha, Residue::ZIon, forward_losses, backward_losses, losses_peptide2, z);
+        if (enabled)
+        {
+          addXLinkIonPeaks_(spectrum, crosslink, frag_alpha, res_type, forward_losses, backward_losses, losses_peptide2, z);
+        }
       }
       if (add_k_linked_ions_ && !beta.empty())
       {
-        double precursor_mass = alpha.getMonoWeight() + beta.getMonoWeight() + crosslink.cross_linker_mass;
-        AASequence peptide;
-        Size link_pos;
-        if (frag_alpha)
-        {
-          peptide = alpha;
-          link_pos = crosslink.cross_link_position.first;
-        }
-        else
-        {
-          peptide = beta;
-          link_pos = crosslink.cross_link_position.second;
-        }
-        addKLinkedIonPeaks_(spectrum, peptide, link_pos, precursor_mass, z);
+        const double precursor_mass = alpha.getMonoWeight() + beta.getMonoWeight() + crosslink.cross_linker_mass;
+        addKLinkedIonPeaks_(spectrum, frag_alpha ? alpha : beta, frag_alpha ? crosslink.cross_link_position.first : crosslink.cross_link_position.second, precursor_mass, z);
       }
     }
 
@@ -551,14 +462,7 @@ namespace OpenMS
       addPrecursorPeaks_(spectrum, precursor_mass, maxcharge);
     }
 
-#ifdef OPENMS_USE_PDQSORT
-    std::reverse(spectrum.begin(), spectrum.end());
-    boost::sort::pdqsort_branchless(spectrum.begin(), spectrum.end(), [](const SimplePeak& a, const SimplePeak& b) {return a.mz < b.mz;});
-#else
-    std::sort(spectrum.begin(), spectrum.end(), [](const SimplePeak& a, const SimplePeak& b) {return a.mz < b.mz;});
-#endif
-
-    return;
+    sortByMZ(spectrum);
   }
 
   void SimpleTSGXLMS::addXLinkIonPeaks_(std::vector< SimplePeak >& spectrum, OPXLDataStructs::ProteinProteinCrossLink& crosslink, bool frag_alpha, Residue::ResidueType res_type, std::vector< LossIndex >& forward_losses, std::vector< LossIndex >& backward_losses, LossIndex& losses_peptide2, int charge) const
@@ -569,9 +473,9 @@ namespace OpenMS
       return;
     }
 
-    AASequence alpha = *crosslink.alpha;
-    AASequence beta;
-    if (crosslink.beta) { beta = *crosslink.beta; }
+    const AASequence no_beta;
+    const AASequence& alpha = *crosslink.alpha;
+    const AASequence& beta = crosslink.beta ? *crosslink.beta : no_beta;
 
     double precursor_mass = alpha.getMonoWeight() + crosslink.cross_linker_mass;
 
@@ -580,23 +484,10 @@ namespace OpenMS
       precursor_mass += beta.getMonoWeight();
     }
 
-    AASequence peptide;
-    AASequence peptide2;
-    Size link_pos;
-    if (frag_alpha)
-    {
-      peptide = alpha;
-      peptide2 = beta;
-      link_pos = crosslink.cross_link_position.first;
-    }
-    else
-    {
-      peptide = beta;
-      peptide2 = alpha;
-      link_pos = crosslink.cross_link_position.second;
-    }
+    const AASequence& peptide = frag_alpha ? alpha : beta;
+    const Size link_pos = frag_alpha ? crosslink.cross_link_position.first : crosslink.cross_link_position.second;
 
-    if (res_type == Residue::AIon || res_type == Residue::BIon || res_type == Residue::CIon)
+    if (isPrefixIon(res_type))
     {
       double mono_weight((Constants::PROTON_MASS_U * charge) + precursor_mass - Residue::getInternalToFull().getMonoWeight());
 
@@ -606,13 +497,7 @@ namespace OpenMS
       }
 
       // adjust mass to given residue type
-      switch (res_type)
-      {
-        case Residue::AIon: mono_weight += Residue::getInternalToAIon().getMonoWeight(); break;
-        case Residue::BIon: mono_weight += Residue::getInternalToBIon().getMonoWeight(); break;
-        case Residue::CIon: mono_weight += Residue::getInternalToCIon().getMonoWeight(); break;
-        default: break;
-      }
+      mono_weight += internalToIonMass(res_type);
 
       // subtract one residue at a time
       for (Size i = peptide.size()-1; i > link_pos; --i)
@@ -646,13 +531,7 @@ namespace OpenMS
       }
 
       // adjust mass to given residue type
-      switch (res_type)
-      {
-        case Residue::XIon: mono_weight += Residue::getInternalToXIon().getMonoWeight(); break;
-        case Residue::YIon: mono_weight += Residue::getInternalToYIon().getMonoWeight(); break;
-        case Residue::ZIon: mono_weight += Residue::getInternalToZIon().getMonoWeight(); break;
-        default: break;
-      }
+      mono_weight += internalToIonMass(res_type);
 
       // subtract one residue at a time
       for (Size i = 0; i < link_pos; ++i)
@@ -675,10 +554,9 @@ namespace OpenMS
         }
       }
     }
-    return;
   }
 
-  std::vector< SimpleTSGXLMS::LossIndex > SimpleTSGXLMS::getForwardLosses_(AASequence& peptide) const
+  std::vector< SimpleTSGXLMS::LossIndex > SimpleTSGXLMS::getForwardLosses_(const AASequence& peptide) const
   {
     // this gives us a "forward set" with incremental losses from the first to the last residue
     std::vector< LossIndex > ion_losses(peptide.size());
@@ -691,7 +569,7 @@ namespace OpenMS
     return ion_losses;
   }
 
-  std::vector< SimpleTSGXLMS::LossIndex > SimpleTSGXLMS::getBackwardLosses_(AASequence& peptide) const
+  std::vector< SimpleTSGXLMS::LossIndex > SimpleTSGXLMS::getBackwardLosses_(const AASequence& peptide) const
   {
     // this gives us a "backward set" with incremental losses from the last to the first residue
     std::vector< LossIndex > ion_losses(peptide.size());

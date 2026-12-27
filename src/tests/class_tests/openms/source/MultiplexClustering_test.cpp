@@ -110,11 +110,9 @@ START_SECTION(([EXTRA] cluster() of groups of points equals the clustering of al
   MSExperiment exp_range;
   for (int s = 0; s <= 300; s += 50)
   {
-    MSSpectrum spectrum;
+    MSSpectrum spectrum{{400.0, 1.0}, {410.0, 1.0}};
     spectrum.setMSLevel(1);
     spectrum.setRT(s);
-    spectrum.push_back(Peak1D(400.0, 1.0));
-    spectrum.push_back(Peak1D(410.0, 1.0));
     exp_range.addSpectrum(spectrum);
   }
   exp_range.updateRanges();

@@ -19,6 +19,23 @@
 
 namespace OpenMS
 {
+  namespace detail
+  {
+    /// Writes @p v as "[a, b, c]" to @p os, converting each element with @p to_str
+    template <typename T, typename ToStr>
+    inline std::ostream& writeVector(std::ostream& os, const std::vector<T>& v, ToStr to_str)
+    {
+      os << "[";
+      const char* sep = "";
+      for (const T& elem : v)
+      { // convert to std::string manually, since this is much faster than ostream's built-in conversion
+        os << sep << to_str(elem);
+        sep = ", ";
+      }
+      return os << "]";
+    }
+  }
+
   /**
     @brief Output stream operator for std::vectors.
 
@@ -28,20 +45,7 @@ namespace OpenMS
   template <typename T>
   inline std::ostream& operator<<(std::ostream& os, const std::vector<T>& v)
   {
-    os << "[";
-
-    if (!v.empty())
-    {
-      for (auto it = v.begin(); it < v.end() - 1; ++it)
-      { // convert to std::string manually, since this is much faster than ostream build-in conversion; 
-        // If T is a String, the compiler will (hopefully) elide the copy
-        os << StringUtils::toStr(*it) << ", ";
-      }
-      os << StringUtils::toStr(v.back());
-    }
-
-    os << "]";
-    return os;
+    return detail::writeVector(os, v, [](const T& elem) { return StringUtils::toStr(elem); });
   }
 
   template<typename T>
@@ -55,26 +59,14 @@ namespace OpenMS
   template <typename T>
   inline std::ostream& operator<<(std::ostream& os, const VecLowPrecision<T>& val)
   {
-    os << "[";
-    const auto& v = val.value;
-    if (!v.empty())
-    {
-      for (auto it = v.begin(); it < v.end() - 1; ++it)
-      { // convert to std::string manually, since this is much faster than ostreams build-in conversion; 
-        os << StringUtils::toStr(*it, false) << ", ";
-      }
-      os << StringUtils::toStr(v.back(), false);
-    }
-
-    os << "]";
-    return os;
+    return detail::writeVector(os, val.value, [](const T& elem) { return StringUtils::toStr(elem, false); });
   }
 
   /// Operator for appending entries with less code
   template <typename TString>
   inline std::vector<std::string>& operator<<(std::vector<std::string>& sl, const TString& string)
   {
-    sl.push_back(string);
+    sl.emplace_back(string);
     return sl;
   }
 

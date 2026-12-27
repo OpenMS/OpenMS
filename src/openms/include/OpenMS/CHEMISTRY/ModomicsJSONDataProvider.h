@@ -9,7 +9,6 @@
 #pragma once
 
 #include <OpenMS/CHEMISTRY/RibonucleotideDataProvider.h>
-#include <OpenMS/DATASTRUCTURES/StringUtils.h>
 
 namespace OpenMS
 {
@@ -26,7 +25,7 @@ namespace OpenMS
   {
   public:
     /**
-      @param filename Path to a Modomics JSON file (resolved via File::find)
+      @param[in] filename Path to a Modomics JSON file (resolved via File::find)
     */
     explicit ModomicsJSONDataProvider(const std::string& filename);
 

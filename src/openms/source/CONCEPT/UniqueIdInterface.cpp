@@ -9,7 +9,8 @@
 #include <OpenMS/CONCEPT/UniqueIdInterface.h>
 
 #include <OpenMS/CONCEPT/UniqueIdGenerator.h>
-#include <OpenMS/DATASTRUCTURES/StringUtils.h>
+
+#include <string_view>
 
 
 namespace OpenMS
@@ -22,33 +23,29 @@ namespace OpenMS
 
   Size UniqueIdInterface::ensureUniqueId()
   {
-    if (!hasValidUniqueId())
-    {
-      unique_id_ = UniqueIdGenerator::getUniqueId();
-      return 1;
-    }
-    else
-      return 0;
+    return hasValidUniqueId() ? 0 : setUniqueId();
   }
 
   void UniqueIdInterface::setUniqueId(const std::string & rhs)
   {
-    clearUniqueId();
-
-    std::string::size_type last_underscore = rhs.rfind('_');
-    std::string s = StringUtils::substr(rhs, last_underscore + 1);
-
-    for (std::string::const_iterator s_i = s.begin(); s_i < s.end(); ++s_i)
+    // only the part after the last underscore (if any) is parsed
+    std::string_view digits(rhs);
+    if (const auto last_underscore = digits.rfind('_'); last_underscore != std::string_view::npos)
     {
-      int i = (*s_i - '0');
-      if (i < 0 || i > 9)
-      {
-        clearUniqueId();
-        return;
-      }
-      unique_id_ = 10 * unique_id_ + i;
+      digits.remove_prefix(last_underscore + 1);
     }
 
+    UInt64 id = INVALID;
+    for (const char c : digits)
+    {
+      if (c < '0' || c > '9')
+      {
+        unique_id_ = INVALID;
+        return;
+      }
+      id = 10 * id + (c - '0');
+    }
+    unique_id_ = id;
   }
 
 }

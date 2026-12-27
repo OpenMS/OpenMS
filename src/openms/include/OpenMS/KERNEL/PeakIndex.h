@@ -24,34 +24,29 @@ namespace OpenMS
   struct PeakIndex
   {
     /// Default constructor. Creates an invalid peak reference
-    inline PeakIndex() :
-      peak((std::numeric_limits<Size>::max)()),
-      spectrum((std::numeric_limits<Size>::max)())
-    {}
+    PeakIndex() = default;
 
     /// Constructor that sets the peak index (for feature maps)
-    explicit inline PeakIndex(Size lpeak) :
-      peak(lpeak),
-      spectrum((std::numeric_limits<Size>::max)())
+    explicit PeakIndex(Size lpeak) :
+      peak(lpeak)
     {}
 
     /// Constructor that sets the peak and spectrum index (for peak maps)
-    inline PeakIndex(Size lspectrum, Size lpeak) :
+    PeakIndex(Size lspectrum, Size lpeak) :
       peak(lpeak),
       spectrum(lspectrum)
     {}
 
     /// returns if the current peak ref is valid
-    inline bool isValid() const
+    bool isValid() const
     {
-      return peak != (std::numeric_limits<Size>::max)();
+      return peak != invalid_;
     }
 
     /// Invalidates the current index
-    inline void clear()
+    void clear()
     {
-      peak = (std::numeric_limits<Size>::max)();
-      spectrum = (std::numeric_limits<Size>::max)();
+      *this = PeakIndex();
     }
 
     /**
@@ -110,21 +105,20 @@ namespace OpenMS
     }
 
     /// Equality operator
-    inline bool operator==(const PeakIndex & rhs) const
-    {
-      return peak == rhs.peak && spectrum == rhs.spectrum;
-    }
+    bool operator==(const PeakIndex& rhs) const = default;
 
     /// Inequality operator
-    inline bool operator!=(const PeakIndex & rhs) const
-    {
-      return peak != rhs.peak || spectrum != rhs.spectrum;
-    }
+    bool operator!=(const PeakIndex& rhs) const = default;
 
+  private:
+    /// Sentinel marking an unset index
+    static constexpr Size invalid_ = (std::numeric_limits<Size>::max)();
+
+  public:
     /// Peak or feature index
-    Size peak;
+    Size peak = invalid_;
     /// Spectrum index
-    Size spectrum;
+    Size spectrum = invalid_;
   };
 
 } // namespace OpenMS

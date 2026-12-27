@@ -10,6 +10,10 @@
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/CONCEPT/Constants.h>
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
 // using namespace std;
 using namespace OpenMS;
 
@@ -53,8 +57,8 @@ using namespace OpenMS;
     arg_maxborder_ = static_cast<double>(param_.getValue(param_maxborder_));
     arg_minionsmatched_ = static_cast<Int>(param_.getValue(param_minionsmatched_));
     arg_minscore_ = static_cast<double>(param_.getValue(param_minscore_));
-    arg_uniquex_ = (param_.getValue(param_uniquexl_) == "true" ? true : false);
-    arg_no_qvalues_ = (param_.getValue(param_no_qvalues_) == "true" ? true : false);
+    arg_uniquex_ = param_.getValue(param_uniquexl_) == "true";
+    arg_no_qvalues_ = param_.getValue(param_no_qvalues_) == "true";
     arg_binsize_ = static_cast<double>(param_.getValue(param_binsize_));
     min_score_ = 0;
     max_score_ = arg_minscore_;
@@ -125,15 +129,11 @@ using namespace OpenMS;
         // check for the unique ID criterion
         if (arg_uniquex_)
         {
-          auto uid_it = std::find(this->unique_ids_.begin(), this->unique_ids_.end(), id);
-          if (uid_it != this->unique_ids_.end())
+          auto uid_it = unique_id_scores_.find(id);
+          if (uid_it != unique_id_scores_.end() && uid_it->second != ph.getScore())
           {
-            int index = std::distance(this->unique_ids_.begin(), uid_it);
-            if (this->unique_id_scores_[index] != ph.getScore())
-            {
-              // this is not the highest scoring ID for this candidate
-              continue;
-            }
+            // this is not the highest scoring ID for this candidate
+            continue;
           }
         }
         num_flagged++;
@@ -161,11 +161,9 @@ using namespace OpenMS;
     std::map< std::string, Math::Histogram<> >  cum_histograms;
     for (const auto &class_scores: scores)
     {
-      std::vector< double > current_scores = class_scores.second;
-
       Math::Histogram<> histogram(this->min_score_, this->max_score_, arg_binsize_);
-      Math::Histogram<>::getCumulativeHistogram(current_scores.begin(), current_scores.end(), true, true, histogram);
-      cum_histograms[class_scores.first] = histogram;
+      Math::Histogram<>::getCumulativeHistogram(class_scores.second.begin(), class_scores.second.end(), true, true, histogram);
+      cum_histograms.emplace(class_scores.first, std::move(histogram));
     }
 
     std::cout << "Calculating Score Distributions..." << std::endl;
@@ -188,19 +186,9 @@ using namespace OpenMS;
     if ( ! arg_no_qvalues_)
     {
       std::cout << "Performing qFDR transformation..." << std::endl;
-
-      std::vector< double > qfdr_interlinks;
-      this->calc_qfdr_(fdr_interlinks, qfdr_interlinks);
-
-      std::vector< double > qfdr_intralinks;
-      this->calc_qfdr_(fdr_intralinks, qfdr_intralinks);
-
-      std::vector< double > qfdr_monolinks;
-      this->calc_qfdr_(fdr_monolinks, qfdr_monolinks);
-
-      fdr_interlinks = qfdr_interlinks;
-      fdr_intralinks = qfdr_intralinks;
-      fdr_monolinks = qfdr_monolinks;
+      calc_qfdr_(fdr_interlinks);
+      calc_qfdr_(fdr_intralinks);
+      calc_qfdr_(fdr_monolinks);
     }
 
     std::cout << "Assigning FDRs..." << std::endl;
@@ -223,11 +211,10 @@ using namespace OpenMS;
         // Assign FDR value as meta value and also set as score
         bool assigned = false;
         double fdr = 1;
-        for (StringList::const_iterator crosslink_types_it = crosslink_types.begin();
-            crosslink_types_it != crosslink_types.end(); ++crosslink_types_it)
+        // the last bin includes max_score_ (as in Math::Histogram::valueToBin)
+        const Size idx = std::min(Size(std::floor((score - this->min_score_) / arg_binsize_)), fdr_interlinks.size() - 1);
+        for (const std::string& current_crosslink_type : crosslink_types)
         {
-          const std::string& current_crosslink_type = *crosslink_types_it;
-          Size idx = std::floor((score - this->min_score_) / arg_binsize_);
           if (   current_crosslink_type == crosslink_class_fulldecoysinterlinks_
               || current_crosslink_type == crosslink_class_hybriddecoysinterlinks_
               || current_crosslink_type == crosslink_class_interdecoys_
@@ -315,17 +302,12 @@ using namespace OpenMS;
 
         if (ph.metaValueExists(Constants::UserParam::OPENPEPXL_XL_TYPE) && ph.getMetaValue(Constants::UserParam::OPENPEPXL_XL_TYPE) == "cross-link")
         {
-          StringList alpha_prots;
-          const std::vector<PeptideEvidence> pevs_alpha = ph.getPeptideEvidences();
-          for (const PeptideEvidence& pev : pevs_alpha)
-          {
-            alpha_prots.push_back(pev.getProteinAccession());
-          }
-          StringList beta_prots = ListUtils::create<std::string>(ph.getMetaValue(Constants::UserParam::OPENPEPXL_BETA_ACCESSIONS).toString());
+          const StringList beta_prots = ListUtils::create<std::string>(ph.getMetaValue(Constants::UserParam::OPENPEPXL_BETA_ACCESSIONS).toString());
 
-          for (std::string& alpha_prot : alpha_prots)
+          for (const PeptideEvidence& pev : ph.getPeptideEvidences())
           {
-            for (std::string& beta_prot : beta_prots)
+            const std::string& alpha_prot = pev.getProteinAccession();
+            for (const std::string& beta_prot : beta_prots)
             {
               if (isSameProtein_(alpha_prot, beta_prot, decoy_string_))
               {
@@ -342,9 +324,10 @@ using namespace OpenMS;
         std::string id = getId_(ph);
         ph.setMetaValue("OpenPepXL:id", id);
         // candidates with the same ID will also have the same types
-        if (!this->cross_link_classes_.contains(id))
+        auto [classes_it, is_new_id] = cross_link_classes_.try_emplace(id);
+        if (is_new_id)
         {
-          assignTypes_(ph, this->cross_link_classes_[id]);
+          assignTypes_(ph, classes_it->second);
         }
       }
     }
@@ -357,133 +340,89 @@ using namespace OpenMS;
   void XFDRAlgorithm::assignTypes_(PeptideHit &ph, StringList &types)
   {
     types.clear();
-    bool xl_is_decoy = ph.getMetaValue(Constants::UserParam::TARGET_DECOY) == "decoy";
+    const bool xl_is_decoy = ph.getMetaValue(Constants::UserParam::TARGET_DECOY) == "decoy";
+    const bool is_intra = ph.getMetaValue("XFDR:is_intraprotein").toBool();
+    const bool is_inter = ph.getMetaValue("XFDR:is_interprotein").toBool();
 
     // target or decoy
-    if (xl_is_decoy)
+    types.push_back(xl_is_decoy ? crosslink_class_decoys_ : crosslink_class_targets_);
+
+    // intralinks or intradecoys
+    if (is_intra)
     {
-      types.push_back(crosslink_class_decoys_);
-    }
-    else
-    {
-      types.push_back(crosslink_class_targets_);
+      types.push_back(xl_is_decoy ? crosslink_class_intradecoys_ : crosslink_class_intralinks_);
     }
 
-    // intralinks
-    if (ph.getMetaValue("XFDR:is_intraprotein").toBool() && (!xl_is_decoy))
+    // interlinks or interdecoys
+    if (is_inter)
     {
-      types.push_back(crosslink_class_intralinks_);
-    }
-
-    // intradecoys
-    if (ph.getMetaValue("XFDR:is_intraprotein").toBool() && xl_is_decoy)
-    {
-      types.push_back(crosslink_class_intradecoys_);
-    }
-
-    // interlinks
-    if (ph.getMetaValue("XFDR:is_interprotein").toBool() && (!xl_is_decoy))
-    {
-      types.push_back(crosslink_class_interlinks_);
-    }
-
-    // interdecoys
-    if (ph.getMetaValue("XFDR:is_interprotein").toBool() && xl_is_decoy)
-    {
-      types.push_back(crosslink_class_interdecoys_);
+      types.push_back(xl_is_decoy ? crosslink_class_interdecoys_ : crosslink_class_interlinks_);
     }
 
     assert(ph.metaValueExists(Constants::UserParam::OPENPEPXL_XL_TYPE));
     std::string current_crosslink_type = StringUtils::toStr(ph.getMetaValue(Constants::UserParam::OPENPEPXL_XL_TYPE));
 
-    // monolinks
-    if ( (!xl_is_decoy) && (current_crosslink_type == "mono-link"
-        ||  current_crosslink_type == "loop-link"))
+    // monolinks or monodecoys
+    if (current_crosslink_type == "mono-link" || current_crosslink_type == "loop-link")
     {
-      types.push_back(crosslink_class_monolinks_);
-    }
-
-    // monodecoys
-    if ( xl_is_decoy && (current_crosslink_type == "mono-link"
-        ||  current_crosslink_type == "loop-link"))
-    {
-      types.push_back(crosslink_class_monodecoys_);
+      types.push_back(xl_is_decoy ? crosslink_class_monodecoys_ : crosslink_class_monolinks_);
     }
 
     if (current_crosslink_type == "cross-link")
     {
       const bool alpha_is_decoy = ph.getMetaValue(Constants::UserParam::OPENPEPXL_TARGET_DECOY_ALPHA).toString() == "decoy";
       const bool beta_is_decoy = ph.getMetaValue(Constants::UserParam::OPENPEPXL_TARGET_DECOY_BETA).toString() == "decoy";
+      const bool full_decoy = alpha_is_decoy && beta_is_decoy;
+      const bool hybrid_decoy = alpha_is_decoy != beta_is_decoy;
 
-      // fulldecoysintralinks
-      if (ph.getMetaValue("XFDR:is_intraprotein").toBool() && alpha_is_decoy && beta_is_decoy)
-      {
-        types.push_back(crosslink_class_fulldecoysintralinks_);
-      }
-
-      // fulldecoysinterlinks
-      if (ph.getMetaValue("XFDR:is_interprotein").toBool() && alpha_is_decoy && beta_is_decoy)
-      {
-        types.push_back(crosslink_class_fulldecoysinterlinks_);
-      }
-
-      // hybriddecoysintralinks
-      if (ph.getMetaValue("XFDR:is_intraprotein").toBool()
-          && (( (!alpha_is_decoy) &&   beta_is_decoy)
-          ||     (alpha_is_decoy  && (!beta_is_decoy))))
-      {
-        types.push_back(crosslink_class_hybriddecoysintralinks_);
-      }
-
-      // hybriddecoysinterlinks
-      if (ph.getMetaValue("XFDR:is_interprotein").toBool()
-          && (( (!alpha_is_decoy) &&   beta_is_decoy)
-          ||     (alpha_is_decoy  && (!beta_is_decoy))))
-      {
-        types.push_back(crosslink_class_hybriddecoysinterlinks_);
-      }
+      if (is_intra && full_decoy) types.push_back(crosslink_class_fulldecoysintralinks_);
+      if (is_inter && full_decoy) types.push_back(crosslink_class_fulldecoysinterlinks_);
+      if (is_intra && hybrid_decoy) types.push_back(crosslink_class_hybriddecoysintralinks_);
+      if (is_inter && hybrid_decoy) types.push_back(crosslink_class_hybriddecoysinterlinks_);
     }
   }
 
-  void XFDRAlgorithm::fdr_xprophet_(std::map< std::string, Math::Histogram<> > & cum_histograms,
+  void XFDRAlgorithm::fdr_xprophet_(const std::map< std::string, Math::Histogram<> > & cum_histograms,
                     const std::string  & targetclass, const std::string & decoyclass, const std::string & fulldecoyclass,
                     std::vector< double > & fdr, bool mono) const
   {
-    // Determine whether targetclass, decoyclass, and fulldecoyclass are present in the histogram map
-    bool targetclass_present = cum_histograms.contains(targetclass);
-    bool decoyclass_present = cum_histograms.contains(decoyclass);
-    bool fulldecoyclass_present = cum_histograms.contains(fulldecoyclass);
-
-    for (double current_score = this->min_score_ +  (arg_binsize_/2);
-        current_score <= this->max_score_ - (arg_binsize_/2);
-        current_score += arg_binsize_)
+    // the histograms of targetclass, decoyclass, and fulldecoyclass (nullptr if not present in the map)
+    auto find_histogram = [&cum_histograms](const std::string& name) -> const Math::Histogram<>*
     {
-      double estimated_n_decoys = decoyclass_present ? cum_histograms[decoyclass].binValue(current_score) : 0;
+      auto it = cum_histograms.find(name);
+      return it == cum_histograms.end() ? nullptr : &it->second;
+    };
+    const Math::Histogram<>* target_histogram = find_histogram(targetclass);
+    const Math::Histogram<>* decoy_histogram = find_histogram(decoyclass);
+    const Math::Histogram<>* fulldecoy_histogram = find_histogram(fulldecoyclass);
+
+    // One value per histogram bin, counted as Math::Histogram does. Stepping a bin centre up to max_score_ stopped one bin
+    // short whenever (max - min) / binsize is not an integer or the sum drifts, and the hits in the last bin then read
+    // past the end of fdr.
+    const Size n_bins = this->max_score_ > this->min_score_ ? Size(std::ceil((double(this->max_score_) - this->min_score_) / arg_binsize_)) : 1;
+    fdr.reserve(n_bins);
+    for (Size bin = 0; bin < n_bins; ++bin)
+    {
+      double estimated_n_decoys = decoy_histogram ? (*decoy_histogram)[bin] : 0;
       if ( ! mono)
       {
-        estimated_n_decoys -= 2 * ( fulldecoyclass_present ? cum_histograms[fulldecoyclass].binValue(current_score) : 0);
+        estimated_n_decoys -= 2 * (fulldecoy_histogram ? (*fulldecoy_histogram)[bin] : 0);
       }
-      double n_targets = targetclass_present ? cum_histograms[targetclass].binValue(current_score) : 0;
+      double n_targets = target_histogram ? (*target_histogram)[bin] : 0;
       fdr.push_back(n_targets > 0 ? estimated_n_decoys / (n_targets) : 0);
     }
   }
 
-  void XFDRAlgorithm::calc_qfdr_(const std::vector< double > &fdr, std::vector< double > &qfdr)
+  void XFDRAlgorithm::calc_qfdr_(std::vector< double > &fdr)
   {
-    qfdr.resize(fdr.size());
-    for (Int i = fdr.size() - 1; i >= 0; --i)
+    // q-value at i: the minimum of fdr[0..i]. Equal to the former quadratic search, also for NaN (a NaN stays NaN and
+    // is skipped otherwise) and for equal values (the latest one is taken, hence '<=').
+    double running_min = std::numeric_limits<double>::infinity();
+    for (double& value : fdr)
     {
-      double current_fdr = fdr[i];
-      double smallest_fdr = current_fdr;
-      for (Int j = i; j >= 0; j--)
-      {
-        double fdr_to_check = fdr[j];
-        if (fdr_to_check < smallest_fdr)
-        {
-          smallest_fdr = fdr_to_check;
-        }
-      }
-      qfdr[i] = smallest_fdr < current_fdr ? smallest_fdr : current_fdr;
+      if (std::isnan(value)) continue;
+      if (value <= running_min) running_min = value;
+      value = running_min;
     }
   }
 
@@ -494,20 +433,11 @@ using namespace OpenMS;
       for (PeptideHit& ph : pep_id.getHits())
       {
         std::string id = StringUtils::toStr(ph.getMetaValue("OpenPepXL:id"));
-        auto uid_it = std::find(this->unique_ids_.begin(), this->unique_ids_.end(), id);
+        auto [uid_it, is_new_id] = unique_id_scores_.try_emplace(std::move(id), ph.getScore());
         // if an ID for this candidate already exists, check if the new score is higher than the last
-        if (uid_it != this->unique_ids_.end())
+        if (!is_new_id && uid_it->second < ph.getScore())
         {
-          int index = std::distance(this->unique_ids_.begin(), uid_it);
-          if (this->unique_id_scores_[index] < ph.getScore())
-          {
-            this->unique_id_scores_[index] = ph.getScore();
-          }
-        }
-        else
-        {
-          this->unique_ids_.push_back(id);
-          this->unique_id_scores_.push_back(ph.getScore());
+          uid_it->second = ph.getScore();
         }
       }
     }

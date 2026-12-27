@@ -50,7 +50,7 @@ namespace Internal
     each delivered @p MSSpectrum with the correct IMS entry.
 
     @b Usage.  Do not use this class directly.  Use @p ImzMLFile::load() or
-    @p OnDiscImzMLExperiment::open() instead.
+    @p Internal::ImzMLSpectrumDecoder::open() instead.
 
     @b Inheritance diagram:
     @code
@@ -69,9 +69,9 @@ namespace Internal
     /**
       @brief Construct an ImzMLHandler.
 
-      @param exp       PeakMap that receives @p ExperimentalSettings from MzMLHandler.
-      @param filename  Path to the .imzML file (for error messages and the parser source URI).
-      @param logger    ProgressLogger inherited from the owning @p ImzMLFile.
+      @param[out] exp       PeakMap that receives @p ExperimentalSettings from MzMLHandler.
+      @param[in] filename  Path to the .imzML file (for error messages and the parser source URI).
+      @param[in] logger    ProgressLogger inherited from the owning @p ImzMLFile.
     */
     ImzMLHandler(PeakMap&              exp,
                  const std::string&    filename,
@@ -88,7 +88,7 @@ namespace Internal
       Must be called before @p parse_() when peak data is needed.
       When loading metadata only (no .ibd reads, see @p connectDecodeConsumer), skip this call.
 
-      @param ibd_path  Absolute path to the .ibd file.
+      @param[in] ibd_path  Absolute path to the .ibd file.
 
       @throws Exception::FileNotFound if the file cannot be opened.
     */
@@ -113,10 +113,17 @@ namespace Internal
       is @c true, decoded spectra are also appended to the bound @p PeakMap. Without
       @p decode_ibd, nothing is read from the .ibd and the data arrays stay empty, with
       their metadata.
+
+      With @p keep_filtered_options (the caller's options; the handler's own options then
+      have the spectrum filters off), every spectrum is delivered: one that
+      ImzMLSpectrumRules::isFiltered() rejects under these options comes without peaks and
+      data arrays, carries the MetaValue @c filtered_by_load_option, and nothing is read from
+      the .ibd for it. The pointer must stay valid until parsing ends.
     */
     void connectDecodeConsumer(Interfaces::IMSDataConsumer* downstream,
                                bool append_spectra_to_map,
-                               bool decode_ibd = true);
+                               bool decode_ibd = true,
+                               const PeakFileOptions* keep_filtered_options = nullptr);
 
     // ------------------------------------------------------------------
     // XML event callbacks (MzMLHandler is called through for MS:* terms)
@@ -195,7 +202,7 @@ namespace Internal
     std::vector<std::string> cur_inline_aux_names_;
 
     std::vector<SpecIMS>             spec_ims_;  ///< IMS state per spectrum (document order)
-    std::vector<ImzMLSpectrumIndex>  index_;     ///< Full index for OnDiscImzMLExperiment
+    std::vector<ImzMLSpectrumIndex>  index_;     ///< Full index for ImzMLSpectrumDecoder
 
     /// A cvParam captured inside a referenceableParamGroup.
     struct CvEntry
@@ -209,6 +216,7 @@ namespace Internal
     std::string cur_ref_id_;
     bool   in_ref_group_ { false };
     bool   decode_ibd_ { true };
+    const PeakFileOptions* keep_filtered_options_ { nullptr }; ///< see connectDecodeConsumer()
     bool   cur_x_seen_ { false };
     bool   cur_y_seen_ { false };
     bool   pixel_size_y_given_ { false };

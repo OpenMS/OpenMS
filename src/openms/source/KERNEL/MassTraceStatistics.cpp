@@ -33,6 +33,38 @@ namespace OpenMS::MassTraceStatistics
       }
     }
 
+    /// @throw Exception::InvalidValue with @p message if @p peaks is empty
+    void checkNotEmpty(PeakRange peaks, const char* message, const char* function)
+    {
+      if (peaks.empty())
+      {
+        throw Exception::InvalidValue(__FILE__, __LINE__, function, message, StringUtils::toStr(peaks.size()));
+      }
+    }
+
+    /// @throw Exception::InvalidValue unless @p smoothed is non-empty and has one smoothed intensity per peak
+    void checkSmoothed(PeakRange peaks, IntensityRange smoothed, const char* function)
+    {
+      if (smoothed.empty())
+      {
+        throw Exception::InvalidValue(__FILE__, __LINE__, function, "MassTrace was not smoothed before! Aborting...", StringUtils::toStr(smoothed.size()));
+      }
+      checkSmoothedSize(peaks, smoothed, function);
+    }
+
+    /// Median of projection(peak) over the (non-empty) @p peaks
+    template <typename Projection>
+    double medianOf(PeakRange peaks, const Projection& projection)
+    {
+      std::vector<double> values;
+      values.reserve(peaks.size());
+      for (const Peak2D& peak : peaks)
+      {
+        values.push_back(projection(peak));
+      }
+      return Math::median(values.begin(), values.end());
+    }
+
     /// Index of the first maximum of intensity(0), ..., intensity(size - 1). @pre size > 0
     template <typename IntensityAt>
     Size indexOfMax(Size size, const IntensityAt& intensity)
@@ -84,10 +116,12 @@ namespace OpenMS::MassTraceStatistics
       return xC;
     }
 
-    /// FWHM around the peak @p max_idx, based on intensity(0), ..., intensity(size - 1). @pre size > 0
+    /// FWHM around the peak @p max_idx, based on intensity(0), ..., intensity(peaks.size() - 1). @pre !peaks.empty()
     template <typename IntensityAt>
-    FWHM estimateFWHMAround(PeakRange peaks, Size max_idx, Size size, const IntensityAt& intensity)
+    FWHM estimateFWHMAround(PeakRange peaks, Size max_idx, const IntensityAt& intensity)
     {
+      const Size size = peaks.size();
+
       // The flank search below walks peak indices outward from the apex, so the trace
       // has to be sorted along its x axis. This used to be caught only indirectly, by
       // the postcondition of linearInterpolationAtY firing when a shuffled axis
@@ -132,49 +166,22 @@ namespace OpenMS::MassTraceStatistics
       result.start_idx = left_border;
       result.end_idx = right_border;
 
-      // calculate RT of left side
-      // the pair below half max is (left_rt_bottom, intensity(left_border)),
-      // the pair above half max is (left_rt_top, intensity(fwhm_left_top_idx))
-      Size fwhm_left_top_idx = left_border + 1;
-      double left_rt_bottom = peaks[left_border].getRT();
-      double left_rt_top = peaks[fwhm_left_top_idx].getRT();
-      double fwhm_begin_rt;
-      // no points below half max -> don't extrapolate, use leftmost RT
-      if (intensity(left_border) > half_max_int)
+      // RT at half max on one side of the apex: interpolated between the border point
+      // (below half max) and its neighbour towards the apex (above half max). The point
+      // below half max comes first; each x must travel with its own y, so on the right
+      // side the x arguments are in descending order for a trace with ascending RT.
+      const auto flank_rt = [&](Size border, Size top_idx)
       {
-        fwhm_begin_rt = peaks[left_border].getRT();
-      }
-      else
-      {
-        fwhm_begin_rt = linearInterpolationAtY(left_rt_bottom, left_rt_top,
-                                               intensity(left_border),
-                                               intensity(fwhm_left_top_idx),
-                                               half_max_int);
-      }
-
-      // calculate RT of right side
-      // as on the left side, the point below half max comes first: it is
-      // (right_rt_bottom, intensity(right_border)), the one above half max is
-      // (right_rt_top, intensity(fwhm_right_top_idx)). Each x must travel with
-      // its own y, so the x arguments are in descending order here for a trace
-      // with ascending RT.
-      Size fwhm_right_top_idx = right_border - 1;
-      double right_rt_bottom = peaks[right_border].getRT();
-      double right_rt_top = peaks[fwhm_right_top_idx].getRT();
-
-      double fwhm_end_rt;
-      // no points below half max -> don't extrapolate, use rightmost RT
-      if (intensity(right_border) > half_max_int)
-      {
-        fwhm_end_rt = peaks[right_border].getRT();
-      }
-      else
-      {
-        fwhm_end_rt = linearInterpolationAtY(right_rt_bottom, right_rt_top,
-                                             intensity(right_border),
-                                             intensity(fwhm_right_top_idx),
-                                             half_max_int);
-      }
+        // no points below half max -> don't extrapolate, use the border RT
+        if (intensity(border) > half_max_int)
+        {
+          return peaks[border].getRT();
+        }
+        return linearInterpolationAtY(peaks[border].getRT(), peaks[top_idx].getRT(),
+                                      intensity(border), intensity(top_idx), half_max_int);
+      };
+      const double fwhm_begin_rt = flank_rt(left_border, left_border + 1);
+      const double fwhm_end_rt = flank_rt(right_border, right_border - 1);
 
       result.fwhm = std::fabs(fwhm_end_rt - fwhm_begin_rt);
 
@@ -186,10 +193,7 @@ namespace OpenMS::MassTraceStatistics
 
   double meanMZ(PeakRange peaks)
   {
-    if (peaks.empty())
-    {
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "MassTrace is empty... centroid MZ undefined!", StringUtils::toStr(peaks.size()));
-    }
+    checkNotEmpty(peaks, "MassTrace is empty... centroid MZ undefined!", OPENMS_PRETTY_FUNCTION);
 
     if (peaks.size() == 1)
     {
@@ -207,32 +211,13 @@ namespace OpenMS::MassTraceStatistics
 
   double medianMZ(PeakRange peaks)
   {
-    if (peaks.empty())
-    {
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "MassTrace is empty... centroid MZ undefined!", StringUtils::toStr(peaks.size()));
-    }
-
-    if (peaks.size() == 1)
-    {
-      return peaks.front().getMZ();
-    }
-
-    std::vector<double> mzs;
-    mzs.reserve(peaks.size());
-    for (const Peak2D& peak : peaks)
-    {
-      mzs.push_back(peak.getMZ());
-    }
-
-    return Math::median(mzs.begin(), mzs.end());
+    checkNotEmpty(peaks, "MassTrace is empty... centroid MZ undefined!", OPENMS_PRETTY_FUNCTION);
+    return medianOf(peaks, [](const Peak2D& peak) -> double { return peak.getMZ(); });
   }
 
   double weightedMeanMZ(PeakRange peaks)
   {
-    if (peaks.empty())
-    {
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "MassTrace is empty... centroid MZ undefined!", StringUtils::toStr(peaks.size()));
-    }
+    checkNotEmpty(peaks, "MassTrace is empty... centroid MZ undefined!", OPENMS_PRETTY_FUNCTION);
 
     if (peaks.size() == 1)
     {
@@ -259,10 +244,7 @@ namespace OpenMS::MassTraceStatistics
 
   double weightedMZsd(PeakRange peaks, double centroid_mz)
   {
-    if (peaks.empty())
-    {
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "MassTrace is empty... std of MZ undefined!", StringUtils::toStr(peaks.size()));
-    }
+    checkNotEmpty(peaks, "MassTrace is empty... std of MZ undefined!", OPENMS_PRETTY_FUNCTION);
 
     double weighted_sum(0.0);
     double total_weight(0.0);
@@ -285,10 +267,7 @@ namespace OpenMS::MassTraceStatistics
 
   double weightedMeanRT(PeakRange peaks)
   {
-    if (peaks.empty())
-    {
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "MassTrace is empty... centroid RT undefined!", StringUtils::toStr(peaks.size()));
-    }
+    checkNotEmpty(peaks, "MassTrace is empty... centroid RT undefined!", OPENMS_PRETTY_FUNCTION);
 
     // support single peak traces
     if (peaks.size() == 1)
@@ -333,11 +312,7 @@ namespace OpenMS::MassTraceStatistics
 
   double smoothedWeightedMeanRT(PeakRange peaks, IntensityRange smoothed)
   {
-    if (smoothed.empty())
-    {
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "MassTrace was not smoothed before! Aborting...", StringUtils::toStr(smoothed.size()));
-    }
-    checkSmoothedSize(peaks, smoothed, OPENMS_PRETTY_FUNCTION);
+    checkSmoothed(peaks, smoothed, OPENMS_PRETTY_FUNCTION);
 
     // support single peak traces
     if (peaks.size() == 1)
@@ -366,11 +341,7 @@ namespace OpenMS::MassTraceStatistics
 
   double smoothedMaxRT(PeakRange peaks, IntensityRange smoothed)
   {
-    if (smoothed.empty())
-    {
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "MassTrace was not smoothed before! Aborting...", StringUtils::toStr(smoothed.size()));
-    }
-    checkSmoothedSize(peaks, smoothed, OPENMS_PRETTY_FUNCTION);
+    checkSmoothed(peaks, smoothed, OPENMS_PRETTY_FUNCTION);
 
     // Handle single-peak traces: the centroid RT is the RT of the only peak
     if (peaks.size() == 1)
@@ -400,32 +371,13 @@ namespace OpenMS::MassTraceStatistics
 
   double medianRT(PeakRange peaks)
   {
-    if (peaks.empty())
-    {
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "MassTrace is empty... centroid RT undefined!", StringUtils::toStr(peaks.size()));
-    }
-
-    if (peaks.size() == 1)
-    {
-      return peaks.front().getRT();
-    }
-
-    std::vector<double> rts;
-    rts.reserve(peaks.size());
-    for (const Peak2D& peak : peaks)
-    {
-      rts.push_back(peak.getRT());
-    }
-
-    return Math::median(rts.begin(), rts.end());
+    checkNotEmpty(peaks, "MassTrace is empty... centroid RT undefined!", OPENMS_PRETTY_FUNCTION);
+    return medianOf(peaks, [](const Peak2D& peak) -> double { return peak.getRT(); });
   }
 
   Size apexIndex(PeakRange peaks)
   {
-    if (peaks.empty())
-    {
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "MassTrace appears to be empty! Aborting...", StringUtils::toStr(peaks.size()));
-    }
+    checkNotEmpty(peaks, "MassTrace appears to be empty! Aborting...", OPENMS_PRETTY_FUNCTION);
 
     return indexOfMax(peaks.size(), [&peaks](Size i) -> double { return peaks[i].getIntensity(); });
   }
@@ -437,10 +389,7 @@ namespace OpenMS::MassTraceStatistics
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "MassTrace was not smoothed before! Aborting...", StringUtils::toStr(smoothed.size()));
     }
 
-    if (peaks.empty())
-    {
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "MassTrace appears to be empty! Aborting...", StringUtils::toStr(peaks.size()));
-    }
+    checkNotEmpty(peaks, "MassTrace appears to be empty! Aborting...", OPENMS_PRETTY_FUNCTION);
     checkSmoothedSize(peaks, smoothed, OPENMS_PRETTY_FUNCTION);
 
     return indexOfMax(peaks.size(), [&smoothed](Size i) { return smoothed[i]; });
@@ -449,13 +398,13 @@ namespace OpenMS::MassTraceStatistics
   FWHM estimateFWHM(PeakRange peaks)
   {
     const Size max_idx = apexIndex(peaks);
-    return estimateFWHMAround(peaks, max_idx, peaks.size(), [&peaks](Size i) -> double { return peaks[i].getIntensity(); });
+    return estimateFWHMAround(peaks, max_idx, [&peaks](Size i) -> double { return peaks[i].getIntensity(); });
   }
 
   FWHM estimateFWHM(PeakRange peaks, IntensityRange smoothed)
   {
     const Size max_idx = apexIndex(peaks, smoothed);
-    return estimateFWHMAround(peaks, max_idx, smoothed.size(), [&smoothed](Size i) { return smoothed[i]; });
+    return estimateFWHMAround(peaks, max_idx, [&smoothed](Size i) { return smoothed[i]; });
   }
 
   double intensitySum(PeakRange peaks)
@@ -496,19 +445,8 @@ namespace OpenMS::MassTraceStatistics
 
   double medianIntensity(PeakRange peaks)
   {
-    if (peaks.empty())
-    {
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "MassTrace is empty... median intensity undefined!", StringUtils::toStr(peaks.size()));
-    }
-
-    std::vector<double> ints;
-    ints.reserve(peaks.size());
-    for (const Peak2D& peak : peaks)
-    {
-      ints.push_back(peak.getIntensity());
-    }
-
-    return Math::median(ints.begin(), ints.end());
+    checkNotEmpty(peaks, "MassTrace is empty... median intensity undefined!", OPENMS_PRETTY_FUNCTION);
+    return medianOf(peaks, [](const Peak2D& peak) -> double { return peak.getIntensity(); });
   }
 
   double peakArea(PeakRange peaks)

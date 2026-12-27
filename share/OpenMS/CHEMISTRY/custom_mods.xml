@@ -3,7 +3,7 @@
 <!--Each accession starts from number large enougth to do not have conflicts with unimod: 99900-->
 <!--Please modify the following information if you update the file-->
 <!-- version:1.0 -->
-<!-- date:2024-10-10 -->
+<!-- date:2026-12-11 -->
 <!-- last-accession: 99913-->
 <umod:unimod
 	xmlns:umod="http://www.unimod.org/xmlns/schema/unimod_2"
@@ -362,6 +362,9 @@
 				<umod:element symbol="H" number="1"/>
 			</umod:delta>
 		</umod:mod>
+		<!-- Kept unchanged so that files written with this name can still be read. Unimod's 'Methyl:13C(1)2H(2)'
+		     (UNIMOD:2140, not yet approved upstream) has the same composition for K and N-term; as unimod.xml is loaded
+		     first, mass-based lookups there return the Unimod entry. -->
 		<umod:mod title="Methyl:2H(2)13C"
         full_name="Mono-methylation 2H(2)13C"
         username_of_poster="Weng"

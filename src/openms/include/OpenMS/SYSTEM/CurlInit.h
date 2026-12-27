@@ -47,7 +47,7 @@ namespace OpenMS
 
       The choice (caLocations()) is made once per process. Call this for every new handle, before its transfer starts.
 
-      @param easy_handle The libcurl easy handle (a CURL*, passed as void* to keep curl.h out of this header); nullptr is
+      @param[in,out] easy_handle The libcurl easy handle (a CURL*, passed as void* to keep curl.h out of this header); nullptr is
              ignored
     */
     OPENMS_DLLAPI static void setUpCACertificates(void* easy_handle);
@@ -74,13 +74,13 @@ namespace OpenMS
       - with neither: libcurl then uses OpenSSL's default locations (where it was built with CURL_CA_FALLBACK, as
         vcpkg's curl[openssl] is), which also read SSL_CERT_FILE and SSL_CERT_DIR.
 
-      @param builtin_file libcurl's built-in CA bundle (CURLINFO_CAINFO), empty if none
-      @param builtin_directory libcurl's built-in CA directory (CURLINFO_CAPATH), empty if none
-      @param env_file The value of SSL_CERT_FILE, empty if unset
-      @param env_directory The value of SSL_CERT_DIR, empty if unset
-      @param candidate_files The CA bundles to try, in order (see commonCAFiles())
-      @param is_file Whether a path is an existing file
-      @param is_directory Whether a path is an existing directory
+      @param[in] builtin_file libcurl's built-in CA bundle (CURLINFO_CAINFO), empty if none
+      @param[in] builtin_directory libcurl's built-in CA directory (CURLINFO_CAPATH), empty if none
+      @param[in] env_file The value of SSL_CERT_FILE, empty if unset
+      @param[in] env_directory The value of SSL_CERT_DIR, empty if unset
+      @param[in] candidate_files The CA bundles to try, in order (see commonCAFiles())
+      @param[in] is_file Whether a path is an existing file
+      @param[in] is_directory Whether a path is an existing directory
     */
     OPENMS_DLLAPI static CALocations chooseCALocations(const std::string& builtin_file, const std::string& builtin_directory,
                                                        const std::string& env_file, const std::string& env_directory,

@@ -88,99 +88,99 @@ namespace OpenMS
 
     /**
       @brief Add an equality condition for an integer column.
-      @param column Column name.
-      @param value Integer value to compare.
+      @param[in] column Column name.
+      @param[in] value Integer value to compare.
     */
     ParquetFilter& eq(const std::string& column, Int64 value);
 
     /**
       @brief Add an inequality condition for an integer column.
-      @param column Column name.
-      @param value Integer value to compare.
+      @param[in] column Column name.
+      @param[in] value Integer value to compare.
     */
     ParquetFilter& ne(const std::string& column, Int64 value);
 
     /**
       @brief Add a less-than condition for an integer column.
-      @param column Column name.
-      @param value Integer value to compare.
+      @param[in] column Column name.
+      @param[in] value Integer value to compare.
     */
     ParquetFilter& lt(const std::string& column, Int64 value);
 
     /**
       @brief Add a less-than-or-equal condition for an integer column.
-      @param column Column name.
-      @param value Integer value to compare.
+      @param[in] column Column name.
+      @param[in] value Integer value to compare.
     */
     ParquetFilter& le(const std::string& column, Int64 value);
 
     /**
       @brief Add a greater-than condition for an integer column.
-      @param column Column name.
-      @param value Integer value to compare.
+      @param[in] column Column name.
+      @param[in] value Integer value to compare.
     */
     ParquetFilter& gt(const std::string& column, Int64 value);
 
     /**
       @brief Add a greater-than-or-equal condition for an integer column.
-      @param column Column name.
-      @param value Integer value to compare.
+      @param[in] column Column name.
+      @param[in] value Integer value to compare.
     */
     ParquetFilter& ge(const std::string& column, Int64 value);
 
     /**
       @brief Add an IN condition for an integer column.
-      @param column Column name.
-      @param values Integer values to compare.
+      @param[in] column Column name.
+      @param[in] values Integer values to compare.
     */
     ParquetFilter& in(const std::string& column, const std::vector<Int64>& values);
 
     /**
       @brief Add an equality condition for a string column.
-      @param column Column name.
-      @param value std::string value to compare.
+      @param[in] column Column name.
+      @param[in] value std::string value to compare.
     */
     ParquetFilter& eq(const std::string& column, const std::string& value);
 
     /**
       @brief Add an inequality condition for a string column.
-      @param column Column name.
-      @param value std::string value to compare.
+      @param[in] column Column name.
+      @param[in] value std::string value to compare.
     */
     ParquetFilter& ne(const std::string& column, const std::string& value);
 
     /**
       @brief Add a less-than condition for a string column.
-      @param column Column name.
-      @param value std::string value to compare.
+      @param[in] column Column name.
+      @param[in] value std::string value to compare.
     */
     ParquetFilter& lt(const std::string& column, const std::string& value);
 
     /**
       @brief Add a less-than-or-equal condition for a string column.
-      @param column Column name.
-      @param value std::string value to compare.
+      @param[in] column Column name.
+      @param[in] value std::string value to compare.
     */
     ParquetFilter& le(const std::string& column, const std::string& value);
 
     /**
       @brief Add a greater-than condition for a string column.
-      @param column Column name.
-      @param value std::string value to compare.
+      @param[in] column Column name.
+      @param[in] value std::string value to compare.
     */
     ParquetFilter& gt(const std::string& column, const std::string& value);
 
     /**
       @brief Add a greater-than-or-equal condition for a string column.
-      @param column Column name.
-      @param value std::string value to compare.
+      @param[in] column Column name.
+      @param[in] value std::string value to compare.
     */
     ParquetFilter& ge(const std::string& column, const std::string& value);
 
     /**
       @brief Add an IN condition for a string column.
-      @param column Column name.
-      @param values std::string values to compare.
+      @param[in] column Column name.
+      @param[in] values std::string values to compare.
     */
     ParquetFilter& in(const std::string& column, const std::vector<std::string>& values);
 
@@ -254,99 +254,99 @@ namespace OpenMS
 
     /**
       @brief Add an equality condition for an integer column.
-      @param column Column name.
-      @param value Integer value to compare.
+      @param[in] column Column name.
+      @param[in] value Integer value to compare.
     */
     ParquetFilterBuilder& eq(const std::string& column, Int64 value);
 
     /**
       @brief Add an inequality condition for an integer column.
-      @param column Column name.
-      @param value Integer value to compare.
+      @param[in] column Column name.
+      @param[in] value Integer value to compare.
     */
     ParquetFilterBuilder& ne(const std::string& column, Int64 value);
 
     /**
       @brief Add a less-than condition for an integer column.
-      @param column Column name.
-      @param value Integer value to compare.
+      @param[in] column Column name.
+      @param[in] value Integer value to compare.
     */
     ParquetFilterBuilder& lt(const std::string& column, Int64 value);
 
     /**
       @brief Add a less-than-or-equal condition for an integer column.
-      @param column Column name.
-      @param value Integer value to compare.
+      @param[in] column Column name.
+      @param[in] value Integer value to compare.
     */
     ParquetFilterBuilder& le(const std::string& column, Int64 value);
 
     /**
       @brief Add a greater-than condition for an integer column.
-      @param column Column name.
-      @param value Integer value to compare.
+      @param[in] column Column name.
+      @param[in] value Integer value to compare.
     */
     ParquetFilterBuilder& gt(const std::string& column, Int64 value);
 
     /**
       @brief Add a greater-than-or-equal condition for an integer column.
-      @param column Column name.
-      @param value Integer value to compare.
+      @param[in] column Column name.
+      @param[in] value Integer value to compare.
     */
     ParquetFilterBuilder& ge(const std::string& column, Int64 value);
 
     /**
       @brief Add an IN condition for an integer column.
-      @param column Column name.
-      @param values Integer values to compare.
+      @param[in] column Column name.
+      @param[in] values Integer values to compare.
     */
     ParquetFilterBuilder& in(const std::string& column, const std::vector<Int64>& values);
 
     /**
       @brief Add an equality condition for a string column.
-      @param column Column name.
-      @param value std::string value to compare.
+      @param[in] column Column name.
+      @param[in] value std::string value to compare.
     */
     ParquetFilterBuilder& eq(const std::string& column, const std::string& value);
 
     /**
       @brief Add an inequality condition for a string column.
-      @param column Column name.
-      @param value std::string value to compare.
+      @param[in] column Column name.
+      @param[in] value std::string value to compare.
     */
     ParquetFilterBuilder& ne(const std::string& column, const std::string& value);
 
     /**
       @brief Add a less-than condition for a string column.
-      @param column Column name.
-      @param value std::string value to compare.
+      @param[in] column Column name.
+      @param[in] value std::string value to compare.
     */
     ParquetFilterBuilder& lt(const std::string& column, const std::string& value);
 
     /**
       @brief Add a less-than-or-equal condition for a string column.
-      @param column Column name.
-      @param value std::string value to compare.
+      @param[in] column Column name.
+      @param[in] value std::string value to compare.
     */
     ParquetFilterBuilder& le(const std::string& column, const std::string& value);
 
     /**
       @brief Add a greater-than condition for a string column.
-      @param column Column name.
-      @param value std::string value to compare.
+      @param[in] column Column name.
+      @param[in] value std::string value to compare.
     */
     ParquetFilterBuilder& gt(const std::string& column, const std::string& value);
 
     /**
       @brief Add a greater-than-or-equal condition for a string column.
-      @param column Column name.
-      @param value std::string value to compare.
+      @param[in] column Column name.
+      @param[in] value std::string value to compare.
     */
     ParquetFilterBuilder& ge(const std::string& column, const std::string& value);
 
     /**
       @brief Add an IN condition for a string column.
-      @param column Column name.
-      @param values std::string values to compare.
+      @param[in] column Column name.
+      @param[in] values std::string values to compare.
     */
     ParquetFilterBuilder& in(const std::string& column, const std::vector<std::string>& values);
 

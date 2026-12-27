@@ -13,7 +13,6 @@
 #include <OpenMS/ANALYSIS/ID/AScore.h>
 #include <OpenMS/ANALYSIS/ID/AccurateMassSearchEngine.h>
 #include <OpenMS/ANALYSIS/ID/BasicProteinInferenceAlgorithm.h>
-#include <OpenMS/ANALYSIS/ID/BayesianProteinInferenceAlgorithm.h>
 #include <OpenMS/ANALYSIS/ID/FIAMSDataProcessor.h>
 #include <OpenMS/ANALYSIS/ID/FalseDiscoveryRate.h>
 #include <OpenMS/ANALYSIS/ID/IDDecoyProbability.h>
@@ -51,6 +50,7 @@
 #include <OpenMS/ANALYSIS/OPENSWATH/TransitionTSVFile.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/IsobaricChannelExtractor.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/IsobaricQuantifier.h>
+#include <OpenMS/ANALYSIS/QUANTITATION/IsobaricSpectrumQuantifier.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/ItraqEightPlexQuantitationMethod.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/ItraqFourPlexQuantitationMethod.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/PeptideAndProteinQuant.h>
@@ -324,7 +324,6 @@ int main()
 
   DOCME(AScore);
   DOCME(BasicProteinInferenceAlgorithm);
-  DOCME(BayesianProteinInferenceAlgorithm);
   DOCME(TransitionPQPFile);
   DOCME(BiGaussFitter1D);
   DOCME(BiGaussModel);
@@ -444,6 +443,7 @@ int main()
   ItraqFourPlexQuantitationMethod itraq4;
   DOCME2(IsobaricChannelExtractor, (IsobaricChannelExtractor(&itraq4)))
   DOCME2(IsobaricQuantifier, (IsobaricQuantifier(&itraq4)))
+  DOCME2(IsobaricSpectrumQuantifier, (IsobaricSpectrumQuantifier(itraq4)))
   DOCME2(PosteriorErrorProbabilityModel, Math::PosteriorErrorProbabilityModel());
 
   return 0;

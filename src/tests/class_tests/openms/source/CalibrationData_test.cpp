@@ -15,6 +15,8 @@
 
 #include <OpenMS/MATH/MathFunctions.h>
 
+#include <cmath>
+
 using namespace OpenMS;
 using namespace std;
 
@@ -157,6 +159,30 @@ END_SECTION
 START_SECTION(void sortByRT())
 END_SECTION
 
+
+START_SECTION(([EXTRA] median() with ungrouped points, group order and last mz_ref))
+{
+  CalibrationData c;
+  c.insertCalibrationPoint(10.0, 500.01, 100.0, 500.0, 1.0, 5);
+  c.insertCalibrationPoint(10.5, 300.02, 200.0, 300.0, 1.0, 2);
+  c.insertCalibrationPoint(11.0, 999.0, 50.0, 999.0, 1.0);       // no group
+  c.insertCalibrationPoint(11.5, 500.03, 300.0, 500.5, 1.0, 5);  // last mz_ref of group 5 wins
+  c.insertCalibrationPoint(12.0, 300.04, 400.0, 300.0, 1.0, 2);
+  c.insertCalibrationPoint(20.0, 300.10, 900.0, 300.0, 1.0, 2);  // outside the window
+  TEST_EQUAL(c.getGroup(2), -1)
+  CalibrationData m = c.median(9.5, 12.5);
+  TEST_EQUAL(m.size(), 2)
+  TEST_EQUAL(m.getNrOfGroups(), 0)
+  TEST_REAL_SIMILAR(m.getRT(0), 11.0)
+  TEST_REAL_SIMILAR(m.getMZ(0), 300.03)       // group 2 comes first
+  TEST_REAL_SIMILAR(m.getIntensity(0), 300.0)
+  TEST_REAL_SIMILAR(m.getMZ(1), 500.02)
+  TEST_REAL_SIMILAR(m.getRefMZ(1), 500.5)
+  TEST_REAL_SIMILAR(m.getWeight(1), std::log(200.0))
+  TEST_EQUAL(c.median(13.0, 19.0).size(), 0)  // empty window
+  TEST_EQUAL(c.median(10.9, 11.1).size(), 0)  // only an ungrouped point
+}
+END_SECTION
 
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////

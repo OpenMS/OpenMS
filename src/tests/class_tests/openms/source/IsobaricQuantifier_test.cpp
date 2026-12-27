@@ -14,11 +14,15 @@
 #include <OpenMS/ANALYSIS/QUANTITATION/IsobaricQuantifier.h>
 ///////////////////////////
 
+#include <OpenMS/ANALYSIS/QUANTITATION/IsobaricNormalizer.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/ItraqFourPlexQuantitationMethod.h>
 #include <OpenMS/ANALYSIS/QUANTITATION/TMTThirtyTwoPlexQuantitationMethod.h>
 
 #include <OpenMS/DATASTRUCTURES/Matrix.h>
 #include <OpenMS/FORMAT/ConsensusXMLFile.h>
+
+#include <algorithm>
+#include <cmath>
 
 using namespace OpenMS;
 using namespace std;
@@ -94,6 +98,63 @@ START_SECTION((void quantify(const ConsensusMap &consensus_map_in, ConsensusMap 
 }
 END_SECTION
 
+// normalization_reference: 'virtual' normalizes like IsobaricNormalizer with the virtual reference, which differs from
+// the reference channel; copies and assignments of the quantifier keep the setting.
+START_SECTION(([EXTRA] quantify with normalization_reference virtual))
+{
+  ConsensusMap cm_in;
+  ConsensusXMLFile().load(OPENMS_GET_TEST_DATA_PATH("IsobaricQuantifier.consensusXML"), cm_in);
+
+  // expected: corrected, then normalized by IsobaricNormalizer itself
+  ConsensusMap cm_virtual, cm_channel;
+  {
+    IsobaricQuantifier iq(&quant_meth);
+    Param p;
+    p.setValue("normalization", "false");
+    p.setValue("isotope_correction", "true");
+    iq.setParameters(p);
+    iq.quantify(cm_in, cm_virtual);
+    cm_channel = cm_virtual;
+    IsobaricNormalizer(&quant_meth, IsobaricNormalizer::Reference::VIRTUAL).normalize(cm_virtual);
+    IsobaricNormalizer(&quant_meth, IsobaricNormalizer::Reference::CHANNEL).normalize(cm_channel);
+  }
+
+  IsobaricQuantifier iq(&quant_meth);
+  TEST_EQUAL(iq.getParameters().getValue("normalization_reference").toString(), "reference_channel")
+  Param p;
+  p.setValue("normalization", "true");
+  p.setValue("isotope_correction", "true");
+  p.setValue("normalization_reference", "virtual");
+  iq.setParameters(p);
+  IsobaricQuantifier iq_copy(iq);
+  IsobaricQuantifier iq_assigned(&quant_meth);
+  iq_assigned = iq;
+
+  ConsensusMap cm_out, cm_copy, cm_assigned;
+  iq.quantify(cm_in, cm_out);
+  iq_copy.quantify(cm_in, cm_copy);
+  iq_assigned.quantify(cm_in, cm_assigned);
+
+  TEST_EQUAL(cm_out.size(), cm_virtual.size())
+  Size differs_from_channel = 0;
+  for (Size i = 0; i < cm_virtual.size(); ++i)
+  {
+    auto it_out = cm_out[i].begin();
+    auto it_copy = cm_copy[i].begin();
+    auto it_assigned = cm_assigned[i].begin();
+    auto it_channel = cm_channel[i].begin();
+    for (auto it = cm_virtual[i].begin(); it != cm_virtual[i].end(); ++it, ++it_out, ++it_copy, ++it_assigned, ++it_channel)
+    {
+      TEST_REAL_SIMILAR(it_out->getIntensity(), it->getIntensity())
+      TEST_REAL_SIMILAR(it_copy->getIntensity(), it->getIntensity())
+      TEST_REAL_SIMILAR(it_assigned->getIntensity(), it->getIntensity())
+      if (std::abs(it_channel->getIntensity() - it->getIntensity()) > 1e-6 * std::max(1.0, std::abs(double(it->getIntensity())))) { ++differs_from_channel; }
+    }
+  }
+  TEST_NOT_EQUAL(differs_from_channel, 0)
+}
+END_SECTION
+
 // TMT 32-plex: verify that the Thermo CoA-derived correction matrix is exposed and that
 // user-supplied correction_matrix values are honored, and that quantify() preserves
 // intensities when isotope correction is disabled.
@@ -103,9 +164,10 @@ START_SECTION(([EXTRA] TMT 32plex isotope correction matrix in quantify))
 
   // Verify getIsotopeCorrectionMatrix() reflects the correction_matrix parameter
   {
-    // the default is the Thermo CoA matrix: channel "126" diagonal is 0.9026 (not identity)
+    // the default is the Thermo CoA matrix: channel "126" (impurities 9.74 % relative to its main peak) keeps 100 of its
+    // 109.74 ions (not identity)
     Matrix<double> def = tmt32.getIsotopeCorrectionMatrix();
-    TEST_REAL_SIMILAR(def(0, 0), 0.9026)
+    TEST_REAL_SIMILAR(def(0, 0), 100.0 / 109.74)
 
     Param p = tmt32.getParameters();
     // a user-supplied all-NA correction matrix must be honored and yield the identity

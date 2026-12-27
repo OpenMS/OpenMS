@@ -12,20 +12,11 @@
 
 namespace OpenMS
 {
-  FeatureHandle::FeatureHandle() :
-    Peak2D(),
-    UniqueIdInterface(),
-    map_index_(0),
-    charge_(0),
-    width_(0)
-  {
-  }
+  FeatureHandle::FeatureHandle() = default;
 
   FeatureHandle::FeatureHandle(UInt64 map_index, const Peak2D& point, UInt64 element_index) :
     Peak2D(point),
-    map_index_(map_index),
-    charge_(0),
-    width_(0)
+    map_index_(map_index)
   {
     setUniqueId(element_index);
   }
@@ -92,11 +83,11 @@ namespace OpenMS
   std::ostream& operator<<(std::ostream& os, const FeatureHandle& cons)
   {
     os << "---------- FeatureHandle -----------------\n"
-       << "RT: " << cons.getRT() << std::endl
-       << "m/z: " << cons.getMZ() << std::endl
-       << "Intensity: " << cons.getIntensity() << std::endl
-       << "Map Index: " << cons.getMapIndex() << std::endl
-       << "Element Id: " << cons.getUniqueId() << std::endl;
+       << "RT: " << cons.getRT() << '\n'
+       << "m/z: " << cons.getMZ() << '\n'
+       << "Intensity: " << cons.getIntensity() << '\n'
+       << "Map Index: " << cons.getMapIndex() << '\n'
+       << "Element Id: " << cons.getUniqueId() << '\n';
     return os;
   }
 

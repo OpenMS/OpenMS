@@ -70,6 +70,9 @@ private:
     /// Is true if normalization is enabled, false otherwise.
     bool normalization_enabled_;
 
+    /// Is true if the normalization uses the virtual reference (the mean of all channels), false for the reference channel.
+    bool virtual_reference_ = false;
+
     /// Computes labeling statistics (efficiency, number of empty scans,...)
     void computeLabelingStatistics_(ConsensusMap& consensus_map_out);
   };

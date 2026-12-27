@@ -55,12 +55,6 @@ public:
       /// Default-construct to @c 0.0.0 with an empty pre-release identifier (equivalent to @ref EMPTY).
       VersionDetails() = default;
 
-      /// Copy constructor.
-      VersionDetails(const VersionDetails & other) = default;
-
-      /// Copy assignment.
-      VersionDetails& operator=(const VersionDetails& other) = default;
-
       /**
         @brief Parse a semver-style @c "X.Y[.Z[-PRE]]" string into the struct.
 

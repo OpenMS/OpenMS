@@ -55,10 +55,14 @@ The library therefore needs a vcpkg port that builds on every triplet OpenMS use
 ## How to add it to the build
 
 1. **Add it to the vcpkg manifest.** Add the port to `vcpkg.json`. If the dependency is optional, add it as a feature
-   under `"features"` instead of to the top-level `"dependencies"`, and pair it with a CMake option `WITH_<NAME>`
-   (see e.g. the `onnxruntime` feature and `WITH_ONNX`). Enabling such a dependency needs both
-   `-DWITH_<NAME>=ON` and `-DVCPKG_MANIFEST_FEATURES="...;<feature>"`. If CI should build with it, add the feature to
-   `VCPKG_MANIFEST_FEATURES` of the `*-ci` presets in `CMakePresets.json`.
+   under `"features"` instead of to the top-level `"dependencies"`, and pair it with a CMake option (`WITH_<NAME>` or
+   `ENABLE_<NAME>`). For new optional dependencies, derive the manifest feature automatically from that option before
+   `project()` initializes `vcpkg.cmake` in the root `CMakeLists.txt` (declare the option before `project()` and
+   append `<feature>` to `VCPKG_MANIFEST_FEATURES` when `OPENMS_USE_VCPKG` and the option are `ON` and it is not
+   already listed — `ENABLE_TDL` / `tdl` is the first migrated example). Existing `WITH_*` options (e.g. `WITH_ONNX`,
+   `WITH_WNETALIGN`) are not yet migrated and still require passing both `-DWITH_<NAME>=ON` and
+   `-DVCPKG_MANIFEST_FEATURES="...;<feature>"`. If CI should build with it, set the option in the `*-ci` presets
+   (for options that are not migrated yet, also add the feature to their `VCPKG_MANIFEST_FEATURES`).
 
 2. **Add an overlay port if needed.** If the library is not in the vcpkg registry, or the registry's port needs patches
    or different build options, add a port under `vcpkg-overlays/ports/<name>/` (a `vcpkg.json`, a `portfile.cmake`, and

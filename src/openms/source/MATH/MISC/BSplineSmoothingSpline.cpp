@@ -13,20 +13,33 @@
 #include <cmath>
 #include <limits>
 #include <algorithm>
+#include <functional>
 
 namespace OpenMS
 {
   namespace Math
   {
+    namespace
+    {
+      /// Evaluate a0 + a1*x + a2*x^2 + ... for the given coefficients
+      double evalPolynomial(const std::vector<double>& coeffs, double x)
+      {
+        double result = 0.0;
+        double xpow = 1.0;
+        for (const double c : coeffs)
+        {
+          result += c * xpow;
+          xpow *= x;
+        }
+        return result;
+      }
+    }
 
     BSplineSmoothingSpline::BSplineSmoothingSpline(const std::vector<double>& x,
                                                    const std::vector<double>& y,
                                                    double s,
-                                                   int k)
-      : k_(k), x_(x), y_(y)
+                                                   int /* k */)
     {
-      ok_ = false;
-
       const int n = static_cast<int>(x.size());
       if (n < 2 || static_cast<int>(y.size()) != n)
       {
@@ -34,14 +47,11 @@ namespace OpenMS
         return;
       }
 
-      // Check that x is sorted
-      for (size_t i = 1; i < x.size(); ++i)
+      // Check that x is strictly increasing
+      if (std::adjacent_find(x.begin(), x.end(), std::greater_equal<>()) != x.end())
       {
-        if (x[i] <= x[i-1])
-        {
-          OPENMS_LOG_ERROR << "BSplineSmoothingSpline: x values must be sorted\n";
-          return;
-        }
+        OPENMS_LOG_ERROR << "BSplineSmoothingSpline: x values must be sorted\n";
+        return;
       }
 
       // Compute automatic smoothing parameter if needed
@@ -102,6 +112,7 @@ namespace OpenMS
       // Build X^T X (m x m symmetric matrix)
       std::vector<double> XtX(m * m, 0.0);
       std::vector<double> Xty(m, 0.0);
+      std::vector<double> powers(m);
       
       for (int i = 0; i < n; ++i)
       {
@@ -109,7 +120,6 @@ namespace OpenMS
         double yi = y[i];
         
         // Powers of xi
-        std::vector<double> powers(m);
         powers[0] = 1.0;
         for (int p = 1; p < m; ++p)
         {
@@ -185,24 +195,10 @@ namespace OpenMS
         coeffs[i] = sum / XtX[i * m + i];
       }
       
-      // Compute RSS without changing member state
-      auto eval_with_coeffs = [&](double x_val) -> double
-      {
-        double result = 0.0;
-        double xpow = 1.0;
-        for (std::size_t i = 0; i < coeffs.size(); ++i)
-        {
-          result += coeffs[i] * xpow;
-          xpow *= x_val;
-        }
-        return result;
-      };
-
       double rss = 0.0;
       for (std::size_t i = 0; i < x.size(); ++i)
       {
-        const double fitted = eval_with_coeffs(x[i]);
-        const double residual = y[i] - fitted;
+        const double residual = y[i] - evalPolynomial(coeffs, x[i]);
         rss += residual * residual;
       }
       
@@ -212,34 +208,15 @@ namespace OpenMS
         poly_coeffs_ = std::move(coeffs);
         fit_type_ = POLYNOMIAL;
         spline_.reset();
+        rss_ = rss;
         return true;
       }
       return false;
     }
 
-    double BSplineSmoothingSpline::compute_polynomial_rss(const std::vector<double>& x,
-                                                           const std::vector<double>& y) const
-    {
-      double rss = 0.0;
-      for (size_t i = 0; i < x.size(); ++i)
-      {
-        double fitted = eval_polynomial(x[i]);
-        double residual = y[i] - fitted;
-        rss += residual * residual;
-      }
-      return rss;
-    }
-
     double BSplineSmoothingSpline::eval_polynomial(double x) const
     {
-      double result = 0.0;
-      double xpow = 1.0;
-      for (size_t i = 0; i < poly_coeffs_.size(); ++i)
-      {
-        result += poly_coeffs_[i] * xpow;
-        xpow *= x;
-      }
-      return result;
+      return evalPolynomial(poly_coeffs_, x);
     }
 
     void BSplineSmoothingSpline::fit_smoothing_spline(const std::vector<double>& x,
@@ -264,8 +241,7 @@ namespace OpenMS
       // STEP 1: Try polynomial fit (matches scipy exactly for 0 interior knots)
       if (try_polynomial_fit(x, y, s_target, 3))  // Cubic polynomial
       {
-        // Polynomial fit succeeded and RSS <= s_target
-        rss_ = compute_polynomial_rss(x, y);
+        // Polynomial fit succeeded and RSS <= s_target (rss_ set by try_polynomial_fit)
         num_interior_knots_ = 0;  // No interior knots (single polynomial segment)
         ok_ = true;
         return;
@@ -283,32 +259,30 @@ namespace OpenMS
       
       struct Candidate
       {
-        int num_nodes;
         int num_interior_knots;
         double rss;
         std::unique_ptr<BSpline2d> spline;
-        bool valid;
       };
-
-      std::vector<Candidate> candidates;
 
       // Try node counts from minimal (single segment) to full interpolation
       // For cubic splines (k=3), we need at least 4 coefficients → num_nodes >= 4
       // num_nodes relates to interior knots as: num_interior = num_nodes - 2
       
-      std::vector<int> node_counts;
-      // Start with very few nodes (high smoothing)
-      node_counts.push_back(4);  // 2 interior knots → nearly polynomial
-      node_counts.push_back(6);  // 4 interior knots
-      node_counts.push_back(8);  // 6 interior knots
-      node_counts.push_back(std::max(4, n/2));  // medium
-      node_counts.push_back(std::max(4, 3*n/4));  // higher
-      node_counts.push_back(n);  // full interpolation
+      std::vector<int> node_counts = {
+        4,                   // 2 interior knots -> nearly polynomial (start with high smoothing)
+        6,                   // 4 interior knots
+        8,                   // 6 interior knots
+        std::max(4, n/2),    // medium
+        std::max(4, 3*n/4),  // higher
+        n                    // full interpolation
+      };
 
       // Remove duplicates and sort
       std::sort(node_counts.begin(), node_counts.end());
       node_counts.erase(std::unique(node_counts.begin(), node_counts.end()), node_counts.end());
 
+      std::vector<Candidate> candidates;
+      candidates.reserve(node_counts.size());
       for (int num_nodes : node_counts)
       {
         try
@@ -321,10 +295,8 @@ namespace OpenMS
             continue;
           }
 
-          double rss = compute_rss(spl.get(), x, y);
-          int num_interior = num_nodes - 2;
-
-          candidates.push_back(Candidate{num_nodes, num_interior, rss, std::move(spl), true});
+          const double rss = compute_rss(spl.get(), x, y);
+          candidates.push_back(Candidate{num_nodes - 2, rss, std::move(spl)});
         }
         catch (...)
         {

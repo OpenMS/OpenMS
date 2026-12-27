@@ -315,7 +315,7 @@ Spectrum Spectra::fetch_(uint64_t index) const
     if (it != md_minimal_->end())
       own = std::make_shared<const SpectrumMetadata>(it->second.expand());
   }
-  return Spectrum(index, signals, std::move(dims), meta_, md_map_, ims_, std::move(own));
+  return Spectrum(index, signals, std::move(dims), md_map_, ims_, std::move(own));
 }
 
 } // namespace MzPeak

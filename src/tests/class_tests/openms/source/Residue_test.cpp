@@ -221,6 +221,13 @@ START_SECTION(const std::vector<std::string>& getLossNames() const)
   vector<std::string> names;
   names.push_back("Waesserchen");
   TEST_EQUAL(e_ptr->getLossNames() == names, true)
+
+  // a modification with a neutral loss names it by its formula, one name per loss formula (#11157)
+  const Residue* met_ox = ResidueDB::getInstance()->getModifiedResidue(ResidueDB::getInstance()->getResidue('M'), "Oxidation");
+  TEST_EQUAL(met_ox->getLossFormulas().size(), 1)
+  TEST_EQUAL(met_ox->getLossNames().size(), 1)
+  ABORT_IF(met_ox->getLossNames().size() != 1 || met_ox->getLossFormulas().size() != 1)
+  TEST_EQUAL(met_ox->getLossNames()[0], met_ox->getLossFormulas()[0].toString())
 }
 END_SECTION
 
@@ -323,6 +330,15 @@ END_SECTION
 
 START_SECTION(double getAverageWeight(ResidueType res_type=Full) const)
   TEST_REAL_SIMILAR(e_ptr->getAverageWeight(), 123.4)
+
+  // every ion type agrees with the formula, incl. z+1 and z+2 (#11156)
+  const Residue* ala = ResidueDB::getInstance()->getResidue('A');
+  for (Residue::ResidueType t : {Residue::Full, Residue::Internal, Residue::NTerminal, Residue::CTerminal,
+                                 Residue::AIon, Residue::BIon, Residue::CIon, Residue::XIon, Residue::YIon,
+                                 Residue::ZIon, Residue::Zp1Ion, Residue::Zp2Ion})
+  {
+    TEST_REAL_SIMILAR(ala->getAverageWeight(t), ala->getFormula(t).getAverageWeight())
+  }
 END_SECTION
 
 START_SECTION(void setMonoWeight(double weight))
@@ -925,12 +941,18 @@ START_SECTION((Satellite ion methods and types))
   TEST_EQUAL(ile->hasSatelliteLoss('b'), true)
   TEST_EQUAL(ile->getSatelliteLossFormula('a'), EmpiricalFormula("CH3"))
   TEST_EQUAL(ile->getSatelliteLossFormula('b'), EmpiricalFormula("C2H5"))
+  TEST_EQUAL(ile->getSatelliteLossFormula(), ile->getSatelliteLossFormula('a'))
 
-  // Thr subtype a (-OH) vs subtype b (-CH3)
+  // mzPAF 1.0.1 assigns the heavier Thr product (retains OH) to subtype a.
   TEST_EQUAL(thr->hasSatelliteLoss('a'), true)
   TEST_EQUAL(thr->hasSatelliteLoss('b'), true)
-  TEST_EQUAL(thr->getSatelliteLossFormula('a'), EmpiricalFormula("OH"))
-  TEST_EQUAL(thr->getSatelliteLossFormula('b'), EmpiricalFormula("CH3"))
+  TEST_EQUAL(thr->getSatelliteLossFormula('a'), EmpiricalFormula("CH3"))
+  TEST_EQUAL(thr->getSatelliteLossFormula('b'), EmpiricalFormula("OH"))
+  TEST_EQUAL(thr->getSatelliteLossFormula(), thr->getSatelliteLossFormula('a'))
+
+  // 'a' is the heavier ion, i.e. the smaller loss
+  TEST_TRUE(ile->getSatelliteLossFormula('a').getMonoWeight() < ile->getSatelliteLossFormula('b').getMonoWeight())
+  TEST_TRUE(thr->getSatelliteLossFormula('a').getMonoWeight() < thr->getSatelliteLossFormula('b').getMonoWeight())
 
   const Residue* arg = rdb->getResidue("Arg");
   TEST_EQUAL(arg->hasSatelliteLoss(), true)

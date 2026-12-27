@@ -4,7 +4,6 @@ set(directory source/MATH)
 ### list all filenames of the directory here
 set(sources_list
 MathFunctions.cpp
-StatisticFunctions.cpp
 )
 
 ### add path to the filenames

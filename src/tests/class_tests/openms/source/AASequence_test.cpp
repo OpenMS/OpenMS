@@ -1534,6 +1534,14 @@ START_SECTION([EXTRA] Peptide equivalence)
   TEST_EQUAL(AASequence::fromString("PEPTIDEM[-30]"), AASequence::fromString("PEPTIDEM(UniMod:610)"));
   TEST_EQUAL(AASequence::fromString("PEPTIDEM[101]"), AASequence::fromString("PEPTIDEM(UniMod:610)"));
 
+  // UniMod entries with a terminal site at position "Anywhere" are terminal modifications (the C-terminal site of
+  // 'Methyl:2H(3)' used to be read as a modification of any residue, so this threw):
+  TEST_STRING_EQUAL(AASequence::fromString("PEPTIDE.(Methyl:2H(3))").getCTerminalModificationName(), "Methyl:2H(3)")
+  // the legacy custom name 'Methyl:2H(2)13C' still parses, e.g. in files written with it:
+  TEST_STRING_EQUAL(AASequence::fromString(".(Methyl:2H(2)13C)PAGGDRRR").getNTerminalModificationName(), "Methyl:2H(2)13C")
+  TEST_STRING_EQUAL(AASequence::fromString("PEPTIDEK(Methyl:2H(2)13C)")[7].getModificationName(), "Methyl:2H(2)13C")
+  TEST_STRING_EQUAL(AASequence::fromString("PEPD(Methyl:2H(2)13C)IDE")[3].getModificationName(), "Methyl:2H(2)13C")
+
   //
   // TEST_EQUAL(AASequence::fromString("[143]CPEPTIDEK"), AASequence::fromString("(UniMod:26)CPEPTIDEK"))
   // TEST_EQUAL(AASequence::fromString("n[143]CPEPTIDEK"), AASequence::fromString("(UniMod:26)CPEPTIDEK"))
@@ -1860,6 +1868,25 @@ START_SECTION((Satellite ion absolute formulas and unsupported cleavage residues
       TEST_EXCEPTION(Exception::InvalidValue, seq.getMonoWeight(type))
       TEST_EXCEPTION(Exception::InvalidValue, seq.getAverageWeight(type))
     }
+  }
+  // A terminal modification has its own pointer. The terminal residue itself
+  // still looks unmodified, even when its side chain has cyclized or changed.
+  for (const auto* peptide : {".(Glu->pyro-Glu)ELK", ".(Gln->pyro-Glu)QLK"})
+  {
+    const auto pyro = AASequence::fromString(peptide);
+    const auto first = pyro.getPrefix(1);
+    TEST_EXCEPTION(Exception::InvalidValue, first.getFormula(Residue::DIon))
+    TEST_EXCEPTION(Exception::InvalidValue, first.getMZ(1, Residue::DIon))
+    TEST_REAL_SIMILAR(pyro.getPrefix(2).getMZ(1, Residue::DIon), 155.081505)
+  }
+  const auto hse = AASequence::fromString("ALM.(UniMod:10)");
+  for (const auto type : {Residue::VIon, Residue::WIon})
+  {
+    const auto last = hse.getSuffix(1);
+    TEST_EXCEPTION(Exception::InvalidValue, last.getFormula(type))
+    TEST_EXCEPTION(Exception::InvalidValue, last.getMonoWeight(type))
+    TEST_EXCEPTION(Exception::InvalidValue, last.getAverageWeight(type))
+    TEST_REAL_SIMILAR(hse.getSuffix(2).getMonoWeight(type), hse.getSuffix(2).getFormula(type).getMonoWeight())
   }
   // Modifications away from the cleavage residue remain supported.
   const auto oxidized = AASequence::fromString("M(Oxidation)L");

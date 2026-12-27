@@ -81,6 +81,15 @@ namespace OpenMS
     static double isolationWindowCenter(const Precursor& precursor);
 
     /**
+      @brief Whether the isolation window of @p precursor (around isolationWindowCenter(), widened by
+      @p max_precursor_isotope_deviation ppm on both sides: its fuzzy border) holds any signal in @p spec
+
+      computeSingleScanPrecursorPurities() gives a purity of 0 both for a window with only interference and for an empty
+      one, which holds nothing to measure the purity of: this tells them apart.
+    */
+    static bool isolationWindowHasSignal(const MSSpectrum& spec, const Precursor& precursor, double max_precursor_isotope_deviation);
+
+    /**
      * @brief Computes a simple purity score aggregate for all Precursors (and their windows) of spectrum at @p ms2_spec_idx in the precursor spectrum at @p precursor_spec_idx
      * 
      * Extracts with fuzzy boundaries around expected isotopes where it only considers 50% of the intensity of the peak as belonging to the target.

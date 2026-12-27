@@ -85,6 +85,21 @@ namespace
 #endif
     return out;
   }
+
+  /// The message that @p line was logged @p repeats more times
+  std::string repeatSummary_(const std::string& line, int repeats)
+  {
+    return "<" + line + "> occurred " + std::to_string(repeats + 1) + " times";
+  }
+
+  /// Adds @p id to @p hidden unless it is there already
+  void hide_(std::vector<OpenMS::Size>& hidden, OpenMS::Size id)
+  {
+    if (std::find(hidden.begin(), hidden.end(), id) == hidden.end())
+    {
+      hidden.push_back(id);
+    }
+  }
 }
 
 namespace OpenMS
@@ -105,12 +120,8 @@ namespace OpenMS
     }
 
     LogStreamBuf::LogStreamBuf(LogStreamBuf* source_buf, Colorizer* col)
-      : std::streambuf(),
-        level_(source_buf ? source_buf->level_ : UNKNOWN_LOG_LEVEL),
-        colorizer_(col)
+      : LogStreamBuf(source_buf ? source_buf->level_ : UNKNOWN_LOG_LEVEL, col)
     {
-      pbuf_ = new char[BUFFER_LENGTH];
-      std::streambuf::setp(pbuf_, pbuf_ + BUFFER_LENGTH - 1);
       // Follow the source buffer's destinations, including later changes (see updateFromParent_())
       if (source_buf)
       {
@@ -118,16 +129,6 @@ namespace OpenMS
         std::lock_guard<std::mutex> lock(logSinkMutex_());
         rebuildStreamList_();
       }
-    }
-
-    std::list<LogStreamBuf::StreamStruct>& LogStreamBuf::getStreamList_()
-    {
-      return stream_list_;
-    }
-
-    const std::list<LogStreamBuf::StreamStruct>& LogStreamBuf::getStreamList_() const
-    {
-      return stream_list_;
     }
 
     void LogStreamBuf::updateFromParent_()
@@ -236,7 +237,7 @@ namespace OpenMS
       {
         if (entry.counter != 0)
         {
-          summaries.push_back("<" + line + "> occurred " + std::to_string(entry.counter + 1) + " times");
+          summaries.push_back(repeatSummary_(line, entry.counter));
         }
       }
       return summaries;
@@ -250,15 +251,13 @@ namespace OpenMS
       // the former OpenMP critical section, a std::mutex does not depend on the
       // OpenMP runtime, so locking here during teardown is safe (issue #9515).
       syncLF_();
+      clearCache();
+      if (!incomplete_line_.empty())
       {
-        clearCache();
-        if (!incomplete_line_.empty())
-        {
-          distribute_(incomplete_line_);
-        }
-        delete[] pbuf_;
-        pbuf_ = nullptr;
+        distribute_(incomplete_line_);
       }
+      delete[] pbuf_;
+      pbuf_ = nullptr;
     }
 
     int LogStreamBuf::overflow(int c)
@@ -270,10 +269,7 @@ namespace OpenMS
         sync();
         return c;
       }
-      else
-      {
-        return traits_type::eof();
-      }
+      return traits_type::eof();
     }
 
     LogStreamBuf * LogStream::rdbuf()
@@ -299,14 +295,7 @@ namespace OpenMS
 
     std::string LogStream::getLevel()
     {
-      if (rdbuf() != nullptr)
-      {
-        return rdbuf()->level_;
-      }
-      else
-      {
-        return LogStreamBuf::UNKNOWN_LOG_LEVEL;
-      }
+      return rdbuf() != nullptr ? rdbuf()->level_ : LogStreamBuf::UNKNOWN_LOG_LEVEL;
     }
 
     // caching methods
@@ -317,25 +306,18 @@ namespace OpenMS
 
     bool LogStreamBuf::isInCache_(std::string const & line)
     {
-      //cout << "LogCache (count)" << log_cache_.count(line) << endl;
-      if (!log_cache_.contains(line))
+      auto cached = log_cache_.find(line);
+      if (cached == log_cache_.end())
       {
         return false;
       }
-      else
-      {
-        // increment counter
-        log_cache_[line].counter++;
-
-        // remove old entry
-        log_time_cache_.erase(log_cache_[line].timestamp);
-
-        // update timestamp
-        Size counter_value = getNextLogCounter_();
-        log_cache_[line].timestamp = counter_value;
-        log_time_cache_[counter_value] = line;
-        return true;
-      }
+      ++cached->second.counter;
+      // move the message to the end of the occurrence sequence
+      log_time_cache_.erase(cached->second.timestamp);
+      const Size counter_value = getNextLogCounter_();
+      cached->second.timestamp = counter_value;
+      log_time_cache_[counter_value] = line;
+      return true;
     }
 
     std::string LogStreamBuf::addToCache_(std::string const & line)
@@ -343,25 +325,20 @@ namespace OpenMS
       std::string extra_message;
       if (log_cache_.size() > 1) // check if we need to remove one of the entries
       {
-        // get smallest key
-        map<Size, string>::iterator it = log_time_cache_.begin();
-
+        // evict the oldest message
+        auto oldest = log_time_cache_.begin();
+        auto cached = log_cache_.find(oldest->second);
         // check if message occurred more then once
-        if (log_cache_[it->second].counter != 0)
+        if (cached->second.counter != 0)
         {
-          std::stringstream stream;
-          stream << "<" << it->second << "> occurred " << ++log_cache_[it->second].counter << " times";
-          extra_message = stream.str();
+          extra_message = repeatSummary_(oldest->second, cached->second.counter);
         }
-
-        log_cache_.erase(it->second);
-        log_time_cache_.erase(it);
+        log_cache_.erase(cached);
+        log_time_cache_.erase(oldest);
       }
 
-      Size counter_value = getNextLogCounter_();
-      log_cache_[line].counter = 0;
-      log_cache_[line].timestamp = counter_value;
-
+      const Size counter_value = getNextLogCounter_();
+      log_cache_[line] = LogCacheStruct{counter_value, 0};
       log_time_cache_[counter_value] = line;
 
       return extra_message;
@@ -520,87 +497,78 @@ namespace OpenMS
 
     int LogStreamBuf::sync()
     {
-      int ret = 0;
-
-        ret = syncLF_();
-      
-      return ret;
+      return syncLF_();
     }
 
     string LogStreamBuf::expandPrefix_
       (const std::string & prefix, time_t time) const
     {
-      string::size_type   index = 0;
+      string::size_type index = prefix.find('%');
+      if (index == std::string::npos)
+      {
+        return prefix;
+      }
+      // reentrant local-time; std::localtime would share a static std::tm
+      const std::tm tmv = toLocalTime_(time);
       Size copied_index = 0;
       string result;
 
-      while ((index = prefix.find('%', index)) != std::string::npos)
+      for (; index != std::string::npos; index = prefix.find('%', index))
       {
         // append any constant parts of the string to the result
-        if (copied_index < index)
+        result.append(prefix, copied_index, index - copied_index);
+
+        const char* format = nullptr;
+        switch (prefix[index + 1])
         {
-          result.append(StringUtils::substr(prefix, copied_index, index - copied_index));
-          copied_index = (SignedSize)index;
-        }
+        case '%':           // append a '%' (escape sequence)
+          result.append("%");
+          break;
 
-        if (index < prefix.size())
+        case 'y':           // append the message type (error/warning/information)
+          result.append(level_);
+          break;
+
+        case 'T':           // time: HH:MM:SS
+          format = "%H:%M:%S";
+          break;
+
+        case 't':           // time: HH:MM
+          format = "%H:%M";
+          break;
+
+        case 'D':           // date: YYYY/MM/DD
+          format = "%Y/%m/%d";
+          break;
+
+        case 'd':           // date: MM/DD
+          format = "%m/%d";
+          break;
+
+        case 'S':           // time+date: YYYY/MM/DD, HH:MM:SS
+          format = "%Y/%m/%d, %H:%M:%S";
+          break;
+
+        case 's':           // time+date: MM/DD, HH:MM
+          format = "%m/%d, %H:%M";
+          break;
+
+        default:
+          break;
+        }
+        if (format != nullptr)
         {
-          char    buffer[64] = "";
-          char * buf = &(buffer[0]);
-          // reentrant local-time; std::localtime would share a static std::tm
-          [[maybe_unused]] std::tm tmv = toLocalTime_(time);
-
-          switch (prefix[index + 1])
-          {
-          case '%':           // append a '%' (escape sequence)
-            result.append("%");
-            break;
-
-          case 'y':           // append the message type (error/warning/information)
-            result.append(level_);
-            break;
-
-          case 'T':           // time: HH:MM:SS
-            strftime(buf, 64, "%H:%M:%S", &tmv);
-            result.append(buf);
-            break;
-
-          case 't':           // time: HH:MM
-            strftime(buf, 64, "%H:%M", &tmv);
-            result.append(buf);
-            break;
-
-          case 'D':           // date: DD.MM.YYYY
-            strftime(buf, 64, "%Y/%m/%d", &tmv);
-            result.append(buf);
-            break;
-
-          case 'd':           // date: DD.MM.
-            strftime(buf, 64, "%m/%d", &tmv);
-            result.append(buf);
-            break;
-
-          case 'S':           // time+date: DD.MM.YYYY, HH:MM:SS
-            strftime(buf, 64, "%Y/%m/%d, %H:%M:%S", &tmv);
-            result.append(buf);
-            break;
-
-          case 's':           // time+date: DD.MM., HH:MM
-            strftime(buf, 64, "%m/%d, %H:%M", &tmv);
-            result.append(buf);
-            break;
-
-          default:
-            break;
-          }
-          index += 2;
-          copied_index += 2;
+          char buffer[64] = "";
+          strftime(buffer, sizeof(buffer), format, &tmv);
+          result.append(buffer);
         }
+        index += 2;
+        copied_index = index;
       }
 
       if (copied_index < prefix.size())
       {
-        result.append(StringUtils::substr(prefix, copied_index, prefix.size() - copied_index));
+        result.append(prefix, copied_index);
       }
 
       return result;
@@ -660,7 +628,7 @@ namespace OpenMS
           }
         }
       }
-      std::list<LogStreamBuf::StreamStruct>& entries = buf->parent_ == nullptr ? buf->stream_list_ : buf->own_streams_;
+      std::list<LogStreamBuf::StreamStruct>& entries = buf->prefixableStreams_();
       // an own destination may be there already, suppressed by a LogSinkGuard
       const bool present = std::any_of(entries.begin(), entries.end(),
                                        [&stream](const LogStreamBuf::StreamStruct& s) { return s.stream == &stream; });
@@ -699,7 +667,7 @@ namespace OpenMS
     {
       GuardedRemoval removal;
       LogStreamBuf* buf = rdbuf();
-      std::list<LogStreamBuf::StreamStruct>& entries = buf->parent_ == nullptr ? buf->stream_list_ : buf->own_streams_;
+      std::list<LogStreamBuf::StreamStruct>& entries = buf->prefixableStreams_();
       for (const LogStreamBuf::StreamStruct& s : entries)
       {
         if (s.stream == &stream)
@@ -715,9 +683,9 @@ namespace OpenMS
         // hide the parent's destination from this buffer
         for (const LogStreamBuf::StreamStruct& s : buf->parent_->stream_list_)
         {
-          if (s.stream == &stream && std::find(buf->hidden_ids_.begin(), buf->hidden_ids_.end(), s.id) == buf->hidden_ids_.end())
+          if (s.stream == &stream)
           {
-            buf->hidden_ids_.push_back(s.id);
+            hide_(buf->hidden_ids_, s.id);
           }
         }
       }
@@ -732,10 +700,6 @@ namespace OpenMS
       }
       followParent_();
       drain_();
-      if (LogStream* follower = threadLocalFollower_())
-      {
-        follower->drain_();
-      }
       LogStreamBuf* buf = rdbuf();
       std::lock_guard<std::mutex> lock(logSinkMutex_());
       buf->updateFromParentLocked_();
@@ -763,10 +727,6 @@ namespace OpenMS
       followParent_();
       // text written in the guarded scope goes to the destinations without the stream
       drain_();
-      if (LogStream* follower = threadLocalFollower_())
-      {
-        follower->drain_();
-      }
       LogStreamBuf* buf = rdbuf();
       std::lock_guard<std::mutex> lock(logSinkMutex_());
       buf->updateFromParentLocked_();
@@ -778,17 +738,14 @@ namespace OpenMS
           buf->guarded_streams_.erase(guarded); // one entry: an enclosing guard on the same stream keeps it suppressed
         }
       }
-      std::list<LogStreamBuf::StreamStruct>& entries = buf->stream_list_;
-      const bool present = std::any_of(entries.begin(), entries.end(),
-                                       [&stream](const LogStreamBuf::StreamStruct& s) { return s.stream == &stream; });
-      if (buf->parent_ == nullptr && removal.reinsert && !present)
+      else if (removal.reinsert && !hasStream_(stream))
       {
         LogStreamBuf::StreamStruct s_struct;
         s_struct.stream = &stream;
         s_struct.prefix = removal.prefix;
         // the same destination as before, so that threads that hid it on their thread-local stream keep it hidden
         s_struct.id = removal.id;
-        entries.push_back(s_struct);
+        buf->stream_list_.push_back(s_struct);
       }
       buf->destinationsChanged_();
       updateState_();
@@ -798,6 +755,10 @@ namespace OpenMS
     {
       flushIncomplete();
       rdbuf()->clearCache();
+      if (LogStream* follower = threadLocalFollower_())
+      {
+        follower->drain_();
+      }
     }
 
     LogStream* LogStream::threadLocalFollower_()
@@ -819,14 +780,9 @@ namespace OpenMS
       if (!bound_())
         return;
 
+      // Distribute any incomplete line and pending repeat counts before clearing streams
+      flushIncomplete();
       LogStreamBuf* buf = rdbuf();
-      buf->sync();
-      // Distribute any incomplete line before clearing streams
-      if (!buf->incomplete_line_.empty())
-      {
-        buf->distribute_(buf->incomplete_line_);
-        buf->incomplete_line_.clear();
-      }
       buf->clearCache();
       std::lock_guard<std::mutex> lock(logSinkMutex_());
       // Flush all streams before clearing the list. Under the lock, like the writes in distribute_(),
@@ -846,10 +802,7 @@ namespace OpenMS
         buf->own_streams_.clear();
         for (const LogStreamBuf::StreamStruct& s : buf->parent_->stream_list_)
         {
-          if (std::find(buf->hidden_ids_.begin(), buf->hidden_ids_.end(), s.id) == buf->hidden_ids_.end())
-          {
-            buf->hidden_ids_.push_back(s.id);
-          }
+          hide_(buf->hidden_ids_, s.id);
         }
       }
       buf->destinationsChanged_();
@@ -858,16 +811,9 @@ namespace OpenMS
 
     LogStream::StreamIterator LogStream::findStream_(const std::ostream & s)
     {
-      StreamIterator list_it = rdbuf()->stream_list_.begin();
-      for (; list_it != rdbuf()->stream_list_.end(); ++list_it)
-      {
-        if (list_it->stream == &s)
-        {
-          return list_it;
-        }
-      }
-
-      return list_it;
+      std::list<LogStreamBuf::StreamStruct>& entries = rdbuf()->stream_list_;
+      return std::find_if(entries.begin(), entries.end(),
+                          [&s](const LogStreamBuf::StreamStruct& e) { return e.stream == &s; });
     }
 
     bool LogStream::hasStream_(std::ostream & stream)
@@ -916,9 +862,7 @@ namespace OpenMS
 
     bool LogStream::bound_() const
     {
-      LogStream * non_const_this = const_cast<LogStream *>(this);
-
-      return non_const_this->rdbuf() != nullptr;
+      return std::ios::rdbuf() != nullptr;
     }
 
     void LogStream::followParent_()

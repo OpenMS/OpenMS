@@ -116,7 +116,7 @@ namespace OpenMS::Internal::ClassTest
 
       void mainInit(const char* version, const char* class_name, int argc, const char* argv0)
       {
-        // if env var "OPENMS_TEST_VERBOSE=True" enable output of successfull line
+        // if env var "OPENMS_TEST_VERBOSE=True" enable output of successful line
         char* pverbose = std::getenv("OPENMS_TEST_VERBOSE");
         if (pverbose != nullptr)
         {

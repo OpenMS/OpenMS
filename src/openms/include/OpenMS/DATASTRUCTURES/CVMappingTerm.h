@@ -97,15 +97,15 @@ protected:
 
     std::string accession_;
 
-    bool use_term_name_;
+    bool use_term_name_ = false;
 
-    bool use_term_;
+    bool use_term_ = false;
 
     std::string term_name_;
 
-    bool is_repeatable_;
+    bool is_repeatable_ = false;
 
-    bool allow_children_;
+    bool allow_children_ = false;
 
     std::string cv_identifier_ref_;
   };

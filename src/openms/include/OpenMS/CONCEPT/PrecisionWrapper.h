@@ -25,11 +25,9 @@ namespace OpenMS
     /// Constructor.  Note: Normally you will prefer to use the "make"-function precisionWrapper(), which see.
     explicit PrecisionWrapper(const FloatingPointType rhs) :
       ref_(rhs) {}
-    PrecisionWrapper(const PrecisionWrapper & rhs) :
-      ref_(rhs.ref_) {}
+    PrecisionWrapper(const PrecisionWrapper & rhs) = default;
+    PrecisionWrapper() = delete;
     FloatingPointType const ref_;
-private:
-    PrecisionWrapper();     // intentionally not implemented
   };
 
   /**
@@ -60,10 +58,6 @@ private:
     0.123456789012345679
     0.123457 0.123457 0.123457
     @endcode
-
-    Note: Unfortunately we cannot return a const& - this will change when rvalue
-    references become part of the new C++ standard.  In the meantime, we need a
-    copy constructor for PrecisionWrapper.
   */
   template <typename FloatingPointType>
   inline const PrecisionWrapper<FloatingPointType> precisionWrapper(const FloatingPointType rhs)
@@ -76,8 +70,7 @@ private:
   inline std::ostream & operator<<(std::ostream & os, const PrecisionWrapper<FloatingPointType> & rhs)
   {
     // manual conversion to std::string is much faster than ostream's internal conversion
-    os << OpenMS::StringUtils::toStr(rhs.ref_, true);
-    return os;
+    return os << OpenMS::StringUtils::toStr(rhs.ref_, true);
   }
 } // namespace OpenMS
 

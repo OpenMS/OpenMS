@@ -7,7 +7,6 @@ AccurateMassSearchEngine.cpp
 AhoCorasickAmbiguous.cpp
 AScore.cpp
 BasicProteinInferenceAlgorithm.cpp
-BayesianProteinInferenceAlgorithm.cpp
 CoIsolationDetector.cpp
 ConsensusMapMergerAlgorithm.cpp
 ClassFDR.cpp
@@ -27,7 +26,6 @@ IDDecoyProbability.cpp
 IDScoreGetterSetter.cpp
 IDScoreSwitcherAlgorithm.cpp
 IonIdentityMolecularNetworking.cpp
-MessagePasserFactory.cpp
 MetaboliteSpectralMatching.cpp
 MorpheusScore.cpp
 OpenSearchModificationAnalysis.cpp

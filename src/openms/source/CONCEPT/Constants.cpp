@@ -7,10 +7,3 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/CONCEPT/Constants.h>
-
-
-namespace OpenMS
-{
-  
-} //OpenMS
-

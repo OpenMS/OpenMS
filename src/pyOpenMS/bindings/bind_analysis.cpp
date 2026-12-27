@@ -76,6 +76,7 @@
 #include <OpenMS/ANALYSIS/TARGETED/TargetedExperimentHelper.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/DeconvolvedSpectrum.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/FLASHHelperClasses.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 #include <OpenMS/ANALYSIS/TOPDOWN/PeakGroup.h>
 #include <OpenMS/ANALYSIS/XLMS/OPXLDataStructs.h>
 #include <OpenMS/ANALYSIS/XLMS/OPXLHelper.h>
@@ -528,6 +529,11 @@ Convert DeconvolvedSpectrum to MSSpectrum.
         .value("PSM", EE::Level::PSM, "The top hit of each spectrum")
         .value("PEPTIDE", EE::Level::PEPTIDE, "Distinct unmodified peptide sequences (I = L)")
         ;
+    nb::enum_<EE::ProteinLevel>(entrapmentevaluation_class, "ProteinLevel", nb::is_arithmetic(),
+                                "What is counted as one discovery in a protein inference result")
+        .value("PROTEIN", EE::ProteinLevel::PROTEIN, "Protein hits")
+        .value("PROTEIN_GROUP", EE::ProteinLevel::PROTEIN_GROUP, "Indistinguishable protein groups")
+        ;
     nb::class_<EE::Result>(entrapmentevaluation_class, "Result", "Result for one class at one q-value threshold and level")
         .def(nb::init<>())
         .def(nb::init<const EE::Result &>())
@@ -597,6 +603,25 @@ Convert DeconvolvedSpectrum to MSSpectrum.
           "decoy_string"_a = "", "decoy_is_prefix"_a = true,
           "Evaluate the identifications at a q-value threshold. target_peptides (see targetPeptides()) and pairs (see "
           "pairPeptides()) are optional. Returns a dict class -> Result; 'all' holds the overall result")
+        .def_static("estimateProteinTERatio", [](const std::vector<OpenMS::FASTAFile::FASTAEntry>& db, const std::string& entrapment_prefix,
+                                                 const std::string& decoy_string, bool decoy_is_prefix) {
+            return EE::estimateProteinTERatio(db, entrapment_prefix, decoy_string, decoy_is_prefix);
+          }, "db"_a, "entrapment_prefix"_a, "decoy_string"_a, "decoy_is_prefix"_a,
+          "T/E at the protein level: the ratio of target to entrapment proteins of a database (decoys skipped; 1 without entrapment)")
+        .def_static("hasProteinQValues", [](const OpenMS::ProteinIdentification& prot_id) {
+            return EE::hasProteinQValues(prot_id);
+          }, "prot_id"_a, "Whether the protein hits carry q-values (q-value score type or 'q-value' meta values)")
+        .def_static("hasProteinGroupQValues", [](const OpenMS::ProteinIdentification& prot_id) {
+            return EE::hasProteinGroupQValues(prot_id);
+          }, "prot_id"_a, "Whether the indistinguishable protein groups carry q-values (group score type recorded by FalseDiscoveryRate)")
+        .def_static("evaluateProteins", [](const OpenMS::ProteinIdentification& prot_id, double q_threshold,
+                                           const std::string& entrapment_prefix, double te_ratio, EE::ProteinLevel level,
+                                           const std::string& decoy_string, bool decoy_is_prefix) {
+            return EE::evaluateProteins(prot_id, q_threshold, entrapment_prefix, te_ratio, level, decoy_string, decoy_is_prefix);
+          }, "prot_id"_a, "q_threshold"_a, "entrapment_prefix"_a, "te_ratio"_a, "level"_a = EE::ProteinLevel::PROTEIN,
+          "decoy_string"_a = "", "decoy_is_prefix"_a = true,
+          "Evaluate a protein inference result at a q-value threshold, per protein or per indistinguishable group. "
+          "Returns a Result (no paired counts); raises if the q-values are missing")
         ;
 
     // -----------------------------------------------------------------------
@@ -1527,36 +1552,36 @@ Caap evaluation algorithm to obtain a recall value
     // -----------------------------------------------------------------------
     // MassFeature_FDHS
     // -----------------------------------------------------------------------
-    nb::class_<OpenMS::FLASHHelperClasses::MassFeature>(m, "MassFeature_FDHS", 
+    nb::class_<OpenMS::TopDownHelperClasses::MassFeature>(m, "MassFeature_FDHS", 
         R"doc(
 Mass feature (Deconvolved masses in spectra are traced to generate mass features).
 Similar to LC-MS features but for deconvolved masses.
 )doc")
         .def(nb::init<>())
-        .def(nb::init<const OpenMS::FLASHHelperClasses::MassFeature &>())
-        .def("__copy__", [](const OpenMS::FLASHHelperClasses::MassFeature& self) { return OpenMS::FLASHHelperClasses::MassFeature(self); })
-        .def("__deepcopy__", [](const OpenMS::FLASHHelperClasses::MassFeature& self, nb::dict) { return OpenMS::FLASHHelperClasses::MassFeature(self); }, "memo"_a)
+        .def(nb::init<const OpenMS::TopDownHelperClasses::MassFeature &>())
+        .def("__copy__", [](const OpenMS::TopDownHelperClasses::MassFeature& self) { return OpenMS::TopDownHelperClasses::MassFeature(self); })
+        .def("__deepcopy__", [](const OpenMS::TopDownHelperClasses::MassFeature& self, nb::dict) { return OpenMS::TopDownHelperClasses::MassFeature(self); }, "memo"_a)
         .def(nb::self < nb::self)
         .def(nb::self > nb::self)
         .def(nb::self == nb::self)
-        .def_rw("index", &OpenMS::FLASHHelperClasses::MassFeature::index)
-        .def_rw("mt", &OpenMS::FLASHHelperClasses::MassFeature::mt)
-        .def_rw("per_charge_intensity", &OpenMS::FLASHHelperClasses::MassFeature::per_charge_intensity)
-        .def_rw("per_isotope_intensity", &OpenMS::FLASHHelperClasses::MassFeature::per_isotope_intensity)
-        .def_rw("iso_offset", &OpenMS::FLASHHelperClasses::MassFeature::iso_offset)
-        .def_rw("scan_number", &OpenMS::FLASHHelperClasses::MassFeature::scan_number)
-        .def_rw("min_scan_number", &OpenMS::FLASHHelperClasses::MassFeature::min_scan_number)
-        .def_rw("max_scan_number", &OpenMS::FLASHHelperClasses::MassFeature::max_scan_number)
-        .def_rw("rep_charge", &OpenMS::FLASHHelperClasses::MassFeature::rep_charge)
-        .def_rw("avg_mass", &OpenMS::FLASHHelperClasses::MassFeature::avg_mass)
-        .def_rw("min_charge", &OpenMS::FLASHHelperClasses::MassFeature::min_charge)
-        .def_rw("max_charge", &OpenMS::FLASHHelperClasses::MassFeature::max_charge)
-        .def_rw("charge_count", &OpenMS::FLASHHelperClasses::MassFeature::charge_count)
-        .def_rw("isotope_score", &OpenMS::FLASHHelperClasses::MassFeature::isotope_score)
-        .def_rw("qscore", &OpenMS::FLASHHelperClasses::MassFeature::qscore)
-        .def_rw("rep_mz", &OpenMS::FLASHHelperClasses::MassFeature::rep_mz)
-        .def_rw("is_decoy", &OpenMS::FLASHHelperClasses::MassFeature::is_decoy)
-        .def_rw("ms_level", &OpenMS::FLASHHelperClasses::MassFeature::ms_level)
+        .def_rw("index", &OpenMS::TopDownHelperClasses::MassFeature::index)
+        .def_rw("mt", &OpenMS::TopDownHelperClasses::MassFeature::mt)
+        .def_rw("per_charge_intensity", &OpenMS::TopDownHelperClasses::MassFeature::per_charge_intensity)
+        .def_rw("per_isotope_intensity", &OpenMS::TopDownHelperClasses::MassFeature::per_isotope_intensity)
+        .def_rw("iso_offset", &OpenMS::TopDownHelperClasses::MassFeature::iso_offset)
+        .def_rw("scan_number", &OpenMS::TopDownHelperClasses::MassFeature::scan_number)
+        .def_rw("min_scan_number", &OpenMS::TopDownHelperClasses::MassFeature::min_scan_number)
+        .def_rw("max_scan_number", &OpenMS::TopDownHelperClasses::MassFeature::max_scan_number)
+        .def_rw("rep_charge", &OpenMS::TopDownHelperClasses::MassFeature::rep_charge)
+        .def_rw("avg_mass", &OpenMS::TopDownHelperClasses::MassFeature::avg_mass)
+        .def_rw("min_charge", &OpenMS::TopDownHelperClasses::MassFeature::min_charge)
+        .def_rw("max_charge", &OpenMS::TopDownHelperClasses::MassFeature::max_charge)
+        .def_rw("charge_count", &OpenMS::TopDownHelperClasses::MassFeature::charge_count)
+        .def_rw("isotope_score", &OpenMS::TopDownHelperClasses::MassFeature::isotope_score)
+        .def_rw("qscore", &OpenMS::TopDownHelperClasses::MassFeature::qscore)
+        .def_rw("rep_mz", &OpenMS::TopDownHelperClasses::MassFeature::rep_mz)
+        .def_rw("is_decoy", &OpenMS::TopDownHelperClasses::MassFeature::is_decoy)
+        .def_rw("ms_level", &OpenMS::TopDownHelperClasses::MassFeature::ms_level)
         ;
 
     // -----------------------------------------------------------------------
@@ -2257,7 +2282,6 @@ PeakGroup is the set of such peaks representing a single monoisotopic mass.
         .def("getChargeIntensity", [](const OpenMS::PeakGroup& self, int abs_charge) { return self.getChargeIntensity(abs_charge); }, "abs_charge"_a, "Returns intensity for given charge")
         .def("getIsotopeIntensities", [](const OpenMS::PeakGroup& self) -> const std::vector<float> & { return self.getIsotopeIntensities(); }, "Returns per-isotope intensities")
         .def("getIsotopeCosine", [](const OpenMS::PeakGroup& self) { return self.getIsotopeCosine(); }, "Returns the isotope cosine score")
-        .def("getPeakOccupancy", [](const OpenMS::PeakGroup& self) { return self.getPeakOccupancy(); }, "Returns peak occupancy (0-1)")
         .def("getRepAbsCharge", [](const OpenMS::PeakGroup& self) { return self.getRepAbsCharge(); }, "Returns the representative charge")
         .def("getQscore", [](const OpenMS::PeakGroup& self) { return self.getQscore(); }, "Returns the quality score (0-1)")
         .def("getQscore2D", [](const OpenMS::PeakGroup& self) { return self.getQscore2D(); }, "Returns the 2D quality score incorporating feature-level information")
@@ -3620,15 +3644,33 @@ Compute the logOccupancyProb score, similar to the match_odds, a score based on 
     // -----------------------------------------------------------------------
     // IsobaricNormalizer
     // -----------------------------------------------------------------------
-    nb::class_<OpenMS::IsobaricNormalizer>(m, "IsobaricNormalizer", "OpenMS class IsobaricNormalizer")
-        // The quantitation method is stored by reference (IsobaricNormalizer.h:48), so the new
+    auto isobaricnormalizer_class = nb::class_<OpenMS::IsobaricNormalizer>(m, "IsobaricNormalizer",
+        "Median normalization of the channels of an isobaric labeling experiment: each channel is divided by the median of its ratios "
+        "to a reference, the reference channel of the quantitation method (Reference.CHANNEL, the default) or the mean of all "
+        "channels of each feature (Reference.VIRTUAL, which needs no channel with signal in every feature, e.g. no pooled sample)");
+    // bound before the constructors, whose default argument needs the type
+    nb::enum_<OpenMS::IsobaricNormalizer::Reference>(isobaricnormalizer_class, "Reference",
+                                                    "What the channels are normalized to")
+        .value("CHANNEL", OpenMS::IsobaricNormalizer::Reference::CHANNEL, "The reference channel of the quantitation method")
+        .value("VIRTUAL", OpenMS::IsobaricNormalizer::Reference::VIRTUAL, "The mean of all channels of each feature")
+        ;
+    isobaricnormalizer_class
+        // The quantitation method is stored by reference (IsobaricNormalizer::quant_meth_), so the new
         // object has to keep it alive. Copying is not exposed: a C++ copy would duplicate the
         // raw pointer without carrying this keep-alive edge along, and would dangle.
-        .def(nb::init<const OpenMS::ItraqFourPlexQuantitationMethod*>(), "quant_method"_a, nb::keep_alive<1, 2>())
-        .def(nb::init<const OpenMS::ItraqEightPlexQuantitationMethod*>(), "quant_method"_a, nb::keep_alive<1, 2>())
-        .def(nb::init<const OpenMS::TMTSixPlexQuantitationMethod*>(), "quant_method"_a, nb::keep_alive<1, 2>())
-        .def(nb::init<const OpenMS::TMTTenPlexQuantitationMethod*>(), "quant_method"_a, nb::keep_alive<1, 2>())
-        .def("normalize", &OpenMS::IsobaricNormalizer::normalize, "consensus_map"_a, "Normalize consensus map")
+        .def(nb::init<const OpenMS::ItraqFourPlexQuantitationMethod*, OpenMS::IsobaricNormalizer::Reference>(),
+             "quant_method"_a, "reference"_a = OpenMS::IsobaricNormalizer::Reference::CHANNEL, nb::keep_alive<1, 2>())
+        .def(nb::init<const OpenMS::ItraqEightPlexQuantitationMethod*, OpenMS::IsobaricNormalizer::Reference>(),
+             "quant_method"_a, "reference"_a = OpenMS::IsobaricNormalizer::Reference::CHANNEL, nb::keep_alive<1, 2>())
+        .def(nb::init<const OpenMS::TMTSixPlexQuantitationMethod*, OpenMS::IsobaricNormalizer::Reference>(),
+             "quant_method"_a, "reference"_a = OpenMS::IsobaricNormalizer::Reference::CHANNEL, nb::keep_alive<1, 2>())
+        .def(nb::init<const OpenMS::TMTTenPlexQuantitationMethod*, OpenMS::IsobaricNormalizer::Reference>(),
+             "quant_method"_a, "reference"_a = OpenMS::IsobaricNormalizer::Reference::CHANNEL, nb::keep_alive<1, 2>())
+        .def("normalize", &OpenMS::IsobaricNormalizer::normalize, "consensus_map"_a,
+             "Normalize consensus map: each channel is divided by the median of its ratios to the reference over all features that have "
+             "one. With Reference.CHANNEL, the reference channel keeps its intensities and features without it are left as they are; "
+             "with Reference.VIRTUAL, the channels are put on the scale of the mean of the channels. A channel without a usable median "
+             "ratio is left as it is. The intensity of each normalized feature is set to the sum of its channels")
         ;
 
 

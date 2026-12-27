@@ -9,6 +9,7 @@
 #pragma once
 
 #include <functional>
+#include <utility>
 
 namespace OpenMS
 {
@@ -16,7 +17,6 @@ namespace OpenMS
     @brief Exception-safe way of executing arbitrary code at the end of a scope.
 
     Just pass in a (capturing) lambda function, which will be called upon destruction of an instance of this class.
-             
   */
 
   class RAIICleanup
@@ -27,7 +27,7 @@ namespace OpenMS
 
     /// pass in any lambda you like which does the cleanup at the end
     RAIICleanup(std::function<void()> l)
-      : l_(l)
+      : l_(std::move(l))
     {}
 
     ~RAIICleanup()
@@ -39,5 +39,5 @@ namespace OpenMS
     std::function<void()> l_; ///< called upon destruction
   };
 
-} // namespace OPENMS
+} // namespace OpenMS
 

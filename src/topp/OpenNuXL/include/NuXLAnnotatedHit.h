@@ -28,7 +28,7 @@ class NuXLAnnotatedHit
   Size NA_mod_index = 0; // index of the NA modification
   Size NA_adduct_amb_index = 0; // store index the entry in the set of ambiguous precursor adducts (e.g, C-NH3 vs. U-H2O)
 
-  int isotope_error = 0; // wheter the hit has been matched with isotopic misassignment
+  int isotope_error = 0; // whether the hit has been matched with isotopic misassignment
 
   static constexpr const char UNKNOWN_NUCLEOTIDE = '?';
   char cross_linked_nucleotide = UNKNOWN_NUCLEOTIDE;

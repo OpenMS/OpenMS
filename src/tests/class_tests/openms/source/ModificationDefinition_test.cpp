@@ -197,6 +197,11 @@ START_SECTION((bool operator<(const OpenMS::ModificationDefinition& rhs) const))
   TEST_EQUAL(m1 < m2, false)
   TEST_EQUAL(m1 < m1, false)
   TEST_EQUAL(m2 < m1, true)
+  // an unset modification compares like an empty name
+  ModificationDefinition unset1, unset2;
+  TEST_EQUAL(unset1 < unset2, false)
+  TEST_EQUAL(unset1 < m1, true)
+  TEST_EQUAL(m1 < unset1, false)
 }
 END_SECTION
 
@@ -233,6 +238,12 @@ START_SECTION(([EXTRA] std::hash<ModificationDefinition>))
   std::size_t hash1 = std::hash<ModificationDefinition>{}(m1);
   std::size_t hash2 = std::hash<ModificationDefinition>{}(m1);
   TEST_EQUAL(hash1, hash2)
+
+  // Test 6: a default-constructed definition (no modification set) can be hashed (#11159)
+  ModificationDefinition empty1, empty2;
+  TEST_EQUAL(empty1 == empty2, true)
+  TEST_EQUAL(std::hash<ModificationDefinition>{}(empty1), std::hash<ModificationDefinition>{}(empty2))
+  TEST_NOT_EQUAL(std::hash<ModificationDefinition>{}(empty1), std::hash<ModificationDefinition>{}(m1))
 }
 END_SECTION
 

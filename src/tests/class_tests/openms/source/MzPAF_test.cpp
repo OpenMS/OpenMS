@@ -540,6 +540,41 @@ START_SECTION(ionSeriesToChar and charToIonSeries)
   TEST_EQUAL(series, MzPAFIonSeries::Y)
 
   TEST_EQUAL(MzPAF::charToIonSeries('Q', series), false)
+
+  // UNKNOWN is written as '?', but '?' is not parsed back into a series
+  TEST_EQUAL(MzPAF::ionSeriesToChar(MzPAFIonSeries::UNKNOWN), '?')
+  series = MzPAFIonSeries::B;
+  TEST_EQUAL(MzPAF::charToIonSeries('?', series), false)
+  TEST_EQUAL(series, MzPAFIonSeries::B) // left untouched on failure
+
+  // every known series round-trips through its character
+  for (MzPAFIonSeries s : {MzPAFIonSeries::A, MzPAFIonSeries::B, MzPAFIonSeries::C, MzPAFIonSeries::X, MzPAFIonSeries::Y,
+                           MzPAFIonSeries::Z, MzPAFIonSeries::D, MzPAFIonSeries::V, MzPAFIonSeries::W,
+                           MzPAFIonSeries::PRECURSOR, MzPAFIonSeries::IMMONIUM, MzPAFIonSeries::INTERNAL,
+                           MzPAFIonSeries::REPORTER, MzPAFIonSeries::FORMULA, MzPAFIonSeries::NAMED})
+  {
+    MzPAFIonSeries parsed = MzPAFIonSeries::UNKNOWN;
+    TEST_EQUAL(MzPAF::charToIonSeries(MzPAF::ionSeriesToChar(s), parsed), true)
+    TEST_EQUAL(parsed == s, true)
+  }
+
+  // the satellite subtype is only accepted on d/w; 'va4' does not parse as a v-ion with a subtype
+  TEST_EQUAL(MzPAF::parse("wb4").satellite_subtype.value_or('\0'), 'b')
+  TEST_EXCEPTION(MzPAFParseError, MzPAF::parse("va4"))
+
+  // error context is limited to 20 characters before the error position
+  bool thrown = false;
+  try
+  {
+    MzPAF::parse("y4,y4,y4,y4,y4,y4,y4,Q");
+  }
+  catch (const MzPAFParseError& e)
+  {
+    thrown = true;
+    TEST_EQUAL(e.getPosition(), 21)
+    TEST_STRING_EQUAL(e.getFormattedMessage(), "mzPAF parse error at position 21: Invalid ion series\nContext: 4,y4,y4,y4,y4,y4,y4,>>>Q<<<")
+  }
+  TEST_TRUE(thrown)
 }
 END_SECTION
 
@@ -700,6 +735,24 @@ START_SECTION(calculateTheoreticalMZ)
   // d3 on PEPTIDER (cleavage at Proline, which has no satellite loss) should return nullopt
   TEST_FALSE(MzPAF::calculateTheoreticalMZ(MzPAF::parse("d3"), seq).has_value())
 
+  // Bare annotations round-trip, but neither a charge nor an isotope offset resolves
+  // the two side-chain losses at Ile (d5/w4) and Thr (d4/w5).
+  for (const std::string name : {"d5", "w4", "d4", "w5", "d5^2", "w5+1i"})
+  {
+    const auto ann = MzPAF::parse(name);
+    TEST_EQUAL(MzPAF::toString(ann), name)
+    TEST_FALSE(MzPAF::calculateTheoreticalMZ(ann, seq).has_value())
+  }
+  // An explicit subtype selects the heavier (a) or lighter (b) Thr product.
+  for (const std::string series : {"d", "w"})
+  {
+    const std::string ordinal = series == "d" ? "4" : "5";
+    const auto a = MzPAF::calculateTheoreticalMZ(MzPAF::parse(series + "a" + ordinal), seq);
+    const auto b = MzPAF::calculateTheoreticalMZ(MzPAF::parse(series + "b" + ordinal), seq);
+    ABORT_IF(!a || !b)
+    TEST_REAL_SIMILAR(*a - *b, EmpiricalFormula("OH").getMonoWeight() - EmpiricalFormula("CH3").getMonoWeight())
+  }
+
   // d5 on PEPTIDER (cleavage at Isoleucine): da5 (-CH3) and db5 (-C2H5)
   auto mz_da5 = MzPAF::calculateTheoreticalMZ(MzPAF::parse("da5"), seq);
   auto mz_db5 = MzPAF::calculateTheoreticalMZ(MzPAF::parse("db5"), seq);
@@ -745,6 +798,19 @@ START_SECTION(calculateTheoreticalMZ)
     TEST_TRUE(mz_v.has_value())
     TEST_REAL_SIMILAR(mz_d.value(), (115.086589785771 + (charge - 1) * Constants::PROTON_MASS_U) / charge)
     TEST_REAL_SIMILAR(mz_v.value(), (145.060769721971 + (charge - 1) * Constants::PROTON_MASS_U) / charge)
+  }
+
+  for (const auto* peptide : {".(Gln->pyro-Glu)QLK", ".(Glu->pyro-Glu)ELK"})
+  {
+    const auto pyro = AASequence::fromString(peptide);
+    TEST_FALSE(MzPAF::calculateTheoreticalMZ(MzPAF::parse("d1"), pyro).has_value())
+    TEST_TRUE(MzPAF::calculateTheoreticalMZ(MzPAF::parse("d2"), pyro).has_value())
+  }
+  const auto hse = AASequence::fromString("ALM.(UniMod:10)");
+  for (const std::string series : {"v", "w"})
+  {
+    TEST_FALSE(MzPAF::calculateTheoreticalMZ(MzPAF::parse(series + "1"), hse).has_value())
+    TEST_TRUE(MzPAF::calculateTheoreticalMZ(MzPAF::parse(series + "2"), hse).has_value())
   }
 
   // Modified residue at satellite cleavage site should return nullopt

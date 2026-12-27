@@ -150,7 +150,7 @@ public:
     /**
      @brief Convert an InletType enum to its string representation
 
-     @param type The inlet type enum value to convert
+     @param[in] type The inlet type enum value to convert
      @return Reference to the string representation
      @throws Exception::InvalidValue if @p type is SIZE_OF_INLETTYPE
     */
@@ -159,7 +159,7 @@ public:
     /**
      @brief Convert a string to an InletType enum
 
-     @param name The string name to convert
+     @param[in] name The string name to convert
      @return The corresponding InletType enum value
      @throws Exception::InvalidValue if @p name is not found in NamesOfInletType[]
     */
@@ -168,7 +168,7 @@ public:
     /**
      @brief Convert an IonizationMethod enum to its string representation
 
-     @param method The ionization method enum value to convert
+     @param[in] method The ionization method enum value to convert
      @return Reference to the string representation
      @throws Exception::InvalidValue if @p method is SIZE_OF_IONIZATIONMETHOD
     */
@@ -177,7 +177,7 @@ public:
     /**
      @brief Convert a string to an IonizationMethod enum
 
-     @param name The string name to convert
+     @param[in] name The string name to convert
      @return The corresponding IonizationMethod enum value
      @throws Exception::InvalidValue if @p name is not found in NamesOfIonizationMethod[]
     */
@@ -186,7 +186,7 @@ public:
     /**
      @brief Convert a Polarity enum to its string representation
 
-     @param polarity The polarity enum value to convert
+     @param[in] polarity The polarity enum value to convert
      @return Reference to the string representation
      @throws Exception::InvalidValue if @p polarity is SIZE_OF_POLARITY
     */
@@ -195,7 +195,7 @@ public:
     /**
      @brief Convert a string to a Polarity enum
 
-     @param name The string name to convert
+     @param[in] name The string name to convert
      @return The corresponding Polarity enum value
      @throws Exception::InvalidValue if @p name is not found in NamesOfPolarity[]
     */

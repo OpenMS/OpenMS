@@ -34,7 +34,7 @@ namespace OpenMS
   {
   public:
     /**
-      @param filename Path to a TSV file (resolved via File::find)
+      @param[in] filename Path to a TSV file (resolved via File::find)
     */
     explicit RibonucleotideTSVDataProvider(const std::string& filename);
 

@@ -65,7 +65,7 @@ public:
     ConvexHull2D(ConvexHull2D&&) = default;
 
     /// assignment operator
-    ConvexHull2D& operator=(const ConvexHull2D& rhs);
+    ConvexHull2D& operator=(const ConvexHull2D& rhs) = default;
 
     /// move assignment operator
     ConvexHull2D& operator=(ConvexHull2D&&) & = default;

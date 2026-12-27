@@ -467,12 +467,10 @@ START_SECTION([EXTRA_FULL_META] native IDs without '=' survive a full-metadata r
   MSExperiment exp_orig;
   for (int i = 1; i <= 2; ++i)
   {
-    MSSpectrum spec;
+    MSSpectrum spec{{100.0 * i, 1000.0f}, {200.0 * i, 2000.0f}};
     spec.setMSLevel(1);
     spec.setRT(10.0 * i);
     spec.setNativeID("scan_" + std::to_string(i));
-    spec.push_back(Peak1D(100.0 * i, 1000.0f));
-    spec.push_back(Peak1D(200.0 * i, 2000.0f));
     exp_orig.addSpectrum(spec);
   }
 

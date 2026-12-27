@@ -889,7 +889,7 @@ namespace OpenMS
       // Note:
       // we determine the size of a consensus feature we would obtain if we would link just be sequence and charge
       // and we sum up all sub features for these consensus feature that has at least one id
-      // (as we assume that the ID is transfered to all sub features)
+      // (as we assume that the ID is transferred to all sub features)
       map<Size, Size> num_aggregated_consfeat_of_size_with_id;
       map<Size, Size> num_aggregated_feat_of_size_with_id;
       for (auto & a : seq_charge2map_occurence)

@@ -20,10 +20,6 @@
 
 namespace OpenMS
 {
-  class PeptideIdentification;
-
-  class MSSpectrum;
-
   /**
    * @brief Class for storing MS run data with peptide and protein identifications
    *
@@ -226,18 +222,7 @@ namespace OpenMS
      */
     inline SpectrumIdRef operator[](size_t idx)
     {
-      if (idx >= peptide_ids_.size())
-      {
-        throw Exception::IndexOverflow(__FILE__, __LINE__,
-          OPENMS_PRETTY_FUNCTION,
-          idx, peptide_ids_.size());
-      }
-      if (idx >= data.getSpectra().size())
-      {
-        throw Exception::IndexOverflow(__FILE__, __LINE__,
-          OPENMS_PRETTY_FUNCTION,
-          idx, data.getSpectra().size());
-      }      
+      checkIndex_(idx, OPENMS_PRETTY_FUNCTION);
       return {data.getSpectra()[idx], peptide_ids_[idx]};
     }
 
@@ -248,18 +233,7 @@ namespace OpenMS
      */
     inline ConstSpectrumIdRef operator[](size_t idx) const
     {
-      if (idx >= peptide_ids_.size())
-      {
-        throw Exception::IndexOverflow(__FILE__, __LINE__,
-          OPENMS_PRETTY_FUNCTION,
-          idx, peptide_ids_.size());
-      }
-      if (idx >= data.getSpectra().size())
-      {
-        throw Exception::IndexOverflow(__FILE__, __LINE__,
-          OPENMS_PRETTY_FUNCTION,
-          idx, data.getSpectra().size());
-      }
+      checkIndex_(idx, OPENMS_PRETTY_FUNCTION);
       return {data.getSpectra()[idx], peptide_ids_[idx]};
     }
 
@@ -348,6 +322,20 @@ namespace OpenMS
 
     // Helper to enforce invariant
     void checkPeptideIdSize_(const char* function_name) const;
+
+    // Throws Exception::IndexOverflow if @p idx is out of range for the peptide IDs or the spectra (checked in that order).
+    // Kept inline: called on every operator[] access.
+    void checkIndex_(size_t idx, const char* function_name) const
+    {
+      if (idx >= peptide_ids_.size())
+      {
+        throw Exception::IndexOverflow(__FILE__, __LINE__, function_name, idx, peptide_ids_.size());
+      }
+      if (idx >= data.getSpectra().size())
+      {
+        throw Exception::IndexOverflow(__FILE__, __LINE__, function_name, idx, data.getSpectra().size());
+      }
+    }
 
     PeptideIdentificationList peptide_ids_;
     std::vector<ProteinIdentification> protein_ids_;

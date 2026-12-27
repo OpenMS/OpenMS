@@ -433,10 +433,6 @@ bool ConsensusMapArrowIO::importFeaturesFromArrow(
   const auto& tbl = *combined_result;
 
   int64_t num_rows = tbl->num_rows();
-  if (num_rows == 0)
-  {
-    return true;
-  }
 
   // Validate table schema against registry (subset mode — file may have extra columns)
   auto validation = ArrowSchemaValidation::validate(tbl, ConsensusFeatureSchema::schema(), ArrowSchemaValidation::Mode::Subset);
@@ -461,6 +457,7 @@ bool ConsensusMapArrowIO::importFeaturesFromArrow(
     OPENMS_LOG_ERROR << "ConsensusMapArrowIO: Missing one or more required columns" << std::endl;
     return false;
   }
+  if (num_rows == 0) { return true; }
 
   for (int64_t i = 0; i < num_rows; ++i)
   {
@@ -498,7 +495,7 @@ bool ConsensusMapArrowIO::importPSMsFromArrow(
   const std::shared_ptr<arrow::Table>& table,
   ConsensusMap& cmap)
 {
-  if (!table || table->num_rows() == 0) { return true; }
+  if (!table) { return true; }
 
   auto combined_result = table->CombineChunks(arrow::default_memory_pool());
   if (!combined_result.ok())
@@ -551,9 +548,11 @@ bool ConsensusMapArrowIO::importPSMsFromArrow(
   }
 
   // Delegate PSM construction to QPXFile::importFromArrow.
-  std::vector<ProteinIdentification> prot_ids = cmap.getProteinIdentifications();
+  std::vector<ProteinIdentification> prot_ids;
+  if (tbl->num_rows() != 0) { prot_ids = cmap.getProteinIdentifications(); }
   PeptideIdentificationList pep_ids;
   if (!QPXFile::importFromArrow(tbl, prot_ids, pep_ids)) { return false; }
+  if (tbl->num_rows() == 0) { return true; }
   cmap.setProteinIdentifications(prot_ids);
 
   // Walk each constructed PeptideIdentification and route to features by feature_id.

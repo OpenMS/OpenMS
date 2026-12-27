@@ -12,12 +12,17 @@
 
 #include <OpenMS/ANALYSIS/ID/FalseDiscoveryRate.h>
 #include <OpenMS/ANALYSIS/ID/IDScoreGetterSetter.h>
+#include <OpenMS/ANALYSIS/ID/Scores.h>
+#include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/PROCESSING/ID/IDFilter.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
+#include <unordered_set>
 
 // #define FALSE_DISCOVERY_RATE_DEBUG
 // #undef  FALSE_DISCOVERY_RATE_DEBUG
@@ -46,6 +51,141 @@ namespace OpenMS
       if (it != score_to_fdr.begin()) { --it; }
       return it->second;
     }
+
+    /// Replaces the score of each peptide in @p seq_to_score_labels by its FDR (or q-value), which @p calculate_fdrs
+    /// (calculateFDRBasic_) computes from all of them
+    template<typename CalculateFDRs>
+    void replaceScoresByFDRs(std::unordered_map<std::string, ScoreToTgtDecLabelPair>& seq_to_score_labels, bool higher_better,
+                             CalculateFDRs&& calculate_fdrs)
+    {
+      ScoreToTgtDecLabelPairs pairs;
+      pairs.reserve(seq_to_score_labels.size());
+      for (const auto& seq_to_score_label : seq_to_score_labels)
+      {
+        pairs.push_back(seq_to_score_label.second);
+      }
+      std::map<double, double> score_to_fdr;
+      calculate_fdrs(score_to_fdr, pairs);
+      for (auto& seq_to_score_label : seq_to_score_labels)
+      {
+        seq_to_score_label.second.first = fdrOfScore(score_to_fdr, seq_to_score_label.second.first, higher_better);
+      }
+    }
+
+    bool isFirstBetterScore(double first, double second, bool higher_score_better)
+    {
+      return higher_score_better ? first > second : first < second;
+    }
+
+    /// The negation of isFirstBetterScore(), except for NaN (false for both)
+    bool isFirstNoBetterScore(double first, double second, bool higher_score_better)
+    {
+      return higher_score_better ? first <= second : first >= second;
+    }
+
+    /// Sorts @p values from the best to the worst (operator< order, reversed if @p higher_score_better)
+    template<typename Container>
+    void sortBestFirst(Container& values, bool higher_score_better)
+    {
+      if (higher_score_better)
+      {
+        std::sort(values.rbegin(), values.rend());
+      }
+      else
+      {
+        std::sort(values.begin(), values.end());
+      }
+    }
+
+    /// Appends the scores of all hits of @p ids to @p scores
+    template<typename IDList>
+    void appendAllScores(const IDList& ids, std::vector<double>& scores)
+    {
+      for (const auto& id : ids)
+      {
+        for (const auto& hit : id.getHits())
+        {
+          scores.push_back(hit.getScore());
+        }
+      }
+    }
+
+    /// Replaces the score of every hit of @p ids by its FDR (or q-value) from @p score_to_fdr, keeping the old score as
+    /// meta value @p old_score_meta
+    template<typename IDList>
+    void annotateAllHits(IDList& ids, std::map<double, double>& score_to_fdr, const std::string& old_score_meta, bool q_value)
+    {
+      for (auto& id : ids)
+      {
+        id.setScoreType(q_value ? "q-value" : "FDR");
+        id.setHigherScoreBetter(false);
+        for (auto& hit : id.getHits())
+        {
+          hit.setMetaValue(old_score_meta, hit.getScore());
+          hit.setScore(score_to_fdr[hit.getScore()]);
+        }
+      }
+    }
+
+    /// FDRs (score -> FDR) of one charge each
+    using FDRsByCharge = std::map<int, std::map<double, double>>;
+
+    /// The FDRs of the PSMs of @p ids of run @p identifier (empty: all runs) and charge @p charge (0: all charges),
+    /// optionally only of the best PSM per peptide, calculated by @p calculate_fdrs (calculateFDRBasic_). Empty if no
+    /// PSM is selected. Only the best hit of an identification is a PSM, unless @p use_all_hits.
+    template<typename CalculateFDRs>
+    std::map<double, double> calculatePSMFDRs(const PeptideIdentificationList& ids, bool use_all_hits, int charge,
+                                              const std::string& identifier, bool only_best_per_pep, CalculateFDRs&& calculate_fdrs)
+    {
+      auto in_run = [&identifier](const PeptideIdentification& id) { return identifier.empty() || identifier == id.getIdentifier(); };
+      auto selected = [charge, only_best_per_pep](const PeptideHit& hit)
+      {
+        return (charge == 0 || charge == hit.getCharge()) &&
+               (!only_best_per_pep || (hit.metaValueExists("best_per_peptide") && int(hit.getMetaValue("best_per_peptide")) == 1));
+      };
+      ScoreToTgtDecLabelPairs scores_labels;
+      IDScoreGetterSetter::getScores_(scores_labels, ids, in_run, use_all_hits, selected);
+      std::map<double, double> score_to_fdr;
+      if (!scores_labels.empty()) { calculate_fdrs(score_to_fdr, scores_labels); }
+      return score_to_fdr;
+    }
+
+    /// Converts the search scores of the hits of @p id into FDRs (q-values) @p score_type, each with the FDRs of its
+    /// charge in @p fdrs_by_charge (looked up with the search score orientation @p higher_score_better), and keeps them
+    /// as meta value "<search score type>_score". A hit of a charge without FDRs (none of its PSMs was scored, or the
+    /// charge was not part of the calculation) gets the FDR 1: it passes no FDR cutoff. Decoys are removed unless
+    /// @p keep_decoys. An identification without any hit of a charge with FDRs is left unchanged; returns whether @p id
+    /// was converted.
+    bool convertHitsByCharge(PeptideIdentification& id, const FDRsByCharge& fdrs_by_charge, bool higher_score_better,
+                             const std::string& score_type, bool keep_decoys)
+    {
+      auto fdrs_of = [&fdrs_by_charge](const PeptideHit& hit) -> const std::map<double, double>*
+      {
+        auto it = fdrs_by_charge.find(hit.getCharge());
+        return (it == fdrs_by_charge.end() || it->second.empty()) ? nullptr : &it->second;
+      };
+      std::vector<PeptideHit>& hits = id.getHits();
+      if (std::none_of(hits.begin(), hits.end(), [&fdrs_of](const PeptideHit& hit) { return fdrs_of(hit) != nullptr; }))
+      {
+        return false;
+      }
+      const std::string old_score_type = id.getScoreType() + "_score";
+      std::vector<PeptideHit> new_hits;
+      new_hits.reserve(hits.size());
+      for (PeptideHit& hit : hits)
+      {
+        // (the strict conversion throws on a missing annotation, as in IDScoreGetterSetter)
+        if (!keep_decoys && static_cast<std::string>(hit.getMetaValue("target_decoy"))[0] != 't') continue;
+        const std::map<double, double>* fdrs = fdrs_of(hit);
+        hit.setMetaValue(old_score_type, hit.getScore());
+        hit.setScore(fdrs ? fdrOfScore(*fdrs, hit.getScore(), higher_score_better) : 1.0);
+        new_hits.push_back(std::move(hit));
+      }
+      hits.swap(new_hits);
+      id.setScoreType(score_type);
+      id.setHigherScoreBetter(false);
+      return true;
+    }
   } // namespace
 
   FalseDiscoveryRate::FalseDiscoveryRate() :
@@ -70,11 +210,6 @@ namespace OpenMS
     defaultsToParam_();
   }
 
-  bool isFirstBetterScore(double first, double second, bool isHigherBetter)
-  {
-    if (isHigherBetter) return first > second; else return first < second;
-  }
-
   void FalseDiscoveryRate::apply(PeptideIdentificationList& ids, bool annotate_peptide_fdr) const
   {
     bool q_value = !param_.getValue("no_qvalues").toBool();
@@ -87,6 +222,13 @@ namespace OpenMS
     {
       OPENMS_LOG_WARN << "No peptide identifications given to FalseDiscoveryRate! No calculation performed.\n";
       return;
+    }
+
+    // the search score is kept as meta value "<score type>_score": an invalid name throws here, before any
+    // identification is sorted, cut or converted
+    for (const PeptideIdentification& id : ids)
+    {
+      MetaInfoInterface::metaRegistry().registerName(id.getScoreType() + "_score");
     }
 
     bool higher_score_better = ids.begin()->isHigherScoreBetter();
@@ -147,6 +289,16 @@ namespace OpenMS
         // get the scores of all peptide hits
         vector<double> target_scores, decoy_scores;
         map<std::string, double> peptide_to_best_decoy_score, peptide_to_best_target_score;
+        // store best score for peptide (unmodified sequence)
+        auto keep_best_score = [higher_score_better](map<std::string, double>& best_scores, const PeptideHit& hit)
+        {
+          const double score = hit.getScore();
+          auto [entry_it, inserted] = best_scores.emplace(hit.getSequence().toUnmodifiedString(), score);
+          if (!inserted && isFirstBetterScore(score, entry_it->second, higher_score_better))
+          {
+            entry_it->second = score;
+          }
+        };
         for (auto it = ids.begin(); it != ids.end(); ++it)
         {
           // if runs should be treated separately, the identifiers must be the same
@@ -170,43 +322,12 @@ namespace OpenMS
               throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Meta value 'target_decoy' does not exist!");
             }
 
-            const std::string peptide_sequence = it->getHits()[i].getSequence().toUnmodifiedString();
-            const double score = it->getHits()[i].getScore();
-
-            if (target_decoy_type == PeptideHit::TargetDecoyType::TARGET || target_decoy_type == PeptideHit::TargetDecoyType::TARGET_DECOY)
+            // (UNKNOWN is handled above, so a hit is either a target or a decoy)
+            const bool is_target = target_decoy_type != PeptideHit::TargetDecoyType::DECOY;
+            (is_target ? target_scores : decoy_scores).push_back(it->getHits()[i].getScore());
+            if (annotate_peptide_fdr)
             {
-              target_scores.push_back(score);
-
-              if (annotate_peptide_fdr)
-              {
-                // store best score for peptide (unmodified sequence)
-                auto [entry_it, success] = peptide_to_best_target_score.emplace(peptide_sequence, score); // try to construct in place (performance)
-
-                if (!success && // emplace failed because key was already present -> replace if current score is better?
-                    isFirstBetterScore(score, entry_it->second, higher_score_better))
-                {
-                  entry_it->second = score;
-                }
-              }
-            }
-            else
-            {
-              if (target_decoy_type == PeptideHit::TargetDecoyType::DECOY)
-              {
-                decoy_scores.push_back(score);
-
-                if (annotate_peptide_fdr)
-                {
-                  auto [entry_it, success] = peptide_to_best_decoy_score.emplace(peptide_sequence, score); // try to construct in place (performance)
-
-                  if (!success && // emplace failed because key was already present -> replace if current score is better?
-                      isFirstBetterScore(score, entry_it->second, higher_score_better)) 
-                  {
-                    entry_it->second = score;
-                  }
-                }
-              }
-              // Note: All other cases (UNKNOWN) are handled at the beginning of the loop
+              keep_best_score(is_target ? peptide_to_best_target_score : peptide_to_best_decoy_score, it->getHits()[i]);
             }
           }
         }
@@ -215,44 +336,31 @@ namespace OpenMS
         cerr << "#target-scores=" << target_scores.size() << ", #decoy-scores=" << decoy_scores.size() << endl;
 #endif
 
-        // check decoy scores
+        // log an error, naming the charge variant and run if they are treated separately
+        auto log_error = [&](std::string error_string)
+        {
+          if (split_charge_variants || treat_runs_separately)
+          {
+            error_string += "(";
+            if (split_charge_variants)
+            {
+              error_string += "charge_variant=" + StringUtils::toStr(*zit) + " ";
+            }
+            if (treat_runs_separately)
+            {
+              error_string += "run-id=" + *iit;
+            }
+            error_string += ")";
+          }
+          OPENMS_LOG_ERROR << error_string << '\n';
+        };
         if (decoy_scores.empty())
         {
-          std::string error_string = "FalseDiscoveryRate: #decoy sequences is zero! Setting all target sequences to q-value/FDR 0! ";
-          if (split_charge_variants || treat_runs_separately)
-          {
-            error_string += "(";
-            if (split_charge_variants)
-            {
-              error_string += "charge_variant=" + StringUtils::toStr(*zit) + " ";
-            }
-            if (treat_runs_separately)
-            {
-              error_string += "run-id=" + *iit;
-            }
-            error_string += ")";
-          }
-          OPENMS_LOG_ERROR << error_string << '\n';
+          log_error("FalseDiscoveryRate: #decoy sequences is zero! Setting all target sequences to q-value/FDR 0! ");
         }
-
-        // check target scores
         if (target_scores.empty())
         {
-          std::string error_string = "FalseDiscoveryRate: #target sequences is zero! Ignoring. ";
-          if (split_charge_variants || treat_runs_separately)
-          {
-            error_string += "(";
-            if (split_charge_variants)
-            {
-              error_string += "charge_variant=" + StringUtils::toStr(*zit) + " ";
-            }
-            if (treat_runs_separately)
-            {
-              error_string += "run-id=" + *iit;
-            }
-            error_string += ")";
-          }
-          OPENMS_LOG_ERROR << error_string << '\n';
+          log_error("FalseDiscoveryRate: #target sequences is zero! Ignoring. ");
         }
 
         if (target_scores.empty() || decoy_scores.empty())
@@ -266,7 +374,10 @@ namespace OpenMS
               continue;
             }
 
-            vector<PeptideHit> hits(it->getHits()), new_hits;
+            // build the new hits from copies: an exception below must leave this identification unchanged
+            const vector<PeptideHit>& hits = it->getHits();
+            const std::string score_type = it->getScoreType() + "_score";
+            vector<PeptideHit> new_hits;
             for (Size i = 0; i < hits.size(); ++i)
             {
               if (split_charge_variants && hits[i].getCharge() != *zit)
@@ -283,18 +394,16 @@ namespace OpenMS
                 throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Meta value 'target_decoy' does not exist!");
               }
 
-              bool is_decoy = hits[i].isDecoy();
-              if (!is_decoy)
+              if (target_decoy_type != PeptideHit::TargetDecoyType::DECOY)
               {
                 // if it is a target hit, there are no decoys, fdr/q-value should be zero then
                 new_hits.push_back(hits[i]);
-                std::string score_type = it->getScoreType() + "_score";
                 new_hits.back().setMetaValue(score_type, new_hits.back().getScore());
                 new_hits.back().setScore(0);
               }
               // Note: decoy hits are skipped (not added to new_hits)
             }
-            it->setHits(new_hits);
+            it->getHits().swap(new_hits);
           }
           continue;
         }
@@ -306,15 +415,15 @@ namespace OpenMS
         // calculate peptide FDR
         if (annotate_peptide_fdr)
         {
-          vector<double> decoy_peptide_scores, target_peptide_scores;
-          for (const auto& ps : peptide_to_best_decoy_score)
+          auto values = [](const map<std::string, double>& best_scores)
           {
-            decoy_peptide_scores.push_back(ps.second);
-          }
-          for (const auto& ps : peptide_to_best_target_score)
-          {
-            target_peptide_scores.push_back(ps.second);
-          }      
+            vector<double> scores;
+            scores.reserve(best_scores.size());
+            for (const auto& ps : best_scores) { scores.push_back(ps.second); }
+            return scores;
+          };
+          vector<double> decoy_peptide_scores = values(peptide_to_best_decoy_score);
+          vector<double> target_peptide_scores = values(peptide_to_best_target_score);
           map<double, double> score_to_peptide_fdr;
           calculateFDRs_(score_to_peptide_fdr, target_peptide_scores, decoy_peptide_scores, q_value, higher_score_better);
           // overwrite best peptide score with peptide q-value
@@ -337,20 +446,20 @@ namespace OpenMS
             continue;
           }
 
-          std::string score_type = it->getScoreType() + "_score";
+          // (the name was checked at the top, so this is only a lookup)
+          const UInt score_index = MetaInfoInterface::metaRegistry().registerName(it->getScoreType() + "_score");
           vector<PeptideHit> hits;
-          for (vector<PeptideHit>::const_iterator pit = it->getHits().begin(); pit != it->getHits().end(); ++pit)
+          for (PeptideHit& hit : it->getHits()) // moved to 'hits', which replaces them below
           {
-            PeptideHit hit = *pit;
-
-            if (split_charge_variants && pit->getCharge() != *zit)
+            if (split_charge_variants && hit.getCharge() != *zit)
             {
-              hits.push_back(*pit);
+              hits.push_back(std::move(hit));
               continue;
             }
-            if (hit.metaValueExists("target_decoy"))
+            const auto target_decoy_type = hit.getTargetDecoyType(); // UNKNOWN: no meta value 'target_decoy'
+            if (target_decoy_type != PeptideHit::TargetDecoyType::UNKNOWN)
             {
-              bool is_decoy = hit.isDecoy();
+              const bool is_decoy = target_decoy_type == PeptideHit::TargetDecoyType::DECOY;
               if (is_decoy && !add_decoy_peptides)
               {
                 continue;
@@ -378,9 +487,9 @@ namespace OpenMS
                 }
               }              
             }
-            hit.setMetaValue(score_type, pit->getScore());
-            hit.setScore(score_to_fdr[pit->getScore()]);
-            hits.push_back(hit);
+            hit.setMetaValue(score_index, hit.getScore());
+            hit.setScore(score_to_fdr[hit.getScore()]);
+            hits.push_back(std::move(hit));
           }
           it->getHits().swap(hits);
         }
@@ -392,27 +501,12 @@ namespace OpenMS
     }
 
     // higher-score-better can be set now, calculations are finished
-    for (PeptideIdentificationList::iterator it = ids.begin(); it != ids.end(); ++it)
+    for (auto& id : ids)
     {
-      if (q_value)
-      {
-        if (it->getScoreType() != "q-value")
-        {
-          it->setScoreType("q-value");
-        }
-      }
-      else
-      {
-        if (it->getScoreType() != "FDR")
-        {
-          it->setScoreType("FDR");
-        }
-      }
-      it->setHigherScoreBetter(false);
-      it->sort();
+      id.setScoreType(q_value ? "q-value" : "FDR");
+      id.setHigherScoreBetter(false);
+      id.sort();
     }
-
-    return;
   }
 
   void FalseDiscoveryRate::apply(PeptideIdentificationList& fwd_ids, PeptideIdentificationList& rev_ids) const
@@ -422,22 +516,8 @@ namespace OpenMS
       return;
     }
     vector<double> target_scores, decoy_scores;
-    // get the scores of all peptide hits
-    for (PeptideIdentificationList::const_iterator it = fwd_ids.begin(); it != fwd_ids.end(); ++it)
-    {
-      for (vector<PeptideHit>::const_iterator pit = it->getHits().begin(); pit != it->getHits().end(); ++pit)
-      {
-        target_scores.push_back(pit->getScore());
-      }
-    }
-
-    for (PeptideIdentificationList::const_iterator it = rev_ids.begin(); it != rev_ids.end(); ++it)
-    {
-      for (vector<PeptideHit>::const_iterator pit = it->getHits().begin(); pit != it->getHits().end(); ++pit)
-      {
-        decoy_scores.push_back(pit->getScore());
-      }
-    }
+    appendAllScores(fwd_ids, target_scores);
+    appendAllScores(rev_ids, decoy_scores);
 
     bool q_value = !param_.getValue("no_qvalues").toBool();
     bool higher_score_better = fwd_ids.begin()->isHigherScoreBetter();
@@ -446,88 +526,39 @@ namespace OpenMS
     map<double, double> score_to_fdr;
     calculateFDRs_(score_to_fdr, target_scores, decoy_scores, q_value, higher_score_better);
 
-    // annotate fdr
-    std::string score_type = fwd_ids.begin()->getScoreType() + "_score";
-    for (PeptideIdentificationList::iterator it = fwd_ids.begin(); it != fwd_ids.end(); ++it)
+    annotateAllHits(fwd_ids, score_to_fdr, fwd_ids.begin()->getScoreType() + "_score", q_value);
+    if (add_decoy_peptides) // write decoy peptides as well
     {
-      if (q_value)
-      {
-        it->setScoreType("q-value");
-      }
-      else
-      {
-        it->setScoreType("FDR");
-      }
-
-      it->setHigherScoreBetter(false);
-      vector<PeptideHit> hits = it->getHits();
-      for (vector<PeptideHit>::iterator pit = hits.begin(); pit != hits.end(); ++pit)
-      {
-#ifdef FALSE_DISCOVERY_RATE_DEBUG
-        cerr << pit->getScore() << " " << score_to_fdr[pit->getScore()] << endl;
-#endif
-        pit->setMetaValue(score_type, pit->getScore());
-        pit->setScore(score_to_fdr[pit->getScore()]);
-      }
-      it->setHits(hits);
+      annotateAllHits(rev_ids, score_to_fdr, rev_ids.begin()->getScoreType() + "_score", q_value);
     }
-    //write as well decoy peptides
-    if (add_decoy_peptides)
-    {
-      score_type = rev_ids.begin()->getScoreType() + "_score";
-      for (PeptideIdentificationList::iterator it = rev_ids.begin(); it != rev_ids.end(); ++it)
-      {
-        if (q_value)
-        {
-          it->setScoreType("q-value");
-        }
-        else
-        {
-          it->setScoreType("FDR");
-        }
-
-        it->setHigherScoreBetter(false);
-        vector<PeptideHit> hits = it->getHits();
-        for (vector<PeptideHit>::iterator pit = hits.begin(); pit != hits.end(); ++pit)
-        {
-#ifdef FALSE_DISCOVERY_RATE_DEBUG
-          cerr << pit->getScore() << " " << score_to_fdr[pit->getScore()] << endl;
-#endif
-          pit->setMetaValue(score_type, pit->getScore());
-          pit->setScore(score_to_fdr[pit->getScore()]);
-        }
-        it->setHits(hits);
-      }
-    }
-
-    return;
   }
 
   void FalseDiscoveryRate::apply(vector<ProteinIdentification>& ids) const
   {
-    bool q_value = !param_.getValue("no_qvalues").toBool();
-    bool higher_score_better = ids.begin()->isHigherScoreBetter();
-    bool add_decoy_proteins = param_.getValue("add_decoy_proteins").toBool();
-
     if (ids.empty())
     {
       OPENMS_LOG_WARN << "No protein identifications given to FalseDiscoveryRate! No calculation performed.\n";
       return;
     }
 
+    bool q_value = !param_.getValue("no_qvalues").toBool();
+    bool higher_score_better = ids.begin()->isHigherScoreBetter();
+    bool add_decoy_proteins = param_.getValue("add_decoy_proteins").toBool();
+
     vector<double> target_scores, decoy_scores;
     for (auto it = ids.begin(); it != ids.end(); ++it)
     {
       for (auto pit = it->getHits().begin(); pit != it->getHits().end(); ++pit)
       {
-        if (pit->getTargetDecoyType() == ProteinHit::TargetDecoyType::UNKNOWN)
+        const auto target_decoy_type = pit->getTargetDecoyType();
+        if (target_decoy_type == ProteinHit::TargetDecoyType::UNKNOWN)
         {
           OPENMS_LOG_FATAL_ERROR << "Meta value 'target_decoy' does not exist, reindex the idXML file with 'PeptideIndexer' first (run-id='" 
             << it->getIdentifier() << ")!" << endl;
           throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Meta value 'target_decoy' does not exist!");
         }
 
-        if (pit->isDecoy())
+        if (target_decoy_type == ProteinHit::TargetDecoyType::DECOY)
         {
           decoy_scores.push_back(pit->getScore());
         }
@@ -556,10 +587,9 @@ namespace OpenMS
         it->setScoreType("FDR");
       }
       it->setHigherScoreBetter(false);
-      const vector<ProteinHit>& old_hits = it->getHits();
       vector<ProteinHit> new_hits;
-      new_hits.reserve(old_hits.size());
-      for (auto hit : old_hits) // NOTE: performs copy
+      new_hits.reserve(it->getHits().size());
+      for (auto& hit : it->getHits())
       {
         // Add decoy proteins only if add_decoy_proteins is set
         if (add_decoy_proteins || !hit.isDecoy())
@@ -569,7 +599,7 @@ namespace OpenMS
           new_hits.push_back(std::move(hit));
         }
       }
-      it->setHits(std::move(new_hits));
+      it->getHits().swap(new_hits); // (setHits() has no move overload)
     }
   }
 
@@ -580,21 +610,8 @@ namespace OpenMS
       return;
     }
     vector<double> target_scores, decoy_scores;
-    // get the scores of all peptide hits
-    for (vector<ProteinIdentification>::const_iterator it = fwd_ids.begin(); it != fwd_ids.end(); ++it)
-    {
-      for (vector<ProteinHit>::const_iterator pit = it->getHits().begin(); pit != it->getHits().end(); ++pit)
-      {
-        target_scores.push_back(pit->getScore());
-      }
-    }
-    for (vector<ProteinIdentification>::const_iterator it = rev_ids.begin(); it != rev_ids.end(); ++it)
-    {
-      for (vector<ProteinHit>::const_iterator pit = it->getHits().begin(); pit != it->getHits().end(); ++pit)
-      {
-        decoy_scores.push_back(pit->getScore());
-      }
-    }
+    appendAllScores(fwd_ids, target_scores);
+    appendAllScores(rev_ids, decoy_scores);
 
     bool q_value = !param_.getValue("no_qvalues").toBool();
     bool higher_score_better = fwd_ids.begin()->isHigherScoreBetter();
@@ -602,27 +619,7 @@ namespace OpenMS
     map<double, double> score_to_fdr;
     calculateFDRs_(score_to_fdr, target_scores, decoy_scores, q_value, higher_score_better);
 
-    // annotate fdr
-    std::string score_type = fwd_ids.begin()->getScoreType() + "_score";
-    for (vector<ProteinIdentification>::iterator it = fwd_ids.begin(); it != fwd_ids.end(); ++it)
-    {
-      if (q_value)
-      {
-        it->setScoreType("q-value");
-      }
-      else
-      {
-        it->setScoreType("FDR");
-      }
-      it->setHigherScoreBetter(false);
-      vector<ProteinHit> hits = it->getHits();
-      for (vector<ProteinHit>::iterator pit = hits.begin(); pit != hits.end(); ++pit)
-      {
-        pit->setMetaValue(score_type, pit->getScore());
-        pit->setScore(score_to_fdr[pit->getScore()]);
-      }
-      it->setHits(hits);
-    }
+    annotateAllHits(fwd_ids, score_to_fdr, fwd_ids.begin()->getScoreType() + "_score", q_value);
   }
 
   IdentificationData::ScoreTypeRef FalseDiscoveryRate::applyToObservationMatches(
@@ -708,59 +705,28 @@ namespace OpenMS
     pair<double, bool> score = match_ref->getScore(score_ref);
     if (!score.second) return; // no score of this type
     match_to_score[match_ref] = score.first;
-    auto pos = molecule_to_decoy.find(molecule_var);
-    bool is_decoy;
-    if (pos == molecule_to_decoy.end()) // new molecule
+    auto [pos, is_new_molecule] = molecule_to_decoy.try_emplace(molecule_var, false);
+    if (is_new_molecule)
     {
       if (molecule_type == IdentificationData::MoleculeType::PROTEIN)
       {
-        is_decoy = molecule_var.getIdentifiedPeptideRef()->allParentsAreDecoys();
+        pos->second = molecule_var.getIdentifiedPeptideRef()->allParentsAreDecoys();
       }
       else // if (molecule_type == IdentificationData::MoleculeType::RNA)
       {
-        is_decoy = molecule_var.getIdentifiedOligoRef()->allParentsAreDecoys();
+        pos->second = molecule_var.getIdentifiedOligoRef()->allParentsAreDecoys();
       }
-      molecule_to_decoy[molecule_var] = is_decoy;
     }
-    else
-    {
-      is_decoy = pos->second;
-    }
-    if (is_decoy)
-    {
-      decoy_scores.push_back(score.first);
-    }
-    else
-    {
-      target_scores.push_back(score.first);
-    }
+    (pos->second ? decoy_scores : target_scores).push_back(score.first);
   }
 
 
   void FalseDiscoveryRate::calculateFDRs_(map<double, double>& score_to_fdr, vector<double>& target_scores, vector<double>& decoy_scores, bool q_value, bool higher_score_better) const
   {
     Size number_of_target_scores = target_scores.size();
-    // sort the scores
-    if (higher_score_better && !q_value)
-    {
-      sort(target_scores.rbegin(), target_scores.rend());
-      sort(decoy_scores.rbegin(), decoy_scores.rend());
-    }
-    else if (!higher_score_better && !q_value)
-    {
-      sort(target_scores.begin(), target_scores.end());
-      sort(decoy_scores.begin(), decoy_scores.end());
-    }
-    else if (higher_score_better)
-    {
-      sort(target_scores.begin(), target_scores.end());
-      sort(decoy_scores.rbegin(), decoy_scores.rend());
-    }
-    else
-    {
-      sort(target_scores.rbegin(), target_scores.rend());
-      sort(decoy_scores.begin(), decoy_scores.end());
-    }
+    // sort the scores: decoys from the best to the worst; targets too, but from the worst to the best for q-values
+    sortBestFirst(target_scores, higher_score_better != q_value);
+    sortBestFirst(decoy_scores, higher_score_better);
 
     Size j = 0;
 
@@ -775,9 +741,7 @@ namespace OpenMS
         }
         else if (i == 0 && j == 0)
         {
-          while (j != decoy_scores.size()
-                && ((target_scores[i] <= decoy_scores[j] && higher_score_better) ||
-                    (target_scores[i] >= decoy_scores[j] && !higher_score_better)))
+          while (j != decoy_scores.size() && isFirstNoBetterScore(target_scores[i], decoy_scores[j], higher_score_better))
           {
             ++j;
           }
@@ -788,15 +752,12 @@ namespace OpenMS
           {
             j--;
           }
-          while (j != 0
-                && ((target_scores[i] > decoy_scores[j] && higher_score_better) ||
-                    (target_scores[i] < decoy_scores[j] && !higher_score_better)))
+          while (j != 0 && isFirstBetterScore(target_scores[i], decoy_scores[j], higher_score_better))
           {
             --j;
           }
           // Since j has to be equal to the number of fps above the threshold we add one
-          if ((target_scores[i] <= decoy_scores[j] && higher_score_better)
-             || (target_scores[i] >= decoy_scores[j] && !higher_score_better))
+          if (isFirstNoBetterScore(target_scores[i], decoy_scores[j], higher_score_better))
           {
             ++j;
           }
@@ -825,9 +786,7 @@ namespace OpenMS
     {
       for (Size i = 0; i != target_scores.size(); ++i)
       {
-        while (j != decoy_scores.size() &&
-               ((target_scores[i] <= decoy_scores[j] && higher_score_better) ||
-                (target_scores[i] >= decoy_scores[j] && !higher_score_better)))
+        while (j != decoy_scores.size() && isFirstNoBetterScore(target_scores[i], decoy_scores[j], higher_score_better))
         {
           ++j;
         }
@@ -859,9 +818,7 @@ namespace OpenMS
 
       // advance target index until score is better than decoy score
       size_t k{0};
-      while (k != target_scores.size() &&
-             ((target_scores[k] <= ds && higher_score_better) ||
-              (target_scores[k] >= ds && !higher_score_better)))
+      while (k != target_scores.size() && isFirstNoBetterScore(target_scores[k], ds, higher_score_better))
       {
         ++k;
       }
@@ -910,14 +867,7 @@ namespace OpenMS
       throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "No scores could be extracted!");
     }
 
-    if (higher_score_better)
-    { // decreasing
-      std::sort(scores_labels.rbegin(), scores_labels.rend());
-    }
-    else
-    { // increasing
-      std::sort(scores_labels.begin(), scores_labels.end());
-    }
+    sortBestFirst(scores_labels, higher_score_better);
     // if fp_cutoff is zero do the full AUC.
     return rocN(scores_labels, fp_cutoff == 0 ? scores_labels.size() : fp_cutoff);
   }
@@ -935,14 +885,7 @@ namespace OpenMS
       throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "No scores could be extracted!");
     }
 
-    if (higher_score_better)
-    { // decreasing
-      std::sort(scores_labels.rbegin(), scores_labels.rend());
-    }
-    else
-    { // increasing
-      std::sort(scores_labels.begin(), scores_labels.end());
-    }
+    sortBestFirst(scores_labels, higher_score_better);
     // if fp_cutoff is zero do the full AUC.
     return rocN(scores_labels, fp_cutoff == 0 ? scores_labels.size() : fp_cutoff);
   }
@@ -970,21 +913,24 @@ namespace OpenMS
       throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "No scores could be extracted!");
     }
 
-    if (higher_score_better)
-    { // decreasing
-      std::sort(scores_labels.rbegin(), scores_labels.rend());
-    }
-    else
-    { // increasing
-      std::sort(scores_labels.begin(), scores_labels.end());
-    }
+    sortBestFirst(scores_labels, higher_score_better);
     // if fp_cutoff is zero do the full AUC.
     return rocN(scores_labels, fp_cutoff == 0 ? scores_labels.size() : fp_cutoff);
   }
 
   double FalseDiscoveryRate::rocN(const ConsensusMap& ids, Size fp_cutoff, const std::string& identifier, bool include_unassigned_peptides) const
   {
-    bool higher_score_better(ids[0].getPeptideIdentifications().begin()->isHigherScoreBetter());
+    bool higher_score_better(false);
+    // Check first ID in a feature for the score orientation (as in the overload without identifier).
+    for (const auto& f : ids)
+    {
+      const auto& pepids = f.getPeptideIdentifications();
+      if (!pepids.empty())
+      {
+        higher_score_better = pepids[0].isHigherScoreBetter();
+        break;
+      }
+    }
     bool use_all_hits = param_.getValue("use_all_hits").toBool();
 
     ScoreToTgtDecLabelPairs scores_labels;
@@ -995,14 +941,7 @@ namespace OpenMS
       throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "No scores could be extracted!");
     }
 
-    if (higher_score_better)
-    { // decreasing
-      std::sort(scores_labels.rbegin(), scores_labels.rend());
-    }
-    else
-    { // increasing
-      std::sort(scores_labels.begin(), scores_labels.end());
-    }
+    sortBestFirst(scores_labels, higher_score_better);
     // if fp_cutoff is zero do the full AUC.
     return rocN(scores_labels, fp_cutoff == 0 ? scores_labels.size() : fp_cutoff);
   }
@@ -1051,25 +990,35 @@ namespace OpenMS
     {
       for (const auto& protID : cmap.getProteinIdentifications())
       {
+        auto in_run = [&protID](const PeptideIdentification& id){return protID.getIdentifier() == id.getIdentifier();};
         if (split_charge_variants)
         {
+          // first the FDRs of every charge from the unconverted PSMs, then each identification is converted once
+          FDRsByCharge fdrs_by_charge;
           pair<int, int> chargeRange = protID.getSearchParameters().getChargeRange();
           for (int c = chargeRange.first; c <= chargeRange.second; ++c)
           {
             if (c == 0) continue;
-            IDScoreGetterSetter::getPeptideScoresFromMap_(scores_labels, cmap, include_unassigned_peptides,
-             [&protID](const PeptideIdentification& id){return protID.getIdentifier() == id.getIdentifier();}, all_hits,
+            scores_labels.clear(); // the FDR of this run and charge from its scores only
+            IDScoreGetterSetter::getPeptideScoresFromMap_(scores_labels, cmap, include_unassigned_peptides, in_run, all_hits,
              [&c](const PeptideHit& hit){return c == hit.getCharge();});
-            map<double, double> scores_to_fdr;
-            calculateFDRBasic_(scores_to_fdr, scores_labels, q_value, higher_score_better);
-            IDScoreGetterSetter::setPeptideScoresForMap_(scores_to_fdr, cmap, include_unassigned_peptides, score_type, higher_score_better, add_decoy_peptides, c, protID.getIdentifier());
+            if (!scores_labels.empty()) calculateFDRBasic_(fdrs_by_charge[c], scores_labels, q_value, higher_score_better);
           }
+          cmap.applyFunctionOnPeptideIDs([&](PeptideIdentification& id)
+          {
+            if (id.getIdentifier() == protID.getIdentifier())
+            {
+              convertHitsByCharge(id, fdrs_by_charge, higher_score_better, score_type, add_decoy_peptides);
+            }
+          }, include_unassigned_peptides);
         }
         else
         {
-          IDScoreGetterSetter::getPeptideScoresFromMap_(scores_labels, cmap, include_unassigned_peptides, [&protID](const PeptideIdentification& id){return protID.getIdentifier() == id.getIdentifier();}, all_hits);
+          scores_labels.clear(); // the FDR of this run from its scores only
+          IDScoreGetterSetter::getPeptideScoresFromMap_(scores_labels, cmap, include_unassigned_peptides, in_run, all_hits);
           map<double, double> scores_to_fdr;
           calculateFDRBasic_(scores_to_fdr, scores_labels, q_value, higher_score_better);
+          if (scores_to_fdr.empty()) continue; // no hits scored for this run: nothing to look up
           IDScoreGetterSetter::setPeptideScoresForMap_(scores_to_fdr, cmap, include_unassigned_peptides, score_type, higher_score_better, add_decoy_peptides, protID.getIdentifier());
         }
       }
@@ -1131,12 +1080,12 @@ namespace OpenMS
       {
         IDScoreGetterSetter::setScores_(scores_to_FDR, id.getIndistinguishableProteins(), score_type, false, higher_score_better, q_value);
         IDFilter::removeGroupScoreThreshold(id); // it applied to the old group scores
+        id.setMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE, score_type);
       }
     }
 
     scores_to_FDR.clear();
     scores_labels.clear();
-    scores_labels.reserve(id.getHits().size());
 
     IDScoreGetterSetter::getScores_(scores_labels, id);
     if (scores_labels.empty())
@@ -1144,16 +1093,7 @@ namespace OpenMS
       throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "No scores could be extracted!");
     }
     calculateFDRBasic_(scores_to_FDR, scores_labels, q_value, higher_score_better);
-    if (!scores_labels.empty())
-    {
-      IDScoreGetterSetter::setScores_(scores_to_FDR, id, score_type, false, add_decoy_proteins);
-    }
-    else
-    {
-     OPENMS_LOG_WARN << "Warning: No scores could be extracted for proteins. No FDR calculation performed.";
-    }
-
-    scores_to_FDR.clear();
+    IDScoreGetterSetter::setScores_(scores_to_FDR, id, score_type, false, add_decoy_proteins);
   }
 
   void FalseDiscoveryRate::applyBasic(const std::vector<ProteinIdentification> & run_info, PeptideIdentificationList & ids)
@@ -1164,6 +1104,29 @@ namespace OpenMS
     // TODO decide on param interface. Consolidate with FDR tool parameters.
     //  Then pass the bool to the applyBasic calls.
     //bool best_per_pep = param_.getValue("pepFDR").toBool();
+
+    const bool use_all_hits = param_.getValue("use_all_hits").toBool();
+    const bool q_value = !param_.getValue("no_qvalues").toBool();
+    const std::string score_type = q_value ? "q-value" : "FDR";
+    const bool add_decoy_peptides = param_.getValue("add_decoy_peptides").toBool();
+    // Per charge: first the FDRs of every charge from the unconverted PSMs, then each identification is converted once
+    // (a conversion must not change which PSMs another charge is calculated from).
+    auto apply_per_charge = [&](std::pair<int, int> charge_range, const std::string& run, bool higher_score_better)
+    {
+      FDRsByCharge fdrs_by_charge;
+      for (int c = charge_range.first; c <= charge_range.second; ++c)
+      {
+        if (c == 0) continue;
+        fdrs_by_charge[c] = calculatePSMFDRs(ids, use_all_hits, c, run, false,
+          [&](std::map<double, double>& score_to_fdr, ScoreToTgtDecLabelPairs& scores_labels)
+          { calculateFDRBasic_(score_to_fdr, scores_labels, q_value, higher_score_better); });
+      }
+      for (PeptideIdentification& id : ids)
+      {
+        if (!run.empty() && id.getIdentifier() != run) continue;
+        convertHitsByCharge(id, fdrs_by_charge, higher_score_better, score_type, add_decoy_peptides);
+      }
+    };
 
     std::string identifier;
     bool higher_score_better = true;
@@ -1182,12 +1145,7 @@ namespace OpenMS
         }
         if (split_charge_variants)
         {
-          pair<int, int> chargeRange = run.getSearchParameters().getChargeRange();
-          for (int c = chargeRange.first; c <= chargeRange.second; ++c)
-          {
-            if (c == 0) continue;
-            applyBasic(ids, higher_score_better, c, identifier);
-          }
+          apply_per_charge(run.getSearchParameters().getChargeRange(), identifier, higher_score_better);
         }
         else
         {
@@ -1202,14 +1160,10 @@ namespace OpenMS
       for (const auto& run : run_info)
       {
         chargeRange.first = std::min(run.getSearchParameters().getChargeRange().first, chargeRange.first);
-        chargeRange.second = std::max(run.getSearchParameters().getChargeRange().first, chargeRange.second);
+        chargeRange.second = std::max(run.getSearchParameters().getChargeRange().second, chargeRange.second);
       }
       higher_score_better = ids[0].isHigherScoreBetter();
-      for (int c = chargeRange.first; c <= chargeRange.second; ++c)
-      {
-        if (c == 0) continue;
-        applyBasic(ids, higher_score_better, c);
-      }
+      apply_per_charge(chargeRange, "", higher_score_better);
     }
     else // altogether
     {
@@ -1225,12 +1179,14 @@ namespace OpenMS
     const string& score_type = q_value ? Constants::UserParam::PEPTIDE_Q_VALUE : "peptide FDR";
     bool add_decoy_peptides = param_.getValue("add_decoy_peptides").toBool();
     // since we do not support multiple runs here yet, we take the orientation of the first ID
+    // (the last feature with identifications decides; search from the end)
     bool higher_better = true;
-    for (const auto& f : map)
+    for (auto f = map.rbegin(); f != map.rend(); ++f)
     {
-      if (!f.getPeptideIdentifications().empty())
+      if (!f->getPeptideIdentifications().empty())
       {
-        higher_better = f.getPeptideIdentifications()[0].isHigherScoreBetter();
+        higher_better = f->getPeptideIdentifications()[0].isHigherScoreBetter();
+        break;
       }
     }
 
@@ -1239,18 +1195,10 @@ namespace OpenMS
     unordered_map<std::string, ScoreToTgtDecLabelPair> seq_to_score_labels;
     IDScoreGetterSetter::fillPeptideScoreMap_(seq_to_score_labels, map, include_unassigned);
 
-    ScoreToTgtDecLabelPairs pairs;
-    for (auto const & seq_to_score_label : seq_to_score_labels)
+    replaceScoresByFDRs(seq_to_score_labels, higher_better, [&](std::map<double, double>& score_to_fdr, ScoreToTgtDecLabelPairs& pairs)
     {
-      pairs.push_back(seq_to_score_label.second);
-    }
-    std::map<double,double> score_to_fdr;
-    calculateFDRBasic_(score_to_fdr, pairs, q_value, higher_better);
-    // convert scores in unordered map to FDR/qvalues
-    for (auto & seq_to_score_label : seq_to_score_labels)
-    {
-      seq_to_score_label.second.first = fdrOfScore(score_to_fdr, seq_to_score_label.second.first, higher_better);
-    }
+      calculateFDRBasic_(score_to_fdr, pairs, q_value, higher_better);
+    });
 
     IDScoreGetterSetter::setPeptideScoresFromMap_(seq_to_score_labels, map, score_type, add_decoy_peptides, include_unassigned);
   }
@@ -1271,18 +1219,10 @@ namespace OpenMS
     unordered_map<std::string, ScoreToTgtDecLabelPair> seq_to_score_labels;
     IDScoreGetterSetter::fillPeptideScoreMap_(seq_to_score_labels, ids);
 
-    ScoreToTgtDecLabelPairs pairs;
-    for (auto const & seq_to_score_label : seq_to_score_labels)
+    replaceScoresByFDRs(seq_to_score_labels, higher_better, [&](std::map<double, double>& score_to_fdr, ScoreToTgtDecLabelPairs& pairs)
     {
-      pairs.push_back(seq_to_score_label.second);
-    }
-    map<double,double> score_to_fdr;
-    calculateFDRBasic_(score_to_fdr, pairs, q_value, higher_better);
-    // convert scores in unordered map to FDR/qvalues
-    for (auto & seq_to_score_label : seq_to_score_labels)
-    {
-      seq_to_score_label.second.first = fdrOfScore(score_to_fdr, seq_to_score_label.second.first, higher_better);
-    }
+      calculateFDRBasic_(score_to_fdr, pairs, q_value, higher_better);
+    });
 
     IDScoreGetterSetter::setPeptideScoresFromMap_(seq_to_score_labels, ids, score_type, add_decoy_peptides);
   }
@@ -1298,151 +1238,32 @@ namespace OpenMS
 
     bool add_decoy_peptides = param_.getValue("add_decoy_peptides").toBool();
 
-    ScoreToTgtDecLabelPairs scores_labels;
-    std::map<double,double> scores_to_FDR;
-    auto idcheck = [&identifier](const PeptideIdentification& id){return identifier == id.getIdentifier();};
-    
-    if (charge == 0 && !only_best_per_pep)
-    {
-      if (identifier.empty())
-      {
-        IDScoreGetterSetter::getScores_(scores_labels, ids, use_all_hits);
-      }
-      else
-      {
-        IDScoreGetterSetter::getScores_(scores_labels, ids, idcheck, use_all_hits);
-      }
-    }
-    else
-    {
-      if (!only_best_per_pep /*&& charge != 0*/)
-      {
-        if (identifier.empty())
-        {
-          IDScoreGetterSetter::getScores_(scores_labels, ids, use_all_hits, [&charge](const PeptideHit& hit){return charge == hit.getCharge();});
-        }
-        else
-        {
-          IDScoreGetterSetter::getScores_(scores_labels, ids, idcheck, use_all_hits, [&charge](const PeptideHit& hit){return charge == hit.getCharge();});
-        }
-      }
-      else if (charge == 0 /* && only_best_per_pep */)
-      {
-        if (identifier.empty())
-        {
-          IDScoreGetterSetter::getScores_(scores_labels, ids, use_all_hits, [](const PeptideHit& hit){return hit.metaValueExists("best_per_peptide") && int(hit.getMetaValue("best_per_peptide")) == 1;});
-        }
-        else
-        {
-          IDScoreGetterSetter::getScores_(scores_labels, ids, idcheck, use_all_hits, [](const PeptideHit& hit){return hit.metaValueExists("best_per_peptide") && int(hit.getMetaValue("best_per_peptide")) == 1;});
-        }
-      }
-      else /*charge != 0 && only_best_per_pep */
-      {
-        if (identifier.empty())
-        {
-          IDScoreGetterSetter::getScores_(scores_labels, ids, use_all_hits, [&charge](const PeptideHit& hit){return (charge == hit.getCharge()) && hit.metaValueExists("best_per_peptide") && int(hit.getMetaValue("best_per_peptide")) == 1;});
-        }
-        else
-        {
-          IDScoreGetterSetter::getScores_(scores_labels, ids, idcheck, use_all_hits, [&charge](const PeptideHit& hit){return (charge == hit.getCharge()) && hit.metaValueExists("best_per_peptide") && int(hit.getMetaValue("best_per_peptide")) == 1;});
-        }
-      }
-
-    }
-    
-    if (scores_labels.empty())
+    std::map<double, double> scores_to_FDR = calculatePSMFDRs(ids, use_all_hits, charge, identifier, only_best_per_pep,
+      [&](std::map<double, double>& score_to_fdr, ScoreToTgtDecLabelPairs& scores_labels)
+      { calculateFDRBasic_(score_to_fdr, scores_labels, q_value, higher_score_better); });
+    if (scores_to_FDR.empty())
     {
       throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "No scores could be extracted for FDR!");
     }
-    calculateFDRBasic_(scores_to_FDR, scores_labels, q_value, higher_score_better);
-    if (!scores_labels.empty())
-      IDScoreGetterSetter::setScores_<PeptideIdentification>(scores_to_FDR, ids.getData(), score_type, false, add_decoy_peptides);
-    scores_to_FDR.clear();
-  }
-
-  //TODO could be implemented for PeptideIDs, too
-  //TODO iterate over the vector. to be consistent with old interface
-  void FalseDiscoveryRate::applyEstimated(std::vector<ProteinIdentification> &ids) const
-  {
-    //Note: this is actually unused because I think with that approach you will always get q-values.
-    //bool q_value = !param_.getValue("no_qvalues").toBool();
-    bool higher_score_better(ids.begin()->isHigherScoreBetter());
-
-    bool add_decoy_proteins = param_.getValue("add_decoy_proteins").toBool();
-
-    //TODO not yet supported (if ever)
-    //bool treat_runs_separately = param_.getValue("treat_runs_separately").toBool();
-    if (ids.size() > 1)
+    // Convert only the identifications of the run and, for a charge, only those with hits of it: the FDRs were
+    // calculated from them. Their hits of other charges get the FDR 1 (see convertHitsByCharge()); to calculate FDRs
+    // for several charges, use applyBasic(run_info, ids) with "split_charge_variants".
+    if (charge == 0)
     {
-     OPENMS_LOG_WARN << "More than one set of ProteinIdentifications found. Only using the first one for FDR calculation.\n";
+      for (PeptideIdentification& id : ids)
+      {
+        if (!identifier.empty() && id.getIdentifier() != identifier) continue;
+        IDScoreGetterSetter::setScores_(scores_to_FDR, id, score_type, false, add_decoy_peptides);
+      }
+      return;
     }
-
-    if (ids[0].getScoreType() != "Posterior Probability" && ids[0].getScoreType() != "Posterior Error Probability")
+    FDRsByCharge fdrs_by_charge;
+    fdrs_by_charge[charge] = std::move(scores_to_FDR);
+    for (PeptideIdentification& id : ids)
     {
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Proteins in ProteinIdentification do not have a posterior (error) probability assigned. Please run an inference first.", ids[0].getScoreType());
+      if (!identifier.empty() && id.getIdentifier() != identifier) continue;
+      convertHitsByCharge(id, fdrs_by_charge, higher_score_better, score_type, add_decoy_peptides);
     }
-
-    ScoreToTgtDecLabelPairs scores_labels;
-    std::map<double,double> scores_to_FDR;
-    //TODO actually we do not need the labels for estimated FDR and it currently fails if we do not have TD annotations
-    //TODO maybe separate getScores and getScoresAndLabels
-    IDScoreGetterSetter::getScores_(scores_labels, ids[0]);
-    calculateEstimatedQVal_(scores_to_FDR, scores_labels, higher_score_better);
-    if (!scores_labels.empty())
-      IDScoreGetterSetter::setScores_(scores_to_FDR, ids[0], "Estimated Q-Values", false, add_decoy_proteins);
-  }
-
-
-  //TODO remove?
-  double FalseDiscoveryRate::applyEvaluateProteinIDs(const std::vector<ProteinIdentification>& ids, double pepCutoff, UInt fpCutoff, double diffWeight) const
-  {
-    //TODO not yet supported (if ever)
-    //bool treat_runs_separately = param_.getValue("treat_runs_separately").toBool();
-    if (ids.size() > 1)
-    {
-     OPENMS_LOG_WARN << "More than one set of ProteinIdentifications found. Only using the first one for calculation.\n";
-    }
-
-    if (ids[0].getScoreType() != "Posterior Probability")
-    {
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Proteins in ProteinIdentification do not have a posterior probability assigned. Please run an inference first.", ids[0].getScoreType());
-    }
-
-    ScoreToTgtDecLabelPairs scores_labels;
-    IDScoreGetterSetter::getScores_(scores_labels, ids[0]);
-    std::sort(scores_labels.rbegin(), scores_labels.rend());
-    return diffEstimatedEmpirical(scores_labels, pepCutoff) * diffWeight +
-        rocN(scores_labels, fpCutoff) * (1 - diffWeight);
-  }
-
-  double FalseDiscoveryRate::applyEvaluateProteinIDs(const ProteinIdentification& ids, double pepCutoff, UInt fpCutoff, double diffWeight) const
-  {
-    if (ids.getScoreType() != "Posterior Probability")
-    {
-      throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Proteins in ProteinIdentification do not have a posterior probability assigned. Please run an inference first.", ids.getScoreType());
-    }
-
-    ScoreToTgtDecLabelPairs scores_labels;
-    IDScoreGetterSetter::getScores_(scores_labels, ids);
-    std::sort(scores_labels.rbegin(), scores_labels.rend());
-    double diff = diffEstimatedEmpirical(scores_labels, pepCutoff);
-    double auc = rocN(scores_labels, fpCutoff);
-    OPENMS_LOG_INFO << "Evaluation of protein probabilities: Difference estimated vs. T-D FDR = " << diff << " and roc" << fpCutoff << " = " << auc << '\n';
-    // we want the score to get higher the lesser the difference. Subtract from one.
-    // Then convex combination with the AUC.
-    return (1.0 - diff) * (1.0 - diffWeight) + auc * diffWeight;
-  }
-
-  double FalseDiscoveryRate::applyEvaluateProteinIDs(ScoreToTgtDecLabelPairs& scores_labels, double pepCutoff, UInt fpCutoff, double diffWeight) const
-  {
-    std::sort(scores_labels.rbegin(), scores_labels.rend());
-    double diff = diffEstimatedEmpirical(scores_labels, pepCutoff);
-    double auc = rocN(scores_labels, fpCutoff);
-    OPENMS_LOG_INFO << "Evaluation of protein probabilities: Difference estimated vs. T-D FDR = " << diff << " and roc" << fpCutoff << " = " << auc << '\n';
-    // we want the score to get higher the lesser the difference. Subtract from one.
-    // Then convex combination with the AUC.
-    return (1.0 - diff) * (1.0 - diffWeight) + auc * diffWeight;
   }
 
   //TODO this probably could work on group level, too, but only if peptide-level decoys were used, such that
@@ -1485,6 +1306,7 @@ namespace OpenMS
       calculateFDRBasic_(scores_to_FDR, scores_labels, q_value, higher_score_better);
       IDScoreGetterSetter::setScores_(scores_to_FDR, id.getIndistinguishableProteins(), score_type, false, higher_score_better, q_value);
       IDFilter::removeGroupScoreThreshold(id); // it applied to the old group scores
+      id.setMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_TYPE, score_type);
       scores_to_FDR.clear();
       scores_labels.clear();
     }
@@ -1501,71 +1323,6 @@ namespace OpenMS
     }
     calculateFDRBasic_(scores_to_FDR, scores_labels, q_value, higher_score_better);
     IDScoreGetterSetter::setScores_(scores_to_FDR, id, score_type, false, add_decoy_proteins);
-    scores_to_FDR.clear();
-    scores_labels.clear();
-  }
-
-  //TODO the following two methods assume sortedness. Add precondition and/or doxygen comment
-  double FalseDiscoveryRate::diffEstimatedEmpirical(const ScoreToTgtDecLabelPairs& scores_labels, double pepCutoff) const
-  {
-    bool conservative = param_.getValue("conservative").toBool();
-    if (scores_labels.empty())
-    {
-     OPENMS_LOG_WARN << "Warning: No scores extracted for FDR calculation. Skipping. Do you have target-decoy annotated Hits?\n";
-      return 1.0;
-    }
-
-    double diffArea = 0.0;
-    double est = 0.0, estPrev = 0.0, emp = 0.0, empPrev = 0.0;
-    double pepSum = 0.0;
-    UInt truePos = 0u, falsePos = 0u; //, truePosPrev = 0u, falsePosPrev = 0u;
-
-    auto pit = scores_labels.cbegin();
-    for (; pit != scores_labels.end()-1; ++pit)
-    {
-      pit->second ? truePos++ : falsePos++;
-      pepSum += (1 - pit->first);
-
-      //Look ahead. Running variables have already been incremented
-      if ((pit+1)->first != pit->first)
-      {
-        est = pepSum / (truePos + falsePos);
-        if (conservative)
-        {
-          if (truePos == 0.)
-          {
-            emp = 1.;
-          }
-          else
-          {
-            emp = static_cast<double>(falsePos) / (truePos);
-          }
-        }
-        else
-        {
-          emp = static_cast<double>(falsePos) / (truePos+falsePos);
-        }
-
-        diffArea += trapezoidal_area_xEqy(estPrev, est, empPrev, emp);
-
-        //truePosPrev = truePos;
-        //falsePosPrev = falsePos;
-        estPrev = est;
-        empPrev = emp;
-      }
-    }
-
-    //Last item. Always add areas there
-    pit->second ? truePos++ : falsePos++;
-    pepSum += (1 - pit->first);
-    est = pepSum / (truePos + falsePos);
-    emp = static_cast<double>(falsePos) / (truePos + falsePos);
-    diffArea += trapezoidal_area_xEqy(estPrev, est, empPrev, emp);
-
-    //scale by max PEP value achievable (= width); height = empFDR can be 1.0
-    diffArea /= std::min(est, pepCutoff);
-
-    return diffArea;
   }
 
   double FalseDiscoveryRate::rocN(const ScoreToTgtDecLabelPairs& scores_labels, Size fpCutoff) const
@@ -1630,50 +1387,6 @@ namespace OpenMS
   }
 
 
-  // Actually this does not need the bool entries in the scores_labels, but leads to less code
-  // Assumes P(E)Probabilities as scores
-  void FalseDiscoveryRate::calculateEstimatedQVal_(std::map<double, double> &scores_to_FDR,
-                                                   ScoreToTgtDecLabelPairs &scores_labels,
-                                                   bool higher_score_better) const
-  {
-    if (scores_labels.empty())
-    {
-     OPENMS_LOG_WARN << "Warning: No scores extracted for FDR calculation. Skipping. Do you have target-decoy annotated Hits?\n";
-      return;
-    }
-
-    if (higher_score_better)
-    { // decreasing
-      std::sort(scores_labels.rbegin(), scores_labels.rend());
-    }
-    else
-    { // increasing
-      std::sort(scores_labels.begin(), scores_labels.end());
-    }
-
-    //TODO I think we can just do it "in-place" to save space
-    std::vector<double> estimatedFDR;
-    estimatedFDR.reserve(scores_labels.size());
-
-    // Basically a running average
-    double sum = 0.0;
-
-    for (size_t j = 0; j < scores_labels.size(); ++j)
-    {
-      sum += scores_labels[j].first;
-      estimatedFDR[j] = sum / (double(j)+1.0);
-    }
-
-    if (higher_score_better) // Transform to PEP
-    {
-      std::transform(estimatedFDR.begin(), estimatedFDR.end(), estimatedFDR.begin(), [&](double d) { return 1 - d; });
-    }
-
-    // In case of multiple equal scores, this will add the _last_ fdr that it finds. Since fdrs are decreasing
-    // in either way in estimatedFDR, this adds the minimal FDR to the map for this score.
-    std::transform(scores_labels.begin(), scores_labels.end(), estimatedFDR.begin(), std::inserter(scores_to_FDR, scores_to_FDR.begin()), [&](std::pair<double,bool> sl, double fdr){return make_pair(sl.first, fdr);});
-  }
-
   /*
    void FalseDiscoveryRate::calculateFDRBasic_(
     std::map<double,double>& scores_to_FDR,
@@ -1708,14 +1421,7 @@ namespace OpenMS
       return;
     }
 
-    if (higher_score_better)
-    { // decreasing
-      std::sort(scores_labels.rbegin(), scores_labels.rend());
-    }
-    else
-    { // increasing
-      std::sort(scores_labels.begin(), scores_labels.end());
-    }
+    sortBestFirst(scores_labels, higher_score_better);
 
     //uniquify scores and add decoy proportions
     double decoys = 0.; // double to account for "partial" decoys
@@ -1745,43 +1451,29 @@ namespace OpenMS
       }
 
       decoys += 1. - scores_labels[j].second;
-
-      /* The following was for the binary interpretation. Now we allow for partial decoy contributions as above
-      if (!scores_labels[j].second)
-      {
-        decoys++;
-      }
-      */
     }
 
     // the last (worst) score: all hits are at least as good as it
     record(last_score, double(scores_labels.size()));
 
-    if (qvalue) //apply a cumulative minimum on the map (from low to high fdrs)
+    if (qvalue) //apply a cumulative minimum on the map, from the worst to the best score (from low to high fdrs)
     {
-      double cummin = 1.0;
-
+      auto cumulative_min = [](auto first, auto last)
+      {
+        double cummin = 1.0;
+        for (; first != last; ++first)
+        {
+          cummin = std::min(first->second, cummin);
+          first->second = cummin;
+        }
+      };
       if (higher_score_better)
       {
-        for (auto&& rit = scores_to_FDR.begin(); rit != scores_to_FDR.end(); ++rit)
-        {
-        #ifdef FALSE_DISCOVERY_RATE_DEBUG
-          OPENMS_LOG_DEBUG << "Comparing " << rit->second << " to " << cummin << '\n';
-        #endif
-          cummin = std::min(rit->second, cummin);
-          rit->second = cummin;
-        }
+        cumulative_min(scores_to_FDR.begin(), scores_to_FDR.end());
       }
       else
       {
-        for (auto&& rit = scores_to_FDR.rbegin(); rit != scores_to_FDR.rend(); ++rit)
-        {
-        #ifdef FALSE_DISCOVERY_RATE_DEBUG
-          OPENMS_LOG_DEBUG << "Comparing " << rit->second << " to " << cummin << '\n';
-        #endif
-          cummin = std::min(rit->second, cummin);
-          rit->second = cummin;
-        }
+        cumulative_min(scores_to_FDR.rbegin(), scores_to_FDR.rend());
       }
     }
   }
@@ -1792,7 +1484,7 @@ namespace OpenMS
     @brief Heuristic to determine the decoy string given a set of protein names
 
     Tested decoy strings are "decoy", "dec", "reverse", "rev", "__id_decoy", "xxx", "shuffled", "shuffle", "pseudo" and "random".
-    Both prefix and suffix is tested and if one of the candidates above is found in at least 40% of all proteins,
+    Both prefix and suffix is tested and if one of the candidates above is found in at least 30% of all proteins,
     it is returned as the winner (see DecoyHelper::Result).
   */
    FalseDiscoveryRate::DecoyStringHelper::Result FalseDiscoveryRate::DecoyStringHelper::findDecoyString(const ProteinIdentification& proteins)
@@ -1806,14 +1498,10 @@ namespace OpenMS
     // map case-insensitive strings back to original case (as used in fasta)
     CaseInsensitiveToCaseSensitiveDecoy decoy_case_sensitive;
 
-    // setup prefix- and suffix regex strings
+    // setup prefix- and suffix regexes (once)
     // TODO extend regex to allow skipping the underscore? i.e. with "?"
-    const std::string regexstr_prefix = std::string("^(") + ListUtils::concatenate<std::string>(affixes, "_*|") + "_*)";
-    const std::string regexstr_suffix = std::string("(_") + ListUtils::concatenate<std::string>(affixes, "*|_") + ")$";
-
-    // setup regexes
-    const boost::regex pattern_prefix(regexstr_prefix);
-    const boost::regex pattern_suffix(regexstr_suffix);
+    static const boost::regex pattern_prefix(std::string("^(") + ListUtils::concatenate<std::string>(affixes, "_*|") + "_*)");
+    static const boost::regex pattern_suffix(std::string("(_") + ListUtils::concatenate<std::string>(affixes, "*|_") + ")$");
 
     Size all_prefix_occur(0), all_suffix_occur(0), all_proteins_count(0);
 
@@ -1824,8 +1512,7 @@ namespace OpenMS
       boost::smatch sm;
       const std::string& seq = prot.getAccession();
 
-      std::string seq_lower = seq;
-      StringUtils::toLower(seq_lower);
+      const std::string seq_lower = StringUtils::toLowered(seq);
 
       // search for prefix
       bool found_prefix = boost::regex_search(seq_lower, sm, pattern_prefix);
@@ -1838,8 +1525,7 @@ namespace OpenMS
         decoy_count[match].first++;
 
         // store observed (case-sensitive and with special characters)
-        std::string seq_decoy = StringUtils::prefix(seq, match.length());
-        decoy_case_sensitive[match] = seq_decoy;
+        decoy_case_sensitive[match] = StringUtils::prefix(seq, match.length());
       }
 
       // search for suffix
@@ -1853,8 +1539,7 @@ namespace OpenMS
         decoy_count[match].second++;
 
         // store observed (case-sensitive and with special characters)
-        std::string seq_decoy = StringUtils::suffix(seq, match.length());
-        decoy_case_sensitive[match] = seq_decoy;
+        decoy_case_sensitive[match] = StringUtils::suffix(seq, match.length());
       }
     }
 
@@ -1878,43 +1563,28 @@ namespace OpenMS
       return {false, "?", true};
     }
 
-    // Decoy prefix occurred at least 80% of all prefixes + observed in at least 30% of all proteins -> set it as prefix decoy
-    for (const auto& pair : decoy_count)
+    // Decoy prefix (suffix) occurred at least 80% of all prefixes (suffixes) + observed in at least 30% of all proteins
+    // -> set it as prefix (suffix) decoy. Prefixes are checked first.
+    for (const bool is_prefix : {true, false})
     {
-      const std::string & case_insensitive_decoy_string = pair.first;
-      const std::pair<Size, Size>& prefix_suffix_counts = pair.second;
-      double freq_prefix = static_cast<double>(prefix_suffix_counts.first) / static_cast<double>(all_prefix_occur);
-      double freq_prefix_in_proteins = static_cast<double>(prefix_suffix_counts.first) / static_cast<double>(all_proteins_count);
-
-      if (freq_prefix >= 0.8 && freq_prefix_in_proteins >= 0.3)
+      const Size all_occur = is_prefix ? all_prefix_occur : all_suffix_occur;
+      const char* affix = is_prefix ? "prefix" : "suffix";
+      for (const auto& [case_insensitive_decoy_string, prefix_suffix_counts] : decoy_count)
       {
-        if (prefix_suffix_counts.first != all_prefix_occur)
+        const Size count = is_prefix ? prefix_suffix_counts.first : prefix_suffix_counts.second;
+        double freq = static_cast<double>(count) / static_cast<double>(all_occur);
+        double freq_in_proteins = static_cast<double>(count) / static_cast<double>(all_proteins_count);
+
+        if (freq >= 0.8 && freq_in_proteins >= 0.3)
         {
-          OPENMS_LOG_WARN << "More than one decoy prefix observed!\n";
-          OPENMS_LOG_WARN << "Using most frequent decoy prefix (" << (int)(freq_prefix * 100) << "%)\n";
+          if (count != all_occur)
+          {
+            OPENMS_LOG_WARN << "More than one decoy " << affix << " observed!\n";
+            OPENMS_LOG_WARN << "Using most frequent decoy " << affix << " (" << (int)(freq * 100) << "%)\n";
+          }
+
+          return { true, decoy_case_sensitive[case_insensitive_decoy_string], is_prefix};
         }
-
-        return { true, decoy_case_sensitive[case_insensitive_decoy_string], true};
-      }
-    }
-
-    // Decoy suffix occurred at least 80% of all suffixes + observed in at least 30% of all proteins -> set it as suffix decoy
-    for (const auto& pair : decoy_count)
-    {
-      const std::string& case_insensitive_decoy_string = pair.first;
-      const std::pair<Size, Size>& prefix_suffix_counts = pair.second;
-      double freq_suffix = static_cast<double>(prefix_suffix_counts.second) / static_cast<double>(all_suffix_occur);
-      double freq_suffix_in_proteins = static_cast<double>(prefix_suffix_counts.second) / static_cast<double>(all_proteins_count);
-
-      if (freq_suffix >= 0.8 && freq_suffix_in_proteins >= 0.3)
-      {
-        if (prefix_suffix_counts.second != all_suffix_occur)
-        {
-          OPENMS_LOG_WARN << "More than one decoy suffix observed!\n";
-          OPENMS_LOG_WARN << "Using most frequent decoy suffix (" << (int)(freq_suffix * 100) << "%)\n";
-        }
-
-        return { true, decoy_case_sensitive[case_insensitive_decoy_string], false};
       }
     }
 

@@ -117,9 +117,32 @@ recalibration, frame aggregation and centroiding along the ion mobility axis.
 :py:class:`~.FileHandler` reads ``.d`` directories with the default configuration.
 
 Bruker's SDK is not needed: m/z and ion mobility are computed from the calibration stored in the
-file. If Bruker's SDK library (``timsdata.dll`` or ``libtimsdata.so``) is installed, set
-``config.bruker_sdk_path``, or the environment variable ``OPENMS_BRUKER_SDK_PATH``, to its path
-to convert ion mobility with Bruker's own code.
+file. If the run was recalibrated, by timsControl during acquisition (online lock mass calibration) or
+later by DataAnalysis, MetaboScape or TASQ, the recalibration is stored as a calibration state in
+``calibration.sqlite`` in the ``.d`` directory. By default the latest state is applied, as by Bruker's
+SDK. If the SDK is used, it applies that state to both m/z and ion mobility. Without it (or if it cannot
+be loaded), m/z and ion mobility each fall back to the calibration of the acquisition, with a warning, if
+the latest state cannot be used for them (for example a calibration model that OpenMS does not support),
+and both do if ``calibration.sqlite-wal`` holds changes not yet merged into ``calibration.sqlite``
+(opening and closing the run in Bruker software merges them).
+``config.calibration_state`` selects another state by its Id (an error if it cannot be applied), or ``0``
+the calibration of the acquisition; the log lists the states of a run. The m/z of DDA precursors, stored in
+the calibration of the acquisition, follow the state applied to m/z, except for an online lock mass state of
+timsControl (meta value ``bruker_precursor_mz_calibration``; ``config.calibration_state_precursors = False`` keeps
+the stored values).
+The calibration of each axis is recorded in the meta values
+``bruker_mz_calibration`` and ``bruker_im_calibration`` of the experiment (e.g.
+``exp.getMetaValue("bruker_mz_calibration")`` gives ``"calibration state 2 (DataAnalysis)"``), which
+mzML files keep. :py:class:`~.FileHandler`, and the OpenMS tools that read ``.d`` input
+through it, apply the latest state; to process a run with the calibration of the acquisition there,
+convert it first with ``FileConverter -bruker:calibration_state 0`` (FileConverter, CometAdapter and
+PeakPickerIM have the option ``bruker:calibration_state``). If Bruker's SDK library (``timsdata.dll``
+or ``libtimsdata.so``) is installed, set ``config.bruker_sdk_path``, or the environment variable
+``OPENMS_BRUKER_SDK_PATH``, to its path to convert ion mobility with Bruker's own code. OpenMS opens
+the SDK with the run's latest calibration state only, so it is used only when that is what is
+requested: for a run with calibration states read with ``config.calibration_state = 0`` (the
+calibration of the acquisition) or an older state, OpenMS uses its own calibration models instead, and
+the log says so.
 
 SCIEX .wiff (TripleTOF SWATH)
 *****************************

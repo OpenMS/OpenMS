@@ -104,80 +104,62 @@ namespace OpenMS
 
   bool EmpiricalFormula::estimateFromWeightAndCompAndS(double average_weight, UInt S, double C, double H, double N, double O, double P)
   {
-    const ElementDB* db = ElementDB::getInstance();
+    const Element* sulfur = ElementDB::getInstance()->getElement("S");
 
-    double remaining_weight = average_weight - S * db->getElement("S")->getAverageWeight();
+    double remaining_weight = average_weight - S * sulfur->getAverageWeight();
 
     // The number of sulfurs is set to 0 because we're explicitly specifying their count.
     // We propagate the return value to let the programmer know if the approximation succeeded
     // without requesting a negative number of hydrogens.
     bool ret = estimateFromWeightAndComp(remaining_weight, C, H, N, O, 0.0, P);
 
-    formula_.at(db->getElement("S")) = S;
+    formula_.at(sulfur) = S;
 
     return ret;
   }
 
   bool EmpiricalFormula::estimateFromWeightAndComp(double average_weight, double C, double H, double N, double O, double S, double P)
   {
-    const ElementDB* db = ElementDB::getInstance();
-
-    double avgTotal = (C * db->getElement("C")->getAverageWeight() +
-                       H * db->getElement("H")->getAverageWeight() +
-                       N * db->getElement("N")->getAverageWeight() +
-                       O * db->getElement("O")->getAverageWeight() +
-                       S * db->getElement("S")->getAverageWeight() +
-                       P * db->getElement("P")->getAverageWeight());
-
-    double factor = average_weight / avgTotal;
-
-    formula_.clear();
-
-    formula_.insert(make_pair(db->getElement("C"), (SignedSize) Math::round(C * factor)));
-    formula_.insert(make_pair(db->getElement("N"), (SignedSize) Math::round(N * factor)));
-    formula_.insert(make_pair(db->getElement("O"), (SignedSize) Math::round(O * factor)));
-    formula_.insert(make_pair(db->getElement("S"), (SignedSize) Math::round(S * factor)));
-    formula_.insert(make_pair(db->getElement("P"), (SignedSize) Math::round(P * factor)));
-
-    double remaining_mass = average_weight-getAverageWeight();
-    SignedSize adjusted_H = Math::round(remaining_mass / db->getElement("H")->getAverageWeight());
-
-    // It's possible for a very small mass to get a negative value here.
-    if (adjusted_H < 0)
-    {
-      // The approximation can still be useful, but we set the return flag to false to explicitly notify the programmer.
-      return false;
-    }
-
-    // Only insert hydrogens if their number is not negative.
-    formula_.insert(make_pair(db->getElement("H"), adjusted_H));
-    // The approximation had no issues.
-    return true;
+    return estimateFromComp_(average_weight, C, H, N, O, S, P, &Element::getAverageWeight, &EmpiricalFormula::getAverageWeight);
   }
 
   bool EmpiricalFormula::estimateFromMonoWeightAndComp(double mono_weight, double C, double H, double N, double O, double S, double P)
   {
+    return estimateFromComp_(mono_weight, C, H, N, O, S, P, &Element::getMonoWeight, &EmpiricalFormula::getMonoWeight);
+  }
+
+  bool EmpiricalFormula::estimateFromComp_(double weight, double C, double H, double N, double O, double S, double P,
+                                           double (Element::*element_weight)() const,
+                                           double (EmpiricalFormula::*formula_weight)() const)
+  {
     const ElementDB* db = ElementDB::getInstance();
+    const Element* e_C = db->getElement("C");
+    const Element* e_H = db->getElement("H");
+    const Element* e_N = db->getElement("N");
+    const Element* e_O = db->getElement("O");
+    const Element* e_S = db->getElement("S");
+    const Element* e_P = db->getElement("P");
 
-    double monoTotal = (C * db->getElement("C")->getMonoWeight() +
-                       H * db->getElement("H")->getMonoWeight() +
-                       N * db->getElement("N")->getMonoWeight() +
-                       O * db->getElement("O")->getMonoWeight() +
-                       S * db->getElement("S")->getMonoWeight() +
-                       P * db->getElement("P")->getMonoWeight());
+    double total = (C * (e_C->*element_weight)() +
+                    H * (e_H->*element_weight)() +
+                    N * (e_N->*element_weight)() +
+                    O * (e_O->*element_weight)() +
+                    S * (e_S->*element_weight)() +
+                    P * (e_P->*element_weight)());
 
-    double factor = mono_weight / monoTotal;
+    double factor = weight / total;
 
     formula_.clear();
 
-    formula_.insert(make_pair(db->getElement("C"), (SignedSize) Math::round(C * factor)));
-    formula_.insert(make_pair(db->getElement("N"), (SignedSize) Math::round(N * factor)));
-    formula_.insert(make_pair(db->getElement("O"), (SignedSize) Math::round(O * factor)));
-    formula_.insert(make_pair(db->getElement("S"), (SignedSize) Math::round(S * factor)));
-    formula_.insert(make_pair(db->getElement("P"), (SignedSize) Math::round(P * factor)));
+    // elements are kept even if their count rounds to 0
+    formula_[e_C] = (SignedSize) Math::round(C * factor);
+    formula_[e_N] = (SignedSize) Math::round(N * factor);
+    formula_[e_O] = (SignedSize) Math::round(O * factor);
+    formula_[e_S] = (SignedSize) Math::round(S * factor);
+    formula_[e_P] = (SignedSize) Math::round(P * factor);
 
-    double remaining_mass = mono_weight-getMonoWeight();
-    SignedSize adjusted_H = Math::round(remaining_mass / db->getElement("H")->getMonoWeight());
+    double remaining_mass = weight - (this->*formula_weight)();
+    SignedSize adjusted_H = Math::round(remaining_mass / (e_H->*element_weight)());
 
     // It's possible for a very small mass to get a negative value here.
     if (adjusted_H < 0)
@@ -187,7 +169,7 @@ namespace OpenMS
     }
 
     // Only insert hydrogens if their number is not negative.
-    formula_.insert(make_pair(db->getElement("H"), adjusted_H));
+    formula_[e_H] = adjusted_H;
     // The approximation had no issues.
     return true;
   }
@@ -202,7 +184,7 @@ namespace OpenMS
                                                                           const CoarseIsotopePatternGenerator& solver) const
   {
     // A fragment's isotopes can only be as high as the largest isolated precursor isotope.
-    UInt max_depth = *std::max_element(precursor_isotopes.begin(), precursor_isotopes.end())+1;
+    UInt max_depth = *precursor_isotopes.rbegin() + 1;
 
     // Treat *this as the fragment molecule
     EmpiricalFormula complementary_fragment = precursor-*this;
@@ -261,7 +243,8 @@ namespace OpenMS
     auto formula_map = toMap();
     for (const auto& it : formula_map)
     {
-      (formula += it.first) +=StringUtils::toStr(it.second);
+      formula += it.first;
+      StringUtils::appendToStr(it.second, formula);
     }
     return formula;
   }
@@ -279,7 +262,7 @@ namespace OpenMS
   EmpiricalFormula EmpiricalFormula::operator*(const SignedSize& times) const
   {
     EmpiricalFormula ef(*this);
-    for (const auto& it : formula_) ef.formula_[it.first] *= times;
+    for (auto& [element, count] : ef.formula_) count *= times;
     ef.charge_ *= times;
     ef.removeZeroedElements_();
     return ef;
@@ -287,39 +270,14 @@ namespace OpenMS
 
   EmpiricalFormula EmpiricalFormula::operator+(const EmpiricalFormula& formula) const
   {
-    EmpiricalFormula ef;
-    ef.formula_ = formula.formula_;
-    for (const auto& it : formula_)
-    {
-      auto ef_it  = ef.formula_.find(it.first);
-      if (ef_it != ef.formula_.end())
-      {
-        ef_it->second += it.second;
-      }
-      else
-      {
-        ef.formula_.insert(it);
-      }
-    }
-    ef.charge_ = charge_ + formula.charge_;
-    ef.removeZeroedElements_();
+    EmpiricalFormula ef(*this);
+    ef += formula;
     return ef;
   }
 
   EmpiricalFormula& EmpiricalFormula::operator+=(const EmpiricalFormula& formula)
   {
-    for (const auto& it : formula.formula_)
-    {
-      auto f_it  = formula_.find(it.first);
-      if (f_it != formula_.end())
-      {
-        f_it->second += it.second;
-      }
-      else
-      {
-        formula_.insert(it);
-      }
-    }
+    for (const auto& [element, count] : formula.formula_) formula_[element] += count;
     charge_ += formula.charge_;
     removeZeroedElements_();
     return *this;
@@ -328,40 +286,13 @@ namespace OpenMS
   EmpiricalFormula EmpiricalFormula::operator-(const EmpiricalFormula& formula) const
   {
     EmpiricalFormula ef(*this);
-    for (const auto& it : formula.formula_)
-    {
-      const Element* e = it.first;
-      SignedSize num = it.second;
-      auto ef_it  = ef.formula_.find(e);
-      if (ef_it != ef.formula_.end())
-      {
-        ef_it->second -= num;
-      }
-      else
-      {
-        ef.formula_[e] = -num;
-      }
-    }
-
-    ef.charge_ = charge_ - formula.charge_;
-    ef.removeZeroedElements_();
+    ef -= formula;
     return ef;
   }
 
   EmpiricalFormula& EmpiricalFormula::operator-=(const EmpiricalFormula& formula)
   {
-    for (const auto& it : formula.formula_)
-    {
-      auto f_it  = formula_.find(it.first);
-      if (f_it != formula_.end())
-      {
-        f_it->second -= it.second;
-      }
-      else
-      {
-        formula_[it.first] = -it.second;
-      }
-    }
+    for (const auto& [element, count] : formula.formula_) formula_[element] -= count;
     charge_ -= formula.charge_;
     removeZeroedElements_();
     return *this;
@@ -401,7 +332,7 @@ namespace OpenMS
 
   bool EmpiricalFormula::operator!=(const EmpiricalFormula& formula) const
   {
-    return formula_ != formula.formula_ || charge_ != formula.charge_;
+    return !(*this == formula);
   }
 
   ostream& operator<<(ostream& os, const EmpiricalFormula& formula)
@@ -417,32 +348,11 @@ namespace OpenMS
       os << it.first;
       if (it.second > 1) os << it.second;
     }
-    if (formula.charge_ == 0)
+    if (formula.charge_ != 0)
     {
-      return os;
-    }
-
-    if (formula.charge_ > 0)
-    {
-      if (formula.charge_ == 1)
-      {
-        os << "+";
-      }
-      else
-      {
-        os << "+" << formula.charge_;
-      }
-    }
-    else
-    {
-      if (formula.charge_ == -1)
-      {
-        os << "-";
-      }
-      else
-      {
-        os << "-" << formula.charge_;
-      }
+      os << (formula.charge_ > 0 ? "+" : "-");
+      // note: a negative charge other than -1 is printed with two minus signs (e.g. "--2")
+      if (formula.charge_ != 1 && formula.charge_ != -1) os << formula.charge_;
     }
     return os;
   }
@@ -454,18 +364,8 @@ namespace OpenMS
     StringUtils::trim(formula);
 
     // we start with the charge part, read until the begin of the formula or a element symbol occurs
-    std::string suffix;
-    for (SignedSize reverse_i(formula.size() - 1); reverse_i >= 0; --reverse_i)
-    {
-      if (!isalpha(formula[reverse_i]))
-      {
-        suffix.insert(0,1, formula[reverse_i]); // pre-pend
-      }
-      else
-      {
-        break;
-      }
-    }
+    const auto last_alpha = std::find_if(formula.rbegin(), formula.rend(), [](unsigned char c) { return isalpha(c); });
+    std::string suffix(last_alpha.base(), formula.end());
 
     // determine charge
     if (!suffix.empty())
@@ -482,11 +382,7 @@ namespace OpenMS
       if (i != suffix.size())
       {
         // we found the charge part
-        std::string charge_str;
-        for (Size j = i + 1; j < suffix.size(); ++j)
-        {
-          charge_str += suffix[j];
-        }
+        std::string charge_str = suffix.substr(i + 1);
 
         Int tmp_charge = 1;
         if (!charge_str.empty())
@@ -496,18 +392,15 @@ namespace OpenMS
 
         if (suffix[i] == '-')
         {
-          charge = -1 * tmp_charge;
+          charge = -tmp_charge;
+        }
+        else if (suffix[i] == '+')
+        {
+          charge = tmp_charge;
         }
         else
         {
-          if (suffix[i] == '+')
-          {
-            charge = tmp_charge;
-          }
-          else
-          {
-            throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, formula, "Cannot parse charge part of formula!");
-          }
+          throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, formula, "Cannot parse charge part of formula!");
         }
 
         // now remove the charge part from the formula
@@ -545,7 +438,7 @@ namespace OpenMS
     splitter.reserve(formula.size() / 2); // reasonable estimate for small formulae like C6H12O6
     if (!formula.empty())
     {
-      if (!isdigit(formula[0]) || formula[0] == '(')
+      if (!isdigit(formula[0]))
       {
         bool is_isotope(false), is_symbol(false);
         bool char_is_upper, is_bracket;
@@ -590,21 +483,10 @@ namespace OpenMS
     for (Size i = 0; i != splitter.size(); ++i)
     {
       const std::string& split = splitter[i];
-      std::string number;
-      std::string symbol;
-      bool had_symbol(false);
-      for (SignedSize j = split.size() - 1; j >= 0; --j)
-      {
-        if (!had_symbol && (isdigit(split[j]) || split[j] == '-'))
-        {
-          number.insert(0,1, split[j]); // pre-pend
-        }
-        else
-        {
-          symbol.insert(0,1, split[j]); // pre-pend
-          had_symbol = true;
-        }
-      }
+      // the trailing run of digits and '-' is the count, the rest is the element symbol
+      const Size count_start = split.find_last_not_of("0123456789-") + 1; // 0 if there is no symbol
+      const std::string symbol = split.substr(0, count_start);
+      const std::string number = split.substr(count_start);
 
       SignedSize num(1);
       if (!number.empty())
@@ -613,58 +495,22 @@ namespace OpenMS
       }
 
       const Element* e = db->getElement(symbol);
-      if (e != nullptr)
-      {
-        if (num != 0)
-        {
-          auto it = ef.find(e);
-          if (it != ef.end())
-          {
-            it->second += num;
-          }
-          else
-          {
-            ef.insert(std::make_pair(e, num));
-          }
-        }
-      }
-      else
+      if (e == nullptr)
       {
         throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Unknown element '" + split + "'", "'" + symbol + "' found.");
       }
+      ef[e] += num;
     }
 
-    // remove elements with 0 counts
-    auto it = ef.begin();
-    while (it != ef.end())
-    {
-      if (it->second == 0)
-      {
-        it = ef.erase(it);
-      }
-      else
-      {
-        ++it;
-      }
-    }
+    // remove elements with 0 counts (e.g. "C2C-2")
+    std::erase_if(ef, [](const auto& entry) { return entry.second == 0; });
 
     return charge;
   }
 
   void EmpiricalFormula::removeZeroedElements_()
   {
-    MapType_::iterator it = formula_.begin();
-    while (it != formula_.end())
-    {
-      if (it->second == 0)
-      {
-        it = formula_.erase(it);
-      }
-      else
-      {
-        ++it;
-      }
-    }
+    std::erase_if(formula_, [](const auto& entry) { return entry.second == 0; });
   }
 
   bool EmpiricalFormula::operator<(const EmpiricalFormula& rhs) const

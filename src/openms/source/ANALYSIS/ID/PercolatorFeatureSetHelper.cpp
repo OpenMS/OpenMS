@@ -54,7 +54,7 @@ namespace OpenMS
       Size n_fixed_stdev = 0;
 
       // MSGF+ does not always produce all scores so we focus on the main ones 
-      // and make sure they are present and initalized
+      // and make sure they are present and initialized
       feature_set.push_back("MS:1002049"); // MS-GF:RawScore
       feature_set.push_back("MS:1002050"); // MS-GF:DeNovoScore
       feature_set.push_back("MS:1002052"); // MS-GF:SpecEValue

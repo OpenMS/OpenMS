@@ -133,14 +133,13 @@ jobs:
       - name: Build pyopenms package
         run: |
           cd bioconda-recipes
-          # bioconda-utils renamed --mulled-test to --mulled-build-and-test (same
-          # behavior: build a mulled container and run the recipe's tests in it).
-          # The old name still worked when this line was written but bioconda-utils
-          # is deliberately unpinned here (see "Prepare output directory"), so a
-          # newer release now rejects it outright: "Error: No such option:
-          # --mulled-test (Possible options: --mulled-build-and-test,
-          # --mulled-conda-image)".
-          bioconda-utils build --docker --mulled-build-and-test --package-dir $GITHUB_WORKSPACE/output --packages pyopenms
+          # Run the recipe's tests in a container. bioconda-utils has renamed this
+          # option twice (--mulled-test -> --mulled-build-and-test, then 6.0.0
+          # split it into --container-test / --container-build / --container-export)
+          # and is deliberately unpinned here (see "Prepare output directory").
+          # --container-test only tests and builds no reusable image, which is all
+          # we need since we never upload containers from this workflow.
+          bioconda-utils build --docker --container-test --package-dir $GITHUB_WORKSPACE/output --packages pyopenms
           python -m conda_index $GITHUB_WORKSPACE/output
 
       - name: Upload Conda packages
@@ -153,7 +152,29 @@ jobs:
           shopt -s nullglob
           pkgs=($GITHUB_WORKSPACE/output/linux-64/*.tar.bz2 $GITHUB_WORKSPACE/output/linux-64/*.conda)
           if [ ${#pkgs[@]} -gt 0 ]; then
-            anaconda -v -t ${{ secrets.ANACONDA_TOKEN }} upload -u openms --no-progress --force "${pkgs[@]}"
+            # anaconda.org sometimes answers 503 ("high load") for a few minutes.
+            # Retry, so that a build of more than an hour is not lost to it;
+            # --force makes a repeated upload of the same files safe.
+            # Leave the loop with "break", not "exit 0": this step runs in a
+            # login shell (bash -le), where the exit builtin sources
+            # ~/.bash_logout. On the Ubuntu runners that file calls
+            # clear_console, which fails without a terminal, and errexit then
+            # turns "exit 0" into exit code 1 after a successful upload.
+            uploaded=0
+            for attempt in 1 2 3 4 5; do
+              if anaconda -v -t ${{ secrets.ANACONDA_TOKEN }} upload -u openms --no-progress --force "${pkgs[@]}"; then
+                uploaded=1
+                break
+              fi
+              if [ "$attempt" -lt 5 ]; then
+                echo "::warning::Upload attempt $attempt of 5 failed, next try in $((attempt * 60)) s"
+                sleep $((attempt * 60))
+              fi
+            done
+            if [ "$uploaded" -ne 1 ]; then
+              echo "::error::Upload to anaconda.org failed 5 times"
+              exit 1
+            fi
           else
             echo "No packages found to upload!"
             exit 1

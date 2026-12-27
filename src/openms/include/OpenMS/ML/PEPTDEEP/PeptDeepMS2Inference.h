@@ -26,10 +26,10 @@ namespace OpenMS {
 class OPENMS_DLLAPI PeptDeepMS2Inference {
 public:
     /// @brief Constructor initializes the ONNX session with the specified model graph.
-    /// @param model_path Absolute or relative path to the PeptDeep MS2 ONNX model file.
-    /// @param threads The model runs (of at most @p batch_size peptides of one length each) that run at once, each on one thread (default 4);
+    /// @param[in] model_path Absolute or relative path to the PeptDeep MS2 ONNX model file.
+    /// @param[in] threads The model runs (of at most @p batch_size peptides of one length each) that run at once, each on one thread (default 4);
     ///        predictSpectra() decodes as many peptides at once.
-    /// @param batch_size Maximum number of peptides to process in a single ONNX run (default 500).
+    /// @param[in] batch_size Maximum number of peptides to process in a single ONNX run (default 500).
     /// @throws Exception::BaseException if the model file cannot be found or loaded by the runtime.
     explicit PeptDeepMS2Inference(const std::string& model_path, int threads = 4, size_t batch_size = 500);
 
@@ -37,10 +37,10 @@ public:
     ~PeptDeepMS2Inference();
 
     /// @brief Predicts MS2 fragment intensities for a batch of peptide sequences.
-    /// @param peptides A vector of peptide strings. Supports OpenMS AASequence modification notation (e.g., "PEPTIDEK", "M(Oxidation)PEP").
-    /// @param charges A vector of precursor charge states (must match peptides size).
-    /// @param nces A vector of normalized collision energies (must match peptides size).
-    /// @param instrument_indices One peptdeep instrument index per peptide. Derive these with
+    /// @param[in] peptides A vector of peptide strings. Supports OpenMS AASequence modification notation (e.g., "PEPTIDEK", "M(Oxidation)PEP").
+    /// @param[in] charges A vector of precursor charge states (must match peptides size).
+    /// @param[in] nces A vector of normalized collision energies (must match peptides size).
+    /// @param[in] instrument_indices One peptdeep instrument index per peptide. Derive these with
     ///        ML::instrumentIndex() rather than writing literals: the encoding is positional and
     ///        belongs to peptdeep (ML::ALPHAPEPTDEEP_INSTRUMENTS), where 0 is QE and 1 is Lumos.
     ///        Indices outside [0, ML::PEPTDEEP_MAX_INSTRUMENT_NUM) are rejected, because the
@@ -66,9 +66,9 @@ public:
 
       Runs predictMS2() and decodes each prediction with toSpectrum() (in parallel, with the constructor's threads).
 
-      @param peptides, charges, nces, instrument_indices As in predictMS2() (one each per peptide), except that the
+      @param[in] peptides, charges, nces, instrument_indices As in predictMS2() (one each per peptide), except that the
              charges are integers here.
-      @param min_intensity, modloss As in toSpectrum().
+      @param[in] min_intensity, modloss As in toSpectrum().
       @return One spectrum per peptide, in input order.
       @throws Exception::IllegalArgument as predictMS2(), or if a precursor charge is not positive.
       @throws Exception::InvalidValue as predictMS2().
@@ -102,12 +102,12 @@ public:
       Use this to decode predictions made once with predictMS2() (e.g. in batches); predictSpectra() is predictMS2()
       followed by this.
 
-      @param peptide The peptide that was predicted.
-      @param charge Its precursor charge (positive).
-      @param prediction Its prediction by predictMS2(): ION_CHANNELS values per cleavage position.
-      @param min_intensity Leave out the fragments at or below this relative intensity (default 0.01; 0 keeps all
+      @param[in] peptide The peptide that was predicted.
+      @param[in] charge Its precursor charge (positive).
+      @param[in] prediction Its prediction by predictMS2(): ION_CHANNELS values per cleavage position.
+      @param[in] min_intensity Leave out the fragments at or below this relative intensity (default 0.01; 0 keeps all
              fragments predicted above zero).
-      @param modloss Add the modification neutral-loss fragments (default: off, as in peptdeep).
+      @param[in] modloss Add the modification neutral-loss fragments (default: off, as in peptdeep).
       @throws Exception::IllegalArgument if @p charge is not positive.
       @throws Exception::InvalidValue if @p prediction does not have ION_CHANNELS * (length - 1) values.
     */
@@ -128,11 +128,11 @@ public:
 
       Cleavage position @c pos (0-based) carries b(pos + 1) and y(length - 1 - pos), with @p channels values each.
 
-      @param length The peptide's length (residues)
-      @param type 'b' or 'y'
-      @param ordinal The ion's ordinal, 1 to @p length - 1
-      @param charge 1 or 2
-      @param channels The values per cleavage position (ION_CHANNELS, unless a model has another layout)
+      @param[in] length The peptide's length (residues)
+      @param[in] type 'b' or 'y'
+      @param[in] ordinal The ion's ordinal, 1 to @p length - 1
+      @param[in] charge 1 or 2
+      @param[in] channels The values per cleavage position (ION_CHANNELS, unless a model has another layout)
       @return The index, NO_ION for another ion type, ordinal or charge
     */
     static size_t ionIndex(size_t length, char type, size_t ordinal, int charge, size_t channels = ION_CHANNELS);

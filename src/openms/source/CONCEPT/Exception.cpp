@@ -11,16 +11,13 @@
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/CONCEPT/GlobalExceptionHandler.h>
 
-#include <cstdio>
-#include <iostream>
-#include <sstream>
-#include <typeinfo>
+#include <ostream>
 
 #define DEF_EXCEPTION(a, b) \
   a::a(const char* file, int line, const char* function) noexcept :                                                           \
     BaseException(file, line, function, # a, b) \
   { \
-  } \
+  }
 
 using namespace std;
 
@@ -31,13 +28,8 @@ namespace OpenMS
   {
 
     BaseException::BaseException() noexcept :
-      std::runtime_error("unknown error"),
-      file_("?"),
-      line_(-1),
-      function_("?"),
-      name_("Exception")
+      BaseException("?", -1, "?")
     {
-      GlobalExceptionHandler::getInstance().set(file_, line_, function_, name_, what());
     }
 
     BaseException::BaseException(const char* file, int line, const char* function, const std::string& name, const std::string& message) noexcept :
@@ -51,27 +43,13 @@ namespace OpenMS
     }
 
     BaseException::BaseException(const char* file, int line, const char* function) noexcept :
-      std::runtime_error("unknown error"),
-      file_(file),
-      line_(line),
-      function_(function),
-      name_("Exception")
-    {
-      GlobalExceptionHandler::getInstance().set(file_, line_, function_, name_, what());
-    }
-
-    BaseException::BaseException(const BaseException& exception) noexcept :
-      std::runtime_error(exception),
-      file_(exception.file_),
-      line_(exception.line_),
-      function_(exception.function_),
-      name_(exception.name_)
+      BaseException(file, line, function, "Exception", "unknown error")
     {
     }
 
-    BaseException::~BaseException() noexcept
-    {
-    }
+    BaseException::BaseException(const BaseException& exception) noexcept = default;
+
+    BaseException::~BaseException() noexcept = default;
 
     const char* BaseException::getName() const noexcept
     {
@@ -99,33 +77,28 @@ namespace OpenMS
     }
 
     Precondition::Precondition(const char* file, int line, const char* function, const string& condition) noexcept :
-      BaseException(file, line, function, "Precondition failed", std::string(condition))
+      BaseException(file, line, function, "Precondition failed", condition)
     {
-      GlobalExceptionHandler::getInstance().setMessage(what());
     }
 
     Postcondition::Postcondition(const char* file, int line, const char* function, const string& condition) noexcept :
-      BaseException(file, line, function, "Postcondition failed", std::string(condition))
+      BaseException(file, line, function, "Postcondition failed", condition)
     {
-      GlobalExceptionHandler::getInstance().setMessage(what());
     }
 
     IndexUnderflow::IndexUnderflow(const char* file, int line, const char* function, SignedSize index, Size size) noexcept :
       BaseException(file, line, function, "IndexUnderflow", "the given index was too small: " + StringUtils::toStr(index) + " (size = " + StringUtils::toStr(size) + ")")
     {
-      GlobalExceptionHandler::getInstance().setMessage(what());
     }
 
     IndexOverflow::IndexOverflow(const char* file, int line, const char* function, SignedSize index, Size size) noexcept :
       BaseException(file, line, function, "IndexOverflow", "the given index was too large: " + StringUtils::toStr(index) + " (size = " + StringUtils::toStr(size) + ")")
     {
-      GlobalExceptionHandler::getInstance().setMessage(what());
     }
 
     NotSorted::NotSorted(const char* file, int line, const char* function, const std::string& message) noexcept:
       BaseException(file, line, function, "NotSorted", message)
     {
-      GlobalExceptionHandler::getInstance().setMessage(what());
     }
 
     FailedAPICall::FailedAPICall(const char* file, int line, const char* function, const std::string& message) noexcept :
@@ -136,56 +109,47 @@ namespace OpenMS
     OutOfMemory::OutOfMemory(const char* file, int line, const char* function, Size size) noexcept :
       BaseException(file, line, function, "OutOfMemory", "unable to allocate enough memory (size = " + StringUtils::toStr(size) + " bytes) ")
     {
-      GlobalExceptionHandler::getInstance().setMessage(static_cast<std::runtime_error>(*this).what());
     }
 
     SizeUnderflow::SizeUnderflow(const char* file, int line, const char* function, Size size) noexcept :
       BaseException(file, line, function, "SizeUnderflow", "the given size was too small: " + StringUtils::toStr(size))
     {
-      GlobalExceptionHandler::getInstance().setMessage(what());
     }
 
     InvalidSize::InvalidSize(const char* file, int line, const char* function, Size size, const std::string& message) noexcept :
       BaseException(file, line, function, "InvalidSize", "the given size was not expected: " + StringUtils::toStr(size) + " (" + message + ")")
     {
-      GlobalExceptionHandler::getInstance().setMessage(what());
     }
 
     IllegalPosition::IllegalPosition(const char* file, int line, const char* function, float x, float y, float z) noexcept :
       BaseException(file, line, function, "IllegalPosition:", "(" + StringUtils::toStr(x) + "," + StringUtils::toStr(y) + "," + StringUtils::toStr(z) + ")")
     {
-      GlobalExceptionHandler::getInstance().setMessage(what());
     }
 
     ParseError::ParseError(const char* file, int line, const char* function, const std::string& expression, const std::string& message) noexcept :
       BaseException(file, line, function, "Parse Error", message + " in: " + expression)
     {
-      GlobalExceptionHandler::getInstance().setMessage(what());
     }
 
     FileNotFound::FileNotFound(const char* file, int line, const char* function, const std::string& filename, const std::string& additional_message) noexcept :
       BaseException(file, line, function, "FileNotFound", "the file '" + filename + "' could not be found" + (additional_message.empty() ? "" : ". " + additional_message))
     {
-      GlobalExceptionHandler::getInstance().setMessage(what());
     }
 
     ExternalExecutableNotFound::ExternalExecutableNotFound(const char* file, int line, const char* function, const std::string& filename) noexcept:
         BaseException(file, line, function, "ExternalExecutableNotFound", "the executable '" + filename + "' could not be found")
     {
-      GlobalExceptionHandler::getInstance().setMessage(what());
     }
     
 
     FileNotReadable::FileNotReadable(const char* file, int line, const char* function, const std::string& filename) noexcept :
       BaseException(file, line, function, "FileNotReadable", "the file '" + filename + "' is not readable for the current user")
     {
-      GlobalExceptionHandler::getInstance().setMessage(what());
     }
 
     FileNotWritable::FileNotWritable(const char* file, int line, const char* function, const std::string& filename) noexcept :
       BaseException(file, line, function, "FileNotWritable", "the file '" + filename + "' is not writable for the current user")
     {
-      GlobalExceptionHandler::getInstance().setMessage(what());
     }
 
     FileNameTooLong::FileNameTooLong(const char* file, int line, const char* function, const std::string& filename, int max_length) noexcept :
@@ -194,37 +158,31 @@ namespace OpenMS
          + "and exceeds the allowed limit of " + StringUtils::toStr(max_length) + "; "
          + "use shorter filenames and/or fewer subdirectories.")      
     {
-      GlobalExceptionHandler::getInstance().setMessage(what());
     }
 
     IOException::IOException(const char* file, int line, const char* function, const std::string& filename) noexcept :
       BaseException(file, line, function, "IOException", "IO error for file '" + filename + "'")
     {
-      GlobalExceptionHandler::getInstance().setMessage(what());
     }
 
     SqlOperationFailed::SqlOperationFailed(const char* file, int line, const char* function, const std::string& description) noexcept :
       BaseException(file, line, function, "SqlOperationFailed", "an sql operation failed ('" + description + "')")
     {
-      GlobalExceptionHandler::getInstance().setMessage(what());
     }
 
     FileEmpty::FileEmpty(const char* file, int line, const char* function, const std::string& filename) noexcept :
       BaseException(file, line, function, "FileEmpty", "the file '" + filename + "' is empty")
     {
-      GlobalExceptionHandler::getInstance().setMessage(what());
     }
 
     ConversionError::ConversionError(const char* file, int line, const char* function, const std::string& error) noexcept :
       BaseException(file, line, function, "ConversionError", error)
     {
-      GlobalExceptionHandler::getInstance().setMessage(what());
     }
 
     InvalidValue::InvalidValue(const char* file, int line, const char* function, const std::string& message, const std::string& value) noexcept :
       BaseException(file, line, function, "InvalidValue", "the value '" + value + "' was used but is not valid; " + message)
     {
-      GlobalExceptionHandler::getInstance().setMessage(what());
     }
 
     InvalidMetaValueName::InvalidMetaValueName(const char* file, int line, const char* function, const std::string& name) noexcept :
@@ -240,13 +198,11 @@ namespace OpenMS
     UnableToCreateFile::UnableToCreateFile(const char* file, int line, const char* function, const std::string& filename, const std::string& message) noexcept :
       BaseException(file, line, function, "UnableToCreateFile", "the file '" + filename + "' could not be created. " + message)
     {
-      GlobalExceptionHandler::getInstance().setMessage(what());
     }
 
     InvalidFileType::InvalidFileType(const char* file, int line, const char* function, const std::string& filename, const std::string& message) noexcept :
       BaseException(file, line, function, "InvalidFileType", "the file '" + filename + "' could not be created because the type specified was not valid. " + message)
     {
-      GlobalExceptionHandler::getInstance().setMessage(what());
     }
 
     IllegalArgument::IllegalArgument(const char* file, int line, const char* function, const string& error_message) noexcept :
@@ -267,7 +223,6 @@ namespace OpenMS
     ElementNotFound::ElementNotFound(const char* file, int line, const char* function, const string& element)   noexcept :
       BaseException(file, line, function, "ElementNotFound", "the element '" + element + "' could not be found")
     {
-      GlobalExceptionHandler::getInstance().setMessage(what());
     }
 
     UnableToFit::UnableToFit(const char* file, int line, const char* function, const string& name, const string& message) noexcept :
@@ -319,9 +274,7 @@ namespace OpenMS
 
   std::ostream& operator<<(std::ostream& os, const Exception::BaseException& e)
   {
-    os << e.getName() << " @ " << e.getFile() << ":" << e.getFunction() << " (Line " << e.getLine() << "): " << e.what();
-
-    return os;
+    return os << e.getName() << " @ " << e.getFile() << ":" << e.getFunction() << " (Line " << e.getLine() << "): " << e.what();
   }
 
 } // namespace OPENMS

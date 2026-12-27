@@ -33,7 +33,6 @@ else()
   set(_opendia_test_sqlite SQLite::SQLite3)
 endif()
 target_link_libraries(OpenDIAAnnotations_test PRIVATE ${_opendia_test_sqlite})
-target_link_libraries(OpenDIAPreparation_test PRIVATE ${_opendia_test_sqlite})
 
 # In-tree builds set WITH_ONNX. A standalone build against an installed OpenMS reads OpenMS_WITH_ONNX from its package.
 if(WITH_ONNX OR OpenMS_WITH_ONNX)
@@ -48,6 +47,10 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/src/tests/topp/TargetedFileConverter_10_input.pqp
 else()
   add_test(NAME OpenDIAWorkflow_test COMMAND OpenDIAWorkflow_test ${CMAKE_CURRENT_BINARY_DIR})
 endif()
+
+add_executable(OpenDIAFeatureSpill_test FeatureSpill_test.cpp)
+target_link_libraries(OpenDIAFeatureSpill_test PRIVATE OpenDIA_impl)
+add_test(NAME OpenDIAFeatureSpill_test COMMAND OpenDIAFeatureSpill_test)
 
 add_executable(OpenDIASearch_test Search_test.cpp)
 target_link_libraries(OpenDIASearch_test PRIVATE OpenDIA_impl)
@@ -85,6 +88,10 @@ add_executable(OpenDIAFastaLibrary_test FastaLibrary_test.cpp)
 target_link_libraries(OpenDIAFastaLibrary_test PRIVATE OpenDIA_impl)
 add_test(NAME OpenDIAFastaLibrary_test COMMAND OpenDIAFastaLibrary_test ${CMAKE_CURRENT_BINARY_DIR}/OpenDIAFastaLibrary_test_data)
 
+add_executable(OpenDIAPredictionStore_test PredictionStore_test.cpp)
+target_link_libraries(OpenDIAPredictionStore_test PRIVATE OpenDIA_impl)
+add_test(NAME OpenDIAPredictionStore_test COMMAND OpenDIAPredictionStore_test ${CMAKE_CURRENT_BINARY_DIR}/OpenDIAPredictionStore_test_data)
+
 add_executable(OpenDIATraces_test Traces_test.cpp)
 target_link_libraries(OpenDIATraces_test PRIVATE OpenDIA_impl)
 add_test(NAME OpenDIATraces_test COMMAND OpenDIATraces_test ${CMAKE_CURRENT_BINARY_DIR}/OpenDIATraces_test)
@@ -92,6 +99,10 @@ add_test(NAME OpenDIATraces_test COMMAND OpenDIATraces_test ${CMAKE_CURRENT_BINA
 add_executable(OpenDIACalibration_test Calibration_test.cpp)
 target_link_libraries(OpenDIACalibration_test PRIVATE OpenDIA_impl)
 add_test(NAME OpenDIACalibration_test COMMAND OpenDIACalibration_test)
+
+add_executable(OpenDIAPanelSearch_test PanelSearch_test.cpp)
+target_link_libraries(OpenDIAPanelSearch_test PRIVATE OpenDIA_impl)
+add_test(NAME OpenDIAPanelSearch_test COMMAND OpenDIAPanelSearch_test)
 
 add_executable(OpenDIAPeakFeatures_test PeakFeatures_test.cpp)
 target_link_libraries(OpenDIAPeakFeatures_test PRIVATE OpenDIA_impl)

@@ -11,10 +11,13 @@
 #include <OpenMS/CHEMISTRY/RibonucleotideTSVDataProvider.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 
+#include <algorithm>
+#include <tuple>
+
 using namespace std;
 namespace OpenMS
 {
-  RibonucleotideDB::RibonucleotideDB() : max_code_length_(0)
+  RibonucleotideDB::RibonucleotideDB()
   {
     std::vector<std::unique_ptr<RibonucleotideDataProvider>> providers;
     providers.push_back(std::make_unique<ModomicsJSONDataProvider>("CHEMISTRY/Modomics.json"));
@@ -23,7 +26,6 @@ namespace OpenMS
   }
 
   RibonucleotideDB::RibonucleotideDB(std::vector<std::unique_ptr<RibonucleotideDataProvider>> providers)
-    : max_code_length_(0)
   {
     loadFromProviders_(providers);
   }
@@ -44,15 +46,16 @@ namespace OpenMS
       auto entries = provider->loadRibonucleotides();
       for (auto& entry : entries)
       {
+        const std::string& code = entry.ribo->getCode();
         if (entry.isAmbiguous())
         {
           deferred_ambiguities.emplace_back(
-            entry.ribo->getCode(),
-            entry.alternative_code_1,
-            entry.alternative_code_2);
+            code,
+            std::move(entry.alternative_code_1),
+            std::move(entry.alternative_code_2));
         }
-        code_map_[entry.ribo->getCode()] = ribonucleotides_.size();
-        max_code_length_ = std::max(max_code_length_, entry.ribo->getCode().size());
+        code_map_[code] = ribonucleotides_.size();
+        max_code_length_ = std::max(max_code_length_, code.size());
         ribonucleotides_.push_back(std::move(entry.ribo));
       }
     }
@@ -64,7 +67,7 @@ namespace OpenMS
       {
         ambiguity_map_[code] = std::make_pair(getRibonucleotide(alt1), getRibonucleotide(alt2));
       }
-      catch (Exception::ElementNotFound& e)
+      catch (const Exception::ElementNotFound& e)
       {
         OPENMS_LOG_ERROR << "Error resolving ambiguity for " << code << ": " << e.what() << std::endl;
       }
@@ -73,7 +76,7 @@ namespace OpenMS
 
   RibonucleotideDB::ConstRibonucleotidePtr RibonucleotideDB::getRibonucleotide(const std::string& code) const
   {
-    std::unordered_map<std::string, Size>::const_iterator pos = code_map_.find(code);
+    auto pos = code_map_.find(code);
     if (pos == code_map_.end())
     {
       throw Exception::ElementNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, code);
@@ -92,7 +95,7 @@ namespace OpenMS
       {
         return ribonucleotides_[pos->second].get();
       }
-      prefix = StringUtils::substr(prefix, 0, prefix.size() - 1);
+      prefix.pop_back();
     }
     throw Exception::ElementNotFound(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, seq);
   }

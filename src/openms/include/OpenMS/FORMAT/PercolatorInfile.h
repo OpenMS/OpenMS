@@ -187,10 +187,10 @@ namespace OpenMS
        * left untouched; their (pid_index, hit_index) pairs are returned so
        * callers know to skip them.
        *
-       * @param peptide_ids Mutated in place; each kept hit gets new meta values.
-       * @param enz         Enzyme name (same values accepted as for @ref store).
-       * @param min_charge  Lower bound for the charge{N} one-hot features.
-       * @param max_charge  Upper bound for the charge{N} one-hot features.
+       * @param[in,out] peptide_ids Mutated in place; each kept hit gets new meta values.
+       * @param[in] enz         Enzyme name (same values accepted as for @ref store).
+       * @param[in] min_charge  Lower bound for the charge{N} one-hot features.
+       * @param[in] max_charge  Upper bound for the charge{N} one-hot features.
        * @return Indices of skipped hits as (pid_index, hit_index) pairs.
        */
       static std::set<std::pair<size_t, size_t>> stampPinFeaturesOnHits(

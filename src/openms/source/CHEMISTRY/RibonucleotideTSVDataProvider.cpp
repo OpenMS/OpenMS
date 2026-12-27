@@ -95,11 +95,7 @@ namespace OpenMS
         {
           ribo->setBaselossFormula(EmpiricalFormula("C5H10O4"));
         }
-        else if (parts[1].back() == 'm') // mod. attached to the ribose, not base
-        {
-          ribo->setBaselossFormula(EmpiricalFormula("C6H12O5"));
-        }
-        else if (parts[1].size() >= 2 && parts[1].substr(parts[1].size() - 2) == "m*") // check if we have both a sulfer and a 2'-O methyl
+        else if (parts[1].back() == 'm' || StringUtils::hasSuffix(parts[1], "m*")) // mod. attached to the ribose, not base ("m*": also a sulfur)
         {
           ribo->setBaselossFormula(EmpiricalFormula("C6H12O5"));
         }
@@ -119,9 +115,8 @@ namespace OpenMS
             std::string msg = "two space-separated alternative codes expected in 10th field for ambiguous modification in line " + StringUtils::toStr(line_count);
             throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, row, msg);
           }
-          std::string code1 = StringUtils::prefix(parts[9], ' '), code2 = StringUtils::suffix(parts[9], ' ');
-          entry.alternative_code_1 = code1;
-          entry.alternative_code_2 = code2;
+          entry.alternative_code_1 = StringUtils::prefix(parts[9], ' ');
+          entry.alternative_code_2 = StringUtils::suffix(parts[9], ' ');
         }
         else if ((parts[1] == "Ar(p)") || (parts[1] == "Gr(p)"))
         {
@@ -150,7 +145,7 @@ namespace OpenMS
   {
     std::string full_path = File::find(filename_);
 
-    std::string header = "name\tshort_name\tnew_nomenclature\toriginating_base\trnamods_abbrev\thtml_abbrev\tformula\tmonoisotopic_mass\taverage_mass";
+    const std::string header = "name\tshort_name\tnew_nomenclature\toriginating_base\trnamods_abbrev\thtml_abbrev\tformula\tmonoisotopic_mass\taverage_mass";
 
     std::ifstream file{to_path(full_path)};
     if (!file.is_open())
@@ -190,16 +185,10 @@ namespace OpenMS
       line_count++;
 
       // replace all "prime" characters with apostrophes (e.g. in "5'", "3'"):
-      std::string::size_type pos = 0;
-      while ((pos = line.find(prime, pos)) != std::string::npos)
-      {
-        line.replace(pos, prime.size(), "'");
-        ++pos;
-      }
+      StringUtils::substitute(line, prime, "'");
       try
       {
-        RibonucleotideEntry entry = parseRow_(line, line_count, baseloss_column);
-        result.push_back(std::move(entry));
+        result.push_back(parseRow_(line, line_count, baseloss_column));
       }
       catch (Exception::BaseException& e)
       {

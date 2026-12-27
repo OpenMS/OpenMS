@@ -8,6 +8,14 @@
 
 #include <OpenMS/FORMAT/HANDLERS/MzMLHandler.h>
 
+#include <locale>
+#include <sstream>
+#include <exception>
+#include <memory>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
 #include <OpenMS/FORMAT/DATAACCESS/HTTPInputSource.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/LogStream.h>
@@ -17,6 +25,7 @@
 #include <OpenMS/FORMAT/HANDLERS/ImzMLHandlerHelper.h>
 #include <OpenMS/FORMAT/MSNumpressCoder.h>
 #include <OpenMS/FORMAT/VALIDATORS/MzMLValidator.h>
+#include <OpenMS/IMAGING/MSImagingKeys.h>
 #include <OpenMS/INTERFACES/IMSDataConsumer.h>
 #include <OpenMS/SYSTEM/File.h>
 
@@ -172,6 +181,30 @@ namespace OpenMS::Internal
       consumer_ = consumer;
     }
 
+    bool MzMLHandler::skipSpectrumPeaks_() const
+    {
+      // (the MS level and spectrum type precede the binary data arrays in mzML; SRM spectra keep their peaks, as they
+      // become chromatograms)
+      return in_spectrum_list_ && options_.hasSkipPeaksMSLevels() && options_.containsSkipPeaksMSLevel(spec_.getMSLevel())
+             && spec_.getInstrumentSettings().getScanMode() != InstrumentSettings::ScanMode::SRM;
+    }
+
+    namespace
+    {
+      /// Whether @p name is that of a sampled noise array (PSI-MS MS:1002743 to MS:1002745), loaded as a spectrum meta value
+      bool isSampledNoiseArray(const std::string& name)
+      {
+        return name == "sampled noise m/z array" || name == "sampled noise intensity array" || name == "sampled noise baseline array";
+      }
+    }
+
+    bool MzMLHandler::skipBinaryDataArray_() const
+    {
+      // (the cvParam naming a binary data array precedes its <binary> element)
+      return in_spectrum_list_ && options_.getSampledNoise() == PeakFileOptions::SampledNoise::SKIP && !bin_data_.empty()
+             && isSampledNoiseArray(bin_data_.back().meta.getName());
+    }
+
     void MzMLHandler::populateSpectraWithData_()
     {
 
@@ -183,6 +216,10 @@ namespace OpenMS::Internal
         #pragma omp parallel for
         for (SignedSize i = 0; i < (SignedSize)spectrum_data_.size(); i++)
         {
+          // a spectrum of an MS level read without peaks has no data to decode (as in skipSpectrumPeaks_())
+          const MSSpectrum& spectrum = spectrum_data_[i].spectrum;
+          if (options_.hasSkipPeaksMSLevels() && options_.containsSkipPeaksMSLevel(spectrum.getMSLevel())
+              && spectrum.getInstrumentSettings().getScanMode() != InstrumentSettings::ScanMode::SRM) { continue; }
           // parallel exception catching and re-throwing business
           if (!errCount) // no need to parse further if already an error was encountered
           {
@@ -333,13 +370,21 @@ namespace OpenMS::Internal
     {
       typedef SpectrumType::PeakType PeakType;
 
+      // the sampled noise is not loaded with SampledNoise::SKIP (its base64 content was not kept, see skipBinaryDataArray_())
+      if (options_.getSampledNoise() == PeakFileOptions::SampledNoise::SKIP)
+      {
+        input_data.erase(std::remove_if(input_data.begin(), input_data.end(),
+                                        [](const MzMLHandlerHelper::BinaryData& data) { return isSampledNoiseArray(data.meta.getName()); }),
+                         input_data.end());
+      }
+
       // decode all base64 arrays
       MzMLHandlerHelper::decodeBase64Arrays(input_data, options_.getSkipXMLChecks());
 
       for (auto it = input_data.begin(); it != input_data.end();)
       {
         const std::string name = it->meta.getName();
-        if (name == "sampled noise m/z array" || name == "sampled noise intensity array" || name == "sampled noise baseline array")
+        if (isSampledNoiseArray(name))
         {
           std::vector<double> values = it->precision == MzMLHandlerHelper::BinaryData::PRE_64 ? it->floats_64 :
             std::vector<double>(it->floats_32.begin(), it->floats_32.end());
@@ -785,7 +830,8 @@ namespace OpenMS::Internal
       if (typeid(*this) != typeid(MzMLHandler)) { return false; }
       // onCharacters only keeps <binary> content of spectra and chromatograms
       // that are loaded. Drop everything else without inspecting it.
-      if (skip_spectrum_ || skip_chromatogram_ || !options_.getFillData() || open_tags_.empty() || open_tags_.back() != "binary"sv)
+      if (skip_spectrum_ || skip_chromatogram_ || !options_.getFillData() || skipSpectrumPeaks_() || open_tags_.empty() || open_tags_.back() != "binary"sv
+          || skipBinaryDataArray_())
       {
         return true;
       }
@@ -803,7 +849,7 @@ namespace OpenMS::Internal
     {
       // Metadata reads discard binary arrays on closing the spectrum. Avoid
       // constructing their encoded payloads in the first place.
-      if (skip_spectrum_ || skip_chromatogram_ || !options_.getFillData())
+      if (skip_spectrum_ || skip_chromatogram_ || !options_.getFillData() || skipSpectrumPeaks_())
       {
         return;
       }
@@ -812,6 +858,7 @@ namespace OpenMS::Internal
 
       if (current_tag == "binary"sv)
       {
+        if (skipBinaryDataArray_()) { return; }
         // Since we convert a Base64 string here, it can only contain plain ASCII
         sm_.appendASCII(chars, length, bin_data_.back().base64);
       }
@@ -1453,10 +1500,11 @@ namespace OpenMS::Internal
           */
 
           // Move current data to (temporary) spectral data object
+          const bool fill = options_.getFillData() && !skipSpectrumPeaks_(); // (before spec_ is moved)
           SpectrumData tmp;
           tmp.spectrum = std::move(spec_);
           tmp.default_array_length = default_array_length_;
-          if (options_.getFillData())
+          if (fill)
           {
             tmp.data = std::move(bin_data_);
           }
@@ -3463,6 +3511,13 @@ namespace OpenMS::Internal
                                        const std::string& value,
                                        const std::string& unit_accession)
     {
+      // SampledNoise::SKIP loads no sampled noise, also not as a spectrum userParam of that name (the noise of a spectrum
+      // is a meta value of that name, see populateSpectraWithData_()): skipped before its value or unit is converted
+      if (parent_tag == "spectrum"sv && options_.getSampledNoise() == PeakFileOptions::SampledNoise::SKIP && isSampledNoiseArray(name))
+      {
+        return;
+      }
+
       // create a DataValue that contains the data in the right type
       DataValue data_value = fromXSDString(type, value);
 
@@ -4860,12 +4915,137 @@ namespace OpenMS::Internal
         }
 
         // write actual data
-        for (Size s_idx = 0; s_idx < exp.size(); ++s_idx)
+        // Serialising one spectrum is independent of every other; only the concatenation is ordered. Chunks of
+        // spectra are encoded in parallel into their own buffers and appended in index order by an ordered loop
+        // (writing overlaps encoding), which gives the bytes of the serial loop. (Serial writing is CPU-bound:
+        // about 400 MB/s on a filesystem that takes 4 GB/s.)
+        //
+        // writeSpectrum_() is not reentrant on one handler (it memoises CV-term checks in cached_terms_ and records
+        // offsets), so each worker gets its own handler with the same options; the workers share the read-only
+        // experiment, dps and validator (locateTerm() only reads). Chunks are cut by an estimate of their text size
+        // (4 MB or 256 spectra, whichever comes first; independent of the thread count), and a worker holds one
+        // chunk at a time, so the buffered text is about workers x 4 MB, or one spectrum per worker where a single
+        // spectrum is larger. (The estimate counts peaks and data arrays; other metadata is taken as 1 kB.)
         {
-          logger_.setProgress(progress++);
-          const SpectrumType& spec = exp[s_idx];
-          writeSpectrum_(os, spec, s_idx, validator, renew_native_ids, dps);
-          ++stored_spectra;
+          const Size n_spec = exp.size();
+          std::vector<Size> cut{0};
+          {
+            const Size max_bytes = Size(4) << 20, max_spectra = 256;
+            Size bytes = 0;
+            for (Size s_idx = 0; s_idx < n_spec; ++s_idx)
+            {
+              const SpectrumType& s = exp[s_idx];
+              // base64 of a 64-bit value takes < 11 characters, of a string < 2 per character
+              Size est = 1024 + 22 * s.size();
+              for (const auto& a : s.getFloatDataArrays()) { est += 11 * a.size(); }
+              for (const auto& a : s.getIntegerDataArrays()) { est += 11 * a.size(); }
+              for (const auto& a : s.getStringDataArrays()) { for (const auto& str : a) { est += 2 * (str.size() + 1); } }
+              if (s_idx > cut.back() && (bytes + est > max_bytes || s_idx - cut.back() >= max_spectra))
+              {
+                cut.push_back(s_idx);   // a large spectrum starts a chunk of its own instead of growing a full one
+                bytes = 0;
+              }
+              bytes += est;
+            }
+            if (n_spec > cut.back()) { cut.push_back(n_spec); }
+          }
+          const Size n_chunk = cut.size() - 1;
+#ifdef _OPENMP
+          const Size n_thr = omp_in_parallel() ? 1 : (Size)std::max(1, omp_get_max_threads());
+#else
+          const Size n_thr = 1;
+#endif
+          const Size n_workers = std::min(n_thr, n_chunk);
+          if (n_workers <= 1)
+          {
+            // one thread or one chunk: nothing to overlap, so no buffering
+            for (Size s_idx = 0; s_idx < n_spec; ++s_idx)
+            {
+              logger_.setProgress(progress++);
+              writeSpectrum_(os, exp[s_idx], s_idx, validator, renew_native_ids, dps);
+              ++stored_spectra;
+            }
+          }
+          else
+          {
+            std::vector<std::unique_ptr<MzMLHandler>> hs(n_workers);
+            for (Size t = 0; t < n_workers; ++t)
+            {
+              hs[t].reset(new MzMLHandler(exp, file_, version_, logger_));
+              hs[t]->options_ = options_;   // the options decide output; they must match exactly
+            }
+            // The formatting of os, read once: a worker must not read os while another one writes to it.
+            const std::locale loc = os.getloc();
+            const std::streamsize precision = os.precision();
+            const std::ios::fmtflags flags = os.flags();
+            const char fill = os.fill();
+            std::exception_ptr wr_err;
+            std::atomic<bool> failed{false};
+            const auto keep_error = [&]()
+            {
+#pragma omp critical (OPENMS_MzMLHandler_write_error)
+              if (!wr_err) { wr_err = std::current_exception(); }
+              failed = true;
+            };
+#pragma omp parallel for ordered schedule(dynamic, 1) num_threads((int)n_workers)
+            for (SignedSize c = 0; c < (SignedSize)n_chunk; ++c)
+            {
+              std::string text;
+              std::vector<std::pair<std::string, Int64>> offs;
+              bool encoded = false;
+              if (!failed)
+              {
+                // An exception must never escape an OpenMP region: that calls std::terminate.
+                try
+                {
+#ifdef _OPENMP
+                  const Size tid = (Size)omp_get_thread_num();
+#else
+                  const Size tid = 0;
+#endif
+                  std::ostringstream buf;
+                  buf.imbue(loc);   // the formatting of os, or the numbers differ
+                  buf.precision(precision);
+                  buf.flags(flags);
+                  buf.fill(fill);
+                  // a failed write to the buffer (out of memory) must throw, not publish a truncated chunk
+                  buf.exceptions(std::ios::badbit | std::ios::failbit);
+                  for (Size s_idx = cut[c]; s_idx < cut[c + 1]; ++s_idx)
+                  {
+                    hs[tid]->writeSpectrum_(buf, exp[s_idx], s_idx, validator, renew_native_ids, dps);
+                  }
+                  text = std::move(buf).str();
+                  offs.swap(hs[tid]->spectra_offsets_);   // relative to buf (writeSpectrum_ took buf.tellp())
+                  encoded = true;
+                }
+                catch (...) { keep_error(); }
+              }
+#pragma omp ordered
+              {
+                if (encoded && !failed)
+                {
+                  try
+                  {
+                    // Rebase to where the chunk lands in the file. A stream without a position (tellp() == -1,
+                    // e.g. gzip/bzip2 output) gets the serial loop's value: -1 + 3 for every spectrum.
+                    const Int64 base = (Int64)os.tellp();
+                    os.write(text.data(), (std::streamsize)text.size());
+                    for (const auto& p : offs) { spectra_offsets_.emplace_back(p.first, base < 0 ? base + 3 : base + p.second); }
+                    const Size n = cut[c + 1] - cut[c];
+                    progress += (int)n;
+                    logger_.setProgress(progress);
+                    stored_spectra += (UInt)n;
+                  }
+                  catch (...) { keep_error(); }
+                }
+              }
+            }
+            if (wr_err)
+            {
+              logger_.endProgress();   // the display started above; the endProgress() below is not reached
+              std::rethrow_exception(wr_err);
+            }
+          }
         }
         os << "\t\t</spectrumList>\n";
       }
@@ -5448,21 +5628,31 @@ namespace OpenMS::Internal
         {"mass resolving power", "MS:1000800"}, {"interchannel delay", "MS:1000880"}};
       static const std::set<std::string> spectrum_exclude = []
       {
-        // imzml:scan_start_time (imaging spectra) is written as the scan start time MS:1000016 below, maldi_spot_id as
-        // the spotID attribute above
+        // maldi_spot_id is written as the spotID attribute above
         std::set<std::string> keys = {"mzml coordinate array", "mzml intensity array", "sampled noise m/z array",
-                                      "sampled noise intensity array", "sampled noise baseline array",
-                                      "imzml:scan_start_time", "maldi_spot_id"};
+                                      "sampled noise intensity array", "sampled noise baseline array", "maldi_spot_id"};
         for (const auto& attribute : scan_attributes) keys.insert(attribute.first);
         return keys;
       }();
+      // Imaging spectra (imzML, Bruker imaging) keep RT at -1 and their acquisition time in the MetaValue
+      // scan_start_time; that time is written as the scan start time MS:1000016 below instead of -1, and then not
+      // again as a userParam. A spectrum with an RT keeps a userParam of that name.
+      const double scan_start_time = ImzMLSpectrumRules::scanStartTime(spec);
+      static const std::set<std::string> spectrum_exclude_with_time = []
+      {
+        std::set<std::string> keys = spectrum_exclude;
+        keys.insert(MSImagingKeys::SCAN_START_TIME);
+        return keys;
+      }();
+      const bool time_from_meta_value = !(spec.getRT() >= 0.0) && scan_start_time >= 0.0;
       static const std::set<std::string> scan_exclude = []
       {
         std::set<std::string> keys = {"instrument_configuration_ref"};
         for (const auto& attribute : scan_attributes) keys.insert(attribute.first);
         return keys;
       }();
-      writeUserParam_(os, spec, 4, "/mzML/run/spectrumList/spectrum/cvParam/@accession", validator, spectrum_exclude);
+      writeUserParam_(os, spec, 4, "/mzML/run/spectrumList/spectrum/cvParam/@accession", validator,
+                      time_from_meta_value ? spectrum_exclude_with_time : spectrum_exclude);
       auto writeScanAttributes = [&](const MetaInfoInterface& scan_meta, bool first_scan)
       {
         for (const auto& [key, accession] : scan_attributes)
@@ -5531,9 +5721,6 @@ namespace OpenMS::Internal
       //--------------------------------------------------------------------------------------------
       //scan
       //--------------------------------------------------------------------------------------------
-      // Imaging spectra (imzML, Bruker imaging) keep RT at -1 and their acquisition time in
-      // the MetaValue imzml:scan_start_time; write that time instead of -1.
-      const double scan_start_time = ImzMLSpectrumRules::scanStartTime(spec);
       for (Size j = 0; j < spec.getAcquisitionInfo().size(); ++j)
       {
         const Acquisition& ac = spec.getAcquisitionInfo()[j];

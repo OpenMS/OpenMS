@@ -49,6 +49,7 @@ set(OpenMS_sources_h ${OpenMS_sources_h} ${sources_h})
 set(private_headers_list_h
 ThermoRawFileMetadata.h
 MzIdentMLSAXHandler.h
+ImzMLSpectrumDecoder.h
 )
 if (WITH_THERMO_RAW)
   list(APPEND private_headers_list_h ThermoRawScanReader.h)

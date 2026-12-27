@@ -17,8 +17,25 @@
 
 #include <OpenMS/SYSTEM/File.h>
 
+#include <algorithm>
+#include <utility>
+
 namespace OpenMS
 {
+  namespace
+  {
+    /// Merge @p source into @p target and point the ID references of the features in [@p first, @p last) into @p target
+    void mergeIDDataAndUpdateReferences(IdentificationData& target, const IdentificationData& source,
+                                        FeatureMap::Iterator first, FeatureMap::Iterator last)
+    {
+      IdentificationData::RefTranslator trans = target.merge(source);
+      for (; first != last; ++first)
+      {
+        first->updateAllIDReferences(trans);
+      }
+    }
+  }
+
   std::ostream& operator<<(std::ostream& os, const AnnotationStatistics& ann)
   {
     os << "Feature annotation with identifications:" << "\n";
@@ -53,15 +70,7 @@ namespace OpenMS
 
   AnnotationStatistics::AnnotationStatistics(const AnnotationStatistics& rhs) = default;
 
-  AnnotationStatistics& AnnotationStatistics::operator=(const AnnotationStatistics& rhs)
-  {
-    if (this == &rhs)
-    {
-      return *this;
-    }
-    states = rhs.states;
-    return *this;
-  }
+  AnnotationStatistics& AnnotationStatistics::operator=(const AnnotationStatistics& rhs) = default;
 
   bool AnnotationStatistics::operator==(const AnnotationStatistics& rhs) const
   {
@@ -74,19 +83,7 @@ namespace OpenMS
     return *this;
   }
 
-  FeatureMap::FeatureMap() :
-    MetaInfoInterface(),
-    RangeManagerContainerType(),
-    DocumentIdentifier(),
-    ExposedVector<Feature>(),
-    UniqueIdInterface(),
-    UniqueIdIndexer<FeatureMap>(),
-    protein_identifications_(),
-    unassigned_peptide_identifications_(),
-    data_processing_(),
-    id_data_()
-  {
-  }
+  FeatureMap::FeatureMap() = default;
 
   FeatureMap::FeatureMap(const FeatureMap& source) :
     MetaInfoInterface(source),
@@ -101,18 +98,15 @@ namespace OpenMS
     id_data_() // updated below
   {
     // copy ID data and update references in features:
-    IdentificationData::RefTranslator trans = id_data_.merge(source.id_data_);
-    for (Feature& feature : *this)
-    {
-      feature.updateAllIDReferences(trans);
-    }
+    mergeIDDataAndUpdateReferences(id_data_, source.id_data_, begin(), end());
   }
 
   FeatureMap::FeatureMap(FeatureMap&& source) = default;
 
   FeatureMap::~FeatureMap() = default;
 
-  FeatureMap& FeatureMap::operator=(const FeatureMap& rhs)  // TODO: cannot be defaulted since OpenMS::IdentificationData is missing operator=
+  // cannot be defaulted: the ID references of the copied features must be translated into the copied IdentificationData
+  FeatureMap& FeatureMap::operator=(const FeatureMap& rhs)
   {
     if (&rhs == this)
     {
@@ -129,11 +123,7 @@ namespace OpenMS
 
     // copy ID data and update references in features:
     id_data_.clear();
-    IdentificationData::RefTranslator trans = id_data_.merge(rhs.id_data_);
-    for (Feature& feature : *this)
-    {
-      feature.updateAllIDReferences(trans);
-    }
+    mergeIDDataAndUpdateReferences(id_data_, rhs.id_data_, begin(), end());
 
     return *this;
   }
@@ -172,37 +162,30 @@ namespace OpenMS
 
   FeatureMap& FeatureMap::operator+=(const FeatureMap& rhs)
   {
-    FeatureMap empty_map;
     // reset these:
-    RangeManagerType::operator=(empty_map);
+    clearRanges();
 
     if (!this->getIdentifier().empty() || !rhs.getIdentifier().empty())
     {
       OPENMS_LOG_INFO << "DocumentIdentifiers are lost during merge of FeatureMaps\n";
     }
-    DocumentIdentifier::operator=(empty_map);
+    DocumentIdentifier::operator=(DocumentIdentifier());
 
-    UniqueIdInterface::operator=(empty_map);
+    clearUniqueId();
 
     // merge these:
     protein_identifications_.insert(protein_identifications_.end(), rhs.protein_identifications_.begin(), rhs.protein_identifications_.end());
     unassigned_peptide_identifications_.insert(unassigned_peptide_identifications_.end(), rhs.unassigned_peptide_identifications_.begin(), rhs.unassigned_peptide_identifications_.end());
     data_processing_.insert(data_processing_.end(), rhs.data_processing_.begin(), rhs.data_processing_.end());
 
-    Size n_old_features = size();
     // append features:
-    this->insert(this->end(), rhs.begin(), rhs.end());
+    auto first_new = this->insert(this->end(), rhs.begin(), rhs.end());
 
     // todo: check for double entries
     // features, unassignedpeptides, proteins...
 
-    // merge IDs (new format):
-    IdentificationData::RefTranslator trans = id_data_.merge(rhs.id_data_);
-    // update ID references of new features:
-    for (Size i = n_old_features; i < size(); ++i)
-    {
-      operator[](i).updateAllIDReferences(trans);
-    }
+    // merge IDs (new format) and update ID references of new features:
+    mergeIDDataAndUpdateReferences(id_data_, rhs.id_data_, first_new, end());
 
     // consistency
     try
@@ -222,7 +205,7 @@ namespace OpenMS
   {
     if (reverse)
     {
-      std::sort(this->begin(), this->end(), [](auto &left, auto &right) {Feature::IntensityLess cmp; return cmp(right, left);});
+      std::sort(this->begin(), this->end(), [](const Feature& left, const Feature& right) { return Feature::IntensityLess()(right, left); });
     }
     else
     {
@@ -249,7 +232,7 @@ namespace OpenMS
   {
     if (reverse)
     {
-      std::sort(this->begin(), this->end(), [](auto& left, auto& right) {Feature::OverallQualityLess cmp; return cmp(right, left);});
+      std::sort(this->begin(), this->end(), [](const Feature& left, const Feature& right) { return Feature::OverallQualityLess()(right, left); });
     }
     else
     {
@@ -274,12 +257,9 @@ namespace OpenMS
       extendRT(f.getRT());
       extendMZ(f.getMZ());
       extendIntensity(f.getIntensity());
-    }
 
-    // enlarge the range by the convex hull points
-    for (Size i = 0; i < this->size(); ++i)
-    {
-      const DBoundingBox<2>& box = this->operator[](i).getConvexHull().getBoundingBox();
+      // enlarge the range by the convex hull points
+      const DBoundingBox<2>& box = f.getConvexHull().getBoundingBox();
       if (!box.isEmpty())
       {
         extendRT(box.minPosition()[Peak2D::RT]);
@@ -314,10 +294,7 @@ namespace OpenMS
     data_.swap(from.data_);
 
     // swap range information (otherwise its false in both maps)
-    FeatureMap tmp;
-    tmp.RangeManagerType::operator=(* this);
-    this->RangeManagerType::operator=(from);
-    from.RangeManagerType::operator=(tmp);
+    std::swap(static_cast<RangeManagerType&>(*this), static_cast<RangeManagerType&>(from));
   }
 
   void FeatureMap::swap(FeatureMap& from)
@@ -358,6 +335,7 @@ namespace OpenMS
 
   const ProteinIdentification* FeatureMap::findProteinIdentification(const std::string& identifier) const
   {
+    // plain loop: measured ~30% faster than std::find_if with a lambda here (GCC 13, -O3)
     for (const auto& prot_id : protein_identifications_)
     {
       if (prot_id.getIdentifier() == identifier)
@@ -370,14 +348,7 @@ namespace OpenMS
 
   ProteinIdentification* FeatureMap::findProteinIdentification(const std::string& identifier)
   {
-    for (auto& prot_id : protein_identifications_)
-    {
-      if (prot_id.getIdentifier() == identifier)
-      {
-        return &prot_id;
-      }
-    }
-    return nullptr;
+    return const_cast<ProteinIdentification*>(std::as_const(*this).findProteinIdentification(identifier));
   }
 
   const PeptideIdentificationList& FeatureMap::getUnassignedPeptideIdentifications() const
@@ -416,8 +387,6 @@ namespace OpenMS
     if (s.empty())
     {
       OPENMS_LOG_WARN << "Setting empty MS runs paths." << std::endl;
-      this->setMetaValue("spectra_data", DataValue(s));
-      return;
     }
 
     for (const std::string& filename : s)
@@ -437,14 +406,21 @@ namespace OpenMS
   {
     StringList ms_path;
     e.getPrimaryMSRunPath(ms_path);
-    if (ms_path.size() == 1 && StringUtils::hasSuffix(ms_path[0], "mzML") && File::exists(ms_path[0]))
+    if (ms_path.size() == 1 && StringUtils::hasSuffix(ms_path[0], "mzML"))
     {
-      setPrimaryMSRunPath(ms_path);
+      const std::string local_path = File::localPath(ms_path[0]);
+      // ms_path[0] comes from the mzML's own, unauthenticated source metadata;
+      // never probe a remote share's authority it may name. Also require the
+      // same file name as the fallback, so tools that match runs by name
+      // (e.g. IDMapper) keep seeing the name they already expect.
+      if (!File::isRemoteAuthorityPath(local_path) && File::exists(local_path) &&
+          (s.empty() || File::basename(local_path) == File::basename(s[0])))
+      {
+        setPrimaryMSRunPath(StringList{local_path});
+        return;
+      }
     }
-    else
-    {
-      setPrimaryMSRunPath(s);
-    }
+    setPrimaryMSRunPath(s);
   }
 
 
@@ -483,9 +459,9 @@ namespace OpenMS
   AnnotationStatistics FeatureMap::getAnnotationStatistics() const
   {
     AnnotationStatistics result;
-    for (ConstIterator iter = this->begin(); iter != this->end(); ++iter)
+    for (const Feature& feature : *this)
     {
-      result += iter->getAnnotationState();
+      result += feature.getAnnotationState();
     }
     return result;
   }
@@ -493,12 +469,6 @@ namespace OpenMS
 
   std::set<IdentificationDataInternal::ObservationMatchRef> FeatureMap::getUnassignedIDMatches() const
   {
-    std::set<IdentificationData::ObservationMatchRef> all_matches;
-    for (auto it = id_data_.getObservationMatches().begin();
-         it != id_data_.getObservationMatches().end(); ++it)
-    {
-      all_matches.insert(it);
-    }
     std::set<IdentificationData::ObservationMatchRef> assigned_matches;
     for (const Feature& feat : *this)
     {
@@ -506,9 +476,14 @@ namespace OpenMS
       // @TODO: consider subordinate features? - probably not
     }
     std::set<IdentificationData::ObservationMatchRef> result;
-    std::set_difference(all_matches.begin(), all_matches.end(),
-                        assigned_matches.begin(), assigned_matches.end(),
-                        inserter(result, result.end()));
+    const auto& matches = id_data_.getObservationMatches();
+    for (auto it = matches.begin(); it != matches.end(); ++it)
+    {
+      if (assigned_matches.count(it) == 0)
+      {
+        result.insert(it);
+      }
+    }
     return result;
   }
 

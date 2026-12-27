@@ -128,4 +128,56 @@ START_SECTION(std::filesystem::path to_path(const std::string& s))
 }
 END_SECTION
 
+START_SECTION(std::FILE* PathUtils::fopen(const std::filesystem::path& file, const char* mode))
+{
+  // write through the path overload, read back through the std::string and the C string overload
+  // (all calls happen outside the comparison macros, which only compare their results)
+  std::string tmp;
+  NEW_TMP_FILE(tmp);
+  const std::string utf8_ae{'\xC3', '\xA4'};
+  const std::string name = tmp + "_" + utf8_ae + ".txt"; // a non-ASCII name: _wfopen on Windows
+  const std::string text = "path overload";
+
+  std::FILE* out = PathUtils::fopen(to_path(name), "wb");
+  const bool opened = out != nullptr;
+  TEST_EQUAL(opened, true)
+  if (opened)
+  {
+    const int put = std::fputs(text.c_str(), out);
+    const int closed = std::fclose(out);
+    TEST_EQUAL(put >= 0, true)
+    TEST_EQUAL(closed, 0)
+  }
+
+  std::FILE* in_string = PathUtils::fopen(name, "rb");
+  std::FILE* in_c_string = PathUtils::fopen(name.c_str(), "rb");
+  for (std::FILE* in : {in_string, in_c_string})
+  {
+    const bool readable = in != nullptr;
+    TEST_EQUAL(readable, true)
+    if (readable)
+    {
+      char buf[32] = {};
+      const std::size_t n = std::fread(buf, 1, sizeof(buf) - 1, in);
+      std::fclose(in);
+      TEST_EQUAL(n, text.size())
+      TEST_STRING_EQUAL(buf, text)
+    }
+  }
+
+  std::FILE* exclusive = PathUtils::fopen(to_path(name), "wbx"); // the file exists
+  const bool exclusive_failed = exclusive == nullptr;
+  if (exclusive != nullptr) std::fclose(exclusive);
+  TEST_EQUAL(exclusive_failed, true)
+
+  std::FILE* missing = PathUtils::fopen(to_path(name + ".missing"), "rb");
+  const bool missing_failed = missing == nullptr;
+  if (missing != nullptr) std::fclose(missing);
+  TEST_EQUAL(missing_failed, true)
+
+  std::error_code ec;
+  std::filesystem::remove(to_path(name), ec);
+}
+END_SECTION
+
 END_TEST

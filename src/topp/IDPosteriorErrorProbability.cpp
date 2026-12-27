@@ -45,7 +45,7 @@ using namespace std;
 </tr>
 <tr>
     <td VALIGN="middle" ALIGN = "center" ROWSPAN=1> @ref TOPP_CometAdapter (or other ID engines), @ref TOPP_PeptideIndexer </td>
-    <td VALIGN="middle" ALIGN = "center" ROWSPAN=1> @ref TOPP_FalseDiscoveryRate, @ref TOPP_Epifany </td>
+    <td VALIGN="middle" ALIGN = "center" ROWSPAN=1> @ref TOPP_FalseDiscoveryRate, @ref TOPP_ProteinInference </td>
 </tr>
 </table>
 </CENTER>
@@ -94,7 +94,7 @@ By default (@p fit_level 'psm'), the model is fitted to the PSMs. With @p fit_le
 (modified sequence; with @p split_charge: of each peptide and charge state): for the target-decoy estimate, the best top hit of each peptide
 after the competition per spectrum, as Percolator and mokapot do at the peptide level. Every PSM gets the PEP of this model at its score,
 so the best PSM of each peptide carries the PEP of the peptide.
-Use the peptide level for protein inference that takes the best PSM of each peptide (e.g. @ref TOPP_Epifany): the best of several PSMs is
+Use the peptide level for protein inference that takes the best PSM of each peptide (e.g. @ref TOPP_ProteinInference): the best of several PSMs is
 selected by its score, which PSM-level PEPs do not account for, while the decoys go through the same selection at the peptide level.
 For PSM-level uses of the PEPs (e.g. filtering PSMs by PEP, or the PEPs of all PSMs of a peptide), use the PSM level.
 The parameter @p fit_algorithm:min_decoys counts decoy peptides at the peptide level, and @p fit_algorithm:min_mixture_scores the peptides
@@ -162,7 +162,7 @@ protected:
 
     registerFlag_("split_charge", "The search engine scores are split by charge if this flag is set. Thus, for each charge state a new model will be computed.");
     registerFlag_("split_run", "If set, the PEPs of each MS run (spectra file) are estimated separately. By default, one model is fitted to all runs of the input file (per search engine).");
-    registerStringOption_("fit_level", "<level>", "psm", "Fit the model to the PSMs ('psm'), or to the best PSM of each peptide ('peptide'; for protein inference that uses the best PSM per peptide, e.g. Epifany). "
+    registerStringOption_("fit_level", "<level>", "psm", "Fit the model to the PSMs ('psm'), or to the best PSM of each peptide ('peptide'; for protein inference that uses the best PSM per peptide, e.g. ProteinInference). "
                           "Every PSM gets the PEP of the model at its score.", false);
     setValidStrings_("fit_level", ListUtils::create<std::string>("psm,peptide"));
     registerFlag_("top_hits_only", "If set only the top hits of every PeptideIdentification will be used for fitting the mixture model without target/decoy information. (Target-decoy based estimates always use the top hits only.)");

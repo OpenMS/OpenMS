@@ -281,11 +281,7 @@ START_SECTION((PeakLists: void reset(Size spectra), void clear(), Size size() co
   TEST_EQUAL(lists.peaks(0), 0)
 
   // ranks: 1 = most intense, ties by ascending m/z
-  MSSpectrum spec;
-  spec.emplace_back(100.0, 10.0f);
-  spec.emplace_back(200.0, 30.0f);
-  spec.emplace_back(300.0, 20.0f);
-  spec.emplace_back(400.0, 30.0f);
+  MSSpectrum spec{{100.0, 10.0f}, {200.0, 30.0f}, {300.0, 20.0f}, {400.0, 30.0f}};
   lists.assign(1, spec);
   TEST_EQUAL(lists.peaks(1), 4)
   TEST_REAL_SIMILAR(lists.mz(1, 2), 300.0)
@@ -322,9 +318,7 @@ START_SECTION((PeakLists: void reset(Size spectra), void clear(), Size size() co
 
   // invalid input
   TEST_EXCEPTION(Exception::IndexOverflow, lists.assign(3, spec))
-  MSSpectrum unsorted;
-  unsorted.emplace_back(200.0, 1.0f);
-  unsorted.emplace_back(100.0, 1.0f);
+  MSSpectrum unsorted{{200.0, 1.0f}, {100.0, 1.0f}};
   TEST_EXCEPTION(Exception::IllegalArgument, lists.assign(0, unsorted))
 
   lists.clear();

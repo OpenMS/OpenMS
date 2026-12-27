@@ -11,6 +11,7 @@ directory of this repository.
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -108,10 +109,22 @@ std::optional<IndexMap<MinimalSpectrumMetadata>>
 read_minimal_spectra_metadata(const SpectraMetadataFiles&);
 
 /**
+ * (OpenMS change) The Full-only columns that MetadataDetail::Deferred leaves
+ * out, read from @p files (only those columns: the spectrum's, the scans' and
+ * the selected ions' `parameters`, the scans' `filter_string`, the
+ * precursors' `isolation_window` and `activation`, and the term-marker
+ * columns), for SpectrumExtras::fill().  Holds no file handle.
+ */
+std::shared_ptr<const SpectrumExtras>
+read_spectrum_extras(const SpectraMetadataFiles&);
+
+/**
  * From this many spectra on, the spectrum metadata readers above attach
  * precursors and selected ions in four contiguous index ranges, three of them
- * on threads of their own; below it, in one range on the calling thread.  The
- * result is the same either way.
+ * on threads of their own, and the scans in the same four ranges on four more
+ * threads; below it, the precursors and ions in one range on the calling
+ * thread and the scans on one thread beside it.  The result is the same
+ * either way.
  */
 inline constexpr std::size_t kParallelAttachMinSpectra = 1024;
 

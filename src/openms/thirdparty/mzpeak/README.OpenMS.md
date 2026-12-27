@@ -1,10 +1,17 @@
 # Vendored mzPeak C++ library
 
 Source: https://github.com/okohlbacher/mzpeak-openms, branch `trunk`, commit
-`1d487a3a22be18d1e5fe9cf5f04517ceced7fd59` (2 Oct 2026), a fork of the upstream
-https://github.com/OpenMS/mzpeak (`trunk`, `d70ce3ac21ff885efb23bb3b49f148907e7a5e3b`,
-14 Sep 2026, the fork's merge base; the fork is 266 commits ahead, upstream has no
-commits the fork lacks). License: BSD-3-Clause (`LICENSE`); the third-party notes of the
+`a740241433f7e33b6d48703b04a8f7008ce826ff` (16 Dec 2026), a fork of
+https://github.com/OpenMS/mzpeak. The pinned revision shares upstream base
+`d70ce3ac21ff885efb23bb3b49f148907e7a5e3b` and predates six upstream commits
+through `abba612` (25 Nov 2026). The later fork merge `14c18d6` integrates
+that history while retaining the fork's per-reader Parquet handles, StatsIndex
+planner and bulk metadata cache. This pin does not include that merge.
+Upstream `0777091` changes the separate Plan implementation. The fork already
+checks for missing page indexes and falls back to scanning when statistics
+cannot exclude a row group. Keep the local planner fixes below.
+
+License: BSD-3-Clause (`LICENSE`); the third-party notes of the
 library are in `THIRD_PARTY.upstream.md`.
 
 The library implements the mzPeak format of HUPO-PSI (https://github.com/HUPO-PSI/mzPeak):
@@ -21,6 +28,20 @@ the OpenMS interface.
 
 ## Local changes (keep when updating)
 
+- Spectrum type (OpenMS #11259) is present in both trees. In OpenMS,
+  `include/mzpeak/writer.h` places `SpectrumData::spectrum_type` after
+  `filter_string` and before `polarity`. The fork appends it after `precursors`.
+  In `include/mzpeak/util/parquet_writer.h`, OpenMS appends it after the local
+  mobility and filter fields of `SpectrumMetaRow`. Keep the positional initializer
+  in `src/writer.cpp` in the same order. Several fields are optional strings, so
+  the compiler cannot detect a swap. OpenMS lists the type **after** representation
+  in both mass spectrum mappings, whereas the fork lists it **before**.
+- Scan filter string: `include/mzpeak/writer.h`, `include/mzpeak/util/parquet_writer.h`,
+  `src/writer.cpp` and `src/util/parquet_writer.cpp` carry `filter_string` into the
+  scans table. `include/mzpeak/spectrum_metadata.h` and `src/util/metadata_model.cpp`
+  retain it at `MetadataDetail::Full` (and at `MetadataDetail::Deferred`, through
+  `SpectrumExtras::fill()`).
+- `src/util/manager.cpp`: use `major_version` to avoid the glibc `major()` macro.
 - `src/util/numpress.cpp`: includes `OpenMS/FORMAT/MSNUMPRESS/MSNumpress.h` (the copy that
   libOpenMS compiles) instead of the meson subproject's `MSNumpress.hpp`.
 - `src/util/planner.cpp`: the unused `#include <print>` is dropped (libstdc++ 13 has no
@@ -73,11 +94,95 @@ the OpenMS interface.
   declaration over a 32-bit column read past the buffer, the reverse gave wrong values). `src/util/numpress.cpp`
   rejects SLOF data whose length is not 8 + 2n bytes (OpenMS' `MSNumpress::decodeSlof` wrote one value past its
   output for an odd length).
+- Reader speed, same output (`src/util/metadata_model.cpp`): the columns of a CV-parameter list, its items and value
+  arms, the term markers and the promoted activation columns are resolved once per facet (`CvParamList`,
+  `CvParamItems`, `TermMarkers`, `ActivationColumns`), not per row or per item, and so are the scan windows' columns;
+  `format_double_canonical` formats finite values with `std::to_chars(general, 17)` (the characters of the former
+  `std::ostringstream` at precision 17 in the classic locale); the scan pass runs in the four index ranges of the
+  precursor pass, on four threads of its own. PASS 1 (the spectrum rows) runs in row ranges as well, four from
+  `kParallelAttachMinSpectra` rows of a facet on (as the precursor pass), each on a thread of its own:
+  `IndexMap::grow()` adds a facet's rows as entries that the ranges fill in place, and `IndexMap::erase_flagged()`
+  drops the entries of the rows they skip, so that the map keeps the order of a row-by-row append
+  (`include/mzpeak/util/index_map.h`, both new). These threads, those of the facet reads, the scan pass and the
+  precursor pass, and those of `read_spectrum_extras()` are started by `async_or_deferred()`, which runs a part on the
+  calling thread (deferred to its `get()`) when no thread can be started: `std::launch::async` alone threw
+  `std::system_error` under a process or cgroup thread limit, and the open failed.
+- CV parameter values as text (`src/util/metadata_model.cpp`, `src/run_metadata.cpp`): `format_double_canonical` no
+  longer trims trailing zeros after `to_chars(general, 17)`, which (as `%.17g`) drops them itself; the trim cut
+  exponents that end in 0 (1.25e+20 became "1.25e+2", 1.5e-10 "1.5e-1"). The JSON numbers of the run metadata's CV
+  parameters are formatted with `std::format("{:f}")` instead of `std::to_string()`: the same characters as the latter
+  in the C locale, but always with '.' as the decimal point (a decimal comma in the C locale gave "2,500000").
+- Chunked-layout decode without Arrow objects per chunk: `Decoders::Flattened` (`include/mzpeak/util/decoders.h`) reads
+  a chunk straight from the list's child array (values buffer and validity bitmap) when its transformer describes the
+  chunk with `raw_step()` (`Decoders::RawStep`: as is, start value prepended, or delta decoded as
+  `Algorithm::null_delta_decode` does), instead of a `value_slice()`, a builder on the default pool and a new array
+  per chunk; `Decoders::visit_rows()` visits the list without slicing it, and `guess_array_length()`
+  (`src/util/decoders.cpp`) takes `value_length()`. `Transformer::Primary::Decoder` (no compression, delta;
+  `include/mzpeak/data/transformer/primary.h`) and `Transformer::Secondary::Decoder` (no transform, zero-intensity
+  transforms; `include/mzpeak/data/transformer/secondary.h`, which now includes `mzpeak/util/decoders.h`) offer
+  `raw_step()`, and `include/mzpeak/data/encoding.h` checks with a `static_assert` that both do for arithmetic value
+  types; Numpress, grid rows, and chunks with nulls under null marking (whose decoder maps the decoded chunk) keep the
+  Arrow path. Same values, in the same order, with the same null decoder calls.
+- `Spectra::metadata_map()` (`include/mzpeak/spectra.h`): the shared metadata map, so that a caller reads a
+  spectrum's metadata without making a `Spectrum` (and without a reader per thread for a metadata-only pass).
+- `MetadataDetail::Deferred` and `SpectrumExtras` (`include/mzpeak/spectrum_metadata.h`, `include/mzpeak/index.h`,
+  `include/mzpeak/util/{metadata_model,manager}.h`, `include/mzpeak/metadata/table.h`, `src/index.cpp`,
+  `src/util/{metadata_model,manager}.cpp`, `src/metadata/table.cpp`): a map with Lean's fields plus the scan windows
+  and the auxiliary arrays, whose records name the rows of their Full-only fields (`deferred_row`,
+  `deferred_scan_row`); `Index::spectrum_extras()` reads those columns once per archive (only those) and
+  `SpectrumExtras::fill()` gives a record what Full gives it, with the Full path's readers. A facet nested in the
+  primary table is read as at Full.
+- `SpectraParts` and `Index::spectra(detail, parts, source)` (`include/mzpeak/spectrum_metadata.h`,
+  `include/mzpeak/index.h`, `src/index.cpp`): a reader that keeps only the peak members open, for per-thread readers
+  that read the shared map; `Spectrum` no longer holds the metadata `Table` it never read (`include/mzpeak/spectrum.h`,
+  `src/spectrum.cpp`, `src/spectra.cpp`).
+- `read_spectrum_extras()` (`src/util/metadata_model.cpp`) reads the extras' members (primary parameters, scans,
+  precursors, selected ions) at the same time, each on a thread of its own; members that are the same Parquet reader
+  are read one after another. Same extras.
+- `DecodePool::Reallocate()` (`src/util/decode_pool.cpp`, `include/mzpeak/util/decode_pool.h`): on Linux a block of
+  2 MB or more that changes class is resized with `mremap()` (grown with `MREMAP_MAYMOVE`, the kernel picks the
+  place) instead of being copied into a new block; the copy stays as the fallback and on other systems.
 - `src/boost_json_src.cpp` (new): Boost.JSON compiled header-only, so libOpenMS links no
   compiled Boost library.
+- `#include <cstdint>` in the 18 headers under `include/mzpeak/` that use the fixed-width integer types
+  (`uint64_t`, `uint8_t`, ...) without including it; they relied on other standard headers to pull it in, which
+  libstdc++ of GCC 16 no longer does (`src/metadata/scans.cpp`, `src/metadata/spectrum.cpp` failed to compile).
+  Also proposed for the fork; drop this entry when an update brings it.
 - `sources.cmake`, `CMakeLists.txt`, this file.
 
 ## Updating
 
-Copy `include/` and `src/` from the library, re-apply the changes above, regenerate
-`sources.cmake` from the `lib_sources` list of its `meson.build`, and record the commit here.
+Before refreshing, capture the complete local changes relative to the **currently
+pinned** fork revision. Use an empty temporary directory outside both repositories.
+Set `fork` to the absolute path of the fork checkout, `vendor` to this directory,
+`pin` to the commit above and `next` to the proposed revision. In the fork checkout, fetch the upstream repository
+as `upstream` and check `git log "$pin"..upstream/trunk -- include src` and
+`git diff "$pin" "$next" -- include src` before applying any changes.
+
+```sh
+set -eu
+mkdir base local fresh
+git -C "$fork" archive "$pin" include src | tar -xf - -C base
+cp -R "$vendor/include" "$vendor/src" local/
+git diff --no-index --binary base local >openms.patch || test $? = 1
+git -C "$fork" archive "$next" include src | tar -xf - -C fresh
+if test -s openms.patch; then
+  grep '^diff --git' openms.patch
+  (cd fresh && git apply -p2 ../openms.patch)
+fi
+diff -ru local fresh
+```
+
+With `next=$pin` the final diff must be empty. This checks the recipe only.
+Compare every patch path and hunk with the list above. For a new revision,
+review the final diff (exit 1 indicates differences). If application fails,
+start from the clean new archive and port only the remaining local changes,
+file by file. A three-way merge from the old `1d487a3` pin can silently add
+a second type mapping on the other side of the representation entry.
+Verify exactly one MS:1000559 mapping per spectrum table in
+`spectra_index_json()` and `build_run_members()` (including a separate
+wavelength mapping). Check `metadata_row()` against the struct field order
+before replacing the vendored trees. Regenerate `sources.cmake` from `lib_sources` in
+`meson.build` if needed. Update the pin and local changes here. Run the fork's
+`run_writer` test and OpenMS `MzPeakFile_test` with mzPeak enabled, including
+the SRM, unknown and unmapped spectrum type checks.

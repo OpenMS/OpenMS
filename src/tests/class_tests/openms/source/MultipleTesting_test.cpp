@@ -328,6 +328,52 @@ START_SECTION(template<class T> std::vector<double> pEmp(const std::vector<T>&, 
 }
 END_SECTION
 
+START_SECTION("edge cases: ties, single lambda, integral PEPs, NaN and ties in lfdr")
+{
+  // pEmp with ties within stat and between stat and stat0 (stable descending argsort, 'average' ranks)
+  auto pe = pEmp<double>(std::vector<double>{3.0, 1.0, 2.0, 2.0}, std::vector<double>{2.5, 0.5, 2.0});
+  TEST_EQUAL(pe.size(), 4)
+  TEST_REAL_SIMILAR(pe[0], 1.0 / 3.0) // clamped to 1/m0
+  TEST_REAL_SIMILAR(pe[1], 2.0 / 3.0)
+  TEST_REAL_SIMILAR(pe[2], 1.0 / 3.0)
+  TEST_REAL_SIMILAR(pe[3], 1.0 / 3.0)
+
+  // computeModelFDR for an integral type (no NaN check) with ties
+  auto fi = computeModelFDR<int>(std::vector<int>{2, 1, 2});
+  TEST_EQUAL(fi.size(), 3)
+  TEST_REAL_SIMILAR(fi[0], 5.0 / 3.0)
+  TEST_REAL_SIMILAR(fi[1], 1.0)
+  TEST_REAL_SIMILAR(fi[2], 5.0 / 3.0)
+
+  // pi0Est with a single lambda: no smoothing, pi0_lambda holds the clamped estimate
+  auto single = MultipleTesting::pi0Est(std::vector<double>{0.1, 0.2, 0.6, 0.9}, std::vector<double>{0.2});
+  TEST_REAL_SIMILAR(single.pi0, 0.9375)
+  TEST_EQUAL(single.pi0_lambda.size(), 1)
+  TEST_REAL_SIMILAR(single.pi0_lambda[0], 0.9375)
+  TEST_FALSE(single.pi0_smooth)
+  auto single_clamped = MultipleTesting::pi0Est(std::vector<double>{0.1, 0.6, 0.7, 0.9}, std::vector<double>{0.5});
+  TEST_EQUAL(single_clamped.pi0, 1.0)
+  TEST_EQUAL(single_clamped.pi0_lambda[0], 1.0)
+
+  // lfdr with tied p-values and a NaN: NaN stays at its slot, ties get equal values,
+  // and with monotone = true lfdr is non-decreasing in p
+  const double NaN = std::numeric_limits<double>::quiet_NaN();
+  const std::vector<double> pv = {0.5, 0.01, NaN, 0.5, 0.02, 0.9, 0.01, 0.3, 0.05, 0.7, 0.001, 0.2};
+  for (auto transf : {MultipleTesting::LfdrTransform::Probit, MultipleTesting::LfdrTransform::Logit})
+  {
+    auto lf = MultipleTesting::lfdr(pv, 0.8, true, true, transf);
+    TEST_EQUAL(lf.size(), pv.size())
+    TEST_TRUE(std::isnan(lf[2]))
+    TEST_EQUAL(lf[0], lf[3])
+    TEST_EQUAL(lf[1], lf[6])
+    std::vector<std::size_t> idx;
+    for (std::size_t i = 0; i < pv.size(); ++i) if (i != 2) idx.push_back(i);
+    std::stable_sort(idx.begin(), idx.end(), [&](std::size_t a, std::size_t b) { return pv[a] < pv[b]; });
+    for (std::size_t k = 1; k < idx.size(); ++k) { TEST_TRUE(lf[idx[k - 1]] <= lf[idx[k]]) }
+  }
+}
+END_SECTION
+
 START_SECTION(std::vector<double> qValue(const std::vector<double>&, double, bool))
 {
   std::vector<double> p = {0.01, 0.02, 0.03};

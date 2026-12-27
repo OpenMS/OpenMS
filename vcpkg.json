@@ -51,6 +51,7 @@
     "libsvm",
     { "name": "libxml2", "version>=": "2.13.5" },
     "libzip",
+    "roaring",
     "zlib",
     "zstd"
   ],
@@ -131,6 +132,14 @@
       "dependencies": [
         {
           "name": "openms-thermo-bridge"
+        }
+      ]
+    },
+    "tdl": {
+      "description": "Take yaml-cpp, needed by TDL (-DENABLE_TDL=ON, CWL support), from vcpkg instead of fetching it.",
+      "dependencies": [
+        {
+          "name": "yaml-cpp"
         }
       ]
     },

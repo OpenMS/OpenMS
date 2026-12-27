@@ -10,7 +10,9 @@
 
 #include <OpenMS/CONCEPT/Types.h>
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
+#include <OpenMS/IMAGING/MSImagingTypes.h>
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -25,6 +27,11 @@ namespace OpenMS
     is reusable as a bare footprint (e.g. a microscopy annotation). Construct
     via the rectangle() / fromMask() factories. Coordinates are zero-based and
     bounding boxes are inclusive on both ends.
+
+    A region can carry the raster stamp of the raster it was made for
+    (MSImagingGeometry::getRasterStamp()). A function that takes an experiment and a
+    stamped region throws Exception::InvalidValue when the stamp differs from the
+    experiment's raster; an unstamped region is not checked.
   */
 class OPENMS_DLLAPI MSImagingRegion final
 {
@@ -44,10 +51,12 @@ public:
     @param[in] min_y Top row (inclusive, zero-based).
     @param[in] max_x Rightmost column (inclusive, zero-based).
     @param[in] max_y Bottom row (inclusive, zero-based).
+    @param[in] stamp The raster the region is made for, or nothing for an unstamped region.
     @return A region with Shape::Rectangle.
     @throws Exception::InvalidValue if @p max_x < @p min_x or @p max_y < @p min_y.
   */
-  static MSImagingRegion rectangle(Size id, const std::string& name, UInt min_x, UInt min_y, UInt max_x, UInt max_y);
+  static MSImagingRegion rectangle(Size id, const std::string& name, UInt min_x, UInt min_y, UInt max_x, UInt max_y,
+                                   std::optional<RasterStamp> stamp = std::nullopt);
 
   /**
     @brief Creates a masked region from a row-major bitmask over a bounding box.
@@ -61,11 +70,14 @@ public:
     @param[in] width    Bounding box width in pixels.
     @param[in] height   Bounding box height in pixels.
     @param[in] mask     Row-major bitmask (true = inside), size == width * height.
+    @param[in] stamp    The raster the region is made for, or nothing for an unstamped region.
     @return A region with Shape::Mask.
     @throws Exception::InvalidValue if @p width or @p height is 0, if
-            @p mask.size() != width * height, or if @p mask is all-false.
+            @p mask.size() != width * height, if @p mask is all-false, or if the last
+            column or row of the bounding box (origin + size - 1) is not representable as UInt.
   */
-  static MSImagingRegion fromMask(Size id, const std::string& name, UInt origin_x, UInt origin_y, UInt width, UInt height, std::vector<bool> mask);
+  static MSImagingRegion fromMask(Size id, const std::string& name, UInt origin_x, UInt origin_y, UInt width, UInt height, std::vector<bool> mask,
+                                  std::optional<RasterStamp> stamp = std::nullopt);
 
   /// @brief Region name.
   /// @return Reference to the stored name.
@@ -84,7 +96,9 @@ public:
     @brief Tests whether this region's footprint geometrically overlaps @p other.
 
     Symmetric and independent of any acquired pixels: returns true iff some
-    global coordinate lies inside both footprints.
+    global coordinate lies inside both footprints. Two rectangles are compared by their bounds; otherwise
+    the cells of the intersection of the two bounding boxes are visited, at most the number of cells
+    of the smaller mask (its getMask().size()).
     @param[in] other The other region.
     @return true if the footprints share at least one coordinate.
   */
@@ -111,20 +125,30 @@ public:
   /// @return max y.
   UInt getMaxY() const;
 
-  /// @brief Bounding box width in pixels (max_x - min_x + 1).
+  /// @brief Bounding box width in pixels (max_x - min_x + 1), computed in 64 bit: up to 2^32.
   /// @return Bounding box width.
-  UInt getBBoxWidth() const;
-  /// @brief Bounding box height in pixels (max_y - min_y + 1).
+  Size getBBoxWidth() const;
+  /// @brief Bounding box height in pixels (max_y - min_y + 1), computed in 64 bit: up to 2^32.
   /// @return Bounding box height.
-  UInt getBBoxHeight() const;
+  Size getBBoxHeight() const;
 
   /// @brief Bbox-local row-major bitmask; empty for a Rectangle.
   /// @return Reference to the mask (branch on getShape() before use).
   const std::vector<bool>& getMask() const;
 
-  /// @brief Number of pixels inside the region.
-  /// @return Bounding-box area for a Rectangle, set-bit count (popcount) for a Mask.
+  /**
+    @brief Number of pixels inside the region.
+
+    Computed in 64 bit. Every area fits Size except that of a rectangle spanning the whole UInt
+    range on both axes (2^32 x 2^32 = 2^64), which throws.
+    @return Bounding-box area for a Rectangle, set-bit count (popcount) for a Mask.
+    @throws Exception::InvalidValue for a rectangle of 2^32 x 2^32 pixels.
+  */
   Size area() const;
+
+  /// @brief The raster the region was made for.
+  /// @return The stamp, or nothing for an unstamped region.
+  std::optional<RasterStamp> getRasterStamp() const;
 
 private:
   Size id_ {0};
@@ -135,5 +159,6 @@ private:
   UInt min_y_ {0};
   UInt max_x_ {0};
   UInt max_y_ {0};
+  std::optional<RasterStamp> stamp_;
 };
 } // namespace OpenMS

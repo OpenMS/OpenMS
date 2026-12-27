@@ -123,7 +123,9 @@ namespace OpenMS::OpenDIA
     The number of rounds is fixed in advance (`rounds`). No round is chosen by its target count: such a choice would
     select on the statistic that gives the reported q-values. Only a degenerate round stops the chain at the round
     before: no positives or negatives, or a fold whose model has no split, no training rows, or one score for every
-    held-out row. The models are cross-fitted (a fold's model never trains on that fold's rows), but the chain is not
+    held-out row. A fold that had targets at q <= positive_q before a round and has none after it (a held-out failure
+    of its model) keeps its scores of the round before. The other folds go on. The models are
+    cross-fitted (a fold's model never trains on that fold's rows), but the chain is not
     nested: from round 2 on, the labels of the other folds come from models that trained on this fold's rows. Thus a
     fold's model depends on its own decoys through the other folds' labels.
 

@@ -69,9 +69,9 @@ namespace OpenMS
       from PeptideIdentification::isHigherScoreBetter()). Decoys are hits with target_decoy "decoy". With a single class,
       nothing is annotated.
 
-      @param ids Identifications
-      @param class_of The class of a hit
-      @param use_all_hits Use all hits, not only the best hit of each identification
+      @param[in,out] ids Identifications
+      @param[in] class_of The class of a hit
+      @param[in] use_all_hits Use all hits, not only the best hit of each identification
       @return The classes, largest first
     */
     static std::vector<ClassSummary> annotateClassQValues(PeptideIdentificationList& ids,

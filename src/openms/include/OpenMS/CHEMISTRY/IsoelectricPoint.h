@@ -60,9 +60,9 @@ namespace OpenMS
   public:
 
     /// @brief Computes the net charge of an amino acid sequence at a given pH
-    /// @param seq The amino acid sequence
-    /// @param pH The pH value at which to compute the charge
-    /// @param scale The pKa scale to use (default: Lehninger)
+    /// @param[in] seq The amino acid sequence
+    /// @param[in] pH The pH value at which to compute the charge
+    /// @param[in] scale The pKa scale to use (default: Lehninger)
     /// @return The net charge of the peptide at the given pH
     /// @throw Exception::InvalidValue if the sequence is empty
     static double computeCharge(
@@ -71,9 +71,9 @@ namespace OpenMS
       ProteomicsPkaScale scale = ProteomicsPkaScale::LEHNINGER);
 
     /// @brief Computes the isoelectric point (pI) of an amino acid sequence via bisection
-    /// @param seq The amino acid sequence
-    /// @param scale The pKa scale to use (default: Lehninger)
-    /// @param tolerance The convergence tolerance for the bisection (default: 1e-4)
+    /// @param[in] seq The amino acid sequence
+    /// @param[in] scale The pKa scale to use (default: Lehninger)
+    /// @param[in] tolerance The convergence tolerance for the bisection (default: 1e-4)
     /// @return The isoelectric point (pH where net charge ≈ 0)
     /// @throw Exception::InvalidValue if the sequence is empty
     static double computePI(

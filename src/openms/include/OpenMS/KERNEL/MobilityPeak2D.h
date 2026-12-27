@@ -14,6 +14,7 @@
 
 #include <iosfwd>
 #include <functional>
+#include <tuple>
 
 namespace OpenMS
 {
@@ -192,6 +193,7 @@ namespace OpenMS
     ///@}
 
     /// Equality operator
+    /// (std::tie rather than `= default`, which would trigger -Wfloat-equal in client code; see #8045)
     bool operator==(const MobilityPeak2D & rhs) const
     {
       return std::tie(intensity_, position_) == std::tie(rhs.intensity_, rhs.position_);
@@ -305,8 +307,6 @@ namespace OpenMS
       }
     };
     ///@}
-
-    friend OPENMS_DLLAPI std::ostream & operator<<(std::ostream & os, const MobilityPeak2D & point);
 
 protected:
     /// The data point position

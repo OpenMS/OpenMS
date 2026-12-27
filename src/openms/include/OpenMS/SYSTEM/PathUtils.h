@@ -91,6 +91,28 @@ namespace OpenMS
   namespace PathUtils
   {
     /**
+      @brief std::fopen() for a std::filesystem::path (e.g. from to_path()).
+
+      On Windows the file is opened via its UTF-16 name (_wfopen), so every character works, and so
+      does a path in the extended-length form (`\\?\C:\...`), which may be longer than MAX_PATH.
+      Elsewhere it is std::fopen() of the native (UTF-8) name.
+
+      @param[in] file The path to open
+      @param[in] mode The std::fopen() mode string (ASCII)
+      @return The opened stream, or nullptr on failure (errno is set)
+    */
+    inline std::FILE* fopen(const std::filesystem::path& file, const char* mode)
+    {
+#ifdef _WIN32
+      const std::string mode_narrow(mode);
+      const std::wstring mode_wide(mode_narrow.begin(), mode_narrow.end()); // mode strings are ASCII
+      return ::_wfopen(file.c_str(), mode_wide.c_str());
+#else
+      return std::fopen(file.c_str(), mode);
+#endif
+    }
+
+    /**
       @brief std::fopen() for a UTF-8 encoded file name.
 
       On Windows, std::fopen() interprets the name in the ANSI code page, so a file whose name
@@ -103,13 +125,18 @@ namespace OpenMS
     */
     inline std::FILE* fopen(const std::string& file, const char* mode)
     {
-#ifdef _WIN32
-      const std::string mode_narrow(mode);
-      const std::wstring mode_wide(mode_narrow.begin(), mode_narrow.end()); // mode strings are ASCII
-      return ::_wfopen(to_path(file).c_str(), mode_wide.c_str());
-#else
-      return std::fopen(file.c_str(), mode);
-#endif
+      return fopen(to_path(file), mode);
+    }
+
+    /**
+      @brief std::fopen() for a UTF-8 encoded C string: the same as the std::string overload.
+
+      Without it, a C string would match the std::string and the std::filesystem::path overload
+      equally well (an ambiguous call).
+    */
+    inline std::FILE* fopen(const char* file, const char* mode)
+    {
+      return fopen(std::string(file), mode);
     }
 
     /**

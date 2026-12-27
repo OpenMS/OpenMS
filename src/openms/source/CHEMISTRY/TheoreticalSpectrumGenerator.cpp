@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/CHEMISTRY/TheoreticalSpectrumGenerator.h>
+#include "SatelliteIonHelpers.h"
 
 #include <OpenMS/CHEMISTRY/ISOTOPEDISTRIBUTION/CoarseIsotopePatternGenerator.h>
 #include <OpenMS/CHEMISTRY/ISOTOPEDISTRIBUTION/FineIsotopePatternGenerator.h>
@@ -15,12 +16,129 @@
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CHEMISTRY/ResidueDB.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
-#include <OpenMS/CONCEPT/RAIICleanup.h>
+
+#include <algorithm>
+
+#include <array>
 
 using namespace std;
 
 namespace OpenMS
 {
+  namespace
+  {
+    /// A side-chain loss of a satellite ion: its mzPAF subtype label, formula and monoisotopic mass
+    struct SatelliteLoss
+    {
+      std::string label; ///< 'a' or 'b' for the two d and w ions of Ile and Thr ('a' is the heavier ion), else empty
+      EmpiricalFormula formula;
+      double mass;
+    };
+    using SatelliteLosses = std::vector<SatelliteLoss>;
+
+    /// The losses of a cleavage residue: none (no peak), one, or for the d and w ions of Ile and Thr two
+    SatelliteLosses computeSatelliteLosses(const Residue& residue, bool v_ion)
+    {
+      SatelliteLosses out;
+      if (v_ion)
+      {
+        if (residue.hasVLoss())
+        {
+          const EmpiricalFormula loss = residue.getVLossFormula();
+          out.push_back({"", loss, loss.getMonoWeight()});
+        }
+        return out;
+      }
+      if (!residue.hasSatelliteLoss()) return out;
+      const EmpiricalFormula loss_a = residue.getSatelliteLossFormula('a');
+      const EmpiricalFormula loss_b = residue.getSatelliteLossFormula('b');
+      if (loss_a == loss_b)
+      {
+        out.push_back({"", loss_a, loss_a.getMonoWeight()});
+      }
+      else
+      {
+        out.push_back({"a", loss_a, loss_a.getMonoWeight()});
+        out.push_back({"b", loss_b, loss_b.getMonoWeight()});
+      }
+      return out;
+    }
+
+    /// The losses of a cleavage residue, computed once for the unmodified residues of ResidueDB (the residues of
+    /// unmodified positions in an AASequence) and on the fly, into @p scratch, for any other residue
+    const SatelliteLosses& satelliteLosses(const Residue& residue, bool v_ion, SatelliteLosses& scratch)
+    {
+      struct Entry
+      {
+        const Residue* residue = nullptr;
+        SatelliteLosses d_w;
+        SatelliteLosses v;
+      };
+      static const std::array<Entry, 128> cache = []
+      {
+        std::array<Entry, 128> entries;
+        const ResidueDB* db = ResidueDB::getInstance();
+        for (unsigned char code = 1; code < 128; ++code)
+        {
+          const Residue* r = db->getResidue(code);
+          if (r != nullptr) entries[code] = {r, computeSatelliteLosses(*r, false), computeSatelliteLosses(*r, true)};
+        }
+        return entries;
+      }();
+      const std::string& code = residue.getOneLetterCode();
+      const unsigned char key = code.empty() ? 0 : static_cast<unsigned char>(code[0]);
+      if (key < 128 && cache[key].residue == &residue) return v_ion ? cache[key].v : cache[key].d_w;
+      scratch = computeSatelliteLosses(residue, v_ion); // modified or user-defined residue
+      return scratch;
+    }
+
+    /// Isotope distribution of a protonated ion (formula + charge * H, made neutral); empty for isotope_model 0.
+    IsotopeDistribution protonatedIsotopes(EmpiricalFormula formula, Int charge, Int isotope_model, Int max_isotope, double max_isotope_probability)
+    {
+      // manually compute correct sum formula (instead of using built-in assumption of hydrogen adduct)
+      formula += EmpiricalFormula("H") * charge;
+      formula.setCharge(0);
+      IsotopeDistribution dist;
+      if (isotope_model == 1)
+      {
+        dist = formula.getIsotopeDistribution(CoarseIsotopePatternGenerator(max_isotope));
+      }
+      else if (isotope_model == 2)
+      {
+        dist = formula.getIsotopeDistribution(FineIsotopePatternGenerator(max_isotope_probability));
+      }
+      return dist;
+    }
+
+    /// Cache the names of all residue losses of @p peptide (plus terminal H2O/NH3 losses if requested).
+    void cacheLossNames(std::map<EmpiricalFormula, std::string>& formula_str_cache, const AASequence& peptide, bool add_term_losses)
+    {
+      auto add = [&formula_str_cache](const EmpiricalFormula& formula) {
+        std::string& loss_name = formula_str_cache[formula];
+        if (loss_name.empty())
+        {
+          loss_name = formula.toString();
+        }
+      };
+      for (const auto& p : peptide)
+      {
+        for (const auto& formula : p.getLossFormulas()) add(formula);
+      }
+      if (add_term_losses)
+      {
+        add(EmpiricalFormula("H2O"));
+        add(EmpiricalFormula("NH3"));
+      }
+    }
+
+    /// m/z of an isotope peak of an ion with @p charge protons, whose isotope distribution was computed from the
+    /// neutral sum formula including @p charge H atoms: the electrons of these H atoms are not part of the ion.
+    /// (Matches the non-isotope path, which adds protons via getMonoWeight(type, charge).)
+    double isotopeMZ_(double mass_with_h_atoms, int charge)
+    {
+      return (mass_with_h_atoms - charge * Constants::ELECTRON_MASS_U) / charge;
+    }
+  } // namespace
 
   TheoreticalSpectrumGenerator::TheoreticalSpectrumGenerator() :
     DefaultParamHandler("TheoreticalSpectrumGenerator")
@@ -82,6 +200,16 @@ namespace OpenMS
     defaults_.setValue("add_zp2_ions", "false", "Add peaks of z+2-radical cations (also [z+2H]*^{2+} or simply z') to the spectrum (often observed in ExD esp. with higher precursor charges >3 and smaller z-ions.)");
     defaults_.setValidStrings("add_zp2_ions", {"true","false"});
 
+    // satellite ions: side-chain losses at the residue of the cleavage site
+    defaults_.setValue("add_d_ions", "false", "Add peaks of d-ions to the spectrum: a-ions plus H minus a partial side-chain loss from their C-terminal residue (seen e.g. in EThcD, HECD, EAD and UVPD). Ile and Thr give two d-ions each (da and db).");
+    defaults_.setValidStrings("add_d_ions", {"true","false"});
+
+    defaults_.setValue("add_v_ions", "false", "Add peaks of v-ions to the spectrum: y-ions with complete loss of the side chain of their N-terminal residue (seen e.g. in high-energy CID and UVPD)");
+    defaults_.setValidStrings("add_v_ions", {"true","false"});
+
+    defaults_.setValue("add_w_ions", "false", "Add peaks of w-ions to the spectrum: z+1-ions with partial loss of the side chain of their N-terminal residue (seen e.g. in ETD, ECD, EThcD and EAD; they distinguish Leu from Ile). Ile and Thr give two w-ions each (wa and wb).");
+    defaults_.setValidStrings("add_w_ions", {"true","false"});
+
     // intensity options of the ions
     defaults_.setValue("y_intensity", 1.0, "Intensity of the y-ions");
     defaults_.setMinFloat("y_intensity", 0.0);
@@ -95,6 +223,12 @@ namespace OpenMS
     defaults_.setMinFloat("x_intensity", 0.0);
     defaults_.setValue("z_intensity", 1.0, "Intensity of the z-ions");
     defaults_.setMinFloat("z_intensity", 0.0);
+    defaults_.setValue("d_intensity", 1.0, "Intensity of the d-ions");
+    defaults_.setMinFloat("d_intensity", 0.0);
+    defaults_.setValue("v_intensity", 1.0, "Intensity of the v-ions");
+    defaults_.setMinFloat("v_intensity", 0.0);
+    defaults_.setValue("w_intensity", 1.0, "Intensity of the w-ions");
+    defaults_.setMinFloat("w_intensity", 0.0);
 
     defaults_.setValue("relative_loss_intensity", 0.1, "Intensity of loss ions, in relation to the intact ion intensity");
     defaults_.setMinFloat("relative_loss_intensity", 0.0);
@@ -127,39 +261,11 @@ namespace OpenMS
     }
 
     MSSpectrum::Chunks chunks(spectrum);
-    PeakSpectrum::StringDataArray* ion_names;
-    PeakSpectrum::IntegerDataArray* charges;
-
-    bool charges_dynamic = false;
-    bool ion_names_dynamic = false;
-
-    // Assure memory is freed even if an exception occurs.
-    RAIICleanup _(
-      [&]
-        {
-          if (charges_dynamic) delete charges;
-          if (ion_names_dynamic) delete ion_names;
-        }
-    );
-
-    if (spectrum.getIntegerDataArrays().empty())
-    {
-      charges = new PeakSpectrum::IntegerDataArray();
-      charges_dynamic = true;
-    }
-    else
-    {
-      charges = &(spectrum.getIntegerDataArrays()[0]);
-    }
-    if (spectrum.getStringDataArrays().empty())
-    {
-      ion_names = new PeakSpectrum::StringDataArray();
-      ion_names_dynamic = true;
-    }
-    else
-    {
-      ion_names = &(spectrum.getStringDataArrays()[0]);
-    }
+    // write into the spectrum's first data arrays if present, otherwise into local ones (moved in below if add_metainfo_)
+    PeakSpectrum::IntegerDataArray local_charges;
+    PeakSpectrum::StringDataArray local_ion_names;
+    PeakSpectrum::IntegerDataArray* charges = spectrum.getIntegerDataArrays().empty() ? &local_charges : &spectrum.getIntegerDataArrays()[0];
+    PeakSpectrum::StringDataArray* ion_names = spectrum.getStringDataArrays().empty() ? &local_ion_names : &spectrum.getStringDataArrays()[0];
     ion_names->setName(Constants::UserParam::IonNames);
     charges->setName("Charges");
 
@@ -173,6 +279,9 @@ namespace OpenMS
       if (add_z_ions_) addPeaks_(spectrum, peptide, *ion_names, *charges, chunks, Residue::ZIon, z);
       if (add_zp1_ions_) addPeaks_(spectrum, peptide, *ion_names, *charges, chunks, Residue::Zp1Ion, z);
       if (add_zp2_ions_) addPeaks_(spectrum, peptide, *ion_names, *charges, chunks, Residue::Zp2Ion, z);
+      if (add_d_ions_) addSatellitePeaks_(spectrum, peptide, *ion_names, *charges, chunks, Residue::DIon, z);
+      if (add_v_ions_) addSatellitePeaks_(spectrum, peptide, *ion_names, *charges, chunks, Residue::VIon, z);
+      if (add_w_ions_) addSatellitePeaks_(spectrum, peptide, *ion_names, *charges, chunks, Residue::WIon, z);
     }
 
     if (add_internal_fragments_)
@@ -272,7 +381,7 @@ namespace OpenMS
                                                            const AASequence& peptide, Int min_charge, Int max_charge) const
   {
     if (add_isotopes_ || add_losses_ || add_internal_fragments_ || add_precursor_peaks_ || add_abundant_immonium_ions_
-        || !sort_by_position_ || peptide.size() < 2)
+        || add_d_ions_ || add_v_ions_ || add_w_ions_ || !sort_by_position_ || peptide.size() < 2)
     {
       return false;
     }
@@ -465,81 +574,30 @@ namespace OpenMS
 
   void TheoreticalSpectrumGenerator::addAbundantImmoniumIons_(PeakSpectrum& spectrum, const AASequence& peptide, DataArrays::StringDataArray& ion_names, DataArrays::IntegerDataArray& charges) const
   {
-    // Proline immonium ion (C4H8N)
-    if (peptide.has(*ResidueDB::getInstance()->getResidue('P')))
+    // ascending in m/z, so the resulting chunk is sorted (see getSpectrum())
+    static const struct
     {
+      char residue;
+      const char* name;
+      double mz;
+    } immonium_ions[] = {
+      {'P', "iP+", 70.0656},    // Proline (C4H8N)
+      {'C', "iC+", 76.0221},    // Cysteine (C2H6NS)
+      {'L', "iL/I+", 86.09698}, // Iso/Leucine (same mass for immonium ion)
+      {'H', "iH+", 110.0718},   // Histidine (C5H8N3)
+      {'F', "iF+", 120.0813},   // Phenylalanine (C8H10N)
+      {'Y', "iY+", 136.0762},   // Tyrosine (C8H10NO)
+      {'W', "iW+", 159.0922}    // Tryptophan
+    };
+    for (const auto& ion : immonium_ions)
+    {
+      if (!peptide.has(*ResidueDB::getInstance()->getResidue(ion.residue))) continue;
       if (add_metainfo_)
       {
-        ion_names.emplace_back("iP+");
+        ion_names.emplace_back(ion.name);
         charges.push_back(1);
       }
-      spectrum.emplace_back(70.0656, 1.0f); // emplace_back(MZ, intensity)
-    }
-
-    // Cysteine (C2H6NS)
-    if (peptide.has(*ResidueDB::getInstance()->getResidue('C')))
-    {
-      if (add_metainfo_)
-      {
-        ion_names.emplace_back("iC+");
-        charges.push_back(1);
-      }
-      spectrum.emplace_back(76.0221, 1.0f);
-    }
-
-    // Iso/Leucin immonium ion (same mass for immonium ion)
-    if (peptide.has(*ResidueDB::getInstance()->getResidue('L')))
-    {
-      if (add_metainfo_)
-      {
-        ion_names.emplace_back("iL/I+");
-        charges.push_back(1);
-      }
-      spectrum.emplace_back(86.09698, 1.0f);
-    }
-
-    // Histidin immonium ion (C5H8N3)
-    if (peptide.has(*ResidueDB::getInstance()->getResidue('H')))
-    {
-      if (add_metainfo_)
-      {
-        ion_names.emplace_back("iH+");
-        charges.push_back(1);
-      }
-      spectrum.emplace_back(110.0718, 1.0f);
-    }
-
-    // Phenylalanin immonium ion (C8H10N)
-    if (peptide.has(*ResidueDB::getInstance()->getResidue('F')))
-    {
-      if (add_metainfo_)
-      {
-        ion_names.emplace_back("iF+");
-        charges.push_back(1);
-      }
-      spectrum.emplace_back(120.0813, 1.0f);
-    }
-
-    // Tyrosine immonium ion (C8H10NO)
-    if (peptide.has(*ResidueDB::getInstance()->getResidue('Y')))
-    {
-      if (add_metainfo_)
-      {
-        ion_names.emplace_back("iY+");
-        charges.push_back(1);
-      }
-      spectrum.emplace_back(136.0762, 1.0f);
-    }
-
-    // Tryptophan immonium ion
-    if (peptide.has(*ResidueDB::getInstance()->getResidue('W')))
-    {
-      if (add_metainfo_)
-      {
-        ion_names.emplace_back("iW+");
-        charges.push_back(1);
-      }
-      spectrum.emplace_back(159.0922, 1.0f);
+      spectrum.emplace_back(ion.mz, 1.0f); // emplace_back(MZ, intensity)
     }
   }
 
@@ -552,21 +610,19 @@ namespace OpenMS
                                                         Int charge,
                                                         double intensity) const
   {
-    // manually compute correct sum formula (instead of using built-in assumption of hydrogen adduct)
-    EmpiricalFormula f = ion.getFormula(res_type, charge) + EmpiricalFormula("H") * charge;
-    f.setCharge(0);
+    const std::string ion_name = std::string(Residue::residueTypeToIonLetter(res_type)) + StringUtils::toStr(ion.size());
+    addIsotopeCluster_(spectrum, ion.getFormula(res_type, charge), ion_name, ion_names, charges, charge, intensity);
+  }
 
-    IsotopeDistribution dist;
-    if (isotope_model_ == 1)
-    {
-      dist = f.getIsotopeDistribution(CoarseIsotopePatternGenerator(max_isotope_));
-    }
-    else if (isotope_model_ == 2)
-    {
-      dist = f.getIsotopeDistribution(FineIsotopePatternGenerator(max_isotope_probability_));
-    }
-
-    const std::string ion_name =std::string(Residue::residueTypeToIonLetter(res_type)) + StringUtils::toStr(ion.size());
+  void TheoreticalSpectrumGenerator::addIsotopeCluster_(PeakSpectrum& spectrum,
+                                                        const EmpiricalFormula& ion_formula,
+                                                        const std::string& ion_name,
+                                                        DataArrays::StringDataArray& ion_names,
+                                                        DataArrays::IntegerDataArray& charges,
+                                                        Int charge,
+                                                        double intensity) const
+  {
+    const IsotopeDistribution dist = protonatedIsotopes(ion_formula, charge, isotope_model_, max_isotope_, max_isotope_probability_);
 
     for (const auto& it : dist)
     {
@@ -576,7 +632,7 @@ namespace OpenMS
         ion_names.push_back(ion_name);
         charges.push_back(charge);
       }
-      spectrum.emplace_back(it.getMZ() / charge, intensity * it.getIntensity());
+      spectrum.emplace_back(isotopeMZ_(it.getMZ(), charge), intensity * it.getIntensity());
     }
   }
 
@@ -645,16 +701,7 @@ namespace OpenMS
       // see 74e2ce6761e4a273164b29b8be487
       // thanks to Chris and Sandro
       // check for negative element frequencies (might happen if losses are not allowed for specific ions)
-      bool negative_elements(false);
-      for (const auto& eit : loss_ion)
-      {
-        if (eit.second < 0)
-        {
-          negative_elements = true;
-          break;
-        }
-      }
-      if (negative_elements)
+      if (std::any_of(loss_ion.begin(), loss_ion.end(), [](const auto& element) { return element.second < 0; }))
       {
         continue;
       }
@@ -665,28 +712,14 @@ namespace OpenMS
 
       if (add_isotopes_)
       {
-        // manually compute correct sum formula (instead of using built-in assumption of hydrogen adduct)
-        loss_ion += EmpiricalFormula("H") * charge;
-        loss_ion.setCharge(0);
-
-        IsotopeDistribution dist;
-        if (isotope_model_ == 1)
-        {
-          dist = loss_ion.getIsotopeDistribution(CoarseIsotopePatternGenerator(max_isotope_));
-        }
-        else if (isotope_model_ == 2)
-        {
-          dist = loss_ion.getIsotopeDistribution(FineIsotopePatternGenerator(max_isotope_probability_));
-        }
-
-        for (const auto& iso : dist)
+        for (const auto& iso : protonatedIsotopes(loss_ion, charge, isotope_model_, max_isotope_, max_isotope_probability_))
         {
           if (add_metainfo_)
           {
             ion_names.push_back(ion_name);
             charges.push_back(charge);
           }
-          spectrum.emplace_back(iso.getMZ() / (double)charge, static_cast<float>(intensity * rel_loss_intensity_ * iso.getIntensity()));
+          spectrum.emplace_back(isotopeMZ_(iso.getMZ(), charge), static_cast<float>(intensity * rel_loss_intensity_ * iso.getIntensity()));
         }
       }
       else
@@ -720,50 +753,21 @@ namespace OpenMS
     std::map<EmpiricalFormula, std::string> formula_str_cache;
     if (add_losses_)
     {
-      for (auto& p : peptide)
-      {
-        for (auto& formula : p.getLossFormulas())
-        {
-          std::string& loss_name = formula_str_cache[formula];
-          if (loss_name.empty())
-          {
-            loss_name = formula.toString();
-          }
-        }
-      }
-      if (add_term_losses_)
-      {
-        {
-          auto formula = EmpiricalFormula("H2O");
-          std::string& loss_name = formula_str_cache[formula];
-          if (loss_name.empty())
-          {
-            loss_name = formula.toString();
-          }
-        }
-        {
-          auto formula = EmpiricalFormula("NH3");
-          std::string& loss_name = formula_str_cache[formula];
-          if (loss_name.empty())
-          {
-            loss_name = formula.toString();
-          }
-        }
-      }
+      cacheLossNames(formula_str_cache, peptide, add_term_losses_);
+    }
+
+    // support for b and a type internal ions, TODO: own intensity for these type of ions?
+    double intensity(1);
+    double ion_offset = 0;
+    switch (res_type)
+    {
+      case Residue::AIon: intensity = a_intensity_; ion_offset = stat_a; break;
+      case Residue::BIon: intensity = b_intensity_; ion_offset = stat_b; break;
+      default: break;
     }
 
     for (Size l = 1; l + 2 < peptide.size(); ++l) // first residue after the N-terminal one; the fragment ends before the C-terminal residue and has at least 2 residues (additive form avoids unsigned underflow on short peptides)
     {
-      double intensity(1);
-
-      // support for b and a type internal ions, TODO: own intensity for these type of ions?
-      switch (res_type)
-      {
-        case Residue::AIon: intensity = a_intensity_; break;
-        case Residue::BIon: intensity = b_intensity_; break;
-        default: break;
-      }
-
       double mono_weight(Constants::PROTON_MASS_U * charge);
 
       std::set<EmpiricalFormula> fx_losses;
@@ -780,17 +784,7 @@ namespace OpenMS
 
         if (i==l) continue; // don't generate peak for single AA
 
-        double pos(mono_weight);
-        double ion_offset = 0;
-        switch (res_type)
-        {
-          case Residue::AIon: ion_offset = stat_a; break;
-          case Residue::BIon: ion_offset = stat_b; break;
-          default: break;
-        }
-        pos = (pos + ion_offset) / charge;
-
-        spectrum.emplace_back(pos, static_cast<float>(intensity));
+        spectrum.emplace_back((mono_weight + ion_offset) / charge, static_cast<float>(intensity));
         if (add_metainfo_)
         {
           if (res_type == Residue::AIon)
@@ -819,13 +813,6 @@ namespace OpenMS
 
           if (i==l) continue; // don't generate peak for single AA
 
-          double ion_offset = 0;
-          switch (res_type)
-          {
-            case Residue::AIon: ion_offset = stat_a; break;
-            case Residue::BIon: ion_offset = stat_b; break;
-            default: break;
-          }
           if (peptide[i].hasNeutralLoss())
           {
             for (const auto& formula : peptide[i].getLossFormulas()) fx_losses.insert(formula);
@@ -891,36 +878,7 @@ namespace OpenMS
     // pre-compute formula_str_cache
     if (add_losses_ && add_metainfo_)
     {
-      for (auto& p : peptide)
-      {
-        for (auto& formula : p.getLossFormulas())
-        {
-          std::string& loss_name = formula_str_cache[formula];
-          if (loss_name.empty())
-          {
-            loss_name = formula.toString();
-          }
-        }
-      }
-      if (add_term_losses_)
-      {
-        {
-          auto formula = EmpiricalFormula("H2O");
-          std::string& loss_name = formula_str_cache[formula];
-          if (loss_name.empty())
-          {
-            loss_name = formula.toString();
-          }
-        }
-        {
-          auto formula = EmpiricalFormula("NH3");
-          std::string& loss_name = formula_str_cache[formula];
-          if (loss_name.empty())
-          {
-            loss_name = formula.toString();
-          }
-        }
-      }
+      cacheLossNames(formula_str_cache, peptide, add_term_losses_);
     }
 
     if (res_type == Residue::AIon || res_type == Residue::BIon || res_type == Residue::CIon)
@@ -934,6 +892,7 @@ namespace OpenMS
       static double stat_a = Residue::getInternalToAIon().getMonoWeight();
       static double stat_b = Residue::getInternalToBIon().getMonoWeight();
       static double stat_c = Residue::getInternalToCIon().getMonoWeight();
+      const double ion_offset = res_type == Residue::AIon ? stat_a : (res_type == Residue::BIon ? stat_b : stat_c);
 
       if (!add_isotopes_) // add single peak
       {
@@ -949,19 +908,7 @@ namespace OpenMS
         for (; i < peptide.size() - 1; ++i)
         {
           mono_weight += peptide[i].getMonoWeight(Residue::Internal); // standard internal residue including named modifications: c
-          double pos(mono_weight);
-
-          double ion_offset = 0;
-          switch (res_type)
-          {
-            case Residue::AIon: ion_offset = stat_a; break;
-            case Residue::BIon: ion_offset = stat_b; break;
-            case Residue::CIon: ion_offset = stat_c; break;
-            default: break;
-          }
-          pos = (pos + ion_offset) / charge;
-
-          spectrum.emplace_back(pos, static_cast<float>(intensity));
+          spectrum.emplace_back((mono_weight + ion_offset) / charge, static_cast<float>(intensity));
           if (add_metainfo_)
           {
             ion_names.emplace_back(ion_name_str);
@@ -997,14 +944,6 @@ namespace OpenMS
           {
             mono_weight += peptide[i].getMonoWeight(Residue::Internal); // standard internal residue including named modifications: c
 
-            double ion_offset = 0;
-            switch (res_type)
-            {
-              case Residue::AIon: ion_offset = stat_a; break;
-              case Residue::BIon: ion_offset = stat_b; break;
-              case Residue::CIon: ion_offset = stat_c; break;
-              default: break;
-            }
             if (peptide[i].hasNeutralLoss())
             {
               for (const auto& formula : peptide[i].getLossFormulas()) fx_losses.insert(formula);
@@ -1053,27 +992,23 @@ namespace OpenMS
       static double stat_z = Residue::getInternalToZIon().getMonoWeight();
       static double stat_zp1 = Residue::getInternalToZp1Ion().getMonoWeight();
       static double stat_zp2 = Residue::getInternalToZp2Ion().getMonoWeight();
+      double ion_offset = 0;
+      switch (res_type)
+      {
+        case Residue::XIon: ion_offset = stat_x; break;
+        case Residue::YIon: ion_offset = stat_y; break;
+        case Residue::ZIon: ion_offset = stat_z; break;
+        case Residue::Zp1Ion: ion_offset = stat_zp1; break;
+        case Residue::Zp2Ion: ion_offset = stat_zp2; break;
+        default: break;
+      }
 
       if (!add_isotopes_) // add single peak
       {
         for (Size i = peptide.size() - 1; i > 0; --i)
         {
           mono_weight += peptide[i].getMonoWeight(Residue::Internal); // standard internal residue including named modifications: c
-
-          double pos(mono_weight);
-          double ion_offset = 0;
-          switch (res_type)
-          {
-            case Residue::XIon: ion_offset = stat_x; break;
-            case Residue::YIon: ion_offset = stat_y; break;
-            case Residue::ZIon: ion_offset = stat_z; break;
-            case Residue::Zp1Ion: ion_offset = stat_zp1; break;
-            case Residue::Zp2Ion: ion_offset = stat_zp2; break;
-            default: break;
-          }
-          pos = (pos + ion_offset) / charge;
-
-          spectrum.emplace_back(pos, static_cast<float>(intensity));
+          spectrum.emplace_back((mono_weight + ion_offset) / charge, static_cast<float>(intensity));
           if (add_metainfo_)
           {
             ion_names.emplace_back(ion_name_str);
@@ -1098,16 +1033,6 @@ namespace OpenMS
           for (Size i = peptide.size() - 1; i > 0; --i)
           {
             mono_weight += peptide[i].getMonoWeight(Residue::Internal); // standard internal residue including named modifications: c
-            double ion_offset = 0;
-            switch (res_type)
-            {
-              case Residue::XIon: ion_offset = stat_x; break;
-              case Residue::YIon: ion_offset = stat_y; break;
-              case Residue::ZIon: ion_offset = stat_z; break;
-              case Residue::Zp1Ion: ion_offset = stat_zp1; break;
-              case Residue::Zp2Ion: ion_offset = stat_zp2; break;
-              default: break;
-            }
 
             if (peptide[i].hasNeutralLoss())
             {
@@ -1145,6 +1070,92 @@ namespace OpenMS
   }
 
 
+  void TheoreticalSpectrumGenerator::addSatellitePeaks_(PeakSpectrum& spectrum,
+                                                        const AASequence& peptide,
+                                                        DataArrays::StringDataArray& ion_names,
+                                                        DataArrays::IntegerDataArray& charges,
+                                                        MSSpectrum::Chunks& chunks,
+                                                        const Residue::ResidueType res_type,
+                                                        Int charge) const
+  {
+    // A satellite ion is its parent ion (d: a, v: y, w: z+1) after losing (part of) the side chain of the residue at the
+    // cleavage site: the last residue of a d ion, the first residue of a v or w ion. Same formulas as Residue::getFormula().
+    static const EmpiricalFormula hydrogen("H");
+    static const EmpiricalFormula nothing;
+    static const double offset_d = (Residue::getInternalToAIon() + hydrogen).getMonoWeight();
+    static const double offset_v = Residue::getInternalToYIon().getMonoWeight();
+    static const double offset_w = Residue::getInternalToZp1Ion().getMonoWeight();
+    Residue::ResidueType parent_type = Residue::AIon;
+    const EmpiricalFormula* parent_to_ion = &nothing; // what the satellite ion has in addition to its parent, apart from the loss
+    double offset = 0.0; // from the internal residues to the satellite ion, apart from the loss
+    double intensity = 1.0;
+    switch (res_type)
+    {
+      case Residue::DIon:
+        parent_type = Residue::AIon;
+        parent_to_ion = &hydrogen;
+        offset = offset_d;
+        intensity = d_intensity_;
+        break;
+      case Residue::VIon:
+        parent_type = Residue::YIon;
+        offset = offset_v;
+        intensity = v_intensity_;
+        break;
+      case Residue::WIon:
+        parent_type = Residue::Zp1Ion;
+        offset = offset_w;
+        intensity = w_intensity_;
+        break;
+      default:
+        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Not a satellite ion type.", Residue::getResidueTypeName(res_type));
+    }
+    const bool prefix = (res_type == Residue::DIon);
+    const bool v_ion = (res_type == Residue::VIon);
+    const Size n = peptide.size();
+    const std::string ion_letter(Residue::residueTypeToIonLetter(res_type));
+    const std::string charge_str((Size)abs(charge), '+');
+    SatelliteLosses scratch; // the losses of a residue that is not in the cache
+
+    // running mass of the fragment, as in addPeaks_()
+    double mono_weight(Constants::PROTON_MASS_U * charge);
+    const auto* terminal_mod = prefix ? peptide.getNTerminalModification() : peptide.getCTerminalModification();
+    if (terminal_mod != nullptr) mono_weight += terminal_mod->getDiffMonoMass();
+
+    // the fragments of the other series: never the full peptide, and prefix ions of length 1 only with add_first_prefix_ion
+    for (Size ordinal = 1; ordinal < n; ++ordinal)
+    {
+      const Residue& cleavage_residue = peptide[prefix ? ordinal - 1 : n - ordinal]; // the residue this fragment adds
+      mono_weight += cleavage_residue.getMonoWeight(Residue::Internal);
+      if (prefix && ordinal == 1 && !add_first_prefix_ion_) continue;
+
+      for (const SatelliteLoss& loss : satelliteLosses(cleavage_residue, v_ion, scratch))
+      {
+        const char subtype = loss.label.empty() ? '\0' : loss.label.front();
+        if (!Internal::supportsSatelliteTerminus(peptide, res_type, ordinal, subtype)) continue;
+        if (add_isotopes_)
+        {
+          const AASequence fragment = prefix ? peptide.getPrefix(ordinal) : peptide.getSuffix(ordinal);
+          const EmpiricalFormula formula = fragment.getFormula(parent_type, charge) + *parent_to_ion - loss.formula;
+          if (Internal::hasNegativeElementCount(formula)) continue;
+          addIsotopeCluster_(spectrum, formula, ion_letter + loss.label + StringUtils::toStr(ordinal),
+                             ion_names, charges, charge, intensity);
+          continue;
+        }
+        spectrum.emplace_back((mono_weight + offset - loss.mass) / charge, static_cast<float>(intensity));
+        if (add_metainfo_)
+        {
+          ion_names.push_back(ion_letter + loss.label + StringUtils::toStr(ordinal) + charge_str);
+          charges.push_back(charge);
+        }
+      }
+    }
+    // not sorted: of the two ions of Ile and Thr, the heavier 'a' ion comes first (and the isotope clusters of the
+    // Thr ions, only 2 Da apart, overlap)
+    chunks.add(false);
+  }
+
+
   void TheoreticalSpectrumGenerator::addPrecursorPeaks_(PeakSpectrum& spectrum,
                                                         const AASequence& peptide,
                                                         DataArrays::StringDataArray& ion_names,
@@ -1152,171 +1163,43 @@ namespace OpenMS
                                                         Int charge) const
   {
     const std::string charge_str((Size)abs(charge), '+');
-    std::string ion_name;
-    if (charge == 1)
+    const std::string adduct = charge == 1 ? "[M+H" : "[M+" + StringUtils::toStr(charge) + "H"; // e.g. [M+2H]++, [M+2H-H2O]++
+
+    // adds the monoisotopic peak at mono_pos, or the isotope cluster of formula
+    auto add_peak = [&](const EmpiricalFormula& formula, double mono_pos, const std::string& ion_name, double intensity)
     {
-      ion_name = "[M+H]" + charge_str;
-    }
-    else
-    { 
-      ion_name = "[M+" + StringUtils::toStr(charge) + "H]" + charge_str;
-    }
+      if (add_isotopes_)
+      {
+        for (const auto& iso : protonatedIsotopes(formula, charge, isotope_model_, max_isotope_, max_isotope_probability_))
+        {
+          if (add_metainfo_)
+          {
+            ion_names.push_back(ion_name);
+            charges.push_back(charge);
+          }
+          spectrum.emplace_back(isotopeMZ_(iso.getMZ(), charge), static_cast<float>(intensity * iso.getIntensity()));
+        }
+      }
+      else
+      {
+        if (add_metainfo_)
+        {
+          ion_names.push_back(ion_name);
+          charges.push_back(charge);
+        }
+        spectrum.emplace_back(mono_pos / (double)charge, static_cast<float>(intensity));
+      }
+    };
 
     // precursor peak
-    double mono_pos = peptide.getMonoWeight(Residue::Full, charge);
+    const EmpiricalFormula precursor = peptide.getFormula(Residue::Full, charge);
+    add_peak(precursor, peptide.getMonoWeight(Residue::Full, charge), adduct + "]" + charge_str, pre_int_);
 
-    if (add_isotopes_)
-    {
-      // manually compute correct sum formula (instead of using built-in assumption of hydrogen adduct)
-      auto formula = peptide.getFormula(Residue::Full, charge) + EmpiricalFormula("H") * charge;
-      formula.setCharge(0);
-
-      IsotopeDistribution dist;
-      if (isotope_model_ == 1)
-      {
-        dist = formula.getIsotopeDistribution(CoarseIsotopePatternGenerator(max_isotope_));
-      }
-      else if (isotope_model_ == 2)
-      {
-        dist = formula.getIsotopeDistribution(FineIsotopePatternGenerator(max_isotope_probability_));
-      }
-
-      for (IsotopeDistribution::ConstIterator it = dist.begin(); it != dist.end(); ++it)
-      {
-        if (add_metainfo_)
-        {
-          ion_names.push_back(ion_name);
-          charges.push_back(charge);
-        }
-        spectrum.emplace_back(it->getMZ() / (double)charge, static_cast<float>(pre_int_ * it->getIntensity()));
-      }
-    }
-    else
-    {
-      if (add_metainfo_)
-      {
-        ion_names.push_back(ion_name);
-        charges.push_back(charge);
-      }
-      spectrum.emplace_back(mono_pos / (double)charge, static_cast<float>(pre_int_));
-    }
-    // loss peaks of the precursor
-
-    // loss of water
-    EmpiricalFormula ion = peptide.getFormula(Residue::Full, charge) - EmpiricalFormula("H2O");
-    mono_pos = ion.getMonoWeight();
-    const std::string ion_name_h2o("[M+H]-H2O");
-    if (add_isotopes_)
-    {
-      ion += EmpiricalFormula("H") * charge;
-      ion.setCharge(0);
-
-      IsotopeDistribution dist;
-      if (isotope_model_ == 1)
-      {
-        dist = ion.getIsotopeDistribution(CoarseIsotopePatternGenerator(max_isotope_));
-      }
-      else if (isotope_model_ == 2)
-      {
-        dist = ion.getIsotopeDistribution(FineIsotopePatternGenerator(max_isotope_probability_));
-      }
-
-      for (IsotopeDistribution::ConstIterator it = dist.begin(); it != dist.end(); ++it)
-      {
-        if (add_metainfo_)
-        {
-          std::string ion_name;
-          if (charge == 1)
-          {
-            ion_name = "[M+H-H2O]" + charge_str;
-          }
-          else
-          { 
-            ion_name = "[M+" + StringUtils::toStr(charge) + "H-H2O]" + charge_str;
-          }
-          ion_names.push_back(ion_name);
-          charges.push_back(charge);
-        }
-        spectrum.emplace_back(it->getMZ() / charge, static_cast<float>(pre_int_H2O_ * it->getIntensity()));
-      }
-    }
-    else
-    {
-      if (add_metainfo_)
-      {
-        std::string ion_name;
-        if (charge == 1)
-        {
-          ion_name = "[M+H-H2O]" + charge_str;
-        }
-        else
-        { 
-          ion_name = "[M+" + StringUtils::toStr(charge) + "H-H2O]" + charge_str;
-        }
-        ion_names.push_back(ion_name);
-        charges.push_back(charge);
-      }
-      spectrum.emplace_back(mono_pos / (double)charge, static_cast<float>(pre_int_H2O_));
-    }
-
-    //loss of ammonia
-    ion = peptide.getFormula(Residue::Full, charge) - EmpiricalFormula("NH3");
-    mono_pos = ion.getMonoWeight();
-    const std::string ion_name_nh3("[M+H]-NH3");
-    if (add_isotopes_)
-    {
-      // manually compute correct sum formula (instead of using built-in assumption of hydrogen adduct)
-      ion += EmpiricalFormula("H") * charge;
-      ion.setCharge(0);
-
-      IsotopeDistribution dist; 
-      if (isotope_model_ == 1)
-      {
-        dist = ion.getIsotopeDistribution(CoarseIsotopePatternGenerator(max_isotope_));
-      }
-      else if (isotope_model_ == 2)
-      {
-        dist = ion.getIsotopeDistribution(FineIsotopePatternGenerator(max_isotope_probability_));
-      }
-
-      for (IsotopeDistribution::ConstIterator it = dist.begin(); it != dist.end(); ++it)
-      {
-        if (add_metainfo_)
-        {
-          std::string ion_name;
-          if (charge == 1)
-          {
-            ion_name = "[M+H-NH3]" + charge_str;
-          }
-          else
-          { 
-            ion_name = "[M+" + StringUtils::toStr(charge) + "H-NH3]" + charge_str;
-          }
-
-          ion_names.push_back(ion_name);
-          charges.push_back(charge);
-        }
-        spectrum.emplace_back(it->getMZ() / (double)charge, static_cast<float>(pre_int_NH3_ * it->getIntensity()));
-      }
-    }
-    else
-    {
-      if (add_metainfo_)
-      {
-        std::string ion_name;
-        if (charge == 1)
-        {
-          ion_name = "[M+H-NH3]" + charge_str;
-        }
-        else
-        { 
-          ion_name = "[M+" + StringUtils::toStr(charge) + "H-NH3]" + charge_str;
-        }        
-        ion_names.push_back(ion_name);
-        charges.push_back(charge);
-      }
-      spectrum.emplace_back(mono_pos / (double)charge, static_cast<float>(pre_int_NH3_));
-    }
+    // loss peaks of the precursor: water, then ammonia
+    const EmpiricalFormula h2o_loss = precursor - EmpiricalFormula("H2O");
+    add_peak(h2o_loss, h2o_loss.getMonoWeight(), adduct + "-H2O]" + charge_str, pre_int_H2O_);
+    const EmpiricalFormula nh3_loss = precursor - EmpiricalFormula("NH3");
+    add_peak(nh3_loss, nh3_loss.getMonoWeight(), adduct + "-NH3]" + charge_str, pre_int_NH3_);
   }
 
 
@@ -1428,6 +1311,9 @@ namespace OpenMS
     add_z_ions_ = param_.getValue("add_z_ions").toBool();
     add_zp1_ions_ = param_.getValue("add_zp1_ions").toBool();
     add_zp2_ions_ = param_.getValue("add_zp2_ions").toBool();
+    add_d_ions_ = param_.getValue("add_d_ions").toBool();
+    add_v_ions_ = param_.getValue("add_v_ions").toBool();
+    add_w_ions_ = param_.getValue("add_w_ions").toBool();
     add_first_prefix_ion_ = param_.getValue("add_first_prefix_ion").toBool();
     add_losses_ = param_.getValue("add_losses").toBool();
     add_term_losses_ = param_.getValue("add_term_losses").toBool();
@@ -1447,6 +1333,9 @@ namespace OpenMS
     x_intensity_ = (double)param_.getValue("x_intensity");
     y_intensity_ = (double)param_.getValue("y_intensity");
     z_intensity_ = (double)param_.getValue("z_intensity");
+    d_intensity_ = (double)param_.getValue("d_intensity");
+    v_intensity_ = (double)param_.getValue("v_intensity");
+    w_intensity_ = (double)param_.getValue("w_intensity");
     max_isotope_ = (Int)param_.getValue("max_isotope");
     max_isotope_probability_ = param_.getValue("max_isotope_probability");
     rel_loss_intensity_ = (double)param_.getValue("relative_loss_intensity");

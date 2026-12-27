@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/ANALYSIS/ID/FragmentIonLikelihoodModel.h>
+#include <fstream>
 
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CONCEPT/Exception.h>
@@ -91,6 +92,45 @@ namespace OpenMS
     }
     const double found = list[nearest];
     return (found >= mz - tolerance && found <= mz + tolerance) ? static_cast<Int>(nearest) : -1;
+  }
+
+  void FragmentIonLikelihoodModel::PeakLists::spill(const std::string& path)
+  {
+    std::ofstream out;
+    out.exceptions(std::ios::badbit | std::ios::failbit);
+    out.open(path, std::ios::binary);
+    const Size n = size();
+    out.write(reinterpret_cast<const char*>(&n), sizeof(n));
+    for (Size i = 0; i < n; ++i)
+    {
+      const Size k = mz_[i].size();
+      out.write(reinterpret_cast<const char*>(&k), sizeof(k));
+      if (!k) continue;
+      out.write(reinterpret_cast<const char*>(mz_[i].data()), k * sizeof(float));
+      out.write(reinterpret_cast<const char*>(rank_bins_[i].data()), k);
+    }
+    out.close();
+    clear();
+  }
+
+  void FragmentIonLikelihoodModel::PeakLists::restore(const std::string& path)
+  {
+    std::ifstream in;
+    in.exceptions(std::ios::badbit | std::ios::failbit);
+    in.open(path, std::ios::binary);
+    Size n;
+    in.read(reinterpret_cast<char*>(&n), sizeof(n));
+    reset(n);
+    for (Size i = 0; i < n; ++i)
+    {
+      Size k;
+      in.read(reinterpret_cast<char*>(&k), sizeof(k));
+      if (!k) continue;
+      mz_[i].resize(k);
+      rank_bins_[i].resize(k);
+      in.read(reinterpret_cast<char*>(mz_[i].data()), k * sizeof(float));
+      in.read(reinterpret_cast<char*>(rank_bins_[i].data()), k);
+    }
   }
 
   Size FragmentIonLikelihoodModel::PeakLists::totalPeaks() const

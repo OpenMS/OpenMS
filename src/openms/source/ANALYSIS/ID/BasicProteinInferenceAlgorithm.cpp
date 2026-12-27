@@ -135,7 +135,7 @@ namespace OpenMS
     auto isr = IDScoreSwitcherAlgorithm::switchToScoreType(cmap, requested_score_type_as_string, include_unassigned);
     // Here: we can be sure that we have the requested score type that as the main score now    
  
-    // determine inital values for protein scores based on score type
+    // determine initial values for protein scores based on score type
     bool pep_scores = (isr.requested_score_type == IDScoreSwitcherAlgorithm::ScoreType::PEP);
     double initScore = getInitScoreForAggMethod_(aggregation_method, pep_scores || isr.requested_score_higher_better); // if we have pep scores, we will complement to pp during aggregation
 
@@ -205,7 +205,7 @@ namespace OpenMS
       //TODO you could actually also do the aggregation/inference as well as the resolution on the Graph structure.
       // Groups would be clustered already. Saving some time.
       // But it is quite fast right now already.
-      IDBoostGraph ibg{prot_run, cmap, 1, false, include_unassigned, false};
+      IDBoostGraph ibg{prot_run, cmap, 1, include_unassigned, false};
 
       ibg.computeConnectedComponents();
       // No PSM maps to one of the run's proteins (e.g. none passed an FDR filter): the graph is empty, there is
@@ -236,7 +236,7 @@ namespace OpenMS
     {
       if (resolve)
       {
-        IDBoostGraph ibg{prot_run, cmap, 1, false, include_unassigned, false};
+        IDBoostGraph ibg{prot_run, cmap, 1, include_unassigned, false};
 
         ibg.computeConnectedComponents();
         if (ibg.getNrConnectedComponents() > 0) // an empty graph has nothing to resolve (see above)
@@ -269,7 +269,7 @@ namespace OpenMS
     // The graph keeps pointers to the hits it is built from and needs non-const ones. Building
     // it and grouping do not modify them; the copy is what lets the interface promise that.
     PeptideIdentificationList peptides_copy{peptides};
-    IDBoostGraph ibg{proteins, peptides_copy, use_top_psms, false, false};
+    IDBoostGraph ibg{proteins, peptides_copy, use_top_psms, false};
     // The graph appends its groups. Start from none, so that they replace the run's groups
     // (also those of an earlier call) instead of adding to them, and restore those on failure.
     auto previous = std::exchange(proteins.getIndistinguishableProteins(), {});
@@ -651,7 +651,7 @@ namespace OpenMS
       //TODO you could actually also do the aggregation/inference as well as the resolution on the Graph structure.
       // Groups would be clustered already. Saving some time.
       // But it is quite fast right now already.
-      IDBoostGraph ibg{prot_run, pep_ids, 1, false, false};
+      IDBoostGraph ibg{prot_run, pep_ids, 1, false};
 
       ibg.computeConnectedComponents();
       // No PSM of the run maps to one of its proteins (e.g. none passed an FDR filter): the graph is empty, there is
@@ -682,7 +682,7 @@ namespace OpenMS
     {
       if (resolve) // resolution needs groups anyway, so this is very similar to above, except that we remove them in the end.
       {
-        IDBoostGraph ibg{prot_run, pep_ids, 1, false, false};
+        IDBoostGraph ibg{prot_run, pep_ids, 1, false};
 
         ibg.computeConnectedComponents();
         if (ibg.getNrConnectedComponents() > 0) // an empty graph has nothing to resolve (see above)

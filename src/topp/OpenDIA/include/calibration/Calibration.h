@@ -67,6 +67,15 @@ namespace OpenMS::OpenDIA
     /// within this of search_ppm: the edge of the measurement window then sets the half width.
     static constexpr double MS1_EDGE_MARGIN_PPM = 0.5;
     double search_im = 0.05; ///< Uncalibrated 1/K0 search half width around the library mobility.
+    /// Mobility slice step (1/K0, about one mobility peak width) of the spectrum search (PanelSearch) of a run with ion
+    /// mobility; the slices are twice as wide and overlap by half.
+    double search_im_slice = 0.015;
+    /// Peak clusters (one fragment ion each) kept per pseudo-spectrum of the spectrum search: the most intense. The others
+    /// mostly add chance matches and search time. 0: all.
+    std::size_t search_peaks = 300;
+    /// Candidate pairs of the spectrum search (PanelSearch), an even sample of the pool: the search time grows with the
+    /// pairs, and the panel needs a few thousand found pairs only. 0: all.
+    std::size_t search_pool = 400000;
     std::size_t candidates = 10; ///< Local maxima of the summed trace evaluated per precursor.
     std::size_t seed_half_window = 4; ///< Co-elution half window (spectra) before the peak width is measured.
     // Stage 1: the whole-run RT map from the pooled excess of target over paired-decoy candidates (no per-precursor

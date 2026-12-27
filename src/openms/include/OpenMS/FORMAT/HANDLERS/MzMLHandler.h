@@ -224,6 +224,12 @@ protected:
       /// Shared implementation of onEndElement() and tryOnEndElementUTF8()
       void endElement_(std::string_view tag_name);
 
+      /// Whether the current spectrum is read without peaks (its MS level is one of PeakFileOptions::getSkipPeaksMSLevels())
+      bool skipSpectrumPeaks_() const;
+
+      /// Whether the content of the current binary data array is not kept: the sampled noise of a spectrum with PeakFileOptions::SampledNoise::SKIP
+      bool skipBinaryDataArray_() const;
+
       void populateSpectraWithData_();
 
       /**

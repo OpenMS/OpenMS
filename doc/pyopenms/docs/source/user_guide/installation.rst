@@ -22,7 +22,7 @@ Python 3.11, 3.12, 3.13 and 3.14.
 You can install Python first from `here <https://www.python.org/downloads/>`_,
 again make sure to download the 64bit release. You can then open a shell and
 type the two commands above (on Windows you may potentially have to use
-``C:\Python37\Scripts\pip.exe`` in case ``pip`` is not in your system path).
+``C:\Python312\Scripts\pip.exe`` in case ``pip`` is not in your system path).
 
 Reading Thermo Fisher ``.raw`` files also needs the .NET 8 runtime; see
 :doc:`vendor_formats`.
@@ -46,7 +46,9 @@ when you name the matching extra:
    * - ``arrow``
      - pyarrow
      - ``to_arrow()`` and the other Arrow table functions (see :doc:`arrow_parquet`);
-       reading and writing Parquet bundles with ``FileHandler`` works without it
+       reading and writing Parquet bundles with ``FileHandler`` works without it.
+       The wheels keep their own copy of the Arrow C++ library private, so the
+       PyArrow version need not match the Arrow version of pyOpenMS
    * - ``plotting``
      - matplotlib
      - the functions in ``pyopenms.plotting``, e.g. ``plot_spectrum()``

@@ -8,21 +8,26 @@
 
 
 #include <OpenMS/DATASTRUCTURES/CalibrationData.h>
-#include <OpenMS/DATASTRUCTURES/ListUtils.h>
 
 #include <OpenMS/MATH/MathFunctions.h>
 #include <OpenMS/MATH/StatisticFunctions.h>
 
+#include <map>
 
 namespace OpenMS
 {
+  namespace
+  {
+    // meta value keys of a calibration point
+    constexpr const char* MZ_REF = "mz_ref";
+    constexpr const char* PPM_ERROR = "ppm_error";
+    constexpr const char* WEIGHT = "weight";
+    constexpr const char* PEAKGROUP = "peakgroup";
+  }
 
   CalibrationData::CalibrationData() :
-    data_(),
-    use_ppm_(true),
-    groups_()
+    use_ppm_(true)
   {
-
   }
 
   CalibrationData::CalDataType::CoordinateType CalibrationData::getMZ( Size i ) const
@@ -84,16 +89,16 @@ namespace OpenMS
                                                 int group /*= -1*/ )
   {
     RichPeak2D p(Peak2D::PositionType(rt, mz_obs), intensity);
-    p.setMetaValue("mz_ref", mz_ref);
-    p.setMetaValue("ppm_error", Math::getPPM(mz_obs, mz_ref));
-    p.setMetaValue("weight", weight);
+    p.setMetaValue(MZ_REF, mz_ref);
+    p.setMetaValue(PPM_ERROR, Math::getPPM(mz_obs, mz_ref));
+    p.setMetaValue(WEIGHT, weight);
 
     if (group >= 0)
     {
-      p.setMetaValue("peakgroup", group);
+      p.setMetaValue(PEAKGROUP, group);
       groups_.insert(group);
     }
-    data_.push_back(p);
+    data_.push_back(std::move(p));
   }
 
   Size CalibrationData::getNrOfGroups() const
@@ -105,53 +110,46 @@ namespace OpenMS
   {
     if (use_ppm_)
     {
-      return data_[i].getMetaValue("ppm_error");
+      return data_[i].getMetaValue(PPM_ERROR);
     }
-    else
-    {
-      return (data_[i].getMZ() - getRefMZ(i));
-    }
+    return data_[i].getMZ() - getRefMZ(i);
   }
 
   CalibrationData::CalDataType::CoordinateType CalibrationData::getRefMZ( Size i ) const
   {
-    if (!data_[i].metaValueExists("mz_ref"))
+    if (!data_[i].metaValueExists(MZ_REF))
     {
       throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
                                         "getRefMz() received invalid point without meta data!");
     }
 
-    return data_[i].getMetaValue("mz_ref");
+    return data_[i].getMetaValue(MZ_REF);
   }
 
   CalibrationData::CalDataType::CoordinateType CalibrationData::getWeight( Size i ) const
   {
-    if (!data_[i].metaValueExists("weight"))
+    if (!data_[i].metaValueExists(WEIGHT))
     {
       throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
                                         "getWeight() received invalid point without meta data!");
     }
-    return data_[i].getMetaValue("weight");
+    return data_[i].getMetaValue(WEIGHT);
   }
 
   int CalibrationData::getGroup( Size i ) const
   {
-    if (!data_[i].metaValueExists("peakgroup"))
-    { 
-      return -1;
-    }
-    return data_[i].getMetaValue("peakgroup");
+    return data_[i].getMetaValue(PEAKGROUP, -1);
   }
 
   OpenMS::StringList CalibrationData::getMetaValues()
   {
-    return ListUtils::create<std::string>("mz_ref,ppm_error,weight");
+    return {MZ_REF, PPM_ERROR, WEIGHT};
   }
 
   OpenMS::CalibrationData CalibrationData::median( double rt_left, double rt_right ) const
   {
     CalibrationData cd;
-    cd.setUsePPM(this->usePPM());
+    cd.setUsePPM(use_ppm_);
 
     Size i = std::distance(data_.begin(), lower_bound(data_.begin(), data_.end(), rt_left, RichPeak2D::PositionLess()));
     Size ie = std::distance(data_.begin(), upper_bound(data_.begin(), data_.end(), rt_right, RichPeak2D::PositionLess()));
@@ -160,27 +158,31 @@ namespace OpenMS
       return cd;
     }
 
-    double rt = (rt_left + rt_right) / 2;
-
-    for (std::set<int>::const_iterator it_group = groups_.begin(); it_group!= groups_.end(); ++it_group)
-    { 
+    // collect the points of each peak group in the RT range (in ascending group order, like groups_)
+    struct GroupPoints
+    {
       std::vector<double> mzs, ints;
-      double mz_ref(0);
-      for (Size j = i; j < ie; ++j)
+      double mz_ref = 0;
+    };
+    std::map<int, GroupPoints> points_per_group;
+    for (Size j = i; j < ie; ++j)
+    {
+      const int group = getGroup(j);
+      if (group < 0)
       {
-        if (getGroup(j) == *it_group)
-        {
-          mzs.push_back(data_[j].getMZ());
-          ints.push_back(data_[j].getIntensity());
-          mz_ref = getRefMZ(j);
-        }
+        continue; // not part of any peak group
       }
-      if (ints.empty())
-      { 
-        continue; // no data points for this peak group in this RT range
-      }
-      double int_median = Math::median(ints.begin(), ints.end());
-      cd.insertCalibrationPoint(rt, Math::median(mzs.begin(), mzs.end()), int_median, mz_ref, log(int_median));
+      GroupPoints& gp = points_per_group[group];
+      gp.mzs.push_back(data_[j].getMZ());
+      gp.ints.push_back(data_[j].getIntensity());
+      gp.mz_ref = getRefMZ(j);
+    }
+
+    const double rt = (rt_left + rt_right) / 2;
+    for (auto& [group, gp] : points_per_group)
+    {
+      const double int_median = Math::median(gp.ints.begin(), gp.ints.end());
+      cd.insertCalibrationPoint(rt, Math::median(gp.mzs.begin(), gp.mzs.end()), int_median, gp.mz_ref, log(int_median));
     }
     return cd;
   }

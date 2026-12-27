@@ -156,6 +156,19 @@ START_SECTION((bool operator==(const ChromatogramSettings &rhs) const ))
   edit.setMetaValue("bla","bluff");
   TEST_EQUAL(edit==empty, false);
 
+  // data processing is compared by content; null entries do not crash
+  ChromatogramSettings dp1, dp2;
+  dp1.getDataProcessing().resize(1);
+  dp2.getDataProcessing().resize(1);
+  TEST_EQUAL(dp1==dp2, true);
+  dp2.getDataProcessing()[0] = std::make_shared<DataProcessing>();
+  TEST_EQUAL(dp1==dp2, false);
+  TEST_EQUAL(dp2==dp1, false);
+  dp1.getDataProcessing()[0] = std::make_shared<DataProcessing>();
+  TEST_EQUAL(dp1==dp2, true);
+  dp1.getDataProcessing()[0]->setCompletionTime(DateTime::now());
+  TEST_EQUAL(dp1==dp2, false);
+
 
 }
 END_SECTION

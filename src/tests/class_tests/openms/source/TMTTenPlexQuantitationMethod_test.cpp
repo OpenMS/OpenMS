@@ -183,12 +183,14 @@ START_SECTION((virtual Matrix<double> getIsotopeCorrectionMatrix() const ))
   ABORT_IF(m.rows() != 10)
   ABORT_IF(m.cols() != 10)
 
+  // test_matrix holds the default lot's impurities as shares of all ions (p / 100, the diagonal 1 - S, S: the sum of a
+  // label's impurities). The TMT data sheet gives them relative to the main peak (100 %), so each column (label) is
+  // divided by 1 + S = 2 - its diagonal, and the diagonal, the label's own share, becomes 100 / (100 + S) = 1 / (1 + S).
   for (Size i = 0; i < m.rows(); ++i)
   {
     for (Size j = 0; j < m.cols(); ++j)
     {
-      if (i == j) TEST_REAL_SIMILAR(m(i,j), test_Matrix(i,j))
-      else TEST_REAL_SIMILAR(m(i,j), test_Matrix(i,j))
+      TEST_REAL_SIMILAR(m(i,j), (i == j ? 1.0 : test_Matrix(i,j)) / (2.0 - test_Matrix(j,j)))
     }
   }
 }

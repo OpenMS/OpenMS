@@ -37,8 +37,7 @@ namespace OpenMS
       double lefthand = left_neighbor_mz;
       double righthand = right_neighbor_mz;
 
-      bool lefthand_sign = true;
-      double eps = std::numeric_limits<double>::epsilon();
+      constexpr double eps = std::numeric_limits<double>::epsilon();
 
       // bisection
       do
@@ -46,15 +45,14 @@ namespace OpenMS
         double mid = (lefthand + righthand) / 2.0;
         double midpoint_deriv_val = peak_spline.derivative(mid);
 
-        // if deriv nearly zero then maximum already found
+        // if deriv nearly zero then maximum already found (negated '>' so a NaN derivative also stops)
         if (!(std::fabs(midpoint_deriv_val) > eps))
         {
           break;
         }
 
-        bool midpoint_sign = (midpoint_deriv_val < 0.0) ? false : true;
-
-        if (lefthand_sign ^ midpoint_sign)
+        // the left end is assumed to be ascending: a negative slope means the maximum lies to the left
+        if (midpoint_deriv_val < 0.0)
         {
           righthand = mid;
         }

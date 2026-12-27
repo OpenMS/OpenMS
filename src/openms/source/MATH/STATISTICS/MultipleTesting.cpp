@@ -9,8 +9,6 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
-#include <complex>
-#include <cstdlib> // for getenv
 #include <iterator>
 #include <limits>
 #include <map>
@@ -18,22 +16,11 @@
 #include <stdexcept>
 #include <utility>
 
-// Use the evergreen umbrella header so the vendor headers are included
-// consistently inside the `evergreen` namespace and their helper
-// macros are defined. Then include the FFT submodule *inside* the
-// `evergreen` namespace so its template and type definitions live in
-// `evergreen::` as the rest of the code expects.
-#include <Evergreen/evergreen.hpp>
-namespace evergreen {
-#include <FFT/FFT.hpp>
-}
-
 #include <boost/math/distributions/normal.hpp>
 
 #include <OpenMS/CONCEPT/Constants.h>
-#include <OpenMS/MATH/MISC/BSpline2d.h>
+#include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/MATH/MISC/BSplineSmoothingSpline.h>
-#include <OpenMS/MATH/MISC/CubicSpline2d.h>
 #include <OpenMS/MATH/StatisticFunctions.h>
 #include <OpenMS/MATH/STATISTICS/KernelDensityEstimation.h>
 #include <OpenMS/MATH/STATISTICS/MultipleTesting.h>
@@ -46,9 +33,32 @@ namespace Math
 static std::vector<std::size_t> argsort_asc(const std::vector<double>& a)
 {
   std::vector<std::size_t> idx(a.size());
-  for (std::size_t i = 0; i < a.size(); ++i) idx[i] = i;
+  std::iota(idx.begin(), idx.end(), std::size_t{0});
   std::stable_sort(idx.begin(), idx.end(), [&](std::size_t i, std::size_t j){ return a[i] < a[j]; });
   return idx;
+}
+
+// Helper: copy the finite entries of a into finite and mark their positions in is_finite
+// (a 1-byte mask keeps the memory overhead low for large inputs)
+static void selectFinite(const std::vector<double>& a, std::vector<double>& finite, std::vector<char>& is_finite)
+{
+  is_finite.assign(a.size(), 0);
+  finite.clear();
+  finite.reserve(a.size());
+  for (std::size_t i = 0; i < a.size(); ++i)
+  {
+    if (std::isfinite(a[i])) { is_finite[i] = 1; finite.push_back(a[i]); }
+  }
+}
+
+// Helper: write values (one per finite entry, in order) back to the positions marked in is_finite
+static void scatterFinite(const std::vector<double>& values, const std::vector<char>& is_finite, std::vector<double>& out)
+{
+  std::size_t k = 0;
+  for (std::size_t i = 0; i < is_finite.size(); ++i)
+  {
+    if (is_finite[i]) out[i] = values[k++];
+  }
 }
 
 // -------------------------------------------------------------------------
@@ -67,9 +77,7 @@ std::string MultipleTesting::pi0MethodToString(Pi0Method m)
 
 MultipleTesting::Pi0Method MultipleTesting::toPi0Method(const std::string& s)
 {
-  std::string lower = s;
-  std::transform(lower.begin(), lower.end(), lower.begin(),
-                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  const std::string lower = StringUtils::toLowered(s);
   if (lower == "smoother") return Pi0Method::Smoother;
   if (lower == "bootstrap") return Pi0Method::Bootstrap;
   throw std::invalid_argument("toPi0Method: invalid method '" + s + "', expected 'smoother' or 'bootstrap'");
@@ -87,9 +95,7 @@ std::string MultipleTesting::lfdrTransformToString(LfdrTransform t)
 
 MultipleTesting::LfdrTransform MultipleTesting::toLfdrTransform(const std::string& s)
 {
-  std::string lower = s;
-  std::transform(lower.begin(), lower.end(), lower.begin(),
-                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  const std::string lower = StringUtils::toLowered(s);
   if (lower == "probit") return LfdrTransform::Probit;
   if (lower == "logit")  return LfdrTransform::Logit;
   throw std::invalid_argument("toLfdrTransform: invalid transform '" + s + "', expected 'probit' or 'logit'");
@@ -104,14 +110,10 @@ std::vector<double> MultipleTesting::qValue(const std::vector<double>& p_values,
   const std::size_t m_total = p_values.size();
   if (m_total == 0) return std::vector<double>();
 
-  // mark finite entries
-  std::vector<char> rm_na(m_total, 0);
+  // select finite entries
+  std::vector<char> is_finite;
   std::vector<double> p;
-  p.reserve(m_total);
-  for (std::size_t i = 0; i < m_total; ++i)
-  {
-    if (std::isfinite(p_values[i])) { rm_na[i] = 1; p.push_back(p_values[i]); }
-  }
+  selectFinite(p_values, p, is_finite);
 
   std::vector<double> qvals_out(m_total, std::numeric_limits<double>::quiet_NaN());
 
@@ -129,30 +131,19 @@ std::vector<double> MultipleTesting::qValue(const std::vector<double>& p_values,
   std::vector<double> v = RankData::rankdata<double>(p, RankData::Method::Max, RankData::NaNPolicy::Propagate);
 
   std::vector<double> qvals(m);
-  if (pfdr)
+  for (std::size_t i = 0; i < m; ++i)
   {
-    for (std::size_t i = 0; i < m; ++i)
-    {
-      double denom = v[i] * (1.0 - std::pow(1.0 - p[i], static_cast<double>(m)));
-      if (denom == 0.0) qvals[i] = std::numeric_limits<double>::infinity();
-      else qvals[i] = (pi0 * static_cast<double>(m) * p[i]) / denom;
-    }
-  }
-  else
-  {
-    for (std::size_t i = 0; i < m; ++i)
-    {
-      double denom = v[i];
-      if (denom == 0.0) qvals[i] = std::numeric_limits<double>::infinity();
-      else qvals[i] = (pi0 * static_cast<double>(m) * p[i]) / denom;
-    }
+    double denom = v[i];
+    if (pfdr) denom *= 1.0 - std::pow(1.0 - p[i], static_cast<double>(m));
+    if (denom == 0.0) qvals[i] = std::numeric_limits<double>::infinity();
+    else qvals[i] = (pi0 * static_cast<double>(m) * p[i]) / denom;
   }
 
   // enforce monotonicity over sorted indices u
   // qvals[u[m-1]] = min(qvals[u[m-1]], 1)
   std::size_t last = u[m-1];
   qvals[last] = std::min(qvals[last], 1.0);
-  if (qvals[last] != qvals[last]) qvals[last] = 1.0; // NaN guard
+  if (std::isnan(qvals[last])) qvals[last] = 1.0;
 
   for (std::size_t ii = m - 1; ii-- > 0; )
   {
@@ -162,11 +153,7 @@ std::vector<double> MultipleTesting::qValue(const std::vector<double>& p_values,
   }
 
   // place back into output
-  std::size_t k = 0;
-  for (std::size_t i = 0; i < m_total; ++i)
-  {
-    if (rm_na[i]) { qvals_out[i] = qvals[k++]; }
-  }
+  scatterFinite(qvals, is_finite, qvals_out);
 
   return qvals_out;
 }
@@ -219,30 +206,35 @@ Pi0Result MultipleTesting::pi0Est(const std::vector<double>& p_values, const std
   Pi0Result res;
   res.lambda_ = lambda_v;
 
+  // number of p-values >= lambda (W) and pi0 for each lambda
+  std::vector<double> W(ll);
+  std::vector<double> pi0s(ll);
+  for (std::size_t i = 0; i < ll; ++i)
+  {
+    const double l = lambda_v[i];
+    double cnt = 0.0;
+    for (double v : p) if (v >= l) cnt += 1.0;
+    W[i] = cnt;
+    pi0s[i] = (cnt / static_cast<double>(m)) / (1.0 - l);
+  }
+
   if (ll == 1)
   {
-    double l = lambda_v[0];
-    double frac = 0.0;
-    for (double v : p) if (v >= l) frac += 1.0;
-    frac /= static_cast<double>(m);
-    double pi0 = frac / (1.0 - l);
-    res.pi0_lambda = {std::min(pi0, 1.0)};
-    res.pi0 = std::min(pi0, 1.0);
+    res.pi0 = std::min(pi0s[0], 1.0);
+    res.pi0_lambda = {res.pi0};
     res.pi0_smooth = false;
     return res;
   }
 
-  // compute pi0 for each lambda
-  std::vector<double> pi0s;
-  pi0s.reserve(ll);
-  for (double l : lambda_v)
-  {
-    double cnt = 0.0;
-    for (double v : p) if (v >= l) cnt += 1.0;
-    double pi0 = (cnt / static_cast<double>(m)) / (1.0 - l);
-    pi0s.push_back(pi0);
-  }
   res.pi0_lambda = pi0s;
+
+  // conservative fallback whenever smoothing is not possible
+  const double min_pi0 = std::min(*std::min_element(pi0s.begin(), pi0s.end()), 1.0);
+  auto useMinPi0 = [&res, min_pi0]()
+  {
+    res.pi0 = min_pi0;
+    res.pi0_smooth = false;
+  };
 
   // Choose method: Smoother (default) or Bootstrap
   if (method == Pi0Method::Smoother)
@@ -250,8 +242,7 @@ Pi0Result MultipleTesting::pi0Est(const std::vector<double>& p_values, const std
     // If too few lambda values for smoothing, fall back to minimum pi0
     if (ll < 4)
     {
-      res.pi0 = std::min(*std::min_element(pi0s.begin(), pi0s.end()), 1.0);
-      res.pi0_smooth = false;
+      useMinPi0();
       return res;
     }
 
@@ -268,8 +259,7 @@ Pi0Result MultipleTesting::pi0Est(const std::vector<double>& p_values, const std
 
     if (xy.size() < 2)
     {
-      res.pi0 = std::min(*std::min_element(pi0s.begin(), pi0s.end()), 1.0);
-      res.pi0_smooth = false;
+      useMinPi0();
       return res;
     }
 
@@ -284,15 +274,13 @@ Pi0Result MultipleTesting::pi0Est(const std::vector<double>& p_values, const std
     OpenMS::Math::BSplineSmoothingSpline spl(xs, ys, -1.0, smooth_df);
     if (!spl.ok())
     {
-      res.pi0 = std::min(*std::min_element(pi0s.begin(), pi0s.end()), 1.0);
-      res.pi0_smooth = false;
+      useMinPi0();
       return res;
     }
     double pred = spl.eval(max_lambda);
     if (std::isnan(pred) || (!smooth_log_pi0 && !std::isfinite(pred)))
     {
-      res.pi0 = std::min(*std::min_element(pi0s.begin(), pi0s.end()), 1.0);
-      res.pi0_smooth = false;
+      useMinPi0();
       return res;
     }
 
@@ -303,8 +291,7 @@ Pi0Result MultipleTesting::pi0Est(const std::vector<double>& p_values, const std
     }
     if (std::isnan(pred))
     {
-      res.pi0 = std::min(*std::min_element(pi0s.begin(), pi0s.end()), 1.0);
-      res.pi0_smooth = false;
+      useMinPi0();
       return res;
     }
 
@@ -320,14 +307,6 @@ Pi0Result MultipleTesting::pi0Est(const std::vector<double>& p_values, const std
     // np.percentile(pi0, 0.1), the 0.1th percentile. Callers get that with
     // bootstrap_quantile = 0.001 and bootstrap_interpolate = true.
     double minpi0 = quantile(pi0s, bootstrap_quantile, bootstrap_interpolate);
-    std::vector<double> W;
-    W.reserve(ll);
-    for (double l : lambda_v)
-    {
-      double cnt = 0.0;
-      for (double v : p) if (v >= l) cnt += 1.0;
-      W.push_back(cnt);
-    }
     std::vector<double> mse(ll, 0.0);
     for (std::size_t i = 0; i < ll; ++i)
     {
@@ -339,9 +318,7 @@ Pi0Result MultipleTesting::pi0Est(const std::vector<double>& p_values, const std
       double term2 = (pi0s[i] - minpi0) * (pi0s[i] - minpi0);
       mse[i] = term1 + term2;
     }
-    std::size_t argmin = 0;
-    double best = mse[0];
-    for (std::size_t i = 1; i < mse.size(); ++i) if (mse[i] < best) { best = mse[i]; argmin = i; }
+    const std::size_t argmin = std::distance(mse.begin(), std::min_element(mse.begin(), mse.end()));
     res.pi0 = std::min(pi0s[argmin], 1.0);
     res.pi0_smooth = false;
     return res;
@@ -367,27 +344,9 @@ std::vector<double> MultipleTesting::pNorm(const std::vector<double>& stat, cons
   const std::size_t m = s0.size();
   if (m == 0) throw std::invalid_argument("pNorm: stat0 contains no finite values");
 
-  // compute mean
-  double sum = 0.0;
-  for (double v : s0) sum += v;
-  double mu = sum / static_cast<double>(m);
-
-  // compute sample standard deviation (ddof=1) when possible
-  double var = 0.0;
-  if (m > 1)
-  {
-    for (double v : s0)
-    {
-      double d = v - mu;
-      var += d * d;
-    }
-    var /= static_cast<double>(m - 1);
-  }
-  else
-  {
-    var = 0.0;
-  }
-  double sigma = std::sqrt(var);
+  const double mu = Math::mean(s0.begin(), s0.end());
+  // sample standard deviation (ddof=1) when possible
+  const double sigma = (m > 1) ? Math::sd(s0.begin(), s0.end(), mu) : 0.0;
 
   const double sqrt2 = std::sqrt(2.0);
 
@@ -397,7 +356,7 @@ std::vector<double> MultipleTesting::pNorm(const std::vector<double>& stat, cons
   for (std::size_t i = 0; i < n; ++i)
   {
     double v = stat[i];
-    if (!std::isfinite(v)) { out[i] = std::numeric_limits<double>::quiet_NaN(); continue; }
+    if (!std::isfinite(v)) continue; // stays NaN
     if (degenerate)
     {
       out[i] = (v < mu) ? 1.0 : 0.0;
@@ -429,13 +388,9 @@ std::vector<double> MultipleTesting::lfdr(const std::vector<double>& p_values,
   if (m_total == 0) return lfdr_out;
 
   // select finite entries
-  std::vector<char> rm_na(m_total, 0);
+  std::vector<char> is_finite;
   std::vector<double> p;
-  p.reserve(m_total);
-  for (std::size_t i = 0; i < m_total; ++i)
-  {
-    if (std::isfinite(p_values[i])) { rm_na[i] = 1; p.push_back(p_values[i]); }
-  }
+  selectFinite(p_values, p, is_finite);
 
   const std::size_t m = p.size();
   if (m == 0)
@@ -447,9 +402,8 @@ std::vector<double> MultipleTesting::lfdr(const std::vector<double>& p_values,
   for (double pv : p) if (pv < 0.0 || pv > 1.0) throw std::invalid_argument("lfdr: p-values not in [0,1]");
   if (pi0 < 0.0 || pi0 > 1.0) throw std::invalid_argument("lfdr: pi0 not in [0,1]");
 
-  // working vectors
+  // transformed p-values
   std::vector<double> x(m);
-  std::vector<double> y;
 
   if (transf == LfdrTransform::Probit)
   {
@@ -465,27 +419,6 @@ std::vector<double> MultipleTesting::lfdr(const std::vector<double>& p_values,
     // inverse normal (probit)
     boost::math::normal_distribution<double> nd(0.0, 1.0);
     for (std::size_t i = 0; i < m; ++i) x[i] = boost::math::quantile(nd, p[i]);
-
-    double bw = KernelDensityEstimation::bwNrd0(x) * adj;
-    y = KernelDensityEstimation::kdeFFTEval(x, bw, gridsize, cut);
-
-    // null density f0 = N(0,1)
-    y.reserve(y.size());
-    std::vector<double> f0(m);
-    const double norm_const = 1.0 / std::sqrt(2.0 * OpenMS::Constants::PI);
-    for (std::size_t i = 0; i < m; ++i)
-    {
-      f0[i] = norm_const * std::exp(-0.5 * x[i] * x[i]);
-    }
-
-    // lfdr = pi0 * f0 / y
-    std::vector<double> lfdr_v(m, std::numeric_limits<double>::quiet_NaN());
-    for (std::size_t i = 0; i < m; ++i)
-    {
-      if (!(y[i] > 0.0)) lfdr_v[i] = std::numeric_limits<double>::infinity();
-      else lfdr_v[i] = pi0 * f0[i] / y[i];
-    }
-    y.swap(lfdr_v); // temporarily store lfdr in y variable
   }
   else if (transf == LfdrTransform::Logit)
   {
@@ -495,33 +428,38 @@ std::vector<double> MultipleTesting::lfdr(const std::vector<double>& p_values,
       // use eps to stabilize
       x[i] = std::log((pv + eps) / (1.0 - pv + eps));
     }
-    double bw = KernelDensityEstimation::bwNrd0(x) * adj;
-    y = KernelDensityEstimation::kdeFFTEval(x, bw, gridsize, cut);
-
-    // dx = exp(x) / (1+exp(x))^2
-    std::vector<double> dx(m);
-    for (std::size_t i = 0; i < m; ++i)
-    {
-      double ex = std::exp(x[i]);
-      double denom = (1.0 + ex);
-      dx[i] = ex / (denom * denom);
-    }
-
-    std::vector<double> lfdr_v(m, std::numeric_limits<double>::quiet_NaN());
-    for (std::size_t i = 0; i < m; ++i)
-    {
-      if (!(y[i] > 0.0)) lfdr_v[i] = std::numeric_limits<double>::infinity();
-      else lfdr_v[i] = (pi0 * dx[i]) / y[i];
-    }
-    y.swap(lfdr_v);
   }
   else
   {
     throw std::invalid_argument("lfdr: unknown LfdrTransform enum value");
   }
 
-  // y now holds lfdr for the finite entries in original order
-  std::vector<double> lfdr_vec = y;
+  const double bw = KernelDensityEstimation::bwNrd0(x) * adj;
+  // density estimate; overwritten in place by lfdr below to keep peak memory low for large inputs
+  std::vector<double> lfdr_vec = KernelDensityEstimation::kdeFFTEval(x, bw, gridsize, cut);
+
+  // lfdr = pi0 * f0 / y for the finite entries in original order, with the null density f0 in the
+  // transformed space: N(0,1) for probit, exp(x) / (1+exp(x))^2 for logit
+  const bool probit = (transf == LfdrTransform::Probit);
+  const double norm_const = 1.0 / std::sqrt(2.0 * OpenMS::Constants::PI);
+  for (std::size_t i = 0; i < m; ++i)
+  {
+    const double y = lfdr_vec[i];
+    double f0;
+    if (probit)
+    {
+      f0 = norm_const * std::exp(-0.5 * x[i] * x[i]);
+    }
+    else
+    {
+      double ex = std::exp(x[i]);
+      double denom = (1.0 + ex);
+      f0 = ex / (denom * denom);
+    }
+    if (!(y > 0.0)) lfdr_vec[i] = std::numeric_limits<double>::infinity();
+    else lfdr_vec[i] = pi0 * f0 / y;
+  }
+  std::vector<double>().swap(x); // release memory early (large inputs)
 
   // truncation
   if (trunc)
@@ -533,7 +471,7 @@ std::vector<double> MultipleTesting::lfdr(const std::vector<double>& p_values,
   if (monotone && m > 1)
   {
     // argsort p ascending
-    std::vector<std::size_t> order = argsort_asc(p);
+    const std::vector<std::size_t> order = argsort_asc(p);
     // build sorted lfdr
     std::vector<double> lfdr_sorted(m);
     for (std::size_t i = 0; i < m; ++i) lfdr_sorted[i] = lfdr_vec[order[i]];
@@ -542,35 +480,13 @@ std::vector<double> MultipleTesting::lfdr(const std::vector<double>& p_values,
     {
       if (lfdr_sorted[i] < lfdr_sorted[i - 1]) lfdr_sorted[i] = lfdr_sorted[i - 1];
     }
-    // compute min-rank mapping (rankdata 'min')
-    std::vector<int> assigned(m, 0);
-    std::vector<std::size_t> minrank(m, 0);
-    for (std::size_t j = 0; j < m; ++j)
-    {
-      std::size_t idx = order[j];
-      if (!assigned[idx])
-      {
-        minrank[idx] = j + 1; // 1-based
-        assigned[idx] = 1;
-      }
-    }
-    // map back: lfdr_mapped[i] = lfdr_sorted[minrank[i]-1]
-    std::vector<double> lfdr_mapped(m, std::numeric_limits<double>::quiet_NaN());
-    for (std::size_t i = 0; i < m; ++i)
-    {
-      std::size_t r = static_cast<std::size_t>(minrank[i]);
-      if (r == 0) lfdr_mapped[i] = std::numeric_limits<double>::quiet_NaN();
-      else lfdr_mapped[i] = lfdr_sorted[r - 1];
-    }
-    lfdr_vec.swap(lfdr_mapped);
+    // map back to the unsorted positions (inverse permutation, as R's cummax(lfdr[o])[ro]). This equals
+    // PyProphet's rankdata(p, 'min') mapping because tied p-values have equal lfdr before the cumulative maximum.
+    for (std::size_t i = 0; i < m; ++i) lfdr_vec[order[i]] = lfdr_sorted[i];
   }
 
   // place back into output
-  std::size_t k = 0;
-  for (std::size_t i = 0; i < m_total; ++i)
-  {
-    if (rm_na[i]) { lfdr_out[i] = lfdr_vec[k++]; }
-  }
+  scatterFinite(lfdr_vec, is_finite, lfdr_out);
 
   return lfdr_out;
 }

@@ -8,8 +8,6 @@
 
 #include <OpenMS/METADATA/CVTerm.h>
 
-using namespace std;
-
 namespace OpenMS
 {
 

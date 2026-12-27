@@ -215,4 +215,27 @@ START_SECTION((static bool isValidDate(int year, int month, int day)))
 }
 END_SECTION
 
+START_SECTION([EXTRA] set(const std::string&) strictness and operator==)
+{
+  Date d;
+  TEST_EXCEPTION(Exception::ParseError, d.set("1977-12-23x"))
+  TEST_EXCEPTION(Exception::ParseError, d.set("12/01/1977/"))
+  TEST_EXCEPTION(Exception::ParseError, d.set("12/01"))
+  TEST_EXCEPTION(Exception::ParseError, d.set("1977-12"))
+  TEST_EXCEPTION(Exception::ParseError, d.set("29.02.1900"))
+  d.set("29.02.2000"); TEST_EQUAL(d.get(), "2000-02-29")
+  d.set("02/29/2004"); TEST_EQUAL(d.get(), "2004-02-29")
+  TEST_EXCEPTION(Exception::ParseError, d.set("bla"))
+  TEST_EQUAL(d.isValid(), false)
+  TEST_EQUAL(d.get(), "0000-00-00")
+  Date a, b;
+  a.set("01.12.1977");
+  b.set(12, 1, 1977);
+  TEST_EQUAL(a == b, true)
+  b.clear();
+  TEST_EQUAL(a == b, false)
+  TEST_EQUAL(Date() == b, true)
+}
+END_SECTION
+
 END_TEST

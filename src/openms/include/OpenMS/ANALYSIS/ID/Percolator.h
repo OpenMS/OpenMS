@@ -97,8 +97,8 @@ namespace OpenMS
       - "percolator_q_value" (PSM-level q-value)
       - "percolator_pep" (posterior error probability)
 
-      @param peptide_ids Target + decoy PSMs, mixed. Mutated in place.
-      @param feature_names Meta-value names on each PeptideHit to use as features.
+      @param[in,out] peptide_ids Target + decoy PSMs, mixed. Mutated in place.
+      @param[in] feature_names Meta-value names on each PeptideHit to use as features.
                           Must be numeric: integer or floating-point meta values, or
                           strings holding a number (read as PercolatorInfile::getFeatureValue
                           does). If empty, auto-discover from the first hit's
@@ -113,7 +113,7 @@ namespace OpenMS
     /**
       @brief Rescore a feature matrix domain-agnostically.
 
-      @param input Feature matrix, target/decoy labels, optional CV grouping keys,
+      @param[in] input Feature matrix, target/decoy labels, optional CV grouping keys,
                    and feature names. See RescoreInput for row/column contract.
       @return Per-row SVM scores, PSM-level q-values, and PEPs, aligned 1:1 with
               input.features (no reordering).
@@ -129,11 +129,10 @@ namespace OpenMS
       @note Target-Decoy Competition (enabled by default via
             `post_processing_tdc`) deduplicates PSMs by (scan, expMass).
             Rows that lose competition are dropped from the internal score
-            set and returned with `score = 0.0`, `q_value = 1.0`,
-            `pep = 1.0`. To distinguish a TDC-eliminated row from a row
-            that genuinely scored zero, either disable TDC or populate
-            scan_numbers / exp_masses so that the deduplication key is
-            informative.
+            set and returned as not scored: `score = -100.0`, `q_value = 1.0`,
+            `pep = 1.0` (as the executable path gives PSMs missing from
+            Percolator's output). Populate scan_numbers / exp_masses so that
+            the deduplication key is informative, or disable TDC.
 
       @throws Exception::InvalidValue if sanity checks fail (too few decoys, no
               discriminative feature, malformed input dimensions).
@@ -164,7 +163,9 @@ namespace OpenMS
       feature are not rescored (see buildPSMRescoreInput()). Like PSMs missing from the
       executable's output, they get q-value = PEP = 1 and SVM score = -100 (meta values and main
       score), so that they rank last under the new score type; their original score is kept as
-      a meta value as well.
+      a meta value as well. So does a hit that lost the target-decoy competition of its spectrum
+      (Percolator parameter 'post_processing_tdc'); under q-value or PEP it can tie with the
+      winner (at 1), which has the higher SVM score.
 
       @param[in,out] peptide_ids  Target and decoy PSMs (annotated with 'target_decoy' and peptide evidences)
       @param[in] feature_set      PIN feature columns, e.g. PercolatorInfile::getStandardFeatureSet()
@@ -174,9 +175,13 @@ namespace OpenMS
       @param[in] max_charge       Highest charge of the charge{N} one-hot features
       @param[in] score_type       New main score: "q-value", "pep" or "svm"
       @param[in] best_hit_only    For callers that keep only the best hit of each identification: the meta values
-                                  above (the original score, the Percolator scores) are written only to the hit that
-                                  PeptideIdentification::sort() puts first under the new score; the others get only
-                                  their new main score. (Identifications with a NaN score: all hits, as without.)
+                                  above (the original score, the Percolator scores) are written only to the best hit:
+                                  the one with the best new score, of tied ones a scored one before one Percolator did
+                                  not score (e.g. the loser of the target-decoy competition), then the one with the
+                                  highest SVM score, else the first, as PeptideIdentification::sort() keeps it. The
+                                  others get only their new main score (Percolator scores of an earlier rescoring are
+                                  removed from them).
+                                  (Identifications with a NaN score: all hits, as without.)
 
       @return The number of rescored hits
 
@@ -334,7 +339,7 @@ namespace OpenMS
 
       score() doesn't change the models written.
 
-      @param filename The output file (usually with the extension .weights or .tsv)
+      @param[in] filename The output file (usually with the extension .weights or .tsv)
       @throws Exception::MissingInformation before the first rescore()/train() call, after one that failed (threw),
               after rescorePSMs() with RESET (parameter 'algorithm' 'reset'), which trains no Percolator model, and
               if the vendored output could not be split by fold (e.g. a feature name with a line break)
@@ -424,6 +429,14 @@ namespace OpenMS
     bool usedDefaultDirection() const;
 
     /**
+      @brief Whether the sanity check of the last rescore()/train() call rejected the learned model as a whole.
+
+      As usedDefaultDirection(), but false if only some fold models were replaced (out-of-fold capped training checks
+      each fold on its own): then the other folds keep their learned models.
+    */
+    bool rejectedLearnedModel() const;
+
+    /**
       @brief Train a Percolator model on feature rows. No scoring.
 
       Runs the full semi-supervised cross-validation training on @p input.
@@ -435,7 +448,7 @@ namespace OpenMS
       Side effects: the weights are mirrored into getSvmWeights() and
       per-call scratch state in the wrapper is reset.
 
-      @param input Training data. Target/decoy labels required; CV grouping
+      @param[in] input Training data. Target/decoy labels required; CV grouping
                    and PIN-compat fields used if supplied.
       @return PercolatorModel with feature_names, raw-space weights+bias,
               recorded normalizer type and seed.
@@ -475,12 +488,12 @@ namespace OpenMS
 
       Target-Decoy Competition (enabled by default via `post_processing_tdc`)
       deduplicates rows by (scan, expMass). Rows that lose competition are
-      returned with the defaults `score = 0.0`, `q_value = 1.0`,
-      `pep = 1.0`. See the rescore(RescoreInput) note for mitigation.
+      returned as not scored: `score = -100.0`, `q_value = 1.0`, `pep = 1.0`.
+      See the rescore(RescoreInput) note.
 
-      @param input Scoring data. Target/decoy labels required for q-value
+      @param[in] input Scoring data. Target/decoy labels required for q-value
                    and PEP computation. feature_names must be populated.
-      @param model Model produced by train() (possibly from another
+      @param[in] model Model produced by train() (possibly from another
                    Percolator instance, or loaded from disk). feature_names
                    must be populated and match @p input.feature_names
                    positionally; weight count must equal n_features+1.
@@ -545,11 +558,11 @@ namespace OpenMS
       `input.features` exactly: same ordering, one row per hit per
       PeptideIdentification.
 
-      @param peptide_ids Source of PIN-equivalent metadata.
-      @param flatten_hits If true, iterate all hits per PeptideIdentification
+      @param[in] peptide_ids Source of PIN-equivalent metadata.
+      @param[in] flatten_hits If true, iterate all hits per PeptideIdentification
              (matches high-level rescore row ordering). If false, use only
              the first hit per pid.
-      @param input Output: the four PIN-compat fields are written here.
+      @param[out] input Output: the four PIN-compat fields are written here.
     */
     static void fillPINCompatibleFields(
         const std::vector<PeptideIdentification>& peptide_ids,

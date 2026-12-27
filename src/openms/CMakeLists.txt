@@ -34,8 +34,6 @@ set(CF_OPENMS_ASSERTIONS ${CF_OPENMS_ASSERTIONS} CACHE INTERNAL "Enables debug m
 #------------------------------------------------------------------------------
 # external third-party libs statically linked to OpenMS
 #------------------------------------------------------------------------------
-# The following library is in our public API, so create export targets
-#install(EXPORT EvergreenTarget DESTINATION ${INSTALL_LIB_DIR}/cmake/OpenMS FILE OpenMSTargets.cmake COMPONENT cmake)
 add_subdirectory(extern)
 
 #------------------------------------------------------------------------------
@@ -77,7 +75,7 @@ set(OPENMS_DEP_LIBRARIES)
 
 ## setup the arguments to 'target_link_libraries(OpenMS PRIVATE ${OPENMS_DEP_PRIVATE_LIBRARIES})'
 ## Note: Eigen3::Eigen is PRIVATE because Eigen types are not exposed in the public API
-## Note: Evergreen is PRIVATE because it's only used internally by BayesianProteinInferenceAlgorithm
+## Note: CRoaring (OPENMS_ROARING_TARGET) is PRIVATE because it's only used internally by FLASHGappedTaggerAlgorithm
 ## Note: LibSVM::LibSVM is PRIVATE because LIBSVM types are not exposed in the public API;
 ##       they are fully encapsulated by the SimpleSVM wrapper (Pimpl) (see #8547).
 set(OPENMS_DEP_PRIVATE_LIBRARIES
@@ -87,7 +85,7 @@ set(OPENMS_DEP_PRIVATE_LIBRARIES
   ${LPTARGET}
   BZip2::BZip2
   Eigen3::Eigen
-  Evergreen
+  ${OPENMS_ROARING_TARGET}
   GTE
   LibSVM::LibSVM
   Quadtree
@@ -483,12 +481,105 @@ if (OPENMS_ARROW_DATASET_TARGET)
   target_compile_definitions(OpenMS PRIVATE WITH_ARROW_DATASET)
 endif()
 
-# When Arrow is statically linked, hide its bundled third-party symbols from
+# The vendored header-only ips4o (thirdparty/ips4o/README.OpenMS.md) sorts the peptides of the fragment index. Only
+# FragmentIndex.cpp sees its include directories (compat/ holds a stand-in for the one TBB class ips4o includes) and
+# _REENTRANT, which enables its threads (GCC defines it with -fopenmp, Clang only with -pthread). Its bucket pointers use
+# 16-byte atomics, which GCC on x86-64 leaves to libatomic; where these do not link, and with MSVC, the peptides are
+# sorted as before.
+if (NOT MSVC)
+  include(CheckCXXSourceCompiles)
+  include(CMakePushCheckState)
+  # Static-library try-compiles cannot diagnose unresolved 16-byte atomics.
+  function(_openms_probe_atomic16)
+    set(CMAKE_TRY_COMPILE_TARGET_TYPE EXECUTABLE)
+    set(_atomic16_source "int main() { static __uint128_t v = 0; return int(__atomic_fetch_add(&v, 1, __ATOMIC_ACQ_REL)); }")
+    check_cxx_source_compiles("${_atomic16_source}" OPENMS_LINKS_INLINE_ATOMIC16)
+    if (NOT OPENMS_LINKS_INLINE_ATOMIC16)
+      cmake_push_check_state()
+      list(APPEND CMAKE_REQUIRED_LIBRARIES atomic)
+      check_cxx_source_compiles("${_atomic16_source}" OPENMS_LINKS_LIBATOMIC16)
+      cmake_pop_check_state()
+    endif()
+  endfunction()
+  _openms_probe_atomic16()
+  if (OPENMS_LINKS_INLINE_ATOMIC16 OR OPENMS_LINKS_LIBATOMIC16)
+    set(_fragment_index_cpp ${CMAKE_CURRENT_SOURCE_DIR}/source/ANALYSIS/ID/FragmentIndex.cpp)
+    set_property(SOURCE ${_fragment_index_cpp} APPEND PROPERTY INCLUDE_DIRECTORIES
+                 ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/ips4o/include ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/ips4o/compat)
+    set_property(SOURCE ${_fragment_index_cpp} APPEND PROPERTY COMPILE_DEFINITIONS OPENMS_WITH_IPS4O _REENTRANT)
+    if (NOT OPENMS_LINKS_INLINE_ATOMIC16)
+      target_link_libraries(OpenMS PRIVATE atomic)
+    endif()
+    set_property(GLOBAL PROPERTY OPENMS_IPS4O_ACTIVE TRUE) # its license (cmake/third_party_licenses.cmake)
+    message(STATUS "FragmentIndex: peptides sorted with ips4o")
+  endif()
+endif()
+
+if(OPENMS_PYTHON_WHEEL)
+  if(NOT WITH_ARROW_S3)
+    message(FATAL_ERROR "The pyOpenMS wheel requires Arrow S3 support.")
+  endif()
+  foreach(_arrow_lib IN ITEMS "${OPENMS_ARROW_TARGET}" "${OPENMS_PARQUET_TARGET}"
+                              "${OPENMS_ARROW_COMPUTE_TARGET}" "${OPENMS_ARROW_DATASET_TARGET}"
+                              "${OPENMS_ARROW_S3_TARGET}")
+    if(NOT _arrow_lib)
+      continue()
+    endif()
+    if(TARGET "${_arrow_lib}")
+      get_target_property(_arrow_lib_type "${_arrow_lib}" TYPE)
+      if(NOT _arrow_lib_type STREQUAL "STATIC_LIBRARY")
+        message(FATAL_ERROR "The pyOpenMS wheel requires static Arrow libraries, but ${_arrow_lib} has type ${_arrow_lib_type}.")
+      endif()
+    elseif(WIN32 OR NOT _arrow_lib MATCHES "\\.a$")
+      message(FATAL_ERROR "Cannot verify that ${_arrow_lib} is static. Use an Arrow CMake package with a STATIC_LIBRARY target; Windows .lib files may be import libraries.")
+    endif()
+  endforeach()
+
+  # Keep the C++ ABI needed by the bindings, but never export static dependency
+  # definitions (including weak definitions instantiated in OpenMS objects).
+  # Mach-O two-level namespaces do not prevent dyld weak coalescing.
+  set(_openms_exports)
+  foreach(_abi_namespace IN ITEMS 6OpenMS 9OpenSwath)
+    list(APPEND _openms_exports "_ZT[VISCT]N${_abi_namespace}*" "_ZGVN${_abi_namespace}*")
+    foreach(_prefix IN ITEMS N NK NR NKR NO NKO)
+      # Inline functions' local statics and guards must be shared with the bindings.
+      list(APPEND _openms_exports
+        "_Z${_prefix}${_abi_namespace}*" "_ZT[hvc]*_${_prefix}${_abi_namespace}*"
+        "_ZZ${_prefix}${_abi_namespace}*" "_ZGVZ${_prefix}${_abi_namespace}*")
+    endforeach()
+  endforeach()
+  set(_export_file "${CMAKE_CURRENT_BINARY_DIR}/OpenMS_wheel_exports.txt")
+  if(APPLE)
+    list(TRANSFORM _openms_exports PREPEND "_")
+    string(JOIN "\n" _export_lines ${_openms_exports})
+    file(CONFIGURE OUTPUT "${_export_file}" CONTENT "@_export_lines@\n" @ONLY)
+    target_link_options(OpenMS PRIVATE "LINKER:-exported_symbols_list,${_export_file}")
+  elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    string(JOIN ";\n    " _export_lines ${_openms_exports})
+    file(CONFIGURE OUTPUT "${_export_file}" CONTENT "{\n  global:\n    @_export_lines@;\n  local: *;\n};\n" @ONLY)
+    target_link_options(OpenMS PRIVATE "LINKER:--version-script,${_export_file}" "LINKER:--exclude-libs,ALL")
+    target_sources(OpenMS PRIVATE source/CONCEPT/WheelPrivateWeakSymbols.cpp)
+  elseif(MSVC)
+    # PE symbols are reached by DLL name; only explicit dllexport declarations
+    # may enter OpenMS.dll's export table.
+    set_property(TARGET OpenMS PROPERTY WINDOWS_EXPORT_ALL_SYMBOLS OFF)
+    if(NOT USE_EXTERNAL_ISOSPEC)
+      target_compile_definitions(OpenMS PRIVATE OPENMS_WHEEL_PRIVATE_ISOSPEC)
+    endif()
+  else()
+    message(FATAL_ERROR "No native dependency isolation for this pyOpenMS wheel platform.")
+  endif()
+  if(NOT MSVC)
+    set_property(TARGET OpenMS APPEND PROPERTY LINK_DEPENDS "${_export_file}")
+  endif()
+endif()
+
+# When Arrow is statically linked outside the wheel, hide its bundled third-party symbols from
 # libOpenMS.so's dynamic symbol table to avoid conflicts with system libraries.
 # NOTE: We intentionally do NOT hide libarrow.a or libparquet.a symbols because
 # the OpenMS public API exposes arrow::Table etc., and downstream consumers
 # (including test executables) need to resolve those symbols from libOpenMS.so.
-if(ARROW_USE_STATIC AND NOT MSVC AND NOT APPLE)
+if(ARROW_USE_STATIC AND NOT MSVC AND NOT APPLE AND NOT OPENMS_PYTHON_WHEEL)
   target_link_options(OpenMS PRIVATE "LINKER:--exclude-libs,libarrow_bundled_dependencies.a")
 endif()
 
@@ -499,10 +590,10 @@ endif()
 # So with another AWS SDK in the process, e.g. pyarrow's in the pyOpenMS wheel, one
 # copy's S3 client would run the other version's code and data, and the S3 setup aborted
 # with "mutex lock failed: Invalid argument" (#11033). Unexported, the copy linked here
-# is bound to itself. ELF needs none of this: Python loads extension modules
-# RTLD_LOCAL. The patterns match the C++ namespaces Aws and smithy and the aws-c-*
+# is bound to itself. For the SDK, keep Arrow visible and only hide AWS here.
+# The patterns match the C++ namespaces Aws and smithy and the aws-c-*
 # libraries' C functions and globals.
-if(APPLE AND OPENMS_ARROW_TARGET STREQUAL "Arrow::arrow_static")
+if(APPLE AND OPENMS_ARROW_TARGET STREQUAL "Arrow::arrow_static" AND NOT OPENMS_PYTHON_WHEEL)
   set(_openms_unexported "${CMAKE_CURRENT_BINARY_DIR}/OpenMS_unexported_symbols.txt")
   file(WRITE "${_openms_unexported}" "*3Aws*\n*6smithy*\n_aws_*\n_g_aws_*\n")
   target_link_options(OpenMS PRIVATE "LINKER:-unexported_symbols_list,${_openms_unexported}")
@@ -513,8 +604,16 @@ endif()
 # Keep a statically linked libxml2 private on ELF, so another XML library loaded
 # by the application cannot interpose parser functions or global state. This
 # option has no effect when LibXml2::LibXml2 resolves to a shared library.
-if(NOT MSVC AND NOT APPLE)
+if(NOT MSVC AND NOT APPLE AND NOT OPENMS_PYTHON_WHEEL)
   target_link_options(OpenMS PRIVATE "LINKER:--exclude-libs,libxml2.a")
+endif()
+
+# The same for a statically linked CRoaring from vcpkg or the system (libroaring.a): only
+# FLASHGappedTaggerAlgorithm uses it, so its C functions stay out of the exports of libOpenMS
+# and cannot interpose with another copy of CRoaring in the process. No effect with a shared
+# libroaring; the fetched sources are compiled with hidden visibility (extern/CMakeLists.txt).
+if(NOT MSVC AND NOT APPLE AND NOT OPENMS_PYTHON_WHEEL)
+  target_link_options(OpenMS PRIVATE "LINKER:--exclude-libs,libroaring.a")
 endif()
 
 if (MSVC)
@@ -544,6 +643,10 @@ if (WITH_ARROW_S3)
     # only S3InputSource.cpp uses Arrow's S3 filesystem
     set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/source/FORMAT/DATAACCESS/S3InputSource.cpp
                  APPEND PROPERTY COMPILE_DEFINITIONS OPENMS_WITH_ARROW_S3)
+    if (OPENMS_PYTHON_WHEEL)
+        set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/source/FORMAT/DATAACCESS/S3InputSource.cpp
+                     APPEND PROPERTY COMPILE_DEFINITIONS OPENMS_WHEEL_PRIVATE_S3)
+    endif()
 endif()
 
 if (WITH_THERMO_RAW)

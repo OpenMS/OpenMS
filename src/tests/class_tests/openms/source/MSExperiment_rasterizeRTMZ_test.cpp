@@ -27,23 +27,14 @@ MSExperiment createTestExperiment()
   // Create 3 spectra with known RT and m/z values
   for (Size i = 0; i < 3; ++i)
   {
-    MSSpectrum spec;
+    MSSpectrum spec{
+      // Add 3 peaks per spectrum
+      {500.0, 1000.0},
+      {550.0, 2000.0},
+      {600.0, 3000.0}
+    };
     spec.setRT(100.0 + i * 50.0);  // RT: 100, 150, 200
     spec.setMSLevel(1);
-    
-    // Add 3 peaks per spectrum
-    Peak1D peak;
-    peak.setMZ(500.0);
-    peak.setIntensity(1000.0);
-    spec.push_back(peak);
-    
-    peak.setMZ(550.0);
-    peak.setIntensity(2000.0);
-    spec.push_back(peak);
-    
-    peak.setMZ(600.0);
-    peak.setIntensity(3000.0);
-    spec.push_back(peak);
     
     exp.addSpectrum(spec);
   }

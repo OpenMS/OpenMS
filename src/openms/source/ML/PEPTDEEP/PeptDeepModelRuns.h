@@ -141,6 +141,26 @@ namespace OpenMS::ML::Internal
         kinds_.push_back(found->second);
         input_name_ptrs_.push_back(name.c_str());
       }
+      for (size_t i = 0; i < input_names_.size(); ++i)
+      {
+        const std::vector<int64_t> shape = model.getInputShape(i);
+        if (!shape.empty() && shape[0] > 0) { dynamic_batch_ = false; }
+      }
+    }
+
+    /**
+      @brief The rows of the model run for the peptides @p indices (@p n of them, at most @p batch_size)
+
+      ONNX Runtime takes another kernel for a run of one row: an RT or CCS prediction of a peptide alone differs in the
+      last bits from the same peptide in a run of two or more. So a single peptide runs as two copies of itself, if the
+      model accepts any batch size (no fixed batch dimension) and @p batch_size allows two rows. The caller keeps the
+      predictions of the first @p n rows. Then a prediction does not depend on the other peptides of its batch.
+    */
+    std::vector<size_t> rows(const size_t* indices, size_t n, size_t batch_size) const
+    {
+      std::vector<size_t> r(indices, indices + n);
+      if (n == 1 && batch_size >= 2 && dynamic_batch_) { r.push_back(indices[0]); }
+      return r;
     }
 
     /// Runs the model on @p batch (its buffers are the input tensors' memory); returns the output tensors
@@ -196,6 +216,7 @@ namespace OpenMS::ML::Internal
     std::vector<std::string> input_names_;
     std::vector<const char*> input_name_ptrs_;
     std::vector<InputKind> kinds_;
+    bool dynamic_batch_ = true; ///< no input has a fixed batch dimension
     Ort::AllocatorWithDefaultOptions allocator_;
     Ort::AllocatedStringPtr output_name_;
   };

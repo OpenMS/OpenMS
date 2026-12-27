@@ -8,42 +8,42 @@
 
 #include <OpenMS/KERNEL/MRMFeature.h>
 
+#include <stdexcept>
+
 namespace OpenMS
 {
-
-  MRMFeature::MRMFeature() :
-    Feature()
+  namespace
   {
-  }
-
-  /// Copy constructor
-  MRMFeature::MRMFeature(const MRMFeature & rhs) :
-    Feature(rhs),
-    features_(rhs.features_),
-    precursor_features_(rhs.precursor_features_),
-    pg_scores_(rhs.pg_scores_),
-    feature_map_(rhs.feature_map_),
-    precursor_feature_map_(rhs.precursor_feature_map_)
-  {
-    setScores(rhs.getScores());
-  }
-
-  /// Assignment operator
-  MRMFeature & MRMFeature::operator = (const MRMFeature &rhs)
-  {
-    if (&rhs == this)
+    /// thrown for an unknown feature key; kept out of line so the lookups stay small
+    [[noreturn]] void throwUnknownKey_(const std::string& key)
     {
-      return *this;
+      throw std::out_of_range("MRMFeature: unknown feature key '" + key + "'");
     }
-    Feature::operator = (rhs);
-    setScores(rhs.getScores());
-    features_ = rhs.features_;
-    precursor_features_ = rhs.precursor_features_;
-    feature_map_ = rhs.feature_map_;
-    precursor_feature_map_ = rhs.precursor_feature_map_;
 
-    return *this;
+    /// append @p feature to @p features and register its index under @p key
+    template <typename FeatureT>
+    void addIndexedFeature(MRMFeature::FeatureListType& features, std::map<std::string, int>& index_map,
+                           FeatureT&& feature, const std::string& key)
+    {
+      features.push_back(std::forward<FeatureT>(feature));
+      index_map[key] = static_cast<int>(features.size()) - 1;
+    }
+
+    /// append the keys of @p index_map to @p result
+    void appendKeys(const std::map<std::string, int>& index_map, std::vector<std::string>& result)
+    {
+      for (const auto& [id, index] : index_map)
+      {
+        result.push_back(id);
+      }
+    }
   }
+
+  MRMFeature::MRMFeature() = default;
+
+  MRMFeature::MRMFeature(const MRMFeature & rhs) = default;
+
+  MRMFeature & MRMFeature::operator=(const MRMFeature & rhs) = default;
 
   MRMFeature::~MRMFeature() = default;
 
@@ -69,24 +69,32 @@ namespace OpenMS
 
   void MRMFeature::addFeature(const Feature & feature, const std::string& key)
   {
-    features_.push_back(feature);
-    feature_map_[key] = Int(features_.size()) - 1;
+    addIndexedFeature(features_, feature_map_, feature, key);
   }
 
   void MRMFeature::addFeature(Feature && feature, const std::string& key)
   {
-    features_.push_back(std::move(feature));
-    feature_map_[key] = Int(features_.size()) - 1;
+    addIndexedFeature(features_, feature_map_, std::move(feature), key);
   }
 
   Feature & MRMFeature::getFeature(const std::string& key) 
   {
-    return features_.at(feature_map_[key]);
+    const auto it = feature_map_.find(key);
+    if (it == feature_map_.end()) [[unlikely]]
+    {
+      throwUnknownKey_(key);
+    }
+    return features_[it->second];
   }
 
   const Feature & MRMFeature::getFeature(const std::string& key) const 
   {
-    return features_.at(feature_map_.at(key));
+    const auto it = feature_map_.find(key);
+    if (it == feature_map_.end()) [[unlikely]]
+    {
+      throwUnknownKey_(key);
+    }
+    return features_[it->second];
   }
 
   const std::vector<Feature> & MRMFeature::getFeatures() const
@@ -96,49 +104,47 @@ namespace OpenMS
 
   void MRMFeature::getFeatureIDs(std::vector<std::string> & result) const
   {
-    for (std::map<std::string, int>::const_iterator it = feature_map_.begin(); it != feature_map_.end(); ++it)
-    {
-      result.push_back(it->first);
-    }
+    appendKeys(feature_map_, result);
   }
 
   void MRMFeature::addPrecursorFeature(const Feature & feature, const std::string& key)
   {
-    precursor_features_.push_back(feature);
-    precursor_feature_map_[key] = Int(precursor_features_.size()) - 1;
+    addIndexedFeature(precursor_features_, precursor_feature_map_, feature, key);
   }
 
   void MRMFeature::addPrecursorFeature(Feature && feature, const std::string& key)
   {
-    precursor_features_.push_back(std::move(feature));
-    precursor_feature_map_[key] = Int(precursor_features_.size()) - 1;
+    addIndexedFeature(precursor_features_, precursor_feature_map_, std::move(feature), key);
   }
 
   void MRMFeature::getPrecursorFeatureIDs(std::vector<std::string> & result) const
   {
-    for (std::map<std::string, int>::const_iterator it = precursor_feature_map_.begin(); it != precursor_feature_map_.end(); ++it)
-    {
-      result.push_back(it->first);
-    }
+    appendKeys(precursor_feature_map_, result);
   }
 
   Feature & MRMFeature::getPrecursorFeature(const std::string& key)
   {
-    return precursor_features_.at(precursor_feature_map_[key]);
+    const auto it = precursor_feature_map_.find(key);
+    if (it == precursor_feature_map_.end()) [[unlikely]]
+    {
+      throwUnknownKey_(key);
+    }
+    return precursor_features_[it->second];
   }
 
   const Feature & MRMFeature::getPrecursorFeature(const std::string& key) const
   {
-    return precursor_features_.at(precursor_feature_map_.at(key));
+    const auto it = precursor_feature_map_.find(key);
+    if (it == precursor_feature_map_.end()) [[unlikely]]
+    {
+      throwUnknownKey_(key);
+    }
+    return precursor_features_[it->second];
   }
 
   void MRMFeature::IDScoresAsMetaValue(bool decoy, const OpenSwath_Ind_Scores& idscores)
   {
-    std::string id = "id_target_";
-    if (decoy)
-    {
-      id = "id_decoy_";
-    }
+    const std::string id = decoy ? "id_decoy_" : "id_target_";
     setMetaValue(id + "transition_names", idscores.ind_transition_names);
     setMetaValue(id + "num_transitions", idscores.ind_num_transitions);
     setMetaValue(id + "area_intensity", idscores.ind_area_intensity);
@@ -149,7 +155,6 @@ namespace OpenMS
     setMetaValue(id + "peak_apex_position", idscores.ind_apex_position);
     setMetaValue(id + "width_at_50", idscores.ind_fwhm);
     setMetaValue(id + "total_mi", idscores.ind_total_mi);
-    setMetaValue(id + "transition_names", idscores.ind_transition_names);
     setMetaValue(id + "ind_log_intensity", idscores.ind_log_intensity);
     setMetaValue(id + "ind_xcorr_coelution", idscores.ind_xcorr_coelution_score);
     setMetaValue(id + "ind_xcorr_shape", idscores.ind_xcorr_shape_score);
@@ -186,8 +191,6 @@ namespace OpenMS
     setMetaValue(id + "ind_baseline_delta_2_height", idscores.ind_baseline_delta_2_height);
     setMetaValue(id + "ind_points_across_baseline", idscores.ind_points_across_baseline);
     setMetaValue(id + "ind_points_across_half_height", idscores.ind_points_across_half_height);
-
-
   }
 }
 

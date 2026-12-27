@@ -173,21 +173,12 @@ START_SECTION( void correctMZ(OpenMS::MRMFeatureFinderScoring::TransitionGroupMa
   // Create a mock spectrum fitting to the transition group
   std::shared_ptr<PeakMap > exp(new PeakMap);
   {
-    MSSpectrum spec;
-    Peak1D p;
-
-    p.setMZ(500.02);
-    p.setIntensity(150);
-    spec.push_back(p);
-    p.setMZ(600.00);
-    p.setIntensity(150);
-    spec.push_back(p);
-    p.setMZ(699.97);
-    p.setIntensity(22500.01); // double the weight of all other data
-    spec.push_back(p);
-    p.setMZ(800.02);
-    p.setIntensity(150);
-    spec.push_back(p);
+    MSSpectrum spec{
+      {500.02, 150},
+      {600.00, 150},
+      {699.97, 22500.01}, // double the weight of all other data
+      {800.02, 150}
+    };
     spec.setRT(3121); // 3120 is the feature
     exp->addSpectrum(spec);
   }
@@ -196,21 +187,12 @@ START_SECTION( void correctMZ(OpenMS::MRMFeatureFinderScoring::TransitionGroupMa
 
   std::shared_ptr<PeakMap > exp2(new PeakMap);
   {
-    MSSpectrum spec;
-    Peak1D p;
-
-    p.setMZ(499.97);
-    p.setIntensity(1500000); // This has the highest weight in this spectrum
-    spec.push_back(p);
-    p.setMZ(600.00);
-    p.setIntensity(150);
-    spec.push_back(p);
-    p.setMZ(699.97);
-    p.setIntensity(150);
-    spec.push_back(p);
-    p.setMZ(800.02);
-    p.setIntensity(150);
-    spec.push_back(p);
+    MSSpectrum spec{
+      {499.97, 1500000}, // This has the highest weight in this spectrum
+      {600.00, 150},
+      {699.97, 150},
+      {800.02, 150}
+    };
     spec.setRT(3122); // 3120 is the feature
     exp2->addSpectrum(spec);
   }
@@ -444,27 +426,14 @@ START_SECTION( void correctIM(const std::map<std::string, OpenMS::MRMFeatureFind
   // Create a mock spectrum fitting to the transition group
   std::shared_ptr<PeakMap > exp(new PeakMap);
   {
-    MSSpectrum spec;
-    Peak1D p;
-
-    p.setMZ(500.02);
-    p.setIntensity(150);
-    spec.push_back(p);
-    p.setMZ(600.00);
-    p.setIntensity(150);
-    spec.push_back(p);
-    p.setMZ(699.97);
-    p.setIntensity(22500.01); // double the weight of all other data
-    spec.push_back(p);
-    p.setMZ(800.02);
-    p.setIntensity(150);
-    spec.push_back(p);
-    p.setMZ(900.02);
-    p.setIntensity(150);
-    spec.push_back(p);
-    p.setMZ(950.02);
-    p.setIntensity(150);
-    spec.push_back(p);
+    MSSpectrum spec{
+      {500.02, 150},
+      {600.00, 150},
+      {699.97, 22500.01}, // double the weight of all other data
+      {800.02, 150},
+      {900.02, 150},
+      {950.02, 150}
+    };
     spec.setRT(3121); // 3120 is the feature
     DataArrays::FloatDataArray ion_mobility;
     ion_mobility.push_back(22.0);
@@ -485,27 +454,14 @@ START_SECTION( void correctIM(const std::map<std::string, OpenMS::MRMFeatureFind
   // Create a mock pasef spectrum, should not be used
   std::shared_ptr<PeakMap > exp2(new PeakMap);
   {
-    MSSpectrum spec;
-    Peak1D p;
-
-    p.setMZ(500.02);
-    p.setIntensity(150);
-    spec.push_back(p);
-    p.setMZ(600.00);
-    p.setIntensity(150);
-    spec.push_back(p);
-    p.setMZ(699.97);
-    p.setIntensity(22500.01); // double the weight of all other data
-    spec.push_back(p);
-    p.setMZ(800.02);
-    p.setIntensity(150);
-    spec.push_back(p);
-    p.setMZ(900.02);
-    p.setIntensity(150);
-    spec.push_back(p);
-    p.setMZ(950.02);
-    p.setIntensity(150);
-    spec.push_back(p);
+    MSSpectrum spec{
+      {500.02, 150},
+      {600.00, 150},
+      {699.97, 22500.01}, // double the weight of all other data
+      {800.02, 150},
+      {900.02, 150},
+      {950.02, 150}
+    };
     spec.setRT(3121); // 3120 is the feature
     DataArrays::FloatDataArray ion_mobility;
     ion_mobility.push_back(22.3);
@@ -525,18 +481,7 @@ START_SECTION( void correctIM(const std::map<std::string, OpenMS::MRMFeatureFind
 
   std::shared_ptr<PeakMap > exp_ms1(new PeakMap);
   {
-    MSSpectrum spec;
-    Peak1D p;
-
-    p.setMZ(412.02);
-    p.setIntensity(150);
-    spec.push_back(p);
-    p.setMZ(500.02);
-    p.setIntensity(150);
-    spec.push_back(p);
-    p.setMZ(600.01);
-    p.setIntensity(150.0);
-    spec.push_back(p);
+    MSSpectrum spec{{412.02, 150}, {500.02, 150}, {600.01, 150.0}};
     spec.setRT(3121); // 3120 is the feature
     DataArrays::FloatDataArray ion_mobility;
     ion_mobility.push_back(22.0);

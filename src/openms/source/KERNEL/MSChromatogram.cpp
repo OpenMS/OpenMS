@@ -41,22 +41,7 @@ bool MSChromatogram::MZLess::operator()(const MSChromatogram &a, const MSChromat
   return a.getMZ() < b.getMZ();
 }
 
-MSChromatogram &MSChromatogram::operator=(const MSChromatogram &source)
-{
-  if (&source == this)
-  {
-    return *this;
-  }
-
-  RangeManagerType::operator=(source);
-  ContainerType::operator=(source);
-  copyMetaDataFrom(source);
-  float_data_arrays_ = source.float_data_arrays_;
-  string_data_arrays_ = source.string_data_arrays_;
-  integer_data_arrays_ = source.integer_data_arrays_;
-
-  return *this;
-}
+MSChromatogram& MSChromatogram::operator=(const MSChromatogram& source) = default;
 
 bool MSChromatogram::operator==(const MSChromatogram &rhs) const
 {
@@ -121,83 +106,24 @@ MSChromatogram::IntegerDataArrays &MSChromatogram::getIntegerDataArrays()
 
 void MSChromatogram::sortByIntensity(bool reverse)
 {
-  // already-sorted short-circuit, matching sortByPosition() and Mobilogram::sortByIntensity():
-  // a sort that does not permute the peaks does not inspect or touch the data arrays, so an
-  // already-ordered chromatogram is never rejected for a mis-sized array.
-  if (reverse && std::is_sorted(ContainerType::begin(), ContainerType::end(), [](const auto& left, const auto& right) {
-        PeakType::IntensityLess cmp;
-        return cmp(right, left);
-      }))
-  {
-    return;
-  }
-  if (!reverse && std::is_sorted(ContainerType::begin(), ContainerType::end(), PeakType::IntensityLess()))
-  {
-    return;
-  }
-
-  // fast path: nothing to keep in sync with the peaks
-  if (float_data_arrays_.empty() && string_data_arrays_.empty() && integer_data_arrays_.empty())
-  {
-    if (reverse)
-    {
-      std::stable_sort(ContainerType::begin(), ContainerType::end(), [](const auto& left, const auto& right) {
-        PeakType::IntensityLess cmp;
-        return cmp(right, left);
-      });
-    }
-    else
-    {
-      std::stable_sort(ContainerType::begin(), ContainerType::end(), PeakType::IntensityLess());
-    }
-    return;
-  }
-
-  // permute peaks and *all* data arrays together
   if (reverse)
   {
-    sort([this](const Size i1, const Size i2) {
-      return this->ContainerType::operator[](i2).getIntensity() < this->ContainerType::operator[](i1).getIntensity();
-    });
+    Internal::PeakContainerHelpers::sortPeaksBy(*this, [](const PeakType& left, const PeakType& right) { return PeakType::IntensityLess()(right, left); });
   }
   else
   {
-    sort([this](const Size i1, const Size i2) {
-      return this->ContainerType::operator[](i1).getIntensity() < this->ContainerType::operator[](i2).getIntensity();
-    });
+    Internal::PeakContainerHelpers::sortPeaksBy(*this, PeakType::IntensityLess());
   }
 }
 
 void MSChromatogram::sortByPosition()
 {
-  if (isSorted())
-  {
-    return;
-  }
-
-  // fast path: nothing to keep in sync with the peaks
-  if (float_data_arrays_.empty() && string_data_arrays_.empty() && integer_data_arrays_.empty())
-  {
-    std::stable_sort(ContainerType::begin(), ContainerType::end(), PeakType::PositionLess());
-    return;
-  }
-
-  // permute peaks and *all* data arrays together
-  sort([this](const Size i1, const Size i2) {
-    return this->ContainerType::operator[](i1).getPosition() < this->ContainerType::operator[](i2).getPosition();
-  });
+  Internal::PeakContainerHelpers::sortPeaksBy(*this, PeakType::PositionLess());
 }
 
 bool MSChromatogram::isSorted() const
 {
-  for (Size i = 1; i < this->size(); ++i)
-  {
-    if (this->operator[](i - 1).getRT() > this->operator[](i).getRT())
-    {
-      return false;
-    }
-  }
-  return true;
+  return std::is_sorted(ContainerType::begin(), ContainerType::end(), PeakType::RTLess());
 }
 
 Size MSChromatogram::findNearest(MSChromatogram::CoordinateType rt) const
@@ -213,64 +139,48 @@ Size MSChromatogram::findNearest(MSChromatogram::CoordinateType rt) const
 
 MSChromatogram::Iterator MSChromatogram::RTBegin(MSChromatogram::CoordinateType rt)
 {
-  PeakType p;
-  p.setPosition(rt);
-  return lower_bound(ContainerType::begin(), ContainerType::end(), p, PeakType::PositionLess());
+  return RTBegin(begin(), rt, end());
 }
 
 MSChromatogram::Iterator
 MSChromatogram::RTBegin(MSChromatogram::Iterator begin, MSChromatogram::CoordinateType rt, MSChromatogram::Iterator end)
 {
-  PeakType p;
-  p.setPosition(rt);
-  return lower_bound(begin, end, p, PeakType::PositionLess());
+  return std::lower_bound(begin, end, rt, PeakType::RTLess());
 }
 
 MSChromatogram::Iterator MSChromatogram::RTEnd(MSChromatogram::CoordinateType rt)
 {
-  PeakType p;
-  p.setPosition(rt);
-  return upper_bound(ContainerType::begin(), ContainerType::end(), p, PeakType::PositionLess());
+  return RTEnd(begin(), rt, end());
 }
 
 MSChromatogram::Iterator
 MSChromatogram::RTEnd(MSChromatogram::Iterator begin, MSChromatogram::CoordinateType rt, MSChromatogram::Iterator end)
 {
-  PeakType p;
-  p.setPosition(rt);
-  return upper_bound(begin, end, p, PeakType::PositionLess());
+  return std::upper_bound(begin, end, rt, PeakType::RTLess());
 }
 
 MSChromatogram::ConstIterator MSChromatogram::RTBegin(MSChromatogram::CoordinateType rt) const
 {
-  PeakType p;
-  p.setPosition(rt);
-  return lower_bound(ContainerType::begin(), ContainerType::end(), p, PeakType::PositionLess());
+  return RTBegin(cbegin(), rt, cend());
 }
 
 MSChromatogram::ConstIterator
 MSChromatogram::RTBegin(MSChromatogram::ConstIterator begin, MSChromatogram::CoordinateType rt,
                         MSChromatogram::ConstIterator end) const
 {
-  PeakType p;
-  p.setPosition(rt);
-  return lower_bound(begin, end, p, PeakType::PositionLess());
+  return std::lower_bound(begin, end, rt, PeakType::RTLess());
 }
 
 MSChromatogram::ConstIterator MSChromatogram::RTEnd(MSChromatogram::CoordinateType rt) const
 {
-  PeakType p;
-  p.setPosition(rt);
-  return upper_bound(ContainerType::begin(), ContainerType::end(), p, PeakType::PositionLess());
+  return RTEnd(cbegin(), rt, cend());
 }
 
 MSChromatogram::ConstIterator
 MSChromatogram::RTEnd(MSChromatogram::ConstIterator begin, MSChromatogram::CoordinateType rt,
                       MSChromatogram::ConstIterator end) const
 {
-  PeakType p;
-  p.setPosition(rt);
-  return upper_bound(begin, end, p, PeakType::PositionLess());
+  return std::upper_bound(begin, end, rt, PeakType::RTLess());
 }
 
 MSChromatogram::Iterator MSChromatogram::PosBegin(MSChromatogram::CoordinateType rt)
@@ -368,12 +278,16 @@ MSChromatogram& MSChromatogram::selectUnchecked(const std::vector<Size>& indices
 // This helper function is based on the cstd::set_union implementation. It is different in that it has a separate concept of "close enough to merge"
 // This is defined as having retention times of within 1/1000 seconds
 // Note: We assume that RTs are distinct in each of the two Chromatograms but may be the same between Chromatograms.
-OpenMS::MSChromatogram::Iterator setSumSimilarUnion(OpenMS::MSChromatogram::Iterator first1,
-                    OpenMS::MSChromatogram::Iterator last1,
-                    OpenMS::MSChromatogram::Iterator first2,
-                    OpenMS::MSChromatogram::Iterator last2,
-                    OpenMS::MSChromatogram::Iterator result)
+static MSChromatogram::Iterator setSumSimilarUnion(MSChromatogram::Iterator first1,
+                    MSChromatogram::Iterator last1,
+                    MSChromatogram::Iterator first2,
+                    MSChromatogram::Iterator last2,
+                    MSChromatogram::Iterator result)
 {
+  auto smaller_RT = [](MSChromatogram::Iterator a, MSChromatogram::Iterator b)->bool
+  {
+    return round(a->getRT() * 1000.0) < round(b->getRT() * 1000.0);
+  };
   while (true)
   {
     if (first1 == last1)
@@ -384,10 +298,6 @@ OpenMS::MSChromatogram::Iterator setSumSimilarUnion(OpenMS::MSChromatogram::Iter
     {
       return std::copy(first1,last1,result);
     }
-    auto smaller_RT = [](OpenMS::MSChromatogram::Iterator a, OpenMS::MSChromatogram::Iterator b)->bool
-    {
-      return round(a->getRT() * 1000.0) < round(b->getRT() * 1000.0);
-    };
 
     if (smaller_RT(first1, first2))
     {
@@ -418,7 +328,7 @@ void MSChromatogram::updateRanges()
   #endif
 
   clearRanges();
-  for (const auto& peak : (ContainerType&) *this)
+  for (const auto& peak : *this)
   {
     extendRT(peak.getRT());
     extendIntensity(peak.getIntensity());
@@ -441,10 +351,10 @@ void MSChromatogram::updateRanges()
 
 void MSChromatogram::mergePeaks(MSChromatogram& other, bool add_meta)
 {
-  vector<ChromatogramPeak> temp;
-  temp.resize(size() + other.size());
+  ContainerType temp(size() + other.size());
   auto new_end = setSumSimilarUnion(begin(), end(), other.begin(), other.end(), temp.begin());
-  ContainerType::assign(temp.begin(), new_end);
+  temp.erase(new_end, temp.end());
+  ContainerType::swap(temp);
 
   // The merged peak count rarely matches either input's, so a peak-parallel
   // data array from either side would be left the wrong size -- the next

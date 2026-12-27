@@ -23,37 +23,37 @@ namespace OpenMS
 
     MassTrace::MT_QUANTMETHOD MassTrace::getQuantMethod(const std::string& val)
     {
-      const std::string* qb = MassTrace::names_of_quantmethod;
-      const std::string* qe = qb + (int)MassTrace::SIZE_OF_MT_QUANTMETHOD;
-      const std::string* qm = std::find(qb, qe, val);
-      return (MassTrace::MT_QUANTMETHOD)std::distance(qb, qm);
+      const auto* it = std::find(std::begin(names_of_quantmethod), std::end(names_of_quantmethod), val);
+      return static_cast<MT_QUANTMETHOD>(std::distance(std::begin(names_of_quantmethod), it));
     }
 
     MassTrace::MassTrace(const std::list<PeakType>& trace_peaks) :
-            
-            trace_peaks_(),
-            
-            label_(),
-            smoothed_intensities_()
-            
+            trace_peaks_(trace_peaks.begin(), trace_peaks.end())
     {
-      trace_peaks_.reserve(trace_peaks.size());
-      std::copy(trace_peaks.begin(), trace_peaks.end(), back_inserter(trace_peaks_));
     }
 
     MassTrace::MassTrace(const std::vector<PeakType>& trace_peaks) :
-            
-            trace_peaks_(trace_peaks),
-            
-            label_(),
-            smoothed_intensities_()
-            
+            trace_peaks_(trace_peaks)
     {
     }
 
     MassTrace::MassTrace(std::vector<PeakType>&& trace_peaks) :
             trace_peaks_(std::move(trace_peaks))
     {
+    }
+
+    void MassTrace::checkSmoothed_() const
+    {
+      if (smoothed_intensities_.size() != trace_peaks_.size())
+      {
+        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "MassTrace was not smoothed before! Aborting...", StringUtils::toStr(smoothed_intensities_.size()));
+      }
+    }
+
+    std::span<const MassTrace::PeakType> MassTrace::fwhmPeaks_() const
+    {
+      // note that fwhm_end_idx_ is inclusive
+      return std::span<const PeakType>(trace_peaks_).subspan(fwhm_start_idx_, fwhm_end_idx_ - fwhm_start_idx_ + 1);
     }
 
     MassTrace::PeakType& MassTrace::operator[](const Size& mt_idx)
@@ -68,10 +68,7 @@ namespace OpenMS
 
     double MassTrace::computeSmoothedPeakArea() const
     {
-      if (smoothed_intensities_.size() != trace_peaks_.size())
-      {
-        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "MassTrace was not smoothed before! Aborting...", StringUtils::toStr(smoothed_intensities_.size()));
-      }
+      checkSmoothed_();
 
       // sum all smoothed intensities in MassTrace which are non-negative
       double peak_area(0.0);
@@ -81,7 +78,7 @@ namespace OpenMS
       }
 
       double int_before = smoothed_intensities_[0];
-      double rt_before = trace_peaks_.begin()->getRT();
+      double rt_before = trace_peaks_[0].getRT();
       for (Size i = 1; i < smoothed_intensities_.size(); ++i)
       {
         if (smoothed_intensities_[i] > 0.0)
@@ -128,8 +125,6 @@ namespace OpenMS
       return fwhm_;
     }
 
-    /// determine if area or median is used for quantification
-    /// @throw Exception::InvalidValue if SIZE_OF_MT_QUANTMETHOD is given
     void MassTrace::setQuantMethod(MassTrace::MT_QUANTMETHOD method)
     {
       if (method >= SIZE_OF_MT_QUANTMETHOD)
@@ -139,7 +134,6 @@ namespace OpenMS
       quant_method_ = method;
     }
 
-    /// check if area or median is used for quantification
     MassTrace::MT_QUANTMETHOD MassTrace::getQuantMethod() const
     {
       return quant_method_;
@@ -151,15 +145,10 @@ namespace OpenMS
       {
         return 0;
       }
-      if (smoothed_intensities_.size() != trace_peaks_.size())
-      {
-        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "MassTrace was not smoothed before! Aborting...", StringUtils::toStr(smoothed_intensities_.size()));
-      }
+      checkSmoothed_();
 
-      // note that fwhm_end_idx_ is inclusive
-      const Size count = fwhm_end_idx_ - fwhm_start_idx_ + 1;
-      return MassTraceStatistics::peakArea(std::span<const PeakType>(trace_peaks_).subspan(fwhm_start_idx_, count),
-                                           std::span<const double>(smoothed_intensities_).subspan(fwhm_start_idx_, count));
+      const std::span<const PeakType> peaks = fwhmPeaks_();
+      return MassTraceStatistics::peakArea(peaks, std::span<const double>(smoothed_intensities_).subspan(fwhm_start_idx_, peaks.size()));
     }
 
     double MassTrace::computeFwhmArea() const
@@ -168,10 +157,7 @@ namespace OpenMS
       {
         return 0;
       }
-
-      // note that fwhm_end_idx_ is inclusive
-      const Size count = fwhm_end_idx_ - fwhm_start_idx_ + 1;
-      return MassTraceStatistics::peakArea(std::span<const PeakType>(trace_peaks_).subspan(fwhm_start_idx_, count));
+      return MassTraceStatistics::peakArea(fwhmPeaks_());
     }
 
     double MassTrace::getIntensity(bool smoothed) const
@@ -203,19 +189,11 @@ namespace OpenMS
 
     ConvexHull2D MassTrace::getConvexhull() const
     {
-      ConvexHull2D::PointArrayType hull_points(trace_peaks_.size());
-
-      Size i = 0;
-      for (const Peak2D& l_it : trace_peaks_)
-      {
-        hull_points[i][0] = (l_it).getRT();
-        hull_points[i][1] = (l_it).getMZ();
-        ++i;
-      }
-
       ConvexHull2D hull;
-      hull.addPoints(hull_points);
-
+      for (const PeakType& peak : trace_peaks_)
+      {
+        hull.addPoint(peak.getPosition()); // (RT, m/z)
+      }
       return hull;
     }
 

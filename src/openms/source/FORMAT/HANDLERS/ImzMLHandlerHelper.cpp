@@ -10,6 +10,8 @@
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/CONCEPT/Types.h>
+#include <OpenMS/FORMAT/OPTIONS/PeakFileOptions.h>
+#include <OpenMS/IMAGING/MSImagingKeys.h>
 #include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 
@@ -389,7 +391,7 @@ double ImzMLSpectrumRules::scanStartTime(const MSSpectrum& s)
   {
     return s.getRT();
   }
-  const DataValue& v = s.getMetaValue("imzml:scan_start_time"); // DataValue::EMPTY if not set
+  const DataValue& v = s.getMetaValue(MSImagingKeys::SCAN_START_TIME); // DataValue::EMPTY if not set
   if (v.valueType() == DataValue::DOUBLE_VALUE || v.valueType() == DataValue::INT_VALUE)
   {
     const double t = static_cast<double>(v);
@@ -399,6 +401,37 @@ double ImzMLSpectrumRules::scanStartTime(const MSSpectrum& s)
     }
   }
   return s.getRT();
+}
+
+bool ImzMLSpectrumRules::isFiltered(const PeakFileOptions& options, const MSSpectrum& spectrum)
+{
+  if (options.hasMSLevels() && !options.containsMSLevel(spectrum.getMSLevel()))
+  {
+    return true;
+  }
+  if (options.hasRTRange())
+  {
+    const double t = scanStartTime(spectrum);
+    if (t >= 0.0 && !options.getRTRange().encloses(DPosition<1>(t)))
+    {
+      return true;
+    }
+  }
+  if (options.hasPrecursorMZRange())
+  {
+    for (const Precursor& p : spectrum.getPrecursors())
+    {
+      // MzMLHandler tests the selected ion only where it differs from the isolation window
+      // target, which it then keeps as this MetaValue; a target of 0 means none was given
+      const bool tested = options.getPrecursorMZSelectedIon() ? p.metaValueExists("isolation window target m/z")
+                                                               : p.getMZ() != 0.0;
+      if (tested && !options.getPrecursorMZRange().encloses(DPosition<1>(p.getMZ())))
+      {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 bool ImzMLSpectrumRules::isLoadableAuxArray(const std::string& name, uint64_t length,

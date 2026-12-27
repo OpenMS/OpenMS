@@ -801,6 +801,29 @@ unwanted data is not even loaded into memory.
 
 Now exp contains only MS level 2 spectra
 
+If the MS1 spectra are still needed for their metadata (e.g. their retention times and
+native IDs), but not for their peaks, ``setSkipPeaksMSLevels()`` keeps
+all spectra in file order and reads the spectra of the given MS levels without their peaks
+and data arrays:
+
+.. code-block:: python
+    :linenos:
+
+    options = oms.PeakFileOptions()
+    options.setSkipPeaksMSLevels([1])  # MS1 spectra without peaks, MS2 spectra with them
+
+    exp = oms.MSExperiment()
+    mzml = oms.MzMLFile()
+    mzml.setOptions(options)
+    mzml.load("test.mzML", exp)
+
+    # 'exp' contains all spectra; the MS1 spectra have no peaks
+
+:py:class:`~.MzMLFile` and the mzPeak reader do not decode the skipped peaks.
+``FileHandler.loadExperiment()`` honours the option for every format it loads; for the
+other formats it removes the peaks after reading. SRM spectra keep their peaks, as they
+become chromatograms.
+
 
 Filtering by Scan Number
 ~~~~~~~~~~~~~~~~~~~~~~~~

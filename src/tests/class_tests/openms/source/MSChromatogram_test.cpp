@@ -8,7 +8,7 @@
 
 #ifndef OPENMS_WINDOWSPLATFORM
 #pragma clang diagnostic push
-// Ignore -Wpessimizing-move, becuase it's intentional
+// Ignore -Wpessimizing-move, because it's intentional
 #pragma clang diagnostic ignored "-Wpessimizing-move"
 #endif
 

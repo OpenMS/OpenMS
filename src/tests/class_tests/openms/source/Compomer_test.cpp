@@ -88,6 +88,31 @@ START_SECTION((Compomer& operator=(const Compomer &source)))
 }
 END_SECTION
 
+START_SECTION([EXTRA] source stays usable after std::move (construction and assignment))
+{
+	Compomer c(34, 45.32f, 12.34f);
+	Adduct a1(123, 3, 123.456, "S", -0.3453, 0, "lbl");
+	c.add(a1, Compomer::RIGHT);
+
+	Compomer moved_to(std::move(c));
+	TEST_EQUAL(moved_to.getLabels(Compomer::RIGHT).size(), 1)
+	// the moved-from object must still have both sides
+	TEST_EQUAL(c.getComponent().size(), 2)
+	c.getLabels(Compomer::LEFT);
+	c.getLabels(Compomer::RIGHT);
+	c.add(a1, Compomer::LEFT);
+	TEST_EQUAL(c.getLabels(Compomer::LEFT).size(), 1)
+
+	Compomer assigned;
+	assigned = std::move(moved_to);
+	TEST_EQUAL(assigned.getLabels(Compomer::RIGHT).size(), 1)
+	TEST_EQUAL(moved_to.getComponent().size(), 2)
+	moved_to.getLabels(Compomer::LEFT);
+	moved_to.add(a1, Compomer::RIGHT);
+	TEST_EQUAL(moved_to.getLabels(Compomer::RIGHT).size(), 1)
+}
+END_SECTION
+
 
 START_SECTION([EXTRA] friend OPENMS_DLLAPI bool operator==(const Compomer& a, const  Compomer& b))
 {

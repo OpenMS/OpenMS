@@ -91,4 +91,21 @@ END_SECTION
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 
+START_SECTION([edge case] repeated and self-overlapping occurrences)
+{
+  vector<AASequence> peptides;
+  peptides.push_back(AASequence::fromString("AA"));
+
+  // every occurrence counts, including overlapping ones: AA at 0, 1, 2 and 5
+  // covered positions: A A A A _ A A _
+  TEST_REAL_SIMILAR(SequenceCoverage::getCoverage(AASequence::fromString("AAAAGAAG"), peptides), 75.0)
+
+  // peptide matching at the very end of the protein
+  TEST_REAL_SIMILAR(SequenceCoverage::getCoverage(AASequence::fromString("GGAA"), peptides), 50.0)
+}
+END_SECTION
+
+/////////////////////////////////////////////////////////////
+/////////////////////////////////////////////////////////////
+
 END_TEST

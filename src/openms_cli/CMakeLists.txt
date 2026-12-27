@@ -47,7 +47,8 @@ if (WIN32)
   ## Every executable that links OpenMS_CLI (the TOPP tools, also when built against an installed
   ## OpenMS, and the GUI tools) embeds this application manifest, which makes UTF-8 the process code
   ## page, so that file names with characters outside the ANSI code page survive the command line and
-  ## the narrow-string Windows APIs of OpenMS and its dependencies (issue #11043).
+  ## the narrow-string Windows APIs of OpenMS and its dependencies (issue #11043), and opts in to
+  ## paths longer than MAX_PATH (260 characters) where the system enables them (LongPathsEnabled).
   ## The class tests of libOpenMS do not link OpenMS_CLI and run without it, so that they check that
   ## libOpenMS itself handles such file names (as it must in pyOpenMS and other programs that load it).
   set(_openms_utf8_manifest "${OPENMS_HOST_DIRECTORY}/cmake/Windows/OpenMS_UTF8.manifest")

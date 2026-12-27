@@ -82,7 +82,7 @@ public:
      *
      * Uses an O(n+m) two-way merge algorithm since the underlying vector is sorted.
      *
-     * @param rhs The MetaInfo to merge from.
+     * @param[in] rhs The MetaInfo to merge from.
      * @return Reference to this object.
      */
     MetaInfo& operator+=(const MetaInfo& rhs);

@@ -534,10 +534,6 @@ bool FeatureMapArrowIO::importFeaturesFromArrow(
   const auto& tbl = *combined_result;
 
   int64_t num_rows = tbl->num_rows();
-  if (num_rows == 0)
-  {
-    return true;
-  }
 
   // Validate table schema against registry (subset mode — file may have extra columns)
   auto validation = ArrowSchemaValidation::validate(tbl, FeatureSchema::schema(), ArrowSchemaValidation::Mode::Subset);
@@ -569,6 +565,7 @@ bool FeatureMapArrowIO::importFeaturesFromArrow(
     OPENMS_LOG_ERROR << "FeatureMapArrowIO: Missing one or more required columns" << std::endl;
     return false;
   }
+  if (num_rows == 0) { return true; }
 
   // Build a vector of {depth, row_index, unique_id, parent_id, Feature} entries
   struct FeatureEntry
@@ -686,7 +683,7 @@ bool FeatureMapArrowIO::importPSMsFromArrow(
   const std::shared_ptr<arrow::Table>& table,
   FeatureMap& feature_map)
 {
-  if (!table || table->num_rows() == 0) { return true; }
+  if (!table) { return true; }
 
   // Combine chunks for reliable single-chunk access
   auto combined_result = table->CombineChunks(arrow::default_memory_pool());
@@ -703,21 +700,6 @@ bool FeatureMapArrowIO::importPSMsFromArrow(
   {
     OPENMS_LOG_ERROR << "Incompatible PSM schema: " << psm_validation.toString() << "\n";
     return false;
-  }
-
-  // Build feature lookup: unique_id -> Feature* (recursively includes subordinates)
-  std::unordered_map<int64_t, Feature*> feature_lookup;
-  std::function<void(Feature&)> buildLookup = [&](Feature& f)
-  {
-    feature_lookup[static_cast<int64_t>(f.getUniqueId())] = &f;
-    for (auto& sub : f.getSubordinates())
-    {
-      buildLookup(sub);
-    }
-  };
-  for (auto& f : feature_map)
-  {
-    buildLookup(f);
   }
 
   // Read columns
@@ -748,6 +730,27 @@ bool FeatureMapArrowIO::importPSMsFromArrow(
   {
     OPENMS_LOG_ERROR << "FeatureMapArrowIO: Missing required columns for PSM import" << std::endl;
     return false;
+  }
+  if (col_feature_id->type_id() != arrow::Type::INT64)
+  {
+    OPENMS_LOG_ERROR << "FeatureMapArrowIO: Expected feature_unique_id=int64 for PSM import\n";
+    return false;
+  }
+  if (num_rows == 0) { return true; }
+
+  // Build feature lookup: unique_id -> Feature* (recursively includes subordinates)
+  std::unordered_map<int64_t, Feature*> feature_lookup;
+  std::function<void(Feature&)> buildLookup = [&](Feature& f)
+  {
+    feature_lookup[static_cast<int64_t>(f.getUniqueId())] = &f;
+    for (auto& sub : f.getSubordinates())
+    {
+      buildLookup(sub);
+    }
+  };
+  for (auto& f : feature_map)
+  {
+    buildLookup(f);
   }
 
   // Group rows by P_ID to reconstruct PeptideIdentifications.

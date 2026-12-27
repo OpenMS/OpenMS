@@ -73,7 +73,7 @@ The most important CMake variables are:
     directly (without prior conversion to mzML) via the
     <a href="https://github.com/michalsta/opentims">opentims</a> library.
     When enabled, OpenMS will attempt to locate a system installation of
-    opentims 1.2.1 or newer with its CMake package (select one with
+    opentims 1.2.3 or newer with its CMake package (select one with
     <code>opentims_ROOT</code> or <code>opentims_DIR</code>); if none is found,
     it is fetched and built automatically from source via CMake FetchContent.
     Adds <code>.d</code> (and <code>.d.zip</code>) input to CometAdapter,

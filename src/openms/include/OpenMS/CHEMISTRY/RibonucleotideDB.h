@@ -95,7 +95,7 @@ namespace OpenMS
     /// mapping of ambiguity codes to the alternatives they represent
     std::map<std::string, std::pair<ConstRibonucleotidePtr, ConstRibonucleotidePtr>> ambiguity_map_;
 
-    Size max_code_length_;
+    Size max_code_length_ = 0;
 
   private:
     /// load ribonucleotides from the given data providers

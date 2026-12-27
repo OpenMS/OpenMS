@@ -277,18 +277,13 @@ public:
     //}
 
 private:
-    Int charge_;        ///< per-entity charge (e.g. +1 for Na+)
-    Int amount_;        ///< stoichiometric count of this entity
-    double singleMass_; ///< monoisotopic mass of one entity (Da)
-    double log_prob_;   ///< log-prior on observing this adduct
+    Int charge_ = 0;        ///< per-entity charge (e.g. +1 for Na+)
+    Int amount_ = 0;        ///< stoichiometric count of this entity
+    double singleMass_ = 0; ///< monoisotopic mass of one entity (Da)
+    double log_prob_ = 0;   ///< log-prior on observing this adduct
     std::string formula_;    ///< chemical formula of one entity (EmpiricalFormula-parseable, canonicalised)
-    double rt_shift_;   ///< RT shift induced by one entity (s); non-zero only for pre-ESI labels
+    double rt_shift_ = 0;   ///< RT shift induced by one entity (s); non-zero only for pre-ESI labels
     std::string label_;      ///< free-form tag (e.g. heavy-isotope label name)
-
-    /// Validate and canonicalise @p formula. Warns on empty, charged, or
-    /// ambiguous single-element inputs. Returns the canonical form.
-    std::string checkFormula_(const std::string& formula);
-
   };
 
 } // namespace OpenMS

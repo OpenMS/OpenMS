@@ -20,6 +20,8 @@
 #include <iterator>
 #include <utility>
 #include <OpenMS/CHEMISTRY/EmpiricalFormula.h>
+#include <OpenMS/CHEMISTRY/Element.h>
+#include <OpenMS/CHEMISTRY/ElementDB.h>
 
 #include <OpenMS/CONCEPT/ClassTest.h>
 #include <OpenMS/test_config.h>
@@ -713,6 +715,61 @@ START_SECTION(IsotopeDistribution calcFragmentIsotopeDist(const CoarseIsotopePat
     TEST_EQUAL(it2->getMZ(), result_rounded_mass[i])
   }
   solver->setRoundMasses(false);
+}
+END_SECTION
+
+START_SECTION(([EXTRA] isotope overrides are honoured by run() and the fragment estimators))
+{
+  const Element* carbon = ElementDB::getInstance()->getElement("C");
+  // carbon enriched to 5% 13C (natural: ~1.07%)
+  IsotopeDistribution enriched_c;
+  enriched_c.set({Peak1D(12.0, 0.95f), Peak1D(13.0033548378, 0.05f)});
+  const std::set<UInt> precursor_isotopes{0, 1, 2};
+
+  CoarseIsotopePatternGenerator plain(5);
+  CoarseIsotopePatternGenerator labeled(5);
+  labeled.setIsotopeOverride(carbon, enriched_c);
+  TEST_EQUAL(labeled.getIsotopeOverrides().size(), 1)
+
+  // run(): the enriched carbon lowers the monoisotopic peak
+  TEST_EQUAL(labeled.run(EmpiricalFormula("C50H80N10O20"))[0].getIntensity() < plain.run(EmpiricalFormula("C50H80N10O20"))[0].getIntensity(), true)
+
+  // the fragment estimators build an internal solver: it must use the override as well
+  IsotopeDistribution p = plain.estimateForFragmentFromPeptideWeight(2000.0, 1000.0, precursor_isotopes);
+  IsotopeDistribution l = labeled.estimateForFragmentFromPeptideWeight(2000.0, 1000.0, precursor_isotopes);
+  TEST_EQUAL(p.size(), l.size())
+  TEST_EQUAL(l[0].getIntensity() < 0.5 * p[0].getIntensity(), true)
+
+  IsotopeDistribution pS = plain.estimateForFragmentFromPeptideWeightAndS(2000.0, 2, 1000.0, 1, precursor_isotopes);
+  IsotopeDistribution lS = labeled.estimateForFragmentFromPeptideWeightAndS(2000.0, 2, 1000.0, 1, precursor_isotopes);
+  TEST_EQUAL(pS.size(), lS.size())
+  TEST_EQUAL(lS[0].getIntensity() < 0.5 * pS[0].getIntensity(), true)
+
+  // building the internal solver must not change the generator itself
+  TEST_EQUAL(labeled.getMaxIsotope(), 5)
+  TEST_EQUAL(labeled.getRoundMasses(), false)
+  TEST_EQUAL(labeled.getIsotopeOverrides().size(), 1)
+
+  // an override with the natural distribution gives exactly the plain result
+  CoarseIsotopePatternGenerator natural(5);
+  natural.setIsotopeOverride(carbon, carbon->getIsotopeDistribution());
+  IsotopeDistribution n = natural.estimateForFragmentFromPeptideWeight(2000.0, 1000.0, precursor_isotopes);
+  TEST_EQUAL(n.size(), p.size())
+  for (Size i = 0; i < n.size(); ++i)
+  {
+    TEST_EQUAL(n[i].getMZ(), p[i].getMZ())
+    TEST_EQUAL(n[i].getIntensity(), p[i].getIntensity())
+  }
+
+  // clearing the overrides restores the plain result
+  labeled.clearIsotopeOverrides();
+  TEST_EQUAL(labeled.getIsotopeOverrides().empty(), true)
+  l = labeled.estimateForFragmentFromPeptideWeight(2000.0, 1000.0, precursor_isotopes);
+  TEST_EQUAL(l.size(), p.size())
+  for (Size i = 0; i < l.size(); ++i)
+  {
+    TEST_EQUAL(l[i].getIntensity(), p[i].getIntensity())
+  }
 }
 END_SECTION
 

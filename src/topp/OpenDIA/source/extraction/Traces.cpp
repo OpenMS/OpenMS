@@ -242,14 +242,12 @@ namespace OpenMS::OpenDIA
     range[2] = static_cast<std::uint32_t>(byion_mz_.size());
   }
 
-  void TraceCollector::enableByIonCounts(const OpenDIA::Library& library, double ppm, double intensity_min)
+  void TraceCollector::enableByIonCounts(const OpenDIA::Library& library, double ppm)
   {
     require(windows_.size() == samples_.size(), "Indexed traces require the sequence callback overload for b/y ion counts.");
     require(evidence_on_, "b/y ion counts require enableEvidence() first.");
-    require(std::isfinite(ppm) && ppm > 0.0 && std::isfinite(intensity_min) && intensity_min >= 0.0,
-            "b/y ion tolerance must be positive and the intensity floor non-negative.");
+    require(std::isfinite(ppm) && ppm > 0.0, "b/y ion tolerance must be positive.");
     byion_ppm_ = ppm;
-    byion_intensity_min_ = intensity_min;
     std::map<std::string, const std::string*> sequences;
     for (const auto& compound : library.getCompounds())
     {
@@ -276,13 +274,11 @@ namespace OpenMS::OpenDIA
   }
 
   void TraceCollector::enableByIonCounts(const std::function<const std::string&(std::size_t)>& sequence,
-                                         const std::function<std::uint64_t(std::size_t)>& precursor_key, double ppm, double intensity_min)
+                                         const std::function<std::uint64_t(std::size_t)>& precursor_key, double ppm)
   {
     require(evidence_on_, "b/y ion counts require enableEvidence() first.");
-    require(std::isfinite(ppm) && ppm > 0.0 && std::isfinite(intensity_min) && intensity_min >= 0.0,
-            "b/y ion tolerance must be positive and the intensity floor non-negative.");
+    require(std::isfinite(ppm) && ppm > 0.0, "b/y ion tolerance must be positive.");
     byion_ppm_ = ppm;
-    byion_intensity_min_ = intensity_min;
     // Ions are generated once per precursor, in window order (the pooled m/z do not depend on the order).
     std::unordered_map<std::uint64_t, std::array<std::uint32_t, 3>> ranges;
     byion_mz_.clear();
@@ -318,7 +314,7 @@ namespace OpenMS::OpenDIA
           best_intensity = point->getIntensity();
         }
       }
-      if (std::isfinite(best) && best_intensity > byion_intensity_min_) { ++counts[t >= range[1] ? 1 : 0]; }
+      if (std::isfinite(best) && best_intensity > byion_floor_) { ++counts[t >= range[1] ? 1 : 0]; }
     }
     evidence.byion_apex_dt = static_cast<float>(dt);
     evidence.byion_b = counts[0];
@@ -480,6 +476,15 @@ namespace OpenMS::OpenDIA
       }
     }
     std::exception_ptr error = nullptr;
+    if (!byion_range_.empty() && !hits_.empty())
+    {
+      // b/y ion floor: the median peak intensity of this spectrum (upper median for an even count).
+      byion_intensities_.clear();
+      for (const auto& point : spectrum) byion_intensities_.push_back(point.getIntensity());
+      const auto mid = byion_intensities_.begin() + static_cast<std::ptrdiff_t>(byion_intensities_.size() / 2);
+      if (byion_intensities_.empty()) byion_floor_ = 0.0;
+      else { std::nth_element(byion_intensities_.begin(), mid, byion_intensities_.end()); byion_floor_ = *mid; }
+    }
 #pragma omp parallel for schedule(dynamic, 64) num_threads(threads_) if (threads_ > 1 && hits_.size() >= 256)
     for (std::ptrdiff_t h = 0; h < static_cast<std::ptrdiff_t>(hits_.size()); ++h)
     {

@@ -45,8 +45,8 @@ namespace OpenMS
       - q-value estimation
       - local-FDR / posterior error probability estimation
 
-      @param input Compact input rows selected for one inference level
-      @param config Inference and error-estimation configuration
+      @param[in] input Compact input rows selected for one inference level
+      @param[in] config Inference and error-estimation configuration
 
       @return Result rows containing the original entity and score plus derived
               p-value, q-value, and PEP estimates

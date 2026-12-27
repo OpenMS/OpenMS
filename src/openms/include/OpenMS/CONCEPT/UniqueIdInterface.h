@@ -28,10 +28,7 @@ namespace OpenMS
   {
 public:
 
-    /**@brief This is the invalid unique id (cast it to a UInt64 if you like)
-
-     It is represented as an \c enum because \c static class members lead to bugs and linker errors all the time...
-     */
+    /// This is the invalid unique id (cast it to a UInt64 if you like)
     enum
     {
       INVALID = 0
@@ -48,22 +45,18 @@ public:
     }
 
     /// Default constructor - the unique id will be <i>invalid</i>
-    UniqueIdInterface() :
-      unique_id_(UInt64(INVALID))
-    {
-      //do not use clearUniqueId(), as it will be slower and creates a warranted valgrind warning;
-    }
+    UniqueIdInterface() = default;
 
     /// Copy constructor - copies the unique id
     UniqueIdInterface(const UniqueIdInterface & rhs) = default;
 
-    /// Move constructor 
+    /// Move constructor
     UniqueIdInterface(UniqueIdInterface && rhs) = default;
 
     /// Assignment operator - copies the unique id
     UniqueIdInterface & operator=(UniqueIdInterface const & rhs) = default;
 
-    /// Move Assignment operator - copies the unique id
+    /// Move assignment operator - moves the unique id
     UniqueIdInterface& operator=(UniqueIdInterface&&) & = default;
 
     /// Destructor
@@ -87,20 +80,15 @@ public:
     Size
     clearUniqueId()
     {
-      if (hasValidUniqueId())
-      {
-        unique_id_ = 0;
-        return 1;
-      }
-      else
-        return 0;
+      const Size changed = hasValidUniqueId();
+      unique_id_ = INVALID;
+      return changed;
     }
 
     void
     swap(UniqueIdInterface & from)
     {
       std::swap(unique_id_, from.unique_id_);
-      return;
     }
 
     /// Returns whether the unique id is valid.  Returns 1 if the unique id is valid, 0 otherwise.
@@ -144,7 +132,7 @@ public:
 
 protected:
     /// the unique id
-    UInt64 unique_id_;
+    UInt64 unique_id_ = INVALID;
 
   };
 

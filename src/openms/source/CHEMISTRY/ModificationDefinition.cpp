@@ -11,8 +11,6 @@
 #include <OpenMS/CHEMISTRY/ModificationsDB.h>
 #include <OpenMS/CONCEPT/Exception.h>
 
-using namespace std;
-
 namespace OpenMS
 {
   ModificationDefinition::ModificationDefinition() :
@@ -39,16 +37,7 @@ namespace OpenMS
   {
   }
 
-  ModificationDefinition& ModificationDefinition::operator=(const ModificationDefinition& rhs)
-  {
-    if (this != &rhs)
-    {
-      mod_ = rhs.mod_;
-      fixed_modification_ = rhs.fixed_modification_;
-      max_occurrences_ = rhs.max_occurrences_;
-    }
-    return *this;
-  }
+  ModificationDefinition& ModificationDefinition::operator=(const ModificationDefinition& rhs) = default;
 
   bool ModificationDefinition::operator==(const ModificationDefinition& rhs) const
   {
@@ -66,7 +55,11 @@ namespace OpenMS
 
   bool ModificationDefinition::operator<(const ModificationDefinition& rhs) const
   {
-    return this->getModificationName() < rhs.getModificationName();
+    // compare FullIds by reference (no string copies); an unset modification compares like an empty name
+    static const std::string empty;
+    const std::string& lhs_name = mod_ ? mod_->getFullId() : empty;
+    const std::string& rhs_name = rhs.mod_ ? rhs.mod_->getFullId() : empty;
+    return lhs_name < rhs_name;
   }
 
   void ModificationDefinition::setFixedModification(bool fixed_mod)

@@ -8,46 +8,25 @@
 
 #include <OpenMS/KERNEL/Feature.h>
 
-using namespace std;
+#include <algorithm>
 
 namespace OpenMS
 {
   Feature::Feature() :
-    BaseFeature(),
-    convex_hulls_(),
-    convex_hulls_modified_(true),
-    convex_hull_(),
-    subordinates_()
+    qualities_{},
+    convex_hulls_modified_(true)
   {
-    std::fill(qualities_, qualities_ + 2, QualityType(0.0));
   }
 
   Feature::Feature(const BaseFeature& base) :
-    BaseFeature(base)
+    BaseFeature(base),
+    qualities_{}
   {
-    std::fill(qualities_, qualities_ + 2, QualityType(0.0));
   }
 
-  Feature::Feature(const Feature& feature) :
-    BaseFeature(feature),
-    convex_hulls_(feature.convex_hulls_),
-    convex_hulls_modified_(feature.convex_hulls_modified_),
-    convex_hull_(feature.convex_hull_),
-    subordinates_(feature.subordinates_)
-  {
-    std::copy(feature.qualities_, feature.qualities_ + 2, qualities_);
-  }
+  Feature::Feature(const Feature& feature) = default;
 
-  Feature::Feature(Feature&& feature) noexcept :
-    BaseFeature(std::move(feature)),
-    convex_hulls_(std::move(feature.convex_hulls_)),
-    convex_hulls_modified_(std::move(feature.convex_hulls_modified_)),
-    convex_hull_(std::move(feature.convex_hull_)),
-    subordinates_(std::move(feature.subordinates_))
-  {
-    // TODO: no strong exception safety here
-    std::copy(feature.qualities_, feature.qualities_ + 2, qualities_);
-  }
+  Feature::Feature(Feature&& feature) noexcept = default;
 
   Feature::~Feature() = default;
 
@@ -63,13 +42,13 @@ namespace OpenMS
 
   Feature::QualityType Feature::getQuality(Size index) const
   {
-    OPENMS_PRECONDITION(index < 2, "Feature<2>::getQuality(Size): index overflow!");
+    OPENMS_PRECONDITION(index < 2, "Feature::getQuality(Size): index overflow!");
     return qualities_[index];
   }
 
   void Feature::setQuality(Size index, Feature::QualityType q)
   {
-    OPENMS_PRECONDITION(index < 2, "Feature<2>::setQuality(Size): index overflow!");
+    OPENMS_PRECONDITION(index < 2, "Feature::setQuality(Size): index overflow!");
     qualities_[index] = q;
   }
 
@@ -105,28 +84,17 @@ namespace OpenMS
         convex_hull_.clear();
         if (!convex_hulls_.empty())
         {
-          /*
-          -- this does not work with our current approach of "non-convex"hull computation as the mass traces of features cannot be combined
-          -- meaningfully. We thus print only the bounding box of the traces (for now)
-
-          for (Size hull=0; hull<convex_hulls_.size(); ++hull)
+          // Merging the hull points of the mass traces does not work with our current approach of "non-convex" hull
+          // computation, as the mass traces of features cannot be combined meaningfully.
+          // We thus use only the bounding box of the traces (for now).
+          for (const ConvexHull2D& hull : convex_hulls_)
           {
-              convex_hull_.addPoints(convex_hulls_[hull].getHullPoints());
+            const DBoundingBox<2> hull_box = hull.getBoundingBox();
+            convex_hull_.addPoint(hull_box.minPosition());
+            convex_hull_.addPoint(hull_box.maxPosition());
           }
-          */
-
-          DBoundingBox<2> box;
-          for (Size hull = 0; hull < convex_hulls_.size(); ++hull)
-          {
-            box.enlarge(convex_hulls_[hull].getBoundingBox().minPosition()[0], convex_hulls_[hull].getBoundingBox().minPosition()[1]);
-            box.enlarge(convex_hulls_[hull].getBoundingBox().maxPosition()[0], convex_hulls_[hull].getBoundingBox().maxPosition()[1]);
-          }
-          convex_hull_.addPoint(ConvexHull2D::PointType(box.minX(), box.minY()));
-          convex_hull_.addPoint(ConvexHull2D::PointType(box.maxX(), box.minY()));
-          convex_hull_.addPoint(ConvexHull2D::PointType(box.minX(), box.maxY()));
-          convex_hull_.addPoint(ConvexHull2D::PointType(box.maxX(), box.maxY()));
+          convex_hull_.expandToBoundingBox();
         }
-
       }
 
       convex_hulls_modified_ = false;
@@ -149,22 +117,7 @@ namespace OpenMS
     return false;
   }
 
-  Feature& Feature::operator=(const Feature& rhs)
-  {
-    if (this == &rhs)
-    {
-      return *this;
-    }
-
-    BaseFeature::operator=(rhs);
-    std::copy(rhs.qualities_, rhs.qualities_ + 2, qualities_);
-    convex_hulls_           = rhs.convex_hulls_;
-    convex_hulls_modified_  = rhs.convex_hulls_modified_;
-    convex_hull_            = rhs.convex_hull_;
-    subordinates_           = rhs.subordinates_;
-
-    return *this;
-  }
+  Feature& Feature::operator=(const Feature& rhs) = default;
 
   Feature& Feature::operator=(Feature&& rhs) & noexcept
   {
@@ -176,7 +129,7 @@ namespace OpenMS
     BaseFeature::operator=(std::move(rhs));
     std::copy(rhs.qualities_, rhs.qualities_ + 2, qualities_);
     convex_hulls_           = std::move(rhs.convex_hulls_);
-    convex_hulls_modified_  = std::move(rhs.convex_hulls_modified_);
+    convex_hulls_modified_  = rhs.convex_hulls_modified_;
     convex_hull_            = std::move(rhs.convex_hull_);
     subordinates_           = std::move(rhs.subordinates_);
 
@@ -186,7 +139,7 @@ namespace OpenMS
   bool Feature::operator==(const Feature& rhs) const
   {
     return BaseFeature::operator==(rhs)
-           && equal(qualities_, qualities_ + 2, rhs.qualities_)
+           && std::ranges::equal(qualities_, rhs.qualities_)
            && (convex_hulls_ == rhs.convex_hulls_)
            && (subordinates_  == rhs.subordinates_);
   }

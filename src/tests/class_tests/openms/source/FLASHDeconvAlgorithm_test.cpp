@@ -15,6 +15,7 @@
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/FORMAT/ParamXMLFile.h>
 #include <OpenMS/FORMAT/MzMLFile.h>
+#include <OpenMS/ANALYSIS/TOPDOWN/TopDownHelperClasses.h>
 
 ///////////////////////////
 
@@ -86,7 +87,7 @@ MzMLFile().load(OPENMS_GET_TEST_DATA_PATH("FLASHDeconv_1_input.mzML"), input);
 
 // Store FD outputs
 std::vector<DeconvolvedSpectrum> deconvolved_spectra;
-std::vector<FLASHHelperClasses::MassFeature> deconvolved_features;
+std::vector<TopDownHelperClasses::MassFeature> deconvolved_features;
 
 START_SECTION(void run())
   ptr->run(input, deconvolved_spectra, deconvolved_features);
@@ -134,7 +135,7 @@ END_SECTION
 // default-parameter result (protein averagine, no merging, no FDR reporting)
 FLASHDeconvAlgorithm algo_default;
 std::vector<DeconvolvedSpectrum> default_spectra;
-std::vector<FLASHHelperClasses::MassFeature> default_features;
+std::vector<TopDownHelperClasses::MassFeature> default_features;
 algo_default.run(input, default_spectra, default_features);
 
 // FDR-reporting result (report_FD = true)
@@ -143,7 +144,7 @@ Param algo_fdr_params;
 algo_fdr_params.setValue("FD:report_FD", "true");
 algo_fdr.setParameters(algo_fdr_params);
 std::vector<DeconvolvedSpectrum> fdr_spectra;
-std::vector<FLASHHelperClasses::MassFeature> fdr_features;
+std::vector<TopDownHelperClasses::MassFeature> fdr_features;
 algo_fdr.run(input, fdr_spectra, fdr_features);
 
 /////////////////////////////////////////////////////////////
@@ -163,7 +164,7 @@ START_SECTION(Averagine model - protein vs RNA mode initialization)
   rna_params.setValue("use_RNA_averagine", "true");
   algo_rna.setParameters(rna_params);
   std::vector<DeconvolvedSpectrum> rna_spectra;
-  std::vector<FLASHHelperClasses::MassFeature> rna_features;
+  std::vector<TopDownHelperClasses::MassFeature> rna_features;
   algo_rna.run(input, rna_spectra, rna_features);
 
   auto& rna_avg = algo_rna.getAveragine();
@@ -244,7 +245,7 @@ START_SECTION(Spectrum merging - Gaussian merging mode)
   algo_gaussian.setParameters(gaussian_params);
 
   std::vector<DeconvolvedSpectrum> gaussian_spectra;
-  std::vector<FLASHHelperClasses::MassFeature> gaussian_features;
+  std::vector<TopDownHelperClasses::MassFeature> gaussian_features;
 
   algo_gaussian.run(input, gaussian_spectra, gaussian_features);
 
@@ -298,7 +299,7 @@ START_SECTION(FDR - decoy generation consistency)
   algo2.setParameters(fdr_params);
 
   std::vector<DeconvolvedSpectrum> spectra2;
-  std::vector<FLASHHelperClasses::MassFeature> features2;
+  std::vector<TopDownHelperClasses::MassFeature> features2;
   algo2.run(input, spectra2, features2);
 
   // Both should generate decoy averagines with same max isotope index
@@ -362,7 +363,7 @@ START_SECTION(Output validation - consistent output vector sizes)
   // of spectra as the shared algo_default result (reproducibility guard).
   FLASHDeconvAlgorithm algo;
   std::vector<DeconvolvedSpectrum> output_spectra;
-  std::vector<FLASHHelperClasses::MassFeature> output_features;
+  std::vector<TopDownHelperClasses::MassFeature> output_features;
   algo.run(input, output_spectra, output_features);
 
   // Should produce same number of spectra on repeated runs

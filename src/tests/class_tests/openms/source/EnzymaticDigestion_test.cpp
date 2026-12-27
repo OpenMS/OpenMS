@@ -760,4 +760,41 @@ START_SECTION(([EXTRA] every enzyme with a simple cleavage rule: the hand-counte
 }
 END_SECTION
 
+START_SECTION(([EXTRA] protected API: tokenize_() with a std::string, a string literal or a const char*, and both digestAfterTokenize_() overloads give the same products))
+{
+  struct Access : EnzymaticDigestion
+  {
+    using EnzymaticDigestion::tokenize_;
+    using EnzymaticDigestion::digestAfterTokenize_;
+  };
+  Access digest;
+  digest.setMissedCleavages(2);
+  const std::string seq = "MKPEPTIDERAAKCDEFRGHIKLLK";
+  const std::vector<int> positions = digest.tokenize_(seq);
+  // a derived class calls tokenize_() with a literal or a const char* as well (a second tokenize_() overload taking a
+  // std::string_view would make these calls ambiguous)
+  const char* c_seq = seq.c_str();
+  TEST_TRUE(positions == digest.tokenize_(c_seq))
+  TEST_TRUE(positions == digest.tokenize_("MKPEPTIDERAAKCDEFRGHIKLLK"))
+  TEST_TRUE(digest.tokenize_(seq, 3, 20) == digest.tokenize_(c_seq, 3, 20))
+  TEST_TRUE((positions == std::vector<int>{0, 10, 13, 18, 22})) // Trypsin: not after the K of "KP"
+  for (Size min_length : {0, 1, 4})
+  {
+    for (Size max_length : {Size(3), Size(8), seq.size()})
+    {
+      std::vector<std::pair<Size, Size>> spans;
+      std::vector<std::string_view> views;
+      const Size wrong_spans = digest.digestAfterTokenize_(positions, seq, spans, min_length, max_length);
+      const Size wrong_views = digest.digestAfterTokenize_(positions, seq, views, min_length, max_length);
+      TEST_EQUAL(wrong_spans, wrong_views)
+      TEST_EQUAL(spans.size(), views.size())
+      for (Size i = 0; i < std::min(spans.size(), views.size()); ++i)
+      {
+        TEST_TRUE(views[i] == std::string_view(seq).substr(spans[i].first, spans[i].second))
+      }
+    }
+  }
+}
+END_SECTION
+
 END_TEST

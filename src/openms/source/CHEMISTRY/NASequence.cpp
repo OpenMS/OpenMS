@@ -11,8 +11,8 @@
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/CONCEPT/Macros.h>
-#include <OpenMS/KERNEL/StandardTypes.h>
-#include <map>
+#include <algorithm>
+#include <iterator>
 #include <string>
 #include <utility>
 
@@ -20,6 +20,25 @@ using namespace std;
 
 namespace OpenMS
 {
+  namespace
+  {
+    /// Does the linkage following @p r (i.e. its 3' phosphate) carry a sulfur (phosphorothioate)?
+    bool hasThiolLinkage(const Ribonucleotide* r)
+    {
+      return r->getCode().back() == '*';
+    }
+
+    /// 5' end of a subsequence of @p seq that starts at @p start: a phosphorothioate if the linkage before @p start is thiolated (necessary for calculating X and W ions), otherwise @p default_five_prime
+    const RibonucleotideChainEnd* fivePrimeAfterCut(const vector<const Ribonucleotide*>& seq, Size start, const RibonucleotideChainEnd* default_five_prime)
+    {
+      if (start > 0 && hasThiolLinkage(seq[start - 1]))
+      {
+        static const RibonucleotideChainEnd* thiol_five_prime = RibonucleotideDB::getInstance()->getRibonucleotide("5'-p*");
+        return thiol_five_prime;
+      }
+      return default_five_prime;
+    }
+  }
 
   NASequence::NASequence(vector<const Ribonucleotide*> seq, const RibonucleotideChainEnd* five_prime, const RibonucleotideChainEnd* three_prime)
   {
@@ -96,14 +115,8 @@ namespace OpenMS
     {
       throw Exception::IndexOverflow(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, length, seq_.size() - 1);
     }
-    // handle situation where we have a thiol at the 5' of our new NASequence (necessary for calculating X and W ions)
-    ConstRibonucleotidePtr threeEnd = nullptr;
-    if (seq_[seq_.size() - length - 1]->getCode().back() == '*')
-    {
-      static const RibonucleotideDB* rdb = RibonucleotideDB::getInstance();
-      threeEnd = rdb->getRibonucleotide("5'-p*");
-    }
-    return NASequence({seq_.end() - length, seq_.end()}, threeEnd, three_prime_);
+    const RibonucleotideChainEnd* five_prime = fivePrimeAfterCut(seq_, seq_.size() - length, nullptr);
+    return NASequence({seq_.end() - length, seq_.end()}, five_prime, three_prime_);
   }
 
   NASequence NASequence::getSubsequence(Size start, Size length) const
@@ -115,19 +128,8 @@ namespace OpenMS
     if (length > size() - start)
       length = size() - start;
 
-    const RibonucleotideChainEnd* five_prime = ((start == 0) ? five_prime_ : nullptr);
+    const RibonucleotideChainEnd* five_prime = fivePrimeAfterCut(seq_, start, ((start == 0) ? five_prime_ : nullptr));
     const RibonucleotideChainEnd* three_prime = ((start + length == size()) ? three_prime_ : nullptr);
-    // handle situation where we have a thiol at the 5' of our new NASequence (necessary for calculating X and W ions)
-    if (start > 0 && seq_[start - 1]->getCode().back() == '*' )
-    {
-      cout << seq_[start - 1]->getCode();
-      static const RibonucleotideDB* rdb = RibonucleotideDB::getInstance();
-      five_prime = rdb->getRibonucleotide("5'-p*");
-      if (five_prime == nullptr)
-      {
-        OPENMS_LOG_WARN << "NASequence::getSubsequence: subsequence would have both phosphorothiol and other modification at 5', discarding other mod" << endl;
-      }
-    }
     vector<const Ribonucleotide*>::const_iterator it = seq_.begin() + start;
     return NASequence({it, it + length}, five_prime, three_prime);
   }
@@ -162,19 +164,15 @@ namespace OpenMS
     static const EmpiricalFormula phosphate_form = EmpiricalFormula("HPO3");
     static const EmpiricalFormula thiophosphate_form = EmpiricalFormula("HPO2S1");
     static const EmpiricalFormula internal_to_full = EmpiricalFormula::water();
-    // static const EmpiricalFormula five_prime_to_full = EmpiricalFormula("HPO3");
-    // static const EmpiricalFormula three_prime_to_full = EmpiricalFormula("");
+    static const EmpiricalFormula linkage_form = phosphate_form - internal_to_full;
+    static const EmpiricalFormula thio_linkage_form = thiophosphate_form - internal_to_full;
+    static const EmpiricalFormula thio_correction = EmpiricalFormula("SO-1");
+    // 3' ions mirror the 5' ions: w ~ d, x ~ c, y ~ b, z ~ a
     static const EmpiricalFormula a_ion_to_full = EmpiricalFormula::water(-1);
     static const EmpiricalFormula b_ion_to_full = EmpiricalFormula();
     static const EmpiricalFormula c_ion_to_full = EmpiricalFormula("H-1PO2");
     static const EmpiricalFormula d_ion_to_full = phosphate_form;
-    static const EmpiricalFormula w_ion_to_full = d_ion_to_full;
-    static const EmpiricalFormula x_ion_to_full = c_ion_to_full;
-    static const EmpiricalFormula y_ion_to_full = b_ion_to_full;
-    static const EmpiricalFormula z_ion_to_full = a_ion_to_full;
     static const EmpiricalFormula aminusB_ion_to_full = EmpiricalFormula::water(-2);
-    // static const EmpiricalFormula abasicform_RNA = EmpiricalFormula("C5H8O4");
-    // static const EmpiricalFormula abasicform_DNA = EmpiricalFormula("C5H7O5P");
 
     if (seq_.empty())
       return EmpiricalFormula();
@@ -184,17 +182,10 @@ namespace OpenMS
     for (const auto& i : seq_)
     {
       our_form += i->getFormula();
-      // Add the phosphate (of thiophosphate) per linkage
+      // Add the phosphate (or thiophosphate) per linkage
       if (&i != &seq_.back()) // no linkage at last base
       {
-        if (i->getCode().back() == '*')
-        {
-          our_form += (thiophosphate_form - internal_to_full);
-        }
-        else
-        {
-          our_form += (phosphate_form - internal_to_full);
-        }
+        our_form += hasThiolLinkage(i) ? thio_linkage_form : linkage_form;
       }
     }
 
@@ -210,39 +201,43 @@ namespace OpenMS
       local_five_prime = five_prime_->getFormula() - H_form;
     }
 
+    const EmpiricalFormula charged_form = our_form + (H_form * charge);
+    // phosphorothioate corrections, evaluated only for the ion types that need them:
+    // c/d ions: thiolated linkage after the last nucleotide; w/x ions: thiolated 5' end
+    const auto five_prime_thio = [&]() { return hasThiolLinkage(seq_.back()) ? thio_correction : EmpiricalFormula(); };
+    const auto three_prime_thio = [&]() { return (local_five_prime == thiophosphate_form) ? thio_correction : EmpiricalFormula(); };
+
     switch (type)
     {
       case Full:
-        return our_form + (H_form * charge) + local_five_prime + local_three_prime;
-
-        // case FivePrime:
-        //   return our_form - five_prime_to_full + OH_form + (H_form * charge) + local_three_prime;
+        return charged_form + local_five_prime + local_three_prime;
 
       case AminusB:
-        return our_form + (H_form * charge) + local_five_prime + aminusB_ion_to_full - seq_.back()->getFormula() + seq_.back()->getBaselossFormula();
+        return charged_form + local_five_prime + aminusB_ion_to_full - seq_.back()->getFormula() + seq_.back()->getBaselossFormula();
 
       case AIon:
-        return our_form + (H_form * charge) + local_five_prime + a_ion_to_full;
+        return charged_form + local_five_prime + a_ion_to_full;
 
       case BIon:
-        return our_form + (H_form * charge) + local_five_prime + b_ion_to_full;
+        return charged_form + local_five_prime + b_ion_to_full;
 
       case CIon:
-        return our_form + (H_form * charge) + local_five_prime + c_ion_to_full + ((seq_.back()->getCode().back() == '*') ? EmpiricalFormula("SO-1") : EmpiricalFormula(""));
+        return charged_form + local_five_prime + c_ion_to_full + five_prime_thio();
 
       case DIon:
-        return our_form + (H_form * charge) + local_five_prime + d_ion_to_full + ((seq_.back()->getCode().back() == '*') ? EmpiricalFormula("SO-1") : EmpiricalFormula(""));
+        return charged_form + local_five_prime + d_ion_to_full + five_prime_thio();
 
       case WIon:
-        return our_form + (H_form * charge) + local_three_prime + w_ion_to_full + ((local_five_prime == EmpiricalFormula("HPO2S")) ? EmpiricalFormula("SO-1") : EmpiricalFormula(""));
+        return charged_form + local_three_prime + d_ion_to_full + three_prime_thio();
+
       case XIon:
-        return our_form + (H_form * charge) + local_three_prime + x_ion_to_full + ((local_five_prime == EmpiricalFormula("HPO2S")) ? EmpiricalFormula("SO-1") : EmpiricalFormula(""));
+        return charged_form + local_three_prime + c_ion_to_full + three_prime_thio();
 
       case YIon:
-        return our_form + (H_form * charge) + local_three_prime + y_ion_to_full;
+        return charged_form + local_three_prime + b_ion_to_full;
 
       case ZIon:
-        return our_form + (H_form * charge) + local_three_prime + z_ion_to_full;
+        return charged_form + local_three_prime + a_ion_to_full;
 
       default:
         OPENMS_LOG_ERROR << "NASequence::getFormula: unsupported NASFragmentType" << endl;
@@ -305,9 +300,7 @@ namespace OpenMS
 
   NASequence NASequence::fromString(const char* s)
   {
-    NASequence nas;
-    parseString_(std::string(s), nas);
-    return nas;
+    return fromString(std::string(s));
   }
 
   NASequence NASequence::fromString(const std::string& s)
@@ -439,12 +432,8 @@ namespace OpenMS
   {
     static const RibonucleotideDB* rdb = RibonucleotideDB::getInstance();
     OPENMS_PRECONDITION(*str_it == '[', "Modification must start with '['.");
-    std::string::const_iterator mod_start(str_it);
-    std::string::const_iterator mod_end(++mod_start);
-    while ((mod_end != str.end()) && (*mod_end != ']'))
-    {
-      ++mod_end; // advance to closing bracket
-    }
+    const std::string::const_iterator mod_start = std::next(str_it);
+    const std::string::const_iterator mod_end = std::find(mod_start, str.end(), ']');
     string mod(mod_start, mod_end);
     if (mod_end == str.end())
     {

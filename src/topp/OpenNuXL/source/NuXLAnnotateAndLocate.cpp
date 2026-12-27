@@ -399,7 +399,7 @@ namespace OpenMS
         // (these have previously not been used in the scoring of the total loss spectrum)
         PeakSpectrum total_loss_spectrum = createTotalLossSpectrumForAnnotations(fixed_and_variable_modified_peptide, precursor_charge, partial_loss_spectrum_generator.getParameters()); // use same parameters
 
-        // first annotate total loss peaks (these give no information where the actual shift occured)
+        // first annotate total loss peaks (these give no information where the actual shift occurred)
         #ifdef DEBUG_OpenNuXL
           OPENMS_LOG_DEBUG << "Annotating ion (total loss spectrum): " << fixed_and_variable_modified_peptide.toString()  << endl;
         #endif

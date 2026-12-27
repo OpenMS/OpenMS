@@ -9,6 +9,7 @@
 
 #include <workflow/SurveyModel.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <random>
@@ -161,5 +162,23 @@ int main()
     // The same input gives the same statistic.
     require(SM::learnedSurvey(lib, pair_of, pairs, precursor, x, s1, [](const std::string&) {}) == stat, "learnedSurvey is deterministic");
   }
+  // An empirical library uses the same survey model. It does not need FASTA preparation.
+  {
+    const AnalysisLibrary lib = pairLibrary(20);
+    std::vector<std::size_t> pair_of(20);
+    std::vector<std::uint32_t> precursor;
+    std::vector<float> x, s1;
+    for (std::size_t i = 0; i < 20; ++i)
+    {
+      pair_of[i] = i / 2;
+      precursor.push_back(static_cast<std::uint32_t>(i));
+      x.insert(x.end(), SM::STAGE2_FEATURES, 1.0f);
+      s1.push_back(lib.precursors[i].decoy ? 0.1f : 0.9f);
+    }
+    const auto stat = SM::learnedSurvey(lib, pair_of, 10, precursor, x, s1, [](const std::string&) {});
+    require(stat.size() == 20 && std::all_of(stat.begin(), stat.end(), [](double value) { return value >= 0.0 && value <= 1.0; }),
+            "empirical library survey scoring");
+  }
+
   return 0;
 }

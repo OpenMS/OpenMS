@@ -52,9 +52,7 @@ START_SECTION((Normalizer(const Normalizer& source)))
 	configured.setParameters(p);
 	Normalizer configured_copy(configured);
 
-	PeakSpectrum unfiltered;
-	unfiltered.push_back(Peak1D(100.0, 1.0f));
-	unfiltered.push_back(Peak1D(200.0, 3.0f));
+	PeakSpectrum unfiltered{{100.0, 1.0f}, {200.0, 3.0f}};
 	PeakSpectrum from_source(unfiltered), from_copy(unfiltered);
 	configured.filterSpectrum(from_source);
 	configured_copy.filterSpectrum(from_copy);
@@ -75,9 +73,7 @@ START_SECTION((Normalizer& operator = (const Normalizer& source)))
 	Normalizer assigned;
 	assigned = configured;
 
-	PeakSpectrum unfiltered;
-	unfiltered.push_back(Peak1D(100.0, 1.0f));
-	unfiltered.push_back(Peak1D(200.0, 3.0f));
+	PeakSpectrum unfiltered{{100.0, 1.0f}, {200.0, 3.0f}};
 	PeakSpectrum from_source(unfiltered), from_assigned(unfiltered);
 	configured.filterSpectrum(from_source);
 	assigned.filterSpectrum(from_assigned);

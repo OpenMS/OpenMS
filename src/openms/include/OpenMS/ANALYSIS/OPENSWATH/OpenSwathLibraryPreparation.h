@@ -195,13 +195,13 @@ namespace OpenMS
     /**
      * @brief Prepare an empirical library by running assay generation and decoy generation into a final PQP.
      *
-     * @param input_file Input transition library file.
-     * @param input_type File type of the input transition library.
-     * @param output_pqp Output path for the prepared target/decoy PQP library.
-     * @param assay_parameters Assay-generation parameters applied before decoy generation.
-     * @param decoy_parameters Decoy-generation parameters used for the prepared assays.
-     * @param reader_parameters Optional parameters passed to the transition-library reader.
-     * @param scratch_directory Optional directory for the temporary assay-preparation file. The
+     * @param[in] input_file Input transition library file.
+     * @param[in] input_type File type of the input transition library.
+     * @param[in] output_pqp Output path for the prepared target/decoy PQP library.
+     * @param[in] assay_parameters Assay-generation parameters applied before decoy generation.
+     * @param[in] decoy_parameters Decoy-generation parameters used for the prepared assays.
+     * @param[in] reader_parameters Optional parameters passed to the transition-library reader.
+     * @param[in] scratch_directory Optional directory for the temporary assay-preparation file. The
      *        intermediate gets a unique per-invocation file name, so concurrent callers can share this
      *        directory without sharing or overwriting the same intermediate. No subdirectory is created,
      *        which keeps paths short on Windows. The file is removed on both success and failure. When

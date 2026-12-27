@@ -259,6 +259,13 @@ namespace
     require(context_matrix.size() == 2 && context_matrix[1][0] == "OTHER", "experiment context selects divergent peptide evidence");
     require(tsv(context_output / "precursor_matrix.tsv") == matrix, "precursor matrix context invariant");
     require(tsv(context_output / "protein_group_matrix.tsv") == protein, "protein matrix independent of peptide context failure");
+    auto global_options = options;
+    global_options.inference_context = "global";
+    const auto global_output = root / "global_context";
+    writeReports(global_output.string(), library, runs, quantification, genes, global_options, "both");
+    const auto global_matrix = tsv(global_output / "peptide_matrix.tsv");
+    require(global_matrix.size() == 3 && global_matrix[2][0] == "OTHER", "global context gates entities on their global q alone");
+    require(tsv(global_output / "precursor_matrix.tsv") == matrix, "precursor matrix invariant in global context");
     const auto entity_table = readParquet(both / "peptides.parquet");
     const auto precursor_table = readParquet(both / "precursors.parquet");
     for (const auto& entry : std::vector<std::pair<std::string, double>>{{"run_p_value", 0}, {"run_pep", 0.12345678901234567}, {"experiment_q_value", 0.5}, {"experiment_p_value", 0.25}, {"experiment_pep", 0}, {"global_p_value", 0}, {"global_pep", 0.125}})
@@ -271,7 +278,7 @@ namespace
     require(long_peptide[2][column(long_peptide[0], "run_p_value")] == "NA", "unavailable p stays TSV NA");
 
     auto invalid_context = options;
-    invalid_context.inference_context = "global";
+    invalid_context.inference_context = "bogus";
     bool context_failed = false;
     try { writeReports((root / "bad_context").string(), library, runs, quantification, {}, invalid_context, "both"); }
     catch (const std::invalid_argument&) { context_failed = true; }

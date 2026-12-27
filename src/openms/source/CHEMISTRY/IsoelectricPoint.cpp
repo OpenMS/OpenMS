@@ -18,6 +18,13 @@ namespace OpenMS
     // ResidueDB already stores this literature-aligned selenocysteine side-chain pKa.
     // Keep a local constant here so the proteomics scale tables remain explicit and self-contained.
     constexpr double SELENOCYSTEINE_SIDE_CHAIN_PKA = 5.73;
+
+    // Returns the residue-specific terminal pKa from @p by_residue, or @p fallback if the residue has no entry
+    double terminalPka(const std::unordered_map<char, double>& by_residue, const Residue& residue, double fallback)
+    {
+      const auto it = by_residue.find(residue.getOneLetterCode()[0]);
+      return it != by_residue.end() ? it->second : fallback;
+    }
   }
 
   const IsoelectricPoint::PkaValues& IsoelectricPoint::getPkaValues_(ProteomicsPkaScale scale)
@@ -100,31 +107,11 @@ namespace OpenMS
     double charge = 0.0;
     if (!seq.hasNTerminalModification())
     {
-      double nterm_pka = pka.nterm;
-      if (!pka.nterm_by_residue.empty())
-      {
-        const char first_olc = seq[0].getOneLetterCode()[0];
-        const auto it = pka.nterm_by_residue.find(first_olc);
-        if (it != pka.nterm_by_residue.end())
-        {
-          nterm_pka = it->second;
-        }
-      }
-      charge += chargeBasic_(pH, nterm_pka);
+      charge += chargeBasic_(pH, terminalPka(pka.nterm_by_residue, seq[0], pka.nterm));
     }
     if (!seq.hasCTerminalModification())
     {
-      double cterm_pka = pka.cterm;
-      if (!pka.cterm_by_residue.empty())
-      {
-        const char last_olc = seq[seq.size() - 1].getOneLetterCode()[0];
-        const auto it = pka.cterm_by_residue.find(last_olc);
-        if (it != pka.cterm_by_residue.end())
-        {
-          cterm_pka = it->second;
-        }
-      }
-      charge += chargeAcidic_(pH, cterm_pka);
+      charge += chargeAcidic_(pH, terminalPka(pka.cterm_by_residue, seq[seq.size() - 1], pka.cterm));
     }
 
     // Add side chain contributions
@@ -209,9 +196,7 @@ namespace OpenMS
     while ((pH_high - pH_low) > tolerance)
     {
       const double pH_mid = (pH_low + pH_high) / 2.0;
-      double charge = computeCharge(seq, pH_mid, scale);
-
-      if (charge > 0.0)
+      if (computeCharge(seq, pH_mid, scale) > 0.0)
       {
         pH_low = pH_mid;
       }

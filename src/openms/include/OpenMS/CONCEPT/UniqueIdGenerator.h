@@ -63,8 +63,7 @@ protected:
   UniqueIdGenerator();
   ~UniqueIdGenerator();
 
-private:
-  UniqueIdGenerator(const UniqueIdGenerator&); // protect from c++ auto-generation
+  UniqueIdGenerator(const UniqueIdGenerator&) = delete;
 };
 
 } // namespace OpenMS

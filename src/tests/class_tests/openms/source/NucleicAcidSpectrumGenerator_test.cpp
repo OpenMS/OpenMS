@@ -386,6 +386,25 @@ START_SECTION((void getMultipleSpectra(std::map<Int, MSSpectrum>& spectra, const
 }
 END_SECTION
 
+START_SECTION(([EXTRA] getSpectrum charge sign check))
+{
+  NucleicAcidSpectrumGenerator generator;
+  NASequence seq = NASequence::fromString("AC");
+  MSSpectrum spec;
+  // large charges of the same sign must not be mistaken for a sign mismatch (no overflow of a charge product)
+  generator.getSpectrum(spec, seq, -50000, -50000);
+  TEST_EQUAL(spec.size(), 0)
+  generator.getSpectrum(spec, seq, 50000, 50000);
+  TEST_EQUAL(spec.size(), 0)
+  // a zero bound is accepted with either sign
+  generator.getSpectrum(spec, seq, 0, -1);
+  generator.getSpectrum(spec, seq, 0, 1);
+  // opposite signs are rejected
+  TEST_EXCEPTION(Exception::IllegalArgument, generator.getSpectrum(spec, seq, -1, 2))
+  TEST_EXCEPTION(Exception::IllegalArgument, generator.getSpectrum(spec, seq, 2, -1))
+}
+END_SECTION
+
 START_SECTION(([EXTRA] getSpectrum and getMultipleSpectra preserve terminal masses and precursor charges))
 {
   NucleicAcidSpectrumGenerator generator;

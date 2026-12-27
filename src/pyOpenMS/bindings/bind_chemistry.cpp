@@ -1367,7 +1367,7 @@ Examples:
         }, "c"_a, "Parse ion series from character (returns None if invalid)")
         .def_static("calculateTheoreticalMZ", [](const OpenMS::MzPAFAnnotation& ann, const OpenMS::AASequence& seq) {
             return OpenMS::MzPAF::calculateTheoreticalMZ(ann, seq);
-        }, "ann"_a, "sequence"_a, "Calculate theoretical m/z for an annotation and peptide sequence, or None if unsupported")
+        }, "ann"_a, "sequence"_a, "Calculate theoretical m/z, or None for unsupported ions or d/w at Ile or Thr without an explicit a/b subtype")
         ;
 
     // -----------------------------------------------------------------------
@@ -1479,8 +1479,8 @@ Usage example:
         .def_static("getMassCalculationIssues", [](const OpenMS::ProForma::PeptidoformIon& pfi) { return OpenMS::ProForma::getMassCalculationIssues(pfi); }, "pfi"_a, "Get issues preventing mass calculation for a Peptidoform")
         .def_static("getMonoWeight", [](const OpenMS::ProForma::Peptidoform& pf) { return OpenMS::ProForma::getMonoWeight(pf); }, "pf"_a, "Calculate monoisotopic mass of a Peptidoform in Daltons")
         .def_static("getMonoWeight", [](const OpenMS::ProForma::PeptidoformIon& pfi) { return OpenMS::ProForma::getMonoWeight(pfi); }, "pfi"_a, "Calculate monoisotopic mass of a Peptidoform in Daltons")
-        .def_static("getMZ", [](const OpenMS::ProForma::PeptidoformIon& pfi) { return OpenMS::ProForma::getMZ(pfi); }, "pfi"_a, "Calculate m/z for a PeptidoformIon using its charge state")
-        .def_static("getMZ", [](const OpenMS::ProForma::Peptidoform& pf, int charge) { return OpenMS::ProForma::getMZ(pf, charge); }, "pf"_a, "charge"_a, "Calculate m/z for a PeptidoformIon using its charge state")
+        .def_static("getMZ", [](const OpenMS::ProForma::PeptidoformIon& pfi) { return OpenMS::ProForma::getMZ(pfi); }, "pfi"_a, "Calculate m/z for a PeptidoformIon at its charge state: a plain charge z adds z protons, an adduct list (e.g. \"/[Na:z+1,H:z+1]\") the mass of each adduct ion (formula mass minus charge times the electron mass), and the net charge is the sum of the adduct charges times their occurrences. Raises an exception without a charge state, for a net charge of zero or an adduct formula that cannot be interpreted")
+        .def_static("getMZ", [](const OpenMS::ProForma::Peptidoform& pf, int charge) { return OpenMS::ProForma::getMZ(pf, charge); }, "pf"_a, "charge"_a, "Calculate m/z for a Peptidoform at a given charge state (charge protons; must be non-zero)")
         .def_static("canGenerateSpectrum", [](const OpenMS::ProForma::Peptidoform& pf) { return OpenMS::ProForma::canGenerateSpectrum(pf); }, "pf"_a, "Check if a theoretical spectrum can be generated for a Peptidoform")
         .def_static("canGenerateSpectrum", [](const OpenMS::ProForma::PeptidoformIon& pfi) { return OpenMS::ProForma::canGenerateSpectrum(pfi); }, "pfi"_a, "Check if a theoretical spectrum can be generated for a Peptidoform")
         .def_static("getSpectrumGenerationIssues", [](const OpenMS::ProForma::Peptidoform& pf) { return OpenMS::ProForma::getSpectrumGenerationIssues(pf); }, "pf"_a, "Get issues preventing spectrum generation for a Peptidoform")
@@ -2013,7 +2013,7 @@ Sets the modification by monoisotopic mass difference in Da; checks if present i
         .def("getSatelliteLossFormula", [](const OpenMS::Residue& self, const std::string& subtype) {
             char sub = subtype.empty() ? '\0' : subtype[0];
             return self.getSatelliteLossFormula(sub);
-        }, "subtype"_a = "", "Returns the formula of the satellite side-chain loss (for d/w ions)")
+        }, "subtype"_a = "", "Returns the d/w side-chain loss. Ile and Thr default to mzPAF subtype 'a' (loss of CH3, heavier ion)")
         .def("getHydrophobicity", [](const OpenMS::Residue& self, OpenMS::HydrophobicityScaleMethod scale) { return self.getHydrophobicity(scale); }, "scale"_a, "Returns the hydrophobicity value of the residue for the given scale (throws for non-standard residues)")
         .def(nb::self == nb::self)
         .def(nb::self != nb::self)

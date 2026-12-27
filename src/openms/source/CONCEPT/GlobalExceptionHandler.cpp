@@ -12,7 +12,6 @@
 
 #include <cstdlib>  // for getenv in terminate()
 #include <exception>
-//#include <sys/types.h>
 #include <csignal> // for SIGSEGV and kill
 #include <iostream>
 #include <new>
@@ -28,10 +27,9 @@
 namespace OpenMS::Exception
 {
 
-    GlobalExceptionHandler::GlobalExceptionHandler() throw()
+    GlobalExceptionHandler::GlobalExceptionHandler() noexcept
     {
       std::set_terminate(terminate);
-      //std::set_unexpected(terminate); // removed in c++17
       std::set_new_handler(newHandler);
     }
 
@@ -40,7 +38,7 @@ namespace OpenMS::Exception
       throw OutOfMemory(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION);
     }
 
-    void GlobalExceptionHandler::terminate() throw()
+    void GlobalExceptionHandler::terminate() noexcept
     {
       // add cerr to the log stream
       // and write all available information on
@@ -74,16 +72,16 @@ namespace OpenMS::Exception
       if (!reported && (line_() != -1) && (name_() != "unknown"))
       {
         std::cout << "last entry in the exception handler: " << std::endl;
-        std::cout << "exception of type " << name_().c_str() << " occurred in line "
-                  << line_() << ", function " << function_() << " of " << file_().c_str() << std::endl;
-        std::cout << "error message: " << what_().c_str() << std::endl;
+        std::cout << "exception of type " << name_() << " occurred in line "
+                  << line_() << ", function " << function_() << " of " << file_() << std::endl;
+        std::cout << "error message: " << what_() << std::endl;
       }
       std::cout << "---------------------------------------------------" << std::endl;
 
 #ifndef OPENMS_WINDOWSPLATFORM
       // if the environment variable declared in OPENMS_CORE_DUMP_ENVNAME
       // is set, provoke a core dump (this is helpful to get a stack traceback)
-      if (getenv(OPENMS_CORE_DUMP_ENVNAME) != nullptr)
+      if (std::getenv(OPENMS_CORE_DUMP_ENVNAME) != nullptr)
       {
 #ifdef OPENMS_HAS_KILL
         std::cout << "dumping core file.... (to avoid this, unset " << OPENMS_CORE_DUMP_ENVNAME
@@ -95,41 +93,41 @@ namespace OpenMS::Exception
 #endif
 
       // otherwise exit as default terminate() would:
-      abort();
+      std::abort();
     }
 
-    void GlobalExceptionHandler::set(const std::string & file, int line, const std::string & function, const std::string & name, const std::string & message) throw()
+    void GlobalExceptionHandler::set(const std::string & file, int line, const std::string & function, const std::string & name, const std::string & message) noexcept
     {
-      GlobalExceptionHandler::name_() = name;
-      GlobalExceptionHandler::line_() = line;
-      GlobalExceptionHandler::what_() = message;
-      GlobalExceptionHandler::file_() = file;
-      GlobalExceptionHandler::function_() = function;
+      name_() = name;
+      line_() = line;
+      what_() = message;
+      file_() = file;
+      function_() = function;
     }
 
-    void GlobalExceptionHandler::setName(const std::string & name) throw()
+    void GlobalExceptionHandler::setName(const std::string & name) noexcept
     {
-      GlobalExceptionHandler::name_() = name;
+      name_() = name;
     }
 
-    void GlobalExceptionHandler::setMessage(const std::string & message) throw()
+    void GlobalExceptionHandler::setMessage(const std::string & message) noexcept
     {
-      GlobalExceptionHandler::what_() = message;
+      what_() = message;
     }
 
-    void GlobalExceptionHandler::setFile(const std::string & file) throw()
+    void GlobalExceptionHandler::setFile(const std::string & file) noexcept
     {
-      GlobalExceptionHandler::file_() = file;
+      file_() = file;
     }
 
-    void GlobalExceptionHandler::setFunction(const std::string & function) throw()
+    void GlobalExceptionHandler::setFunction(const std::string & function) noexcept
     {
-      GlobalExceptionHandler::function_() = function;
+      function_() = function;
     }
 
-    void GlobalExceptionHandler::setLine(int line) throw()
+    void GlobalExceptionHandler::setLine(int line) noexcept
     {
-      GlobalExceptionHandler::line_() = line;
+      line_() = line;
     }
 
     GlobalExceptionHandler & GlobalExceptionHandler::getInstance()

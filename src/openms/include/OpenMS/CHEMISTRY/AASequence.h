@@ -476,6 +476,10 @@ protected:
     const Residue& getResidue(Size index) const;
 
     /// returns the formula of the peptide
+    /// @note For d/w ions of Ile and Thr, the formula and mass methods use subtype 'a'
+    ///       (loss of CH3). A residue-specific terminal modification precludes a satellite
+    ///       loss from that same residue. Generic terminal groups, e.g. acetyl, are retained.
+    /// @throws Exception::InvalidValue for d/v/w ions with an unsupported or modified cleavage residue.
     EmpiricalFormula getFormula(Residue::ResidueType type = Residue::Full, Int charge = 0) const;
 
     /// returns the average weight of the peptide
@@ -691,6 +695,9 @@ protected:
 
     static void parseString_(const std::string& peptide, AASequence& aas,
                              bool permissive = true);
+
+    /// Returns the ModificationsDB entry equal to @p mod, adding it to the DB if not present yet
+    static const ResidueModification* findOrAddModification_(const ResidueModification& mod);
   };
 
   OPENMS_DLLAPI std::ostream& operator<<(std::ostream& os, const AASequence& peptide);
@@ -739,7 +746,6 @@ namespace std
         if (mod != nullptr)
         {
           // Use full ID for portability (e.g., "Oxidation (M)")
-          // std::string inherits from std::string, no copy needed
           OpenMS::hash_combine(seed, OpenMS::fnv1a_hash_string(mod->getFullId()));
         }
       }

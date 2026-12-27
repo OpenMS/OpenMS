@@ -173,6 +173,9 @@ START_SECTION(static std::string classFromModifications(const PeptideHit& hit, c
   TEST_EQUAL(ClassFDR::classFromModifications(hit, {}), "Carbamidomethyl")
   hit.setSequence(AASequence::fromString("PEPS(Phospho)M(Oxidation)T(Phospho)IDE"));
   TEST_EQUAL(ClassFDR::classFromModifications(hit, {}), "Oxidation+Phospho")
+  // a user-defined modification (unknown mass shift) has an empty ID: no leading separator
+  hit.setSequence(AASequence::fromString("PEPM(Oxidation)TIDEK[+123.4567]"));
+  TEST_EQUAL(ClassFDR::classFromModifications(hit, {}), "Oxidation")
 }
 END_SECTION
 

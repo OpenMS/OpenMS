@@ -15,14 +15,10 @@ using namespace std;
 namespace OpenMS
 {
   DefaultParamHandler::DefaultParamHandler(const std::string& name) :
-    param_(),
-    defaults_(),
-    subsections_(),
     error_name_(name),
     check_defaults_(true),
     warn_empty_defaults_(true)
   {
-
   }
 
   DefaultParamHandler::DefaultParamHandler(const DefaultParamHandler& rhs) = default;
@@ -56,9 +52,9 @@ namespace OpenMS
       }
 
       //remove registered subsections
-      for (vector<std::string>::const_iterator it = subsections_.begin(); it != subsections_.end(); ++it)
+      for (const std::string& subsection : subsections_)
       {
-        tmp.removeAll(*it + ':');
+        tmp.removeAll(subsection + ':');
       }
 
       //check defaults
@@ -71,22 +67,14 @@ namespace OpenMS
 
   void DefaultParamHandler::defaultsToParam_()
   {
-    //check if a description is given for all defaults
-    bool description_missing = false;
-    std::string missing_parameters;
+    //check if a description is given for all defaults (only the first missing one is reported)
     for (Param::ParamIterator it = defaults_.begin(); it != defaults_.end(); ++it)
     {
-      //cout << "Name: " << it->getName() << endl;
       if (it->description.empty())
       {
-        description_missing = true;
-        missing_parameters += it.getName() + ",";
+        cerr << "Warning: no default parameter description for parameters '" << it.getName() << ",' of DefaultParameterHandler '" << error_name_ << "' given!" << endl;
         break;
       }
-    }
-    if (description_missing)
-    {
-      cerr << "Warning: no default parameter description for parameters '" << missing_parameters << "' of DefaultParameterHandler '" << error_name_ << "' given!" << endl;
     }
     param_.setDefaults(defaults_);
     updateMembers_();
@@ -94,7 +82,6 @@ namespace OpenMS
 
   void DefaultParamHandler::updateMembers_()
   {
-
   }
 
   const Param& DefaultParamHandler::getParameters() const
@@ -124,17 +111,14 @@ namespace OpenMS
 
   void DefaultParamHandler::writeParametersToMetaValues(const Param& write_this, MetaInfoInterface& write_here, const std::string& prefix)
   {
-    std::string prefix_(prefix);
-    if (!prefix_.empty())
+    std::string key_prefix(prefix);
+    if (!key_prefix.empty())
     {
-      if (prefix_.compare(prefix_.size() - 1, 1, ":") != 0) // ends with colon?
-      {
-        prefix_ += ":";
-      }
+      StringUtils::ensureLastChar(key_prefix, ':');
     }
-    for (auto it = write_this.begin(); it != write_this.end(); it++)
+    for (const Param::ParamEntry& entry : write_this)
     {
-      write_here.setMetaValue(prefix_ + (*it).name, DataValue((*it).value));
+      write_here.setMetaValue(key_prefix + entry.name, DataValue(entry.value));
     }
   }
 

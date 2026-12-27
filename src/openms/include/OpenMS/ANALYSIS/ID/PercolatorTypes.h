@@ -104,7 +104,9 @@ namespace OpenMS
     }
   };
 
-  /// Output from Percolator::rescore. Aligned 1:1 with the rows of the RescoreInput (RescoreInput::rowCount()).
+  /// Output from Percolator::rescore. Aligned 1:1 with the rows of the RescoreInput (RescoreInput::rowCount()). A row
+  /// that Percolator did not score, e.g. one that lost the target-decoy competition of its spectrum
+  /// (post_processing_tdc), has SVM score -100, q-value 1 and PEP 1, as a PSM missing from the executable's output.
   struct OPENMS_DLLAPI RescoreOutput
   {
     std::vector<double> scores;     ///< SVM discriminant score per row

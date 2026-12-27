@@ -9,7 +9,7 @@
 #include <OpenMS/CHEMISTRY/Ribonucleotide.h>
 #include <OpenMS/CONCEPT/Exception.h>
 
-#include <iostream>
+#include <ostream>
 
 using namespace std;
 
@@ -30,7 +30,7 @@ namespace OpenMS
   Ribonucleotide::Ribonucleotide(
     const std::string& name, const std::string& code, const std::string& new_code,
     const std::string& html_code, const EmpiricalFormula& formula, char origin,
-    double mono_mass, double avg_mass, enum TermSpecificityNuc term_spec,
+    double mono_mass, double avg_mass, TermSpecificityNuc term_spec,
     const EmpiricalFormula& baseloss_formula):
     name_(name), code_(code), new_code_(new_code), html_code_(html_code),
     formula_(formula), origin_(origin), mono_mass_(mono_mass),
@@ -40,20 +40,6 @@ namespace OpenMS
   }
 
   Ribonucleotide::~Ribonucleotide() = default;
-
-  bool Ribonucleotide::operator==(const Ribonucleotide& ribonucleotide) const
-  {
-    return name_ == ribonucleotide.name_ &&
-        code_ == ribonucleotide.code_ &&
-        new_code_ == ribonucleotide.new_code_ &&
-        html_code_ == ribonucleotide.html_code_ &&
-        formula_ == ribonucleotide.formula_ &&
-        origin_ == ribonucleotide.origin_ &&
-        mono_mass_ == ribonucleotide.mono_mass_ &&
-        avg_mass_ == ribonucleotide.avg_mass_ &&
-        term_spec_ == ribonucleotide.term_spec_ &&
-        baseloss_formula_ == ribonucleotide.baseloss_formula_;
-  }
 
   const std::string Ribonucleotide::getCode() const
   {
@@ -135,18 +121,17 @@ namespace OpenMS
     formula_ = formula;
   }
 
-  enum Ribonucleotide::TermSpecificityNuc Ribonucleotide::getTermSpecificity() const
+  Ribonucleotide::TermSpecificityNuc Ribonucleotide::getTermSpecificity() const
   {
     return term_spec_;
   }
 
-  void Ribonucleotide::setTermSpecificity(enum TermSpecificityNuc term_spec)
+  void Ribonucleotide::setTermSpecificity(TermSpecificityNuc term_spec)
   {
     if (term_spec == NUMBER_OF_TERM_SPECIFICITY)
     {
-      std::string msg = "invalid terminal specificity";
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                    msg, "NUMBER_OF_TERM_SPECIFICITY");
+                                    "invalid terminal specificity", "NUMBER_OF_TERM_SPECIFICITY");
     }
     term_spec_ = term_spec;
   }

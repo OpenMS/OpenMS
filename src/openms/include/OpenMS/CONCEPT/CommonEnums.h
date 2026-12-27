@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include <cstddef>
+#include <iterator>
 #include <string_view>
 
 namespace OpenMS
@@ -27,8 +29,10 @@ namespace OpenMS
     IM_CCS,   ///< collisional cross section (square angstrom)
     SIZE_OF_DIM_UNITS
   };
-  inline std::string_view DIM_NAMES[(int)DIM_UNIT::SIZE_OF_DIM_UNITS] = {"RT [s]", "m/z [Th]", "intensity", "IM [milliseconds]", "IM [vs / cm2]", "FAIMS CV", "CCS [angstrom^2]"};
-  inline std::string_view DIM_NAMES_SHORT[(int)DIM_UNIT::SIZE_OF_DIM_UNITS] = {"RT", "m/z", "int", "IM", "IM", "FCV", "CCS"};
+  inline std::string_view DIM_NAMES[] = {"RT [s]", "m/z [Th]", "intensity", "IM [milliseconds]", "IM [vs / cm2]", "FAIMS CV", "CCS [angstrom^2]"};
+  inline std::string_view DIM_NAMES_SHORT[] = {"RT", "m/z", "int", "IM", "IM", "FCV", "CCS"};
+  static_assert(std::size(DIM_NAMES) == static_cast<std::size_t>(DIM_UNIT::SIZE_OF_DIM_UNITS), "DIM_NAMES must have one entry per DIM_UNIT");
+  static_assert(std::size(DIM_NAMES_SHORT) == static_cast<std::size_t>(DIM_UNIT::SIZE_OF_DIM_UNITS), "DIM_NAMES_SHORT must have one entry per DIM_UNIT");
 
 
   enum class MZ_UNITS
@@ -37,7 +41,8 @@ namespace OpenMS
     PPM,    ///< parts-per-million
     SIZE_OF_MZ_UNITS
   };
-  inline std::string_view MZ_UNIT_NAMES[(int)MZ_UNITS::SIZE_OF_MZ_UNITS] = {"Da", "ppm"};
+  inline std::string_view MZ_UNIT_NAMES[] = {"Da", "ppm"};
+  static_assert(std::size(MZ_UNIT_NAMES) == static_cast<std::size_t>(MZ_UNITS::SIZE_OF_MZ_UNITS), "MZ_UNIT_NAMES must have one entry per MZ_UNITS");
 
   /**
   @brief Enum for different hydrophobicity scales

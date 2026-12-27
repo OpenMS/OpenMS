@@ -230,7 +230,7 @@ START_SECTION(static void writeIsobaricQuantification(std::ostream& os, std::vec
     std::string output = oss.str();
 
     // Header is always written, even when no spectra have isobaric quantities
-    TEST_EQUAL(StringUtils::hasPrefix(output, "Scan\tPrecursorScan\tPrecursorMZ\t"), true)
+    TEST_EQUAL(StringUtils::hasPrefix(output, "ScanNum\tPrecursorScanNum\tPrecursorFeatureIndex\tPrecursorMZ\t"), true)
   }
 
   // Test with MS2 spectra without isobaric quantities - should produce header only
@@ -244,7 +244,7 @@ START_SECTION(static void writeIsobaricQuantification(std::ostream& os, std::vec
     std::string output = oss.str();
 
     // Header is always written, even when channel_count == 0 (no isobaric quantities present)
-    TEST_EQUAL(StringUtils::hasPrefix(output, "Scan\tPrecursorScan\tPrecursorMZ\t"), true)
+    TEST_EQUAL(StringUtils::hasPrefix(output, "ScanNum\tPrecursorScanNum\tPrecursorFeatureIndex\tPrecursorMZ\t"), true)
   }
 }
 END_SECTION
@@ -272,14 +272,14 @@ END_SECTION
 // Test writeTopFD with synthesized data
 /////////////////////////////////////////////////////////////
 
-START_SECTION(static void writeTopFD(DeconvolvedSpectrum& dspec, std::ostream& os, const std::string& filename, const double qval_threshold, const uint min_ms_level, bool randomize_precursor_mass, bool randomize_fragment_mass))
+START_SECTION(static void writeTopFD(const DeconvolvedSpectrum& dspec, std::ostream& os, const std::string& filename, double qval_threshold = 1.0, uint min_ms_level = 1))
 {
   // Test with MS1 spectrum
   {
     ostringstream oss;
     DeconvolvedSpectrum dspec = createTestDeconvolvedSpectrum(100, 1, 600.0);
 
-    FLASHDeconvSpectrumFile::writeTopFD(dspec, oss, "test.mzML", 1.0, 1, false, false);
+    FLASHDeconvSpectrumFile::writeTopFD(dspec, oss, "test.mzML", 1.0, 1);
     std::string output = oss.str();
 
     // Check msalign format markers
@@ -297,7 +297,7 @@ START_SECTION(static void writeTopFD(DeconvolvedSpectrum& dspec, std::ostream& o
     ostringstream oss;
     DeconvolvedSpectrum dspec = createTestDeconvolvedSpectrum(101, 2, 605.0);
 
-    FLASHDeconvSpectrumFile::writeTopFD(dspec, oss, "test.mzML", 1.0, 1, false, false);
+    FLASHDeconvSpectrumFile::writeTopFD(dspec, oss, "test.mzML", 1.0, 1);
     std::string output = oss.str();
 
     // Check msalign format for MS2
@@ -321,7 +321,7 @@ START_SECTION(static void writeTopFD(DeconvolvedSpectrum& dspec, std::ostream& o
     spec.setMSLevel(1);
     empty_dspec.setOriginalSpectrum(spec);
 
-    FLASHDeconvSpectrumFile::writeTopFD(empty_dspec, oss, "test.mzML", 1.0, 1, false, false);
+    FLASHDeconvSpectrumFile::writeTopFD(empty_dspec, oss, "test.mzML", 1.0, 1);
     // Empty spectrum should not produce output (below min peak count)
     TEST_EQUAL(oss.str().empty(), true)
   }

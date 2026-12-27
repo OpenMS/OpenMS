@@ -631,7 +631,6 @@ public:
 
          // beautiful mapping structs
          std::map<Size, std::set<Size>> ind2prot_;
-         std::map<Size, std::set<Size>> pg2prot_;
          std::map<std::string, size_t> idrunid_2_idrunindex_;
          std::map<Size, std::vector<std::pair<std::string, std::string>>> run_to_search_engines_;
          std::map<Size, std::vector<std::vector<std::pair<std::string, std::string>>>> run_to_search_engines_settings_;
@@ -704,7 +703,6 @@ public:
 
          // beautiful mapping structs
          std::map<Size, std::set<Size>> ind2prot_;
-         std::map<Size, std::set<Size>> pg2prot_;
          std::map<std::string, size_t> idrunid_2_idrunindex_;
          std::map<Size, std::vector<std::pair<std::string, std::string>>> run_to_search_engines_;
          std::map<Size, std::vector<std::vector<std::pair<std::string, std::string>>>> run_to_search_engines_settings_;

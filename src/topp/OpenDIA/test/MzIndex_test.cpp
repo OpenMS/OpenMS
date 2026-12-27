@@ -62,6 +62,25 @@ int main()
     check(s, index, -1.0);
     check(s, index, 1e9);
   }
+  // Non-aligned origin, dense buckets, and queries immediately to either side of a rounded boundary.
+  MSSpectrum dense;
+  dense.emplace_back(0.1, 1.0f);
+  for (int i = 0; i < 50; ++i) dense.emplace_back(512.1 + 0.001 * i, 1.0f);
+  OpenDIA::SpectrumMzIndex reused;
+  reused.build(dense);
+  for (const auto& p : dense)
+  {
+    check(dense, reused, std::nextafter(p.getMZ(), 0.0));
+    check(dense, reused, p.getMZ());
+    check(dense, reused, std::nextafter(p.getMZ(), 1e9));
+  }
+  MSSpectrum sparse;
+  sparse.emplace_back(17.5, 1.0f);
+  sparse.emplace_back(1e20, 1.0f);
+  reused.build(sparse);
+  check(sparse, reused, 17.5);
+  check(sparse, reused, 500.0);
+  check(sparse, reused, 1e20);
   MSSpectrum empty;
   OpenDIA::SpectrumMzIndex index;
   index.build(empty);

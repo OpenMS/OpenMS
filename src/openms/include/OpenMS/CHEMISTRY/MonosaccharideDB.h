@@ -64,14 +64,14 @@ namespace OpenMS
 
     /**
      * @brief Get monosaccharide by symbol
-     * @param symbol The monosaccharide symbol (e.g., "Hex") or a known synonym
+     * @param[in] symbol The monosaccharide symbol (e.g., "Hex") or a known synonym
      * @return Pointer to the monosaccharide, or nullptr if not found
      */
     const Monosaccharide* getMonosaccharide(const std::string& symbol) const;
 
     /**
      * @brief Get monosaccharide by symbol (throws if not found)
-     * @param symbol The monosaccharide symbol or synonym
+     * @param[in] symbol The monosaccharide symbol or synonym
      * @return Reference to the monosaccharide
      * @throw Exception::ElementNotFound if symbol is not known
      */
@@ -110,8 +110,8 @@ namespace OpenMS
     /// Map from primary symbol to monosaccharide data
     std::map<std::string, Monosaccharide> monosaccharides_;
 
-    /// Map from synonyms to primary symbol (for lookup)
-    std::map<std::string, std::string> synonym_to_symbol_;
+    /// Map from primary symbols and synonyms to the entry in monosaccharides_ (for lookup)
+    std::map<std::string, const Monosaccharide*> lookup_;
   };
 
 } // namespace OpenMS

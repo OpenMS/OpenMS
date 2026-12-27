@@ -9,8 +9,6 @@
 #include <OpenMS/config.h> // for OPENMS_ASSERTIONS
 #include <OpenMS/CONCEPT/LogStream.h>
 
-#include <OpenMS/KERNEL/Peak1D.h>
-
 #include <OpenMS/KERNEL/Mobilogram.h>
 
 #include <OpenMS/CONCEPT/Exception.h>
@@ -24,6 +22,30 @@
 
 namespace OpenMS
 {
+  namespace
+  {
+    /// Stably sorts the peaks of @p mb by the peak comparator @p less (no-op if already sorted).
+    /// Data arrays, if any, are permuted alongside the peaks via Mobilogram::sort().
+    template<class PeakLess>
+    void sortPeaks(Mobilogram& mb, const PeakLess& less)
+    {
+      if (std::is_sorted(mb.cbegin(), mb.cend(), less))
+      {
+        return;
+      }
+
+      // fast path: nothing to keep in sync with the peaks
+      if (mb.getFloatDataArrays().empty() && mb.getStringDataArrays().empty() && mb.getIntegerDataArrays().empty())
+      {
+        std::stable_sort(mb.begin(), mb.end(), less);
+        return;
+      }
+
+      // permute peaks and *all* data arrays together
+      mb.sort([&mb, &less](const Size i1, const Size i2) { return less(mb[i1], mb[i2]); });
+    }
+  } // namespace
+
   bool Mobilogram::RTLess::operator()(const Mobilogram& a, const Mobilogram& b) const
   {
     return a.getRT() < b.getRT();
@@ -96,7 +118,7 @@ namespace OpenMS
 
   std::string Mobilogram::getDriftTimeUnitAsString() const
   {
-    return NamesOfDriftTimeUnit[(size_t)drift_time_unit_];
+    return NamesOfDriftTimeUnit[static_cast<size_t>(drift_time_unit_)];
   }
 
   void Mobilogram::setDriftTimeUnit(DriftTimeUnit dt) noexcept
@@ -112,62 +134,19 @@ namespace OpenMS
 
   void Mobilogram::sortByIntensity(bool reverse)
   {
-    if (reverse && std::is_sorted(cbegin(), cend(), [](auto& left, auto& right) {
-          PeakType::IntensityLess cmp;
-          return cmp(right, left);
-        }))
-    {
-      return;
-    }
-    else if (!reverse && std::is_sorted(cbegin(), cend(), PeakType::IntensityLess()))
-    {
-      return;
-    }
-
-    // fast path: nothing to keep in sync with the peaks
-    if (float_data_arrays_.empty() && string_data_arrays_.empty() && integer_data_arrays_.empty())
-    {
-      if (reverse)
-      {
-        std::stable_sort(begin(), end(), [](const auto& left, const auto& right) {
-          PeakType::IntensityLess cmp;
-          return cmp(right, left);
-        });
-      }
-      else
-      {
-        std::stable_sort(begin(), end(), PeakType::IntensityLess());
-      }
-      return;
-    }
-
-    // permute peaks and *all* data arrays together
     if (reverse)
     {
-      sort([this](const Size i1, const Size i2) { return data_[i2].getIntensity() < data_[i1].getIntensity(); });
+      sortPeaks(*this, [](const PeakType& left, const PeakType& right) { return right.getIntensity() < left.getIntensity(); });
     }
     else
     {
-      sort([this](const Size i1, const Size i2) { return data_[i1].getIntensity() < data_[i2].getIntensity(); });
+      sortPeaks(*this, PeakType::IntensityLess());
     }
   }
 
   void Mobilogram::sortByPosition()
   {
-    if (isSorted())
-    {
-      return;
-    }
-
-    // fast path: nothing to keep in sync with the peaks
-    if (float_data_arrays_.empty() && string_data_arrays_.empty() && integer_data_arrays_.empty())
-    {
-      std::stable_sort(begin(), end(), PeakType::PositionLess());
-      return;
-    }
-
-    // permute peaks and *all* data arrays together
-    sort([this](const Size i1, const Size i2) { return data_[i1].getPosition() < data_[i2].getPosition(); });
+    sortPeaks(*this, PeakType::PositionLess());
   }
 
   bool Mobilogram::isSorted() const
@@ -199,73 +178,53 @@ namespace OpenMS
 
   Int Mobilogram::findHighestInWindow(CoordinateType mb, CoordinateType tolerance_left, CoordinateType tolerance_right) const
   {
-    if (empty())
-    {
-      return -1;
-    }
     // most intense peak in [mb - tolerance_left, mb + tolerance_right], -1 if there is none
     return Internal::PeakContainerHelpers::highestIndexInRange(cbegin(), MBBegin(mb - tolerance_left), MBEnd(mb + tolerance_right));
   }
 
   Mobilogram::Iterator Mobilogram::MBBegin(CoordinateType mb)
   {
-    PeakType p;
-    p.setPosition(mb);
-    return lower_bound(begin(), end(), p, PeakType::PositionLess());
+    return MBBegin(begin(), mb, end());
   }
 
   Mobilogram::Iterator Mobilogram::MBBegin(Iterator begin, CoordinateType mb, Iterator end)
   {
-    PeakType p;
-    p.setPosition(mb);
-    return lower_bound(begin, end, p, PeakType::PositionLess());
+    return std::lower_bound(begin, end, mb, PeakType::MobilityLess());
   }
 
   Mobilogram::Iterator Mobilogram::MBEnd(CoordinateType mb)
   {
-    PeakType p;
-    p.setPosition(mb);
-    return upper_bound(begin(), end(), p, PeakType::PositionLess());
+    return MBEnd(begin(), mb, end());
   }
 
   Mobilogram::Iterator Mobilogram::MBEnd(Iterator begin, CoordinateType mb, Iterator end)
   {
-    PeakType p;
-    p.setPosition(mb);
-    return upper_bound(begin, end, p, PeakType::PositionLess());
+    return std::upper_bound(begin, end, mb, PeakType::MobilityLess());
   }
 
   Mobilogram::ConstIterator Mobilogram::MBBegin(CoordinateType mb) const
   {
-    PeakType p;
-    p.setPosition(mb);
-    return lower_bound(cbegin(), cend(), p, PeakType::PositionLess());
+    return MBBegin(cbegin(), mb, cend());
   }
 
   Mobilogram::ConstIterator Mobilogram::MBBegin(ConstIterator begin, CoordinateType mb, ConstIterator end) const
   {
-    PeakType p;
-    p.setPosition(mb);
-    return lower_bound(begin, end, p, PeakType::PositionLess());
+    return std::lower_bound(begin, end, mb, PeakType::MobilityLess());
   }
 
   Mobilogram::ConstIterator Mobilogram::MBEnd(CoordinateType mb) const
   {
-    PeakType p;
-    p.setPosition(mb);
-    return upper_bound(cbegin(), cend(), p, PeakType::PositionLess());
+    return MBEnd(cbegin(), mb, cend());
   }
 
   Mobilogram::ConstIterator Mobilogram::MBEnd(ConstIterator begin, CoordinateType mb, ConstIterator end) const
   {
-    PeakType p;
-    p.setPosition(mb);
-    return upper_bound(begin, end, p, PeakType::PositionLess());
+    return std::upper_bound(begin, end, mb, PeakType::MobilityLess());
   }
 
-  Mobilogram::Iterator Mobilogram::PosBegin(CoordinateType mz)
+  Mobilogram::Iterator Mobilogram::PosBegin(CoordinateType mb)
   {
-    return MBBegin(mz);
+    return MBBegin(mb);
   }
 
   Mobilogram::Iterator Mobilogram::PosBegin(Iterator begin, CoordinateType mb, Iterator end)

@@ -69,7 +69,7 @@ namespace OpenMS
       convention of computing model FDR from sorted PEP values with maximum-rank
       tie handling.
 
-      @param pep_values Posterior error probabilities for one model-FDR family
+      @param[in] pep_values Posterior error probabilities for one model-FDR family
       @return Model FDR / q-values in the original input order
     */
     static std::vector<double> computeModelFDR(const std::vector<double>& pep_values);
@@ -80,7 +80,7 @@ namespace OpenMS
       For each feature this emits rows for the true (@c 1) and false (@c 0)
       precursor hypotheses using the configured MS1/MS2 precursor evidence.
 
-      @param rows Peakgroup and optional precursor-evidence rows
+      @param[in] rows Peakgroup and optional precursor-evidence rows
       @return Bayesian-model rows for precursor inference
     */
     static std::vector<BayesianModelRow> preparePrecursorBM(const std::vector<IPFPrecursorRow>& rows);
@@ -92,7 +92,7 @@ namespace OpenMS
       values are multiplied and the smallest prior in the group is retained,
       matching the PyProphet implementation being ported.
 
-      @param rows Bayesian-model rows
+      @param[in] rows Bayesian-model rows
       @return Posterior probabilities per feature/hypothesis pair
     */
     static std::vector<PosteriorRow> applyBM(const std::vector<BayesianModelRow>& rows);
@@ -104,8 +104,8 @@ namespace OpenMS
       evidence. The returned precursor peakgroup PEP is then used as the prior
       for the transition/peptidoform layer.
 
-      @param precursor_rows Peakgroup/precursor evidence rows
-      @param config IPF configuration
+      @param[in] precursor_rows Peakgroup/precursor evidence rows
+      @param[in] config IPF configuration
       @return One precursor peakgroup PEP per retained feature
     */
     std::vector<IPFPrecursorProbabilityRow> precursorInference(const std::vector<IPFPrecursorRow>& precursor_rows,
@@ -114,10 +114,10 @@ namespace OpenMS
     /**
       @brief Perform complete peptidoform inference.
 
-      @param precursor_rows Peakgroup/precursor evidence
-      @param transition_rows Transition-level evidence
-      @param alignment_rows Optional alignment-group memberships for across-run propagation
-      @param config IPF configuration
+      @param[in] precursor_rows Peakgroup/precursor evidence
+      @param[in] transition_rows Transition-level evidence
+      @param[in] alignment_rows Optional alignment-group memberships for across-run propagation
+      @param[in] config IPF configuration
 
       @return Final IPF result rows without the H0 hypothesis
     */

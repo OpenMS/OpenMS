@@ -8,12 +8,14 @@
 
 #pragma once
 
+#include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/CONCEPT/Macros.h>
 #include <atomic>
 #include <cmath>
 #include <iterator>
 #include <limits>
+#include <string>
 #include <vector>
 
 namespace OpenMS
@@ -44,6 +46,7 @@ namespace Internal
     /**
       @brief Resample a peak container onto a grid spanning its first and last points.
       @param[in,out] container Container to resample, with the same requirements as LinearResamplerAlign::raster().
+      @throws Exception::InvalidValue with ppm spacing if the first position or the spacing is <= 0 (see populateRaster()).
     */
     template<class PeakContainerT>
     void raster(PeakContainerT& container)
@@ -61,7 +64,7 @@ namespace Internal
       std::vector<typename PeakContainerT::PeakType> resampled_peak_container;
       populateRaster(resampled_peak_container, start_pos, end_pos, number_resampled_points);
 
-      raster(container.begin(), container.end(), resampled_peak_container.begin(), resampled_peak_container.end());
+      raster(first, last, resampled_peak_container.begin(), resampled_peak_container.end());
 
       container.swap(resampled_peak_container);
     }
@@ -105,12 +108,15 @@ namespace Internal
         // if we have the last datapoint we break
         if ((resampled_begin + 1) == resampled_end) { break; }
 
-        double dist_left = fabs(raw_it->getPos() - resampled_begin->getPos());
-        double dist_right = fabs(raw_it->getPos() - (resampled_begin + 1)->getPos());
+        const auto raw_pos = raw_it->getPos(); // auto: keep the peak type's own precision
+        const auto raw_intensity = raw_it->getIntensity();
+        const double dist_left = fabs(raw_pos - resampled_begin->getPos());
+        const double dist_right = fabs(raw_pos - (resampled_begin + 1)->getPos());
+        const double dist_sum = dist_left + dist_right;
 
         // distribute the intensity of the raw point according to the distance to resample_it and resample_it+1
-        resampled_begin->setIntensity(resampled_begin->getIntensity() + raw_it->getIntensity() * dist_right / (dist_left + dist_right));
-        (resampled_begin + 1)->setIntensity((resampled_begin + 1)->getIntensity() + raw_it->getIntensity() * dist_left / (dist_left + dist_right));
+        resampled_begin->setIntensity(resampled_begin->getIntensity() + raw_intensity * dist_right / dist_sum);
+        (resampled_begin + 1)->setIntensity((resampled_begin + 1)->getIntensity() + raw_intensity * dist_left / dist_sum);
 
         raw_it++;
       }
@@ -129,6 +135,7 @@ namespace Internal
       @param[in] start_pos First grid position.
       @param[in] end_pos End position for ppm grids.
       @param[in] number_resampled_points Number of points for absolute grids.
+      @throws Exception::InvalidValue for a ppm grid with start_pos < end_pos and a start position or spacing <= 0, which would never reach end_pos.
     */
     template<typename PeakType>
     void populateRaster(std::vector<PeakType>& resampled_peak_container, double start_pos, double end_pos, int number_resampled_points)
@@ -137,18 +144,26 @@ namespace Internal
       {
         // generate the resampled peaks at positions origin+i*spacing_
         resampled_peak_container.resize(number_resampled_points);
-        typename std::vector<PeakType>::iterator it = resampled_peak_container.begin();
         for (int i = 0; i < number_resampled_points; ++i)
         {
-          it->setPos(start_pos + i * spacing_);
-          ++it;
+          resampled_peak_container[i].setPos(start_pos + i * spacing_);
         }
       }
       else
       {
         // generate resampled peaks with ppm distance (not fixed)
+        // Each step is current_mz * spacing_ / 1e6, so with start_pos <= 0 or spacing_ <= 0 the grid
+        // would never reach end_pos and the loop below would append points until memory runs out.
+        if (start_pos < end_pos && (start_pos <= 0.0 || spacing_ <= 0.0))
+        {
+          throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                        "A ppm resampling grid needs a positive start position and a positive spacing (start position, spacing in ppm)",
+                                        std::to_string(start_pos) + ", " + std::to_string(spacing_));
+        }
+        // The start point is always emitted (like the absolute grid does), so the grid is never
+        // empty when end_pos <= start_pos, e.g. for a single peak; raster() needs a nonempty grid.
         double current_mz = start_pos;
-        while (current_mz < end_pos)
+        do
         {
           PeakType p;
           p.setIntensity(0);
@@ -158,6 +173,7 @@ namespace Internal
           // increment current_mz
           current_mz += current_mz * (spacing_ / 1e6);
         }
+        while (current_mz < end_pos);
       }
     }
 
@@ -172,19 +188,19 @@ namespace Internal
     {
       // ppm_ spacing is relative (parts-per-million) and cannot be compared
       // directly against the absolute neighbour distance computed below.
-      if (ppm_) return;
+      // The scan below only feeds the warning, so skip it entirely when suppressed.
+      if (ppm_ || suppress_resampling_spacing_warning.load()) return;
       if (it == end || std::next(it) == end) return;
       double min_dist = std::numeric_limits<double>::infinity();
-      double current_dist {};
 
       while (std::next(it) != end)
       {
-        current_dist = (access(std::next(it)) - access(it));
+        const double current_dist = access(std::next(it)) - access(it);
         if (min_dist > current_dist) min_dist = current_dist;
         ++it;
       }
 
-      if (spacing_ < min_dist && ! suppress_resampling_spacing_warning.load())
+      if (spacing_ < min_dist)
       {
         OPENMS_LOG_WARN << "Resampling spacing (" << spacing_ << ") is smaller than the smallest distance between data points (" << min_dist
                         << "). This approximates the detector dead time and may produce spurious peaks.\n";

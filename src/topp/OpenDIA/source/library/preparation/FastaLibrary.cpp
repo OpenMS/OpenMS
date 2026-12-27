@@ -6,6 +6,7 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 #include <library/preparation/FastaLibrary.h>
+#include <library/preparation/PredictionStore.h>
 
 #include <library/Library.h>
 #include <library/preparation/DecoySequences.h>
@@ -51,6 +52,20 @@ namespace OpenMS::OpenDIA::Preparation
     {
       if (log) log(line);
     }
+
+#ifdef WITH_ONNX
+    /// The store namespace of the model at @p model; none (not read) without a store.
+    PredStore::Namespace storeNamespace(const PredictionSettings& settings, const std::string& model)
+    {
+      return settings.store.empty() ? PredStore::Namespace{} : PredStore::namespaceOf(model);
+    }
+
+    /// A prediction store log line: statistics with the prefix "FASTA ", warnings unchanged (shown by default).
+    void sayStore(const Log& log, const std::string& line)
+    {
+      say(log, line.rfind("WARNING:", 0) == 0 ? line : "FASTA " + line);
+    }
+#endif
 
     double since(std::chrono::steady_clock::time_point t)
     {
@@ -165,16 +180,36 @@ namespace OpenMS::OpenDIA::Preparation
     }
 
 #ifdef WITH_ONNX
-    /// PeptDeep MS2 for a batch of (sequence, charge), with one setting.
-    std::vector<std::vector<float>> predictMS2(PeptDeepMS2Inference& model, const std::vector<std::string>& sequences,
+    /// The MS2 model with its prediction store session (new predictions are written when it ends).
+    struct MS2Source
+    {
+      MS2Source(const PredictionSettings& settings, const Log& log) :
+        model(modelPath(settings, "peptdeep_ms2_dynamic.onnx"), settings.threads),
+        store(settings.store, storeNamespace(settings, modelPath(settings, "peptdeep_ms2_dynamic.onnx")), std::max(1, settings.threads),
+              [log](const std::string& l) { sayStore(log, l); })
+      {
+      }
+      PeptDeepMS2Inference model;
+      PredStore::MS2Store store;
+    };
+
+    /// PeptDeep MS2 for a batch of (sequence, charge), with one setting, through the prediction store (values in its
+    /// 16-bit code also when predicted here, so a library does not depend on what the store held).
+    std::vector<std::vector<float>> predictMS2(MS2Source& source, const std::vector<std::string>& sequences,
                                                const std::vector<int>& charges, const PredictionSettings& settings)
     {
       std::vector<std::string> peptides(sequences.size());
       parallelFor(sequences.size(), settings.threads, [&](std::size_t i) { peptides[i] = AASequence::fromString(sequences[i]).toString(); });
-      const std::vector<float> z(charges.begin(), charges.end());
-      const std::vector<float> nce(sequences.size(), settings.nce);
-      const std::vector<std::int64_t> instrument(sequences.size(), ML::instrumentIndex(settings.instrument));
-      auto out = model.predictMS2(peptides, z, nce, instrument);
+      const std::int64_t instrument = ML::instrumentIndex(settings.instrument);
+      auto out = source.store.fetch(sequences.size(),
+        [&](std::size_t i) { return PredStore::key(peptides[i], charges[i], settings.nce, instrument); },
+        [&](const std::vector<std::size_t>& idx)
+        {
+          std::vector<std::string> p;
+          std::vector<float> z;
+          for (const auto i : idx) p.push_back(peptides[i]), z.push_back(static_cast<float>(charges[i]));
+          return source.model.predictMS2(p, z, std::vector<float>(idx.size(), settings.nce), std::vector<std::int64_t>(idx.size(), instrument));
+        });
       if (out.size() != sequences.size()) invalid("PeptDeep returned an unexpected number of MS2 predictions", std::to_string(out.size()));
       return out;
     }
@@ -588,45 +623,45 @@ namespace OpenMS::OpenDIA::Preparation
     needsOnnx();
 #else
     constexpr std::size_t CHUNK = 200000;
+    const int threads = std::max(1, settings.threads);
+    const auto store_log = [&log](const std::string& l) { sayStore(log, l); };
+    // the sequences as the encoder reads them: the prediction store keys and the model inputs
+    std::vector<std::string> norm(candidates.peptidoforms.size());
+    parallelFor(norm.size(), threads, [&](std::size_t i) { norm[i] = AASequence::fromString(candidates.peptidoforms[i].sequence).toString(); });
+    const auto pick = [&](const std::vector<std::size_t>& idx, auto of)
+    {
+      std::vector<std::string> out;
+      for (const auto i : idx) out.push_back(norm[of(i)]);
+      return out;
+    };
     auto start = std::chrono::steady_clock::now();
     {
-      PeptDeepRTInference model(modelPath(settings, "peptdeep_rt_dynamic.onnx"), settings.threads);
-      std::vector<std::string> batch;
-      for (std::size_t begin = 0; begin < candidates.peptidoforms.size(); begin += CHUNK)
-      {
-        const std::size_t end = std::min(candidates.peptidoforms.size(), begin + CHUNK);
-        batch.clear();
-        for (std::size_t i = begin; i < end; ++i) batch.push_back(AASequence::fromString(candidates.peptidoforms[i].sequence).toString());
-        const auto rt = model.predictRT(batch);
-        if (rt.size() != batch.size()) invalid("PeptDeep returned an unexpected number of RT predictions", std::to_string(rt.size()));
-        for (std::size_t i = begin; i < end; ++i) candidates.peptidoforms[i].rt = 100.0f * rt[i - begin];
-      }
+      const std::string mp = modelPath(settings, "peptdeep_rt_dynamic.onnx");
+      PeptDeepRTInference model(mp, settings.threads);
+      PredStore::fetchScalar(settings.store, PredStore::RT, storeNamespace(settings, mp), candidates.peptidoforms.size(), CHUNK, threads,
+        [&](std::size_t i) { return PredStore::key(norm[i]); },
+        [&](const std::vector<std::size_t>& idx) { return model.predictRT(pick(idx, [](std::size_t i) { return i; })); },
+        [&](std::size_t i, float v) { candidates.peptidoforms[i].rt = 100.0f * v; }, store_log);
     }
     say(log, "FASTA RT: peptidoforms=" + std::to_string(candidates.peptidoforms.size()) + " seconds=" + std::to_string(since(start)));
     if (!settings.predict_im) return;
     start = std::chrono::steady_clock::now();
-    PeptDeepCCSInference model(modelPath(settings, "peptdeep_ccs_dynamic.onnx"), settings.threads);
-    std::vector<std::string> batch;
-    std::vector<float> charges;
-    for (std::size_t begin = 0; begin < candidates.precursors.size(); begin += CHUNK)
-    {
-      const std::size_t end = std::min(candidates.precursors.size(), begin + CHUNK);
-      batch.clear();
-      charges.clear();
-      for (std::size_t i = begin; i < end; ++i)
+    const std::string mp = modelPath(settings, "peptdeep_ccs_dynamic.onnx");
+    PeptDeepCCSInference model(mp, settings.threads);
+    const auto pf = [&](std::size_t i) { return candidates.precursors[i].peptidoform; };
+    PredStore::fetchScalar(settings.store, PredStore::CCS, storeNamespace(settings, mp), candidates.precursors.size(), CHUNK, threads,
+      [&](std::size_t i) { return PredStore::key(norm[pf(i)], candidates.precursors[i].charge); },
+      [&](const std::vector<std::size_t>& idx)
       {
-        const auto& p = candidates.precursors[i];
-        batch.push_back(AASequence::fromString(candidates.peptidoforms[p.peptidoform].sequence).toString());
-        charges.push_back(static_cast<float>(p.charge));
-      }
-      const auto ccs = model.predictCCS(batch, charges);
-      if (ccs.size() != batch.size()) invalid("PeptDeep returned an unexpected number of CCS predictions", std::to_string(ccs.size()));
-      for (std::size_t i = begin; i < end; ++i)
+        std::vector<float> charges;
+        for (const auto i : idx) charges.push_back(static_cast<float>(candidates.precursors[i].charge));
+        return model.predictCCS(pick(idx, pf), charges);
+      },
+      [&](std::size_t i, float v)
       {
         auto& p = candidates.precursors[i];
-        p.im = static_cast<float>(IMTypes::ccsToOneOverK0(ccs[i - begin], p.mz, p.charge));
-      }
-    }
+        p.im = static_cast<float>(IMTypes::ccsToOneOverK0(v, p.mz, p.charge));
+      }, store_log);
     say(log, "FASTA 1/K0: precursors=" + std::to_string(candidates.precursors.size()) + " seconds=" + std::to_string(since(start)));
 #endif
   }
@@ -658,9 +693,9 @@ namespace OpenMS::OpenDIA::Preparation
     /// and 2 i + 1.
     std::vector<std::uint32_t> acceptedPanel(const CandidateSet& candidates, const std::vector<std::uint32_t>& panel,
                                              const PredictionSettings& settings, const FragmentOptions& fragments, std::size_t count,
-                                             std::vector<std::vector<FragmentIon>>& ions)
+                                             std::vector<std::vector<FragmentIon>>& ions, const Log& log)
     {
-      PeptDeepMS2Inference model(modelPath(settings, "peptdeep_ms2_dynamic.onnx"), settings.threads);
+      MS2Source model(settings, log);
       std::unordered_map<std::uint32_t, std::array<std::vector<FragmentIon>, 2>> kept;
       const auto accepts = [&](const std::vector<std::uint32_t>& batch)
       {
@@ -740,7 +775,7 @@ namespace OpenMS::OpenDIA::Preparation
     const std::size_t count = surveyFragments(fragments);
     // Panel pairs with predicted fragments; a pair with a member below the calibration's 5 fragments is not a panel pair.
     std::vector<std::vector<FragmentIon>> panel_ions;
-    const auto panel_pairs = acceptedPanel(candidates, panel, settings, fragments, count, panel_ions);
+    const auto panel_pairs = acceptedPanel(candidates, panel, settings, fragments, count, panel_ions, log);
     std::vector<bool> is_panel(candidates.pairs(), false);
     for (const auto k : panel_pairs) is_panel[k] = true;
     auto meta = metadata;
@@ -775,7 +810,7 @@ namespace OpenMS::OpenDIA::Preparation
     {
       // The top count predicted fragments for every pair (same model and rule as the final library), in batches;
       // a pair whose member has none is dropped.
-      PeptDeepMS2Inference model(modelPath(settings, "peptdeep_ms2_dynamic.onnx"), settings.threads);
+      MS2Source model(settings, log);
       constexpr std::size_t CHUNK = 50000;  // pairs
       std::vector<std::size_t> todo;
       for (std::size_t k = 0; k < candidates.pairs(); ++k)
@@ -956,7 +991,7 @@ namespace OpenMS::OpenDIA::Preparation
     // Every pair, without a survey library (K = 0): the records the survey library would carry, with the same panel rule.
     std::vector<std::vector<FragmentIon>> panel_ions;
     std::vector<bool> is_panel(candidates.pairs(), false);
-    for (const auto k : acceptedPanel(candidates, panel, settings, fragments, PANEL_FRAGMENTS, panel_ions)) is_panel[k] = true;
+    for (const auto k : acceptedPanel(candidates, panel, settings, fragments, PANEL_FRAGMENTS, panel_ions, log)) is_panel[k] = true;
     std::vector<FinalRecord> records;
     records.reserve(candidates.precursors.size());
     for (std::size_t id = 0; id < candidates.precursors.size(); ++id)
@@ -1013,8 +1048,8 @@ namespace OpenMS::OpenDIA::Preparation
     auto meta = metadata;
     meta.emplace_back(PANEL_KEY, std::to_string(2 * panel_in));
     ParquetLibraryWriter scoring(path, meta), search(search_path, meta);
-    std::optional<PeptDeepMS2Inference> model;
-    if (predict) model.emplace(modelPath(settings, "peptdeep_ms2_dynamic.onnx"), settings.threads);
+    std::optional<MS2Source> model;
+    if (predict) model.emplace(settings, log);
     constexpr std::size_t CHUNK = 50000;  // precursors (even: pairs stay together)
     std::vector<std::string> sequences;
     std::vector<int> charges;

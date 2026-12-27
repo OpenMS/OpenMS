@@ -19,6 +19,7 @@
 #include <OpenMS/FORMAT/GzipInputStream.h>
 
 #include <OpenMS/FORMAT/HANDLERS/IndexedMzMLDecoder.h>
+#include <OpenMS/FORMAT/HANDLERS/IndexedMzMLHandler.h>
 #include <OpenMS/FORMAT/MzMLFile.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 
@@ -515,6 +516,27 @@ START_SECTION(([EXTRA] IndexedMzMLDecoder reads the index over HTTP))
   TEST_EQUAL(decoder.parseOffsets(server.url("/indexed.mzML"), remote_offset, remote_spectra, remote_chromatograms), 0)
   TEST_TRUE(remote_spectra == local_spectra)
   TEST_TRUE(remote_chromatograms == local_chromatograms)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] IndexedMzMLHandler retrieves spectra and chromatograms over HTTP))
+{
+  Internal::IndexedMzMLHandler local(served_indexed_path);
+  Internal::IndexedMzMLHandler remote(server.url("/indexed.mzML"));
+  TEST_TRUE(remote.getParsingSuccess())
+
+  for (int i : {0, 1})
+  {
+    const auto expected = local.getSpectrumById(i);
+    const auto actual = remote.getSpectrumById(i);
+    TEST_TRUE(actual->getMZArray()->data == expected->getMZArray()->data)
+    TEST_TRUE(actual->getIntensityArray()->data == expected->getIntensityArray()->data)
+  }
+
+  const auto expected = local.getChromatogramById(0);
+  const auto actual = remote.getChromatogramById(0);
+  TEST_TRUE(actual->getTimeArray()->data == expected->getTimeArray()->data)
+  TEST_TRUE(actual->getIntensityArray()->data == expected->getIntensityArray()->data)
 }
 END_SECTION
 

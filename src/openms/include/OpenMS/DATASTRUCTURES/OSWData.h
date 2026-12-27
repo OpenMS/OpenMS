@@ -84,11 +84,6 @@ namespace OpenMS
         OSWTransition() = default;
         /// custom c'tor which fills all the members with data; all members are read-only
         OSWTransition(const std::string& annotation, const UInt32 id, const float product_mz, const char type, const bool is_decoy);
-        OSWTransition(const OSWTransition& rhs) = default;
-        OSWTransition& operator=(const OSWTransition& rhs) = default;
-        OSWTransition(OSWTransition&& rhs) = default;
-        OSWTransition& operator=(OSWTransition&& rhs) = default;
-        ~OSWTransition() = default;
 
         /// e.g. y5/-0.002
         const std::string& getAnnotation() const
@@ -142,19 +137,7 @@ namespace OpenMS
         OSWPeakGroup() = default;
         
         /// custom c'tor which fills all the members with data; all members are read-only
-        OSWPeakGroup(const float rt_experimental, const float rt_left_width, const float rt_right_width, const float rt_delta, std::vector<UInt32>&& transition_ids, const float q_value = -1);
-        
-        /// Copy c'tor
-        OSWPeakGroup(const OSWPeakGroup& rhs) = default;
-        
-        /// copy assignment
-        OSWPeakGroup& operator=(const OSWPeakGroup& rhs) = default;
-
-        /// move c'tor
-        OSWPeakGroup(OSWPeakGroup&& rhs) = default;
-        
-        /// move assignment
-        OSWPeakGroup& operator=(OSWPeakGroup&& rhs) = default;
+        OSWPeakGroup(const float rt_experimental, const float rt_left_width, const float rt_right_width, const float rt_delta, std::vector<UInt32>&& transition_ids, const float q_value = QVALUE_MISSING);
 
         /// observed RT apex position in seconds of the feature
         float getRTExperimental() const
@@ -192,7 +175,7 @@ namespace OpenMS
         float rt_left_width_{ 0 };   ///< rt start in seconds
         float rt_right_width_{ 0 };  ///< rt end in seconds
         float rt_delta_{ 0 };        ///< rt offset from expected distance
-        float q_value_{ -1 };        ///< optional Q-value from pyProphet; equals -1 if not set;
+        float q_value_{ QVALUE_MISSING };        ///< optional Q-value from pyProphet; equals -1 if not set;
         std::vector<UInt32> transition_ids_; /// many features will point to the same transition (but at different RT);
     };
 
@@ -213,14 +196,6 @@ namespace OpenMS
         OSWPeptidePrecursor() = default;
         /// custom c'tor which fills all the members with data; all members are read-only
         OSWPeptidePrecursor(const std::string& seq, const short charge, const bool decoy, const float precursor_mz, std::vector<OSWPeakGroup>&& features);
-        /// Copy c'tor
-        OSWPeptidePrecursor(const OSWPeptidePrecursor& rhs) = default;
-        /// assignment operator
-        OSWPeptidePrecursor& operator=(const OSWPeptidePrecursor& rhs) = default;
-        /// move c'tor
-        OSWPeptidePrecursor(OSWPeptidePrecursor&& rhs) = default;
-        /// move assignment operator
-        OSWPeptidePrecursor& operator=(OSWPeptidePrecursor&& rhs) = default;
 
         /// the peptide sequence (incl. mods)
         const std::string& getSequence() const
@@ -268,14 +243,6 @@ namespace OpenMS
         OSWProtein() = default;
         /// custom c'tor which fills all the members with data; all members are read-only
         OSWProtein(const std::string& accession, const Size id, std::vector<OSWPeptidePrecursor>&& peptides);
-        /// Copy c'tor
-        OSWProtein(const OSWProtein& rhs) = default;
-        /// assignment operator
-        OSWProtein& operator=(const OSWProtein& rhs) = default;
-        /// move c'tor
-        OSWProtein(OSWProtein&& rhs) = default;
-        /// move assignment operator
-        OSWProtein& operator=(OSWProtein&& rhs) = default;
 
         /// Protein accession (UniProt-style identifier supplied at construction).
         const std::string& getAccession() const
@@ -322,6 +289,7 @@ namespace OpenMS
 
         void addTransition(OSWTransition&& tr)
         {
+          // read the ID before std::move(tr): using and moving 'tr' in the same call is unsequenced (bugprone-use-after-move)
           UInt32 id = tr.getID();
           transitions_.emplace(id, std::move(tr));
         }

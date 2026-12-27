@@ -174,6 +174,7 @@
 				<UserParam type="float" name="Posterior Probability_score" value="0.954545454545455"/>
 			</ProteinHit>
 			<UserParam type="stringList" name="spectra_data" value="[/workspace/OpenMS/share/OpenMS/examples/FRACTIONS/BSA1_F1.mzML,/workspace/OpenMS/share/OpenMS/examples/FRACTIONS/BSA2_F1.mzML,/workspace/OpenMS/share/OpenMS/examples/FRACTIONS/BSA3_F1.mzML,/workspace/OpenMS/share/OpenMS/examples/FRACTIONS/BSA1_F2.mzML,/workspace/OpenMS/share/OpenMS/examples/FRACTIONS/BSA2_F2.mzML,/workspace/OpenMS/share/OpenMS/examples/FRACTIONS/BSA3_F2.mzML]"/>
+			<UserParam type="string" name="protein_group_score_type" value="q-value"/>
 			<UserParam type="string" name="indistinguishable_proteins_0" value="0.052631578947368,PH_10"/>
 			<UserParam type="floatList" name="indistinguishable_proteins_0_file_channel_level_abundance" value="[0.0, 1.0, 1.0, 0.0, 0.0, 0.0]"/>
 			<UserParam type="floatList" name="indistinguishable_proteins_0_fraction_group_level_abundance" value="[1.0, 1.0, 0.0]"/>

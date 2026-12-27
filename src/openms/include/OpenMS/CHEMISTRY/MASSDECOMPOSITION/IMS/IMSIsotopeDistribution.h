@@ -12,7 +12,6 @@
 #include <algorithm> // std::min
 #include <vector>
 #include <iosfwd>
-#include <algorithm>
 
 #include <OpenMS/config.h>
 
@@ -144,14 +143,10 @@ public:
       {}
 
       /// Copy constructor.
-      IMSIsotopeDistribution(const IMSIsotopeDistribution & distribution) :
-        peaks_(distribution.peaks_),
-        nominal_mass_(distribution.nominal_mass_)
-      {}
+      IMSIsotopeDistribution(const IMSIsotopeDistribution & distribution) = default;
 
       /// Destructor.
-      ~IMSIsotopeDistribution()
-      {}
+      ~IMSIsotopeDistribution() = default;
 
       /**
         Gets the number of accessible isotope peaks of this distribution.

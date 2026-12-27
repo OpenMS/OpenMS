@@ -1,0 +1,9 @@
+file	level	class	q_value	accepted	entrapment	lower_bound_fdp	combined_fdp	paired_fdp	entrapment_target_not_accepted	entrapment_above_target	te_ratio
+EntrapmentEvaluator_3_input.idXML	psm	all	0.01	9	3	0.3333	0.6667	NA	NA	NA	1
+EntrapmentEvaluator_3_input.idXML	psm	all	0.05	9	3	0.3333	0.6667	NA	NA	NA	1
+EntrapmentEvaluator_3_input.idXML	peptide	all	0.01	9	3	0.3333	0.6667	0.6667	1	1	1
+EntrapmentEvaluator_3_input.idXML	peptide	all	0.05	9	3	0.3333	0.6667	0.6667	1	1	1
+EntrapmentEvaluator_3_input.idXML	protein	all	0.01	4	2	0.5	1	NA	NA	NA	1
+EntrapmentEvaluator_3_input.idXML	protein	all	0.05	5	2	0.4	0.8	NA	NA	NA	1
+EntrapmentEvaluator_3_input.idXML	protein_group	all	0.01	3	1	0.3333	0.6667	NA	NA	NA	1
+EntrapmentEvaluator_3_input.idXML	protein_group	all	0.05	4	1	0.25	0.5	NA	NA	NA	1

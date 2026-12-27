@@ -8,6 +8,8 @@
 
 #include <OpenMS/KERNEL/ConversionHelper.h>
 
+#include <algorithm>
+
 namespace OpenMS
 {
   void MapConversion::convert(ConsensusMap const& input_map,
@@ -48,10 +50,7 @@ namespace OpenMS
                               ConsensusMap& output_map,
                               Size n)
   {
-    if (n > input_map.size())
-    {
-      n = input_map.size();
-    }
+    n = std::min(n, input_map.size());
 
     output_map.clear(true);
     output_map.reserve(n);
@@ -61,7 +60,7 @@ namespace OpenMS
 
     for (UInt64 element_index = 0; element_index < n; ++element_index)
     {
-      output_map.push_back(ConsensusFeature(input_map_index, input_map[element_index]));
+      output_map.emplace_back(input_map_index, input_map[element_index]);
     }
     output_map.getColumnHeaders()[input_map_index].size = static_cast<Size>(input_map.size());
     output_map.setProteinIdentifications(input_map.getProteinIdentifications());

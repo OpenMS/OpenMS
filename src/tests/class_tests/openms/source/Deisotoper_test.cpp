@@ -45,26 +45,16 @@ START_SECTION(static void deisotopeAndSingleChargeMSSpectrum(MSSpectrum& in,
                                           bool make_single_charged = true,
                                           bool annotate_charge = false))
 {
-   MSSpectrum two_patterns;
-   Peak1D p;
-   p.setIntensity(1.0);
-
-   // one charge one pattern
-   p.setMZ(100.0);
-   two_patterns.push_back(p);
-   p.setMZ(100.0 + Constants::C13C12_MASSDIFF_U);
-   two_patterns.push_back(p);
-   p.setMZ(100.0 + 2.0 * Constants::C13C12_MASSDIFF_U);
-   two_patterns.push_back(p);
-
-
-   // one charge two pattern
-   p.setMZ(200.0);
-   two_patterns.push_back(p);
-   p.setMZ(200.0 + 0.5 * Constants::C13C12_MASSDIFF_U);
-   two_patterns.push_back(p);
-   p.setMZ(200.0 + 2.0 * 0.5 * Constants::C13C12_MASSDIFF_U);
-   two_patterns.push_back(p);
+   MSSpectrum two_patterns{
+     // one charge one pattern
+     {100.0, 1.0},
+     {100.0 + Constants::C13C12_MASSDIFF_U, 1.0},
+     {100.0 + 2.0 * Constants::C13C12_MASSDIFF_U, 1.0},
+     // one charge two pattern
+     {200.0, 1.0},
+     {200.0 + 0.5 * Constants::C13C12_MASSDIFF_U, 1.0},
+     {200.0 + 2.0 * 0.5 * Constants::C13C12_MASSDIFF_U, 1.0}
+   };
 
    MSSpectrum theo0 = two_patterns;
    Deisotoper::deisotopeAndSingleCharge(theo0, 
@@ -186,13 +176,12 @@ START_SECTION(static void deisotopeAndSingleChargeMSSpectrum(MSSpectrum& in,
    // not activate the precursor-mass constraint (which would use a zero mass and
    // reject every fragment cluster, emptying the spectrum with keep_only_deisotoped).
    {
-     MSSpectrum base;
-     Peak1D pk;
-     pk.setIntensity(1.0);
-     // one doubly-charged isotope cluster (0.5 Da spacing)
-     pk.setMZ(200.0);                                          base.push_back(pk);
-     pk.setMZ(200.0 + 0.5 * Constants::C13C12_MASSDIFF_U);     base.push_back(pk);
-     pk.setMZ(200.0 + 1.0 * Constants::C13C12_MASSDIFF_U);     base.push_back(pk);
+     MSSpectrum base{
+       // one doubly-charged isotope cluster (0.5 Da spacing)
+       {200.0, 1.0},
+       {200.0 + 0.5 * Constants::C13C12_MASSDIFF_U, 1.0},
+       {200.0 + 1.0 * Constants::C13C12_MASSDIFF_U, 1.0}
+     };
 
      // (a) no precursor: cluster is detected and collapsed to its monoisotopic peak
      MSSpectrum s = base;

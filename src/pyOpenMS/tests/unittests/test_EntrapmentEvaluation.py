@@ -7,6 +7,7 @@ Run from /tmp to avoid path shadowing between the source and the build pyopenms/
 """
 
 import math
+import pytest
 
 import pyopenms as oms
 
@@ -152,3 +153,45 @@ def test_results_are_independent():
     copied = EE.Result(first)
     copied.entrapment = 99
     assert first.entrapment == 2
+
+
+def _protein_run():
+    prot_id = oms.ProteinIdentification()
+    prot_id.setScoreType("q-value")
+    prot_id.setHigherScoreBetter(False)
+    hits = []
+    for acc, q, decoy in [("P1", 0.001, False), ("P2", 0.004, False), ("ENTRAP_P1", 0.004, False),
+                          ("ENTRAP_P2", 0.02, False), ("DECOY_P1", 0.004, True)]:
+        hit = oms.ProteinHit()
+        hit.setAccession(acc)
+        hit.setScore(q)
+        hit.setMetaValue("target_decoy", "decoy" if decoy else "target")
+        hits.append(hit)
+    prot_id.setHits(hits)
+    for q, accs in [(0.001, ["P1"]), (0.004, ["P2", "ENTRAP_P1"]), (0.004, ["DECOY_P1"]), (0.02, ["ENTRAP_P2"])]:
+        g = oms.ProteinGroup()
+        g.probability = q
+        g.accessions = accs
+        prot_id.insertIndistinguishableProteins(g)
+    return prot_id
+
+
+def test_protein_levels():
+    db = [_entry("P1", "PEPTIDEK"), _entry("P2", "PEPTIDER"), _entry("ENTRAP_P1", "PEPTIDEK"), _entry("DECOY_P1", "KEDITPEP")]
+    assert math.isclose(EE.estimateProteinTERatio(db, "ENTRAP_", "DECOY_", True), 2.0)
+
+    prot_id = _protein_run()
+    assert EE.hasProteinQValues(prot_id)
+    # the groups count only once their q-values are recorded (as FalseDiscoveryRate does)
+    assert not EE.hasProteinGroupQValues(prot_id)
+    with pytest.raises(Exception):
+        EE.evaluateProteins(prot_id, 0.05, "ENTRAP_", 1.0, level=EE.ProteinLevel.PROTEIN_GROUP, decoy_string="DECOY_")
+    prot_id.setMetaValue("protein_group_score_type", "q-value")
+    assert EE.hasProteinGroupQValues(prot_id)
+    res = EE.evaluateProteins(prot_id, 0.01, "ENTRAP_", 1.0)
+    assert (res.accepted, res.entrapment) == (3, 1)
+    assert math.isclose(res.combinedFDP(), 2 / 3)
+    # the mixed group {P2, ENTRAP_P1} counts as target, the decoy-only group is skipped
+    res = EE.evaluateProteins(prot_id, 0.05, "ENTRAP_", 1.0, level=EE.ProteinLevel.PROTEIN_GROUP, decoy_string="DECOY_")
+    assert (res.accepted, res.entrapment) == (3, 1)
+    assert not res.paired

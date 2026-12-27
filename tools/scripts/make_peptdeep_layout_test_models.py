@@ -10,6 +10,8 @@ answer with a constant tensor:
   peptdeep_ms2_layout_7rows.onnx        [batch, 7, 8]           (fixed rows: too few for peptides of more than 8 residues)
   peptdeep_scalar_layout_constant.onnx  [1]                     (RT/CCS: one value whatever the batch)
   peptdeep_scalar_layout_2channels.onnx [batch, 2]              (RT/CCS: two values per peptide)
+  peptdeep_scalar_layout_batch1.onnx    [1]                     (RT/CCS: a valid model with a fixed batch of one,
+                                                                 'aa_indices' [1, length + 2])
 
 Usage: make_peptdeep_layout_test_models.py <output directory>
 """
@@ -25,10 +27,10 @@ def const(name, values):
     return helper.make_node("Constant", [], [name], value=helper.make_tensor(name, TensorProto.INT64, [len(values)], values))
 
 
-def finish(nodes, graph_name, output, output_shape, element_type=TensorProto.FLOAT):
+def finish(nodes, graph_name, output, output_shape, element_type=TensorProto.FLOAT, batch="batch_size"):
     graph = helper.make_graph(
         nodes, graph_name,
-        [helper.make_tensor_value_info("aa_indices", TensorProto.INT64, ["batch_size", "seq_length"])],
+        [helper.make_tensor_value_info("aa_indices", TensorProto.INT64, [batch, "seq_length"])],
         [helper.make_tensor_value_info(output, element_type, output_shape)])
     m = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)], producer_name="OpenMS test")
     m.ir_version = 8  # readable by older ONNX Runtime releases too
@@ -36,7 +38,7 @@ def finish(nodes, graph_name, output, output_shape, element_type=TensorProto.FLO
     return m
 
 
-def scalar_model(channels):
+def scalar_model(channels, batch="batch_size"):
     """aa_indices [B, L] -> ConstantOfShape([B, channels]) = 0.5, or [1] if channels is None"""
     if channels is None:
         nodes = [const("out_shape", [1])]
@@ -52,7 +54,7 @@ def scalar_model(channels):
         shape = ["batch_size", channels]
     nodes.append(helper.make_node("ConstantOfShape", ["out_shape"], ["prediction"],
                                   value=helper.make_tensor("v", TensorProto.FLOAT, [1], [0.5])))
-    return finish(nodes, "peptdeep_scalar_layout_test", "prediction", shape)
+    return finish(nodes, "peptdeep_scalar_layout_test", "prediction", shape, batch=batch)
 
 
 def fixed_rows_model(rows, channels=8):
@@ -94,3 +96,4 @@ if __name__ == "__main__":
     onnx.save(fixed_rows_model(7), out / "peptdeep_ms2_layout_7rows.onnx")
     onnx.save(scalar_model(None), out / "peptdeep_scalar_layout_constant.onnx")
     onnx.save(scalar_model(2), out / "peptdeep_scalar_layout_2channels.onnx")
+    onnx.save(scalar_model(None, batch=1), out / "peptdeep_scalar_layout_batch1.onnx")

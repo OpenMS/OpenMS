@@ -95,13 +95,15 @@ namespace OpenMS::OpenDIA
       std::size_t links = 0;                 ///< Directed links with at least one shared fragment.
       std::size_t used_links = 0;            ///< After keeping the nearest claimant window per precursor.
       std::size_t windows_with_claimant = 0;
+      std::size_t entries_scanned = 0;       ///< Fragment index entries visited by the partner search (search cost).
+      std::size_t entries_accepted = 0;      ///< Visited entries that passed the window tests (other precursor, RT, 1/K0).
     };
 
     /**
       @brief Compute the features of every window.
       @param[in] precursors Precursors referenced by the windows.
       @param[in] windows Candidate windows.
-      @param[in] fragment_tolerance_ppm Fragment match half width in ppm (> 0).
+      @param[in] fragment_tolerance_ppm Fragment match half width in ppm (> 0 and < 10^6).
       @param[in] rt_bin_seconds Width of one grid bin in seconds (> 0).
       @param[in] threads Worker threads (>= 1); the result does not depend on it.
       @param[out] stats Optional counts.
@@ -109,12 +111,33 @@ namespace OpenMS::OpenDIA
                  (their mobility extraction windows overlap); 0 links on m/z alone.
       @param[in] claims Optional claimant filter (nullptr: every window claims, as before).
       @return windows.size() x FEATURES, row-major.
-      @throws std::invalid_argument On a non-positive tolerance, bin width or thread count, a bad precursor index, or a
-              filter whose vectors are missing or not sized like the windows.
+      @throws std::invalid_argument On a tolerance outside (0, 10^6) ppm, a non-positive bin width or thread count, a bad
+              precursor index, or a filter whose vectors are missing or not sized like the windows.
     */
     static std::vector<float> compute(const std::vector<Precursor>& precursors, const std::vector<Window>& windows,
                                       double fragment_tolerance_ppm, double rt_bin_seconds, int threads = 1, Statistics* stats = nullptr,
                                       double im_link_width = 0.0, const ClaimFilter* claims = nullptr);
+
+    /**
+      @brief The features without and with a claimant filter from one partner search.
+
+      Equal to compute(..., nullptr) and compute(..., &claims) called one after the other, at about the cost of one call:
+      both need the same partner windows, and the filter only drops some of them.
+      @param[in] precursors Precursors referenced by the windows.
+      @param[in] windows Candidate windows.
+      @param[in] fragment_tolerance_ppm Fragment match half width in ppm (> 0 and < 10^6).
+      @param[in] rt_bin_seconds Width of one grid bin in seconds (> 0).
+      @param[in] threads Worker threads (>= 1); the result does not depend on it.
+      @param[out] stats Optional counts of the search without the filter (nullptr: none).
+      @param[in] im_link_width As compute().
+      @param[in] claims Claimant filter for the second feature set.
+      @param[out] claim_features windows.size() x FEATURES, row-major: the features with the filter.
+      @return windows.size() x FEATURES, row-major: the features without the filter.
+      @throws std::invalid_argument As compute().
+    */
+    static std::vector<float> computeWithClaims(const std::vector<Precursor>& precursors, const std::vector<Window>& windows,
+                                                double fragment_tolerance_ppm, double rt_bin_seconds, int threads, Statistics* stats,
+                                                double im_link_width, const ClaimFilter& claims, std::vector<float>& claim_features);
 
     /// Claim-competition feature names (the same four quantities with the claimant filter), in output order.
     static const std::array<const char*, FEATURES>& claimFeatureNames();

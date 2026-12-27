@@ -28,23 +28,13 @@ namespace OpenMS
   template <class DataArrayT>
   typename DataArrayT::iterator getDataArrayByName(DataArrayT& a, const std::string& name)
   {
-    typename DataArrayT::iterator it = a.begin();
-    for (; it != a.end(); ++it)
-    {
-      if (it->getName() == name) return it;
-    }
-    return it;
+    return std::find_if(a.begin(), a.end(), [&name](const auto& da) { return da.getName() == name; });
   }
   
   template <class DataArrayT>
   typename DataArrayT::const_iterator getDataArrayByName(const DataArrayT& a, const std::string& name)
   {
-    typename DataArrayT::const_iterator it = a.begin();
-    for (; it != a.end(); ++it)
-    {
-      if (it->getName() == name) return it;
-    }
-    return it;
+    return std::find_if(a.begin(), a.end(), [&name](const auto& da) { return da.getName() == name; });
   }
 
   /// remove all peaks EXCEPT in the given range
@@ -56,52 +46,31 @@ namespace OpenMS
     const bool ignore_data_arrays = false
   )
   {
-    typename PeakContainerT::iterator it_start = p.PosBegin(pos_start);
-    typename PeakContainerT::iterator it_end = p.PosEnd(pos_end);
+    const auto it_start = p.PosBegin(pos_start);
+    const auto it_end = p.PosEnd(pos_end);
+    const Size hops_left = std::distance(p.begin(), it_start);
     if (!ignore_data_arrays)
     {
-      Size hops_left = std::distance(p.begin(), it_start);
-      Size n_elems = std::distance(it_start, it_end);
-
-      typename PeakContainerT::StringDataArrays& SDAs = p.getStringDataArrays();
-      for (DataArrays::StringDataArray& sda : SDAs)
+      const Size n_elems = std::distance(it_start, it_end);
+      // trim all data arrays that run parallel to the peaks (must happen before the peaks are erased)
+      auto trim = [&](auto& arrays)
       {
-        if (sda.size() == p.size())
+        for (auto& da : arrays)
         {
-          sda.erase(sda.begin() + hops_left + n_elems, sda.end());
-          sda.erase(sda.begin(), sda.begin() + hops_left);
+          if (da.size() == p.size())
+          {
+            da.erase(da.begin() + hops_left + n_elems, da.end());
+            da.erase(da.begin(), da.begin() + hops_left);
+          }
         }
-      }
-
-      typename PeakContainerT::FloatDataArrays& FDAs = p.getFloatDataArrays();
-      for (DataArrays::FloatDataArray& fda : FDAs)
-      {
-        if (fda.size() == p.size())
-        {
-          fda.erase(fda.begin() + hops_left + n_elems, fda.end());
-          fda.erase(fda.begin(), fda.begin() + hops_left);
-        }
-      }
-
-      typename PeakContainerT::IntegerDataArrays& IDAs = p.getIntegerDataArrays();
-      for (DataArrays::IntegerDataArray& ida : IDAs)
-      {
-        if (ida.size() == p.size())
-        {
-          ida.erase(ida.begin() + hops_left + n_elems, ida.end());
-          ida.erase(ida.begin(), ida.begin() + hops_left);
-        }
-      }
+      };
+      trim(p.getStringDataArrays());
+      trim(p.getFloatDataArrays());
+      trim(p.getIntegerDataArrays());
     }
-    if (it_start == it_end)
-    { // no elements left
-      p.resize(0);
-    }
-    else
-    { // if it_end != it_start, the second erase operation is safe
-      p.erase(it_end, p.end());
-      p.erase(p.begin(), it_start);
-    }
+    // erase the tail first, so the head can be addressed by its (unchanged) offset
+    p.erase(it_end, p.end());
+    p.erase(p.begin(), p.begin() + hops_left);
   }
 
   template <typename PeakContainerT>
@@ -109,14 +78,8 @@ namespace OpenMS
   {
     if (p.empty()) return;
 
-    typename PeakContainerT::iterator it = std::min_element(p.begin(), p.end(),
-      [](typename PeakContainerT::PeakType& a, typename PeakContainerT::PeakType& b)
-      {
-        return a.getIntensity() < b.getIntensity();
-      });
-
-    const double rebase = - it->getIntensity();
-    for (typename PeakContainerT::PeakType& peak : p)
+    const double rebase = -std::min_element(p.begin(), p.end(), typename PeakContainerT::PeakType::IntensityLess())->getIntensity();
+    for (auto& peak : p)
     {
       peak.setIntensity(peak.getIntensity() + rebase);
     }
@@ -177,44 +140,36 @@ namespace OpenMS
         p_new.setIMPeakType(IMPeakType::UNKNOWN);
       }
     }
-    double intensity_new(0);
     std::vector<double> intensities_at_same_position;
-    for (typename PeakContainerT::PeakType& peak : p)
+    // add a peak at current_position with the merged intensities to the new peak container
+    auto add_merged_peak = [&]()
+    {
+      const auto b = intensities_at_same_position.begin();
+      const auto e = intensities_at_same_position.end();
+      double intensity_new(0);
+      switch (m)
+      {
+        case IntensityAveragingMethod::MEDIAN: intensity_new = Math::median(b, e); break;
+        case IntensityAveragingMethod::MEAN: intensity_new = Math::mean(b, e); break;
+        case IntensityAveragingMethod::SUM: intensity_new = Math::sum(b, e); break;
+        case IntensityAveragingMethod::MIN: intensity_new = *std::min_element(b, e); break;
+        case IntensityAveragingMethod::MAX: intensity_new = *std::max_element(b, e); break;
+      }
+      p_new.emplace_back(current_position, intensity_new);
+    };
+    for (const auto& peak : p)
     {
       if (peak.getPos() > current_position)
       {
-        // add a peak to the new peak container
-        switch(m)
-        {
-          case IntensityAveragingMethod::MEDIAN: intensity_new = Math::median(intensities_at_same_position.begin(), intensities_at_same_position.end()); break;
-          case IntensityAveragingMethod::MEAN: intensity_new = Math::mean(intensities_at_same_position.begin(), intensities_at_same_position.end()); break;
-          case IntensityAveragingMethod::SUM: intensity_new = Math::sum(intensities_at_same_position.begin(), intensities_at_same_position.end()); break;
-          case IntensityAveragingMethod::MIN: intensity_new = *std::min_element(intensities_at_same_position.begin(), intensities_at_same_position.end()); break;
-          case IntensityAveragingMethod::MAX: intensity_new = *std::max_element(intensities_at_same_position.begin(), intensities_at_same_position.end()); break;
-        }
-        typename PeakContainerT::PeakType peak_new(current_position, intensity_new);
-        p_new.push_back(peak_new);
-        
+        add_merged_peak();
         current_position = peak.getPos();
         intensities_at_same_position.clear();
       }
-      
       intensities_at_same_position.push_back(peak.getIntensity());
     }
-    
-    // add the very last peak to the new peak container
-    switch(m)
-    {
-      case IntensityAveragingMethod::MEDIAN : intensity_new = Math::median(intensities_at_same_position.begin(), intensities_at_same_position.end()); break;
-      case IntensityAveragingMethod::MEAN : intensity_new = Math::mean(intensities_at_same_position.begin(), intensities_at_same_position.end()); break;
-      case IntensityAveragingMethod::SUM : intensity_new = Math::sum(intensities_at_same_position.begin(), intensities_at_same_position.end()); break;
-      case IntensityAveragingMethod::MIN : intensity_new = *std::min_element(intensities_at_same_position.begin(), intensities_at_same_position.end()); break;
-      case IntensityAveragingMethod::MAX : intensity_new = *std::max_element(intensities_at_same_position.begin(), intensities_at_same_position.end()); break;
-    }
-    typename PeakContainerT::PeakType peak_new(current_position, intensity_new);
-    p_new.push_back(peak_new);
+    add_merged_peak(); // the very last peak
 
-    std::swap(p_new, p);
+    p = std::move(p_new);
     p.updateRanges();
   }
 

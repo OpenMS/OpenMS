@@ -15,22 +15,17 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace OpenMS
 {
   namespace
   {
-    // whether the isolation window of @p precursor (with its fuzzy border) holds any signal in @p spec
-    bool windowHasSignal(const MSSpectrum& spec, const Precursor& precursor, double max_precursor_isotope_deviation)
+    // the charge magnitude for the isotope spacing (negative mode: negative charges), 1 for an unknown charge (0);
+    // computed as a double: the magnitude of the most negative int is not an int
+    double chargeMagnitude(int charge)
     {
-      const double center = PrecursorPurity::isolationWindowCenter(precursor);
-      const double lower = (center - precursor.getIsolationWindowLowerOffset()) * (1 - max_precursor_isotope_deviation / 1e6);
-      const double upper = (center + precursor.getIsolationWindowUpperOffset()) * (1 + max_precursor_isotope_deviation / 1e6);
-      for (auto it = spec.MZBegin(lower); it != spec.end() && it->getMZ() < upper; ++it)
-      {
-        if (it->getIntensity() > 0) return true;
-      }
-      return false;
+      return charge == 0 ? 1.0 : std::fabs(static_cast<double>(charge));
     }
   }
 
@@ -42,6 +37,18 @@ namespace OpenMS
       if (target > 0.0) return target;
     }
     return precursor.getMZ();
+  }
+
+  bool PrecursorPurity::isolationWindowHasSignal(const MSSpectrum& spec, const Precursor& precursor, double max_precursor_isotope_deviation)
+  {
+    const double center = isolationWindowCenter(precursor);
+    const double lower = (center - precursor.getIsolationWindowLowerOffset()) * (1 - max_precursor_isotope_deviation / 1e6);
+    const double upper = (center + precursor.getIsolationWindowUpperOffset()) * (1 + max_precursor_isotope_deviation / 1e6);
+    for (auto it = spec.MZBegin(lower); it != spec.end() && it->getMZ() < upper; ++it)
+    {
+      if (it->getIntensity() > 0) return true;
+    }
+    return false;
   }
 
   std::vector<double> PrecursorPurity::computeSingleScanPrecursorPurities(int ms2_spec_idx, int precursor_spec_idx, const MSExperiment & exp, double max_precursor_isotope_deviation)
@@ -56,10 +63,8 @@ namespace OpenMS
     {
       typedef PeakMap::SpectrumType::ConstIterator const_spec_iterator;
 
-      int charge = precursor_info.getCharge();
-      if (charge == 0) charge = 1; // assume charge 1 for ions without charge
-      // compute distance between isotopic peaks based on the precursor charge.
-      const double charge_dist = Constants::C13C12_MASSDIFF_U / static_cast<double>(charge);
+      // compute distance between isotopic peaks based on the precursor charge (its magnitude; charge 1 if unknown)
+      const double charge_dist = Constants::C13C12_MASSDIFF_U / chargeMagnitude(precursor_info.getCharge());
 
       // the actual boundary values
       // the isolation window offsets are relative to the window's target m/z (see isolationWindowCenter())
@@ -79,9 +84,14 @@ namespace OpenMS
       Size precursor_peak_idx = precursor_spec.findNearest(precursor_info.getMZ());
       const Peak1D& precursor_peak = precursor_spec[precursor_peak_idx];
 
-      // now we get ourselves some border iterators
+      // now we get ourselves some border iterators. The isotope search below the precursor peak only looks at the peaks
+      // below it, and after each match only at those below the match: a peak counts once, and the search always moves
+      // on (for an isotope spacing below the tolerance, e.g. at a high charge, the nearest peak to the next expected
+      // position can be the one just matched)
+      const const_spec_iterator precursor_peak_it = precursor_spec.begin() + precursor_peak_idx;
       const_spec_iterator lower_bound = precursor_spec.MZBegin(fuzzy_lower_mz);
-      const_spec_iterator upper_bound = precursor_spec.MZEnd(precursor_info.getMZ());
+      const_spec_iterator upper_bound = std::min(precursor_spec.MZEnd(precursor_info.getMZ()), precursor_peak_it);
+      if (upper_bound < lower_bound) upper_bound = lower_bound;
 
       // Only intensity inside the isolation window counts, the precursor's own peaks included: when the window is not
       // centred on the precursor (see isolationWindowCenter()), the precursor peak or some of its isotopes lie outside it.
@@ -129,22 +139,29 @@ namespace OpenMS
         {
           precursor_intensity += window_weight(np_it->getMZ()) * np_it->getIntensity();
 
-          // update expected_next_mz
+          // update expected_next_mz; search only below the matched peak from now on
           expected_next_mz = np_it->getMZ() - charge_dist;
+          upper_bound = np_it;
         }
         else
         {
-          // update expected_next_mz with theoretical position
-          expected_next_mz -= charge_dist;
+          // update expected_next_mz with theoretical position: the next one, or the last one before the next peak below
+          // (the positions in between have no peak within the tolerance; skipping them keeps the search short for a
+          // small isotope spacing, at a high charge). Without peaks below, nothing more can match.
+          const_spec_iterator above_it = precursor_spec.MZBegin(lower_bound, expected_next_mz, upper_bound);
+          if (above_it == lower_bound) break;
+          const double gap = expected_next_mz - std::prev(above_it)->getMZ() - expected_next_mz * dev_ppm;
+          expected_next_mz -= charge_dist * std::max(1.0, std::floor(gap / charge_dist));
         }
       }
 
       // ------------------------------------------------------------------------------
       // try to find a match for our isotopic peak on the right
 
-      // redefine bounds
-      lower_bound = precursor_spec.MZBegin(precursor_info.getMZ());
+      // redefine bounds: the peaks above the precursor peak (and after each match, above the match)
+      lower_bound = std::max(precursor_spec.MZBegin(precursor_info.getMZ()), precursor_peak_it + 1);
       upper_bound = precursor_spec.MZEnd(fuzzy_upper_mz);
+      if (lower_bound > upper_bound) lower_bound = upper_bound;
 
       expected_next_mz = precursor_peak.getMZ() + charge_dist;
 
@@ -176,13 +193,18 @@ namespace OpenMS
         {
           precursor_intensity += window_weight(np_it->getMZ()) * np_it->getIntensity();
 
-          // update expected_next_mz
+          // update expected_next_mz; search only above the matched peak from now on
           expected_next_mz = np_it->getMZ() + charge_dist;
+          lower_bound = np_it + 1;
         }
         else
         {
-          // update expected_next_mz with theoretical position
-          expected_next_mz += charge_dist;
+          // update expected_next_mz with theoretical position: the next one, or the last one before the next peak above
+          // (as below the precursor). Without peaks above, nothing more can match.
+          const_spec_iterator above_it = precursor_spec.MZBegin(lower_bound, expected_next_mz, upper_bound);
+          if (above_it == upper_bound) break;
+          const double gap = above_it->getMZ() - expected_next_mz - above_it->getMZ() * dev_ppm;
+          expected_next_mz += charge_dist * std::max(1.0, std::floor(gap / charge_dist));
         }
       }
 
@@ -240,8 +262,8 @@ namespace OpenMS
       // a survey scan without signal in the window (e.g. the precursor eluted before the next one) tells nothing about
       // the purity: take the other scan's
       const Precursor& precursor = ms2_spec.getPrecursors()[i];
-      const bool early_signal = windowHasSignal(precursor_spec, precursor, max_precursor_isotope_deviation);
-      const bool late_signal = windowHasSignal(next_ms1_spec, precursor, max_precursor_isotope_deviation);
+      const bool early_signal = isolationWindowHasSignal(precursor_spec, precursor, max_precursor_isotope_deviation);
+      const bool late_signal = isolationWindowHasSignal(next_ms1_spec, precursor, max_precursor_isotope_deviation);
       if (early_signal != late_signal)
       {
         interpolated_purity.push_back(early_signal ? early_scan_purity[i] : late_scan_purity[i]);
@@ -267,9 +289,7 @@ namespace OpenMS
     double lower = window_center - pre.getIsolationWindowLowerOffset();
     double upper = window_center + pre.getIsolationWindowUpperOffset();
 
-    int charge = abs(pre.getCharge());
-
-    if (charge == 0) charge = 1; // prevent division by zero
+    const double charge = chargeMagnitude(pre.getCharge()); // charge 1 if unknown: no division by zero
 
     double precursor_tolerance_abs = precursor_mass_tolerance_unit_ppm ? (target_mz * precursor_mass_tolerance*2 * 1e-6) : precursor_mass_tolerance*2;
 

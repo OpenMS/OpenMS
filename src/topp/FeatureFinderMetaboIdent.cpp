@@ -198,7 +198,7 @@ protected:
 
     Param ffmetaboident_params;
     ffmetaboident_params.insert("", FeatureFinderAlgorithmMetaboIdent().getParameters());
-    registerFullParam_(ffmetaboident_params); // register algorithm paramters as command line parameters
+    registerFullParam_(ffmetaboident_params); // register algorithm parameters as command line parameters
   }
 
   ProgressLogger prog_log_; ///< progress logger

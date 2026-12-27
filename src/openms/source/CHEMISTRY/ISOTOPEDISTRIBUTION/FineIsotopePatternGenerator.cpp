@@ -11,7 +11,7 @@
 #include <OpenMS/CHEMISTRY/ISOTOPEDISTRIBUTION/IsotopeDistribution.h>
 #include <OpenMS/CHEMISTRY/ISOTOPEDISTRIBUTION/IsoSpecWrapper.h>
 
-#include <OpenMS/CHEMISTRY/ElementDB.h>
+#include <OpenMS/CHEMISTRY/EmpiricalFormula.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 
 #include <atomic>
@@ -42,26 +42,18 @@ namespace OpenMS
                         << "(This warning is shown once.)" << std::endl;
       }
 
-      // add hydrogen atoms to the formula to match the charge
+      // add hydrogen atoms to the formula to match the charge (the result is neutral)
+      // note: technically, the masses are off by q*electron mass (do we care?)
       EmpiricalFormula charged_formula = formula;
-      charged_formula += EmpiricalFormula(formula.getCharge(), ElementDB::getInstance()->getElement("H"));
-      charged_formula.setCharge(0); // reset charge, since we added H atoms to match the charge
-      /// note: technically, the masses are off by q*electron mass (do we care?)
+      charged_formula.addChargeAdduct(formula.getCharge());
       return run(charged_formula);
     }
 
-    if (use_total_prob_)
-    {
-        IsotopeDistribution result(IsoSpecTotalProbWrapper(formula, 1.0-stop_condition_, true).run());
-        result.sortByMass();
-        return result;
-    }
-    else
-    {
-        IsotopeDistribution result(IsoSpecThresholdWrapper(formula, stop_condition_, absolute_).run());
-        result.sortByMass();
-        return result;
-    }
+    IsotopeDistribution result = use_total_prob_
+      ? IsoSpecTotalProbWrapper(formula, 1.0 - stop_condition_, true).run()
+      : IsoSpecThresholdWrapper(formula, stop_condition_, absolute_).run();
+    result.sortByMass();
+    return result;
   }
 
 }

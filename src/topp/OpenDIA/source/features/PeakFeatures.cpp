@@ -187,7 +187,7 @@ namespace OpenMS::OpenDIA
   const std::array<std::string, SEARCH_FEATURES>& searchFeatureNames()
   {
     static const std::array<std::string, SEARCH_FEATURES> names = {
-      "transition_support", "log_matched_scans", "log_peak_width", "abs_library_rt_error"};
+      "transition_support", "log_matched_scans", "log_peak_width", "abs_library_rt_error", "peak_rank", "log_peaks_in_window"};
     return names;
   }
 
@@ -531,7 +531,8 @@ namespace OpenMS::OpenDIA
 
   std::array<double, SEARCH_FEATURES> searchFeatures(const SearchPeakFeatures& peak)
   {
-    return {peak.transition_support, std::log1p(peak.matched_scans), std::log1p(peak.peak_width_seconds), peak.abs_rt_error_seconds};
+    return {peak.transition_support, std::log1p(peak.matched_scans), std::log1p(peak.peak_width_seconds), peak.abs_rt_error_seconds,
+            peak.peak_rank, std::log1p(peak.peaks_in_window)};
   }
 }
 

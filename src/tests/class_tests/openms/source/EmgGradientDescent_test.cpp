@@ -11,6 +11,7 @@
 
 ///////////////////////////
 #include <OpenMS/MATH/MISC/EmgGradientDescent.h>
+#include <OpenMS/CONCEPT/Exception.h>
 ///////////////////////////
 
 using namespace OpenMS;
@@ -167,6 +168,15 @@ START_SECTION(void fitEMGPeakModel(
 
   emg.fitEMGPeakModel(chromatogram, out_min);
   TEST_EQUAL(out_min.size(), 107)
+
+  // inverted range (left_pos > right_pos) is rejected
+  MSChromatogram out_inverted;
+  TEST_EXCEPTION(Exception::InvalidRange, emg.fitEMGPeakModel(chromatogram, out_inverted, chromatogram.back().getRT(), chromatogram.front().getRT()))
+  // inverted range with no sample in between (iterator distance 0) is rejected as well
+  const double rt0 = chromatogram[0].getRT(), rt1 = chromatogram[1].getRT();
+  TEST_EXCEPTION(Exception::InvalidRange, emg.fitEMGPeakModel(chromatogram, out_inverted, rt0 + 0.6 * (rt1 - rt0), rt0 + 0.4 * (rt1 - rt0)))
+  // empty forward range (no sample in between) throws instead of dereferencing an empty vector
+  TEST_EXCEPTION(Exception::SizeUnderflow, emg.fitEMGPeakModel(chromatogram, out_inverted, rt0 + 0.4 * (rt1 - rt0), rt0 + 0.6 * (rt1 - rt0)))
 
   fda_emg = &out_min.getFloatDataArrays()[0];
   TEST_EQUAL(fda_emg->getName(), "emg_parameters")

@@ -150,4 +150,15 @@ Table::read_minimal_spectrum_metadata() const
   return Util::read_minimal_spectra_metadata(files);
 }
 
+/******************************************************************************/
+std::shared_ptr<const SpectrumExtras> Table::read_spectrum_extras() const
+{
+  Util::SpectraMetadataFiles files;
+  files.primary = impl_->parquet_.get();
+  files.scans = impl_->scans_.get();
+  files.precursors = impl_->precursors_.get();
+  files.selected_ions = impl_->selected_ions_.get();
+  return Util::read_spectrum_extras(files);
+}
+
 } // namespace MzPeak::Metadata
