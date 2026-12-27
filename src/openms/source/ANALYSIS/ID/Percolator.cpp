@@ -2937,6 +2937,38 @@ Size Percolator::rescorePSMsWithScorer(PeptideIdentificationList& peptide_ids,
                        "RESET:peptide_q_value)") << "." << std::endl;
   }
 
+  // Before the scores are written to the PSMs: if the table cannot be written, the exception leaves them unchanged.
+  if (impl_->last_reset && !impl_->reset_stem_table.empty())
+  {
+    const PercolatorReset::Output& rr = *impl_->last_reset;
+    std::ofstream os(to_path(impl_->reset_stem_table));
+    if (!os)
+    {
+      throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, impl_->reset_stem_table);
+    }
+    os << "# RESET stem table: salt " << rr.salt << ", PSM-only protocol, learner " << rr.learner
+       << (impl_->reset_decoy_databases == 2 ? ", two decoy databases" : "")
+       << "; q_value = peptide (stem) level, FDP = " << (impl_->reset_decoy_databases == 2 ? "" : "2 ")
+       << "(D_est + 1) / max(T, 1) over targets and estimating decoys\n";
+    os << "stem\tpeptide\tlabel\trole\tconsidered\tsearch_score\treset_score\tq_value\tspectrum_reference\tcharge\n";
+    os.precision(10);
+    for (const PercolatorReset::Stem& st : rr.stems)
+    {
+      const auto [pid_i, hit_i] = hit_locs[st.representative];
+      const PeptideIdentification& pid = peptide_ids[pid_i];
+      const PeptideHit& hit = pid.getHits()[hit_i];
+      os << st.stem << '\t' << hit.getSequence().toString() << '\t' << (st.decoy ? "decoy" : "target") << '\t'
+         << (st.role == PercolatorReset::Role::TARGET ? "target"
+             : st.role == PercolatorReset::Role::TRAINING_DECOY ? "training_decoy" : "estimating_decoy") << '\t'
+         << (st.considered ? 1 : 0) << '\t' << st.search_score << '\t' << st.score << '\t' << st.q_value << '\t'
+         << pid.getSpectrumReference() << '\t' << hit.getCharge() << '\n';
+    }
+    if (!os)
+    {
+      throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, impl_->reset_stem_table);
+    }
+  }
+
   // When the PIN features were stamped, the PIN columns that a stamped hit (evidence, target/decoy type) did not have
   // were removed after the write-back below, also the original score that it stores under the old score type if that is
   // the name of a PIN column (e.g. "score"). Kept that way: these hits lose that meta value again.
@@ -3293,35 +3325,6 @@ Size Percolator::rescorePSMsWithScorer(PeptideIdentificationList& peptide_ids,
       }
     }
     rethrowFirstError(errors);
-    if (!impl_->reset_stem_table.empty())
-    {
-      std::ofstream os(to_path(impl_->reset_stem_table));
-      if (!os)
-      {
-        throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, impl_->reset_stem_table);
-      }
-      os << "# RESET stem table: salt " << rr.salt << ", PSM-only protocol, learner " << rr.learner
-         << (impl_->reset_decoy_databases == 2 ? ", two decoy databases" : "")
-         << "; q_value = peptide (stem) level, FDP = " << (impl_->reset_decoy_databases == 2 ? "" : "2 ")
-         << "(D_est + 1) / max(T, 1) over targets and estimating decoys\n";
-      os << "stem\tpeptide\tlabel\trole\tconsidered\tsearch_score\treset_score\tq_value\tspectrum_reference\tcharge\n";
-      os.precision(10);
-      for (const PercolatorReset::Stem& st : rr.stems)
-      {
-        const auto [pid_i, hit_i] = hit_locs[st.representative];
-        const PeptideIdentification& pid = peptide_ids[pid_i];
-        const PeptideHit& hit = pid.getHits()[hit_i];
-        os << st.stem << '\t' << hit.getSequence().toString() << '\t' << (st.decoy ? "decoy" : "target") << '\t'
-           << (st.role == PercolatorReset::Role::TARGET ? "target"
-               : st.role == PercolatorReset::Role::TRAINING_DECOY ? "training_decoy" : "estimating_decoy") << '\t'
-           << (st.considered ? 1 : 0) << '\t' << st.search_score << '\t' << st.score << '\t' << st.q_value << '\t'
-           << pid.getSpectrumReference() << '\t' << hit.getCharge() << '\n';
-      }
-      if (!os)
-      {
-        throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, impl_->reset_stem_table);
-      }
-    }
   }
   return ro.scores.size();
 }
