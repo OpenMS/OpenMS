@@ -36,10 +36,11 @@ namespace OpenMS
     minutes the format stores), MS level, native ID, polarity, centroid/profile representation, spectrum type (as the
     scan mode, e.g. SRM; a type without one is kept as the meta value "spectrum type"), scan windows, ion
     mobility (drift time with its unit), precursors (isolation window, selected ion m/z, charge, intensity, ion mobility,
-    activation methods and energy) and chromatograms; run-level metadata (run id and start time, source files,
-    instrument model). The scan-level PeakFileOptions (MS levels, RT range, precursor m/z range) are applied before the peaks are
-    decoded; the peak-level options (m/z, intensity, ion mobility ranges) after. The spectra are decoded in parallel with
-    the OpenMP threads of the calling thread (one reader per thread, as the library's thread-safety model requires).
+    activation methods and energy) and chromatograms; run-level metadata (accession, run id and start time, source
+    files, instrument model). The scan-level PeakFileOptions (MS levels, RT range, precursor m/z range) are applied
+    before the peaks are decoded; the peak-level options (m/z, intensity, ion mobility ranges) after. The spectra are
+    decoded in parallel with the OpenMP threads of the calling thread (one reader per thread, as the library's
+    thread-safety model requires).
     An archive file that is read again while an earlier load() or transform() of it is still running (on another thread,
     or from that transform's consumer) is not opened a second time: the reads share the open archive, so its spectrum
     metadata is read once. Nothing stays open once the reads end. A file replaced in between (store(), or a rename over
@@ -55,18 +56,24 @@ namespace OpenMS
 
     Writing: m/z, intensity, representation, MS level, retention time, polarity, native ID, spectrum type (from the
     scan mode, else the meta value "spectrum type"), precursors (isolation window, selected ion, charge, intensity) and
-    the spectrum's ion mobility; run-level metadata (the run with its id, which is the
-    experiment's identifier, else the base name of the first source file, and its default instrument configuration,
+    the spectrum's ion mobility; run-level metadata (the accession, the run with its default instrument configuration,
     data processing and source file, source files with their checksum, file format and native ID format, the file
     content as spectrum type CV terms, OpenMS and the instrument's software with their CV terms, the instrument model,
     and the conversion by OpenMS as the data processing). The run is written only for an experiment with a source
-    file: it has to reference one, and it is optional. Its start time is written only if the time zone is known (the
-    original timestamp kept as the meta value "mzml_start_time_stamp", with 'Z' or an offset), as DateTime has none.
+    file, as it has to reference one (Draft 6 of the specification requires a run, so an archive without one does not
+    validate). Its start time is written only if the time zone is known (the original timestamp kept as the meta value
+    "mzml_start_time_stamp", with 'Z' or an offset), as DateTime has none.
     Not written (yet), with a warning: other data arrays, activation methods and energies, and chromatograms; without
     one: scan windows and the other instrument metadata. (FileHandler::storeExperiment() writes SRM chromatograms as
     SRM spectra, which FileHandler::loadExperiment() turns back into chromatograms.) An
     experiment with a per-peak ion mobility array is refused (Exception::IllegalArgument), as storing it without one
     would change what its peaks are.
+
+    Identifiers: the identifier of the experiment (getIdentifier()) is the archive's accession (metadata.accession), as
+    it is the accession of an mzML file. The id of the run (metadata.run.id) is the meta value "mzml_run_id". Without
+    one, or with "ru_0", which MzMLFile writes for every run, the id is made from the name of the loaded file
+    (getLoadedFilePath(), which e.g. MzMLFile::transform() does not set), else from that of the first source file.
+    MzMLFile does not read the id of an mzML run.
 
     @ingroup FileIO
   */

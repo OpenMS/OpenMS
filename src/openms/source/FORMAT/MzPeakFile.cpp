@@ -10,6 +10,7 @@
 #include <OpenMS/FORMAT/OnDiscMzPeakExperiment.h>
 
 #include <OpenMS/FORMAT/ControlledVocabulary.h>
+#include <OpenMS/FORMAT/FileNameUtils.h>
 #include <OpenMS/FORMAT/FileTypes.h>
 
 #include <OpenMS/CONCEPT/Exception.h>
@@ -746,13 +747,43 @@ namespace OpenMS
       return out;
     }
 
+    /// Whether the date and time of @p stamp (its first 19 characters) are followed by an optional fraction of a second
+    /// and a time zone, and nothing else: 'Z', or +hh:mm / -hh:mm up to 14:00. Both the start time of an mzPeak run
+    /// (RFC 3339) and that of an mzML run (xs:dateTime) allow these.
+    bool hasTimeZone(const std::string& stamp)
+    {
+      const auto digit = [&stamp](Size i) { return i < stamp.size() && stamp[i] >= '0' && stamp[i] <= '9'; };
+      Size i = 19;
+      if (i < stamp.size() && stamp[i] == '.')
+      {
+        ++i;
+        if (!digit(i)) { return false; }
+        while (digit(i)) { ++i; }
+      }
+      if (i + 1 == stamp.size()) { return stamp[i] == 'Z'; }
+      if (i + 6 != stamp.size() || (stamp[i] != '+' && stamp[i] != '-') || !digit(i + 1) || !digit(i + 2) || stamp[i + 3] != ':' ||
+          !digit(i + 4) || !digit(i + 5))
+      {
+        return false;
+      }
+      const int hours = (stamp[i + 1] - '0') * 10 + (stamp[i + 2] - '0');
+      const int minutes = (stamp[i + 4] - '0') * 10 + (stamp[i + 5] - '0');
+      return minutes <= 59 && hours * 60 + minutes <= 14 * 60;
+    }
+
     /// The experimental settings of the run-level metadata of the archive
     void toSettings(const MzPeak::Index& index, const std::string& filename, ExperimentalSettings& settings)
     {
       const MzPeak::RunMetadata& md = index.metadata();
+      // the repository accession of the archive, as MzMLHandler reads the accession of <mzML> (the library has no typed
+      // field for it, but keeps the metadata object)
+      if (const boost::json::value* accession = md.raw().if_contains("accession"); accession != nullptr && accession->is_string())
+      {
+        settings.setIdentifier(std::string(accession->as_string()));
+      }
       if (md.run())
       {
-        if (md.run()->id) { settings.setIdentifier(*md.run()->id); }
+        if (md.run()->id) { settings.setMetaValue("mzml_run_id", *md.run()->id); }
         if (md.run()->start_time)
         {
           try
@@ -762,8 +793,11 @@ namespace OpenMS
             DateTime start;
             start.set(*md.run()->start_time);
             settings.setDateTime(start);
-            // the original timestamp with its zone, which DateTime drops (as MzMLHandler keeps it; the writers use it)
-            if (md.run()->start_time->size() > 19) { settings.setMetaValue("mzml_start_time_stamp", *md.run()->start_time); }
+            // the original timestamp with its zone, which DateTime drops (as MzMLHandler keeps it; the writers use it as
+            // it is, so only a well-formed one)
+            std::string stamp = *md.run()->start_time;
+            if (stamp.back() == 'z') { stamp.back() = 'Z'; }
+            if (hasTimeZone(stamp)) { settings.setMetaValue("mzml_start_time_stamp", stamp); }
           }
           catch (...)
           {
@@ -804,11 +838,15 @@ namespace OpenMS
         {
           if (!p.accession || !p.name) { continue; }
           if (*p.accession == "MS:1000529" && p.value) { settings.getInstrument().setMetaValue("instrument serial number", *p.value); }
-          else if (!p.value || p.value->empty()) { settings.getInstrument().setName(*p.name); } // the instrument model term
+          else if (!p.value || p.value->empty())
+          {
+            // the instrument model term (MS:1000031 itself, "instrument model", stands for an unknown one)
+            if (*p.accession != "MS:1000031") { settings.getInstrument().setName(*p.name); }
+          }
           else { setCvMeta(settings.getInstrument(), p); }
         }
       }
-      // (the software list has no place in ExperimentalSettings; data processing is per spectrum in OpenMS)
+      // (the instrument's software is not read back yet; data processing is per spectrum in OpenMS)
       (void)filename;
     }
 
@@ -1519,52 +1557,33 @@ namespace OpenMS
       return content;
     }
 
-    /// The id of the run: the identifier of @p exp, else the base name of its first source file without the extension,
-    /// else "run" (for a source file without a name; the schema requires an id, and MzMLHandler does not keep the id of
-    /// the mzML run)
+    /// The id of the run (the specification requires one): the id that toSettings() kept, else the name of the file that
+    /// @p exp was loaded from (if its reader set it), else that of its first source file (both without path and
+    /// extension), else "run". The loaded file comes first, as the source file of a Bruker run is often "analysis.tdf",
+    /// whatever the run.
     std::string runId(const ExperimentalSettings& exp)
     {
-      if (!exp.getIdentifier().empty()) { return exp.getIdentifier(); }
-      if (!exp.getSourceFiles().empty())
+      // (ru_0 is no id: MzMLHandler writes it for every run)
+      if (const std::string id = exp.getMetaValue("mzml_run_id", "").toString(); !id.empty() && id != "ru_0") { return id; }
+      const std::string source = exp.getSourceFiles().empty() ? "" : exp.getSourceFiles()[0].getNameOfFile();
+      for (const std::string& file : {exp.getLoadedFilePath(), source})
       {
-        std::string name = File::basename(exp.getSourceFiles()[0].getNameOfFile());
-        const Size dot = name.rfind('.');
-        if (dot != std::string::npos && dot > 0) { name.resize(dot); }
-        if (!name.empty()) { return name; }
+        if (const std::string name = FileNameUtils::stripExtension(File::basename(file)); !name.empty()) { return name; }
       }
       return "run";
     }
 
     /// The start time of @p exp as an RFC 3339 date-time, or empty. DateTime has no zone, so only the timestamp the
-    /// reader kept (meta value "mzml_start_time_stamp") is written, and only if it carries a zone ('Z' or an offset) and
+    /// reader kept (meta value "mzml_start_time_stamp") is written, and only if it carries a zone (hasTimeZone()) and
     /// agrees with the start time: a time without a zone may be hours off, and start_time is optional. A malformed
-    /// stamp (anything after the time other than an optional fraction and the zone, or an offset out of range) is
-    /// left out as well: MzMLHandler keeps the stamp as it was written and checks only its first 19 characters.
+    /// stamp is left out as well: MzMLHandler keeps the stamp as it was written and checks only its first 19 characters.
     std::string startTime(const ExperimentalSettings& exp)
     {
       if (!exp.getDateTime().isValid() || !exp.metaValueExists("mzml_start_time_stamp")) { return {}; }
       const std::string stamp = exp.getMetaValue("mzml_start_time_stamp").toString();
       // the date and time (the first 19 characters) must be those of the start time (not a stale meta value)
-      if (stamp.size() < 20 || stamp.compare(0, 19, exp.getDateTime().toString("yyyy-MM-ddThh:mm:ss")) != 0) { return {}; }
-      const auto digit = [&stamp](Size i) { return i < stamp.size() && stamp[i] >= '0' && stamp[i] <= '9'; };
-      // an optional fraction of a second: '.' and at least one digit
-      Size i = 19;
-      if (stamp[i] == '.')
-      {
-        ++i;
-        if (!digit(i)) { return {}; }
-        while (digit(i)) { ++i; }
-      }
-      // the zone: 'Z', or +hh:mm / -hh:mm with hh up to 23 and mm up to 59, and nothing after it
-      if (i + 1 == stamp.size() && (stamp[i] == 'Z' || stamp[i] == 'z')) { return stamp; }
-      if (i + 6 == stamp.size() && (stamp[i] == '+' || stamp[i] == '-') && digit(i + 1) && digit(i + 2) && stamp[i + 3] == ':' &&
-          digit(i + 4) && digit(i + 5))
-      {
-        const int hours = (stamp[i + 1] - '0') * 10 + (stamp[i + 2] - '0');
-        const int minutes = (stamp[i + 4] - '0') * 10 + (stamp[i + 5] - '0');
-        if (hours <= 23 && minutes <= 59) { return stamp; }
-      }
-      return {};
+      if (stamp.compare(0, 19, exp.getDateTime().toString("yyyy-MM-ddThh:mm:ss")) != 0 || !hasTimeZone(stamp)) { return {}; }
+      return stamp;
     }
 
     /// The run-level metadata of the archive: run, file content, source files, software, instrument configuration and
@@ -1581,15 +1600,17 @@ namespace OpenMS
         return p;
       };
       json::object root;
-      // The run block. The mzPeak 0.9.0 schema requires its id and the default instrument configuration, data
+      if (!exp.getIdentifier().empty()) { root["accession"] = exp.getIdentifier(); }
+      // The run block. The mzPeak specification requires its id and the default instrument configuration, data
       // processing and source file references, which point into the lists written below. Without a source file there
-      // is nothing for default_source_file_id to point at (the spec has no value for that case yet), so the run block,
-      // which is optional in 0.9.0, is left out rather than written in a form that fails validation.
+      // is nothing for default_source_file_id to point at (the specification has no value for that case yet), so the
+      // run block is left out rather than written with a reference to nothing. (It was optional until Draft 6, which
+      // requires it, so such an archive does not validate.)
       if (!exp.getSourceFiles().empty())
       {
         json::object run;
         run["id"] = runId(exp);
-        run["default_instrument_id"] = 0;
+        run["default_instrument_configuration_id"] = 0;
         run["default_data_processing_id"] = "OpenMS_conversion";
         run["default_source_file_id"] = "sf0";
         const std::string start = startTime(exp);
@@ -1641,54 +1662,56 @@ namespace OpenMS
         o["parameters"] = json::array{cv_param("MS:1003430")}; // OpenMS (a child of software, MS:1000531)
         software.push_back(o);
       }
-      // the acquisition software of the instrument, which the instrument configuration references (named by its
-      // software term, or as a custom unreleased tool, as MzMLHandler writes it)
+      // the acquisition software of the instrument, which the instrument configuration references: by its software term
+      // ("Bruker" is "Bruker software", as for MzMLHandler), as "acquisition software" if it has no name, else as a custom
+      // tool
       const Software& instrument_software = exp.getInstrument().getSoftware();
       {
         json::object o;
         o["id"] = "so_in_0";
-        if (!instrument_software.getVersion().empty()) { o["version"] = instrument_software.getVersion(); }
-        json::object p;
-        if (const ControlledVocabulary::CVTerm* term = childWithName("MS:1000531", instrument_software.getName()))
-        {
-          p = cv_param(term->id);
-        }
-        else
-        {
-          p = cv_param("MS:1000799"); // custom unreleased software tool
-          if (!instrument_software.getName().empty()) { p["value"] = instrument_software.getName(); }
-        }
+        o["version"] = instrument_software.getVersion(); // (required, so also if it is not known)
+        const std::string& name = instrument_software.getName();
+        const ControlledVocabulary::CVTerm* term = childWithName("MS:1000531", name);
+        if (term == nullptr) { term = childWithName("MS:1000531", name + " software"); }
+        json::object p = cv_param(term != nullptr ? term->id : name.empty() ? "MS:1001455" : "MS:1000799");
+        if (term == nullptr && !name.empty()) { p["value"] = name; }
         o["parameters"] = json::array{p};
         software.push_back(o);
       }
       root["software_list"] = software;
-      // the default instrument configuration (id 0): the instrument model term where the name is one (an unknown model is
-      // left out: the reader takes a term without a value as the instrument name)
+      // the default instrument configuration (id 0) with the term of the instrument model, or "instrument model" itself for
+      // an unknown one (the specification requires one of them)
       {
         json::object ic;
         ic["id"] = 0;
-        json::array parameters;
         const Instrument& instrument = exp.getInstrument();
-        if (const ControlledVocabulary::CVTerm* term =
-              childWithName("MS:1000031", instrument.getName().empty() ? instrument.getModel() : instrument.getName()))
-        {
-          parameters.push_back(cv_param(term->id));
-        }
-        ic["parameters"] = parameters;
+        const ControlledVocabulary::CVTerm* model =
+          childWithName("MS:1000031", instrument.getName().empty() ? instrument.getModel() : instrument.getName());
+        ic["parameters"] = json::array{cv_param(model != nullptr ? model->id : "MS:1000031")};
         ic["components"] = json::array();
-        ic["software_reference"] = "so_in_0";
+        ic["software_id"] = "so_in_0";
         root["instrument_configuration_list"] = json::array{ic};
       }
       // the default data processing: the conversion by OpenMS that wrote this archive
       {
         json::object method;
-        method["order"] = 0;
-        method["software_reference"] = "OpenMS";
+        method["order"] = 1;
+        method["software_id"] = "OpenMS";
         method["parameters"] = json::array{cv_param("MS:1000530")}; // file format conversion
         json::object dp;
         dp["id"] = "OpenMS_conversion";
         dp["methods"] = json::array{method};
         root["data_processing_method_list"] = json::array{dp};
+      }
+      // A string that is not UTF-8 (e.g. a file name in another encoding) would make the index unreadable: replace the
+      // non-ASCII bytes then
+      std::string text = json::serialize(root);
+      boost::system::error_code not_utf8;
+      json::parse(text, not_utf8);
+      if (not_utf8)
+      {
+        std::replace_if(text.begin(), text.end(), [](char c) { return static_cast<unsigned char>(c) > 127; }, '?');
+        root = json::parse(text).as_object();
       }
       return MzPeak::RunMetadata(root);
     }

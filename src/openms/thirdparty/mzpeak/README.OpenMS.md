@@ -148,6 +148,8 @@ the OpenMS interface.
   (`uint64_t`, `uint8_t`, ...) without including it; they relied on other standard headers to pull it in, which
   libstdc++ of GCC 16 no longer does (`src/metadata/scans.cpp`, `src/metadata/spectrum.cpp` failed to compile).
   Also proposed for the fork; drop this entry when an update brings it.
+- Run metadata (`src/run_metadata.cpp`): the names of Draft 6 of the specification (`c376de7`) are written, `software_id` (before:
+  `software_reference`) and `default_instrument_configuration_id` (before: `default_instrument_id`); both are read.
 - `sources.cmake`, `CMakeLists.txt`, this file.
 
 ## Updating
