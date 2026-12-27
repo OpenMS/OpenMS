@@ -450,6 +450,7 @@ namespace OpenMS
       {
         Percolator perc;
         perc.setParameters(pp);
+        dropDecoyTwins_(training); // as in rescoreWithPercolator_()
         const PercolatorModel model = perc.trainPSMs(training, feature_set, enzyme, min_charge, max_charge);
         const std::string transferred = "its PSMs are scored with a model trained on the PSMs of the "
           + StringUtils::toStr(own.size()) + " input(s) that Percolator rescored on their own, on the scale of that "
@@ -474,6 +475,7 @@ namespace OpenMS
         // the best hit of each spectrum by the SVM score (the q-values of the training PSMs at a score have plateaus,
         // which would leave ties to the search engine's order); target-decoy competition follows in adopt()
         cut_to_rescored(ids);
+        dropDecoyTwins_(ids);
         perc.scorePSMs(ids, model, training, feature_set, enzyme, min_charge, max_charge, "svm");
         IDFilter::keepNBestHits(ids, 1);
         std::vector<PeptideIdentificationList> parts(mfres.per_file.size());
