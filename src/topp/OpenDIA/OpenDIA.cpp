@@ -103,7 +103,10 @@ namespace
         @p -calibration:no_cross_run_rt to skip this pass.</li>
     <li><b>Infer peptides and proteins.</b> Precursor winners are mapped to modified peptide sequences and supplied
         proteins. Peptide and protein-group statistics are calculated in run-specific, experiment-wide and global
-        contexts, subject to their configured q-value thresholds.</li>
+        contexts, subject to their configured q-value thresholds. A peptide shared between protein groups counts for
+        only one of them (razor assignment). The protein score is the sum of the positive log-odds
+        log10((1 - PEP) / PEP) of the group's peptides; a group without a peptide of run PEP below 0.5 has its largest
+        peptide log-odds.</li>
   </ol>
 
   Across runs, a precursor's global q-value is based on its best run score. Target and decoy classes remain separate
