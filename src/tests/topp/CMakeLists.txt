@@ -6944,6 +6944,14 @@ add_test("TOPP_ProSE_7_merged_info_out" ${DIFF}
   -in2 ${DATA_DIR_TOPP}/ProSE_7_merged_info.tsv
   -whitelist "file name" "database" "search engine")
 set_tests_properties("TOPP_ProSE_7_merged_info_out" PROPERTIES DEPENDS "TOPP_ProSE_7_merged_info")
+# The pooled output cannot be written after the pooling (a file stands where the .idparquet directory goes): the run
+# fails, and the message says that the per-input outputs, which have the pooled protein FDR, are not affected.
+add_test(NAME "TOPP_ProSE_7_merged_fails_prepare" COMMAND ${CMAKE_COMMAND} -E touch ${TESTS_TEMP_DIR}/ProSE_7_merged_fails.tmp.idparquet)
+add_test(NAME "TOPP_ProSE_7_merged_fails" COMMAND ${CMAKE_COMMAND}
+  "-DCOMMAND=${TOPP_BIN_PATH}/ProSE;-test;-Search:rescore;false;-ini;${DATA_DIR_TOPP}/ProSE_6_fdr.ini;-in;${DATA_DIR_TOPP}/THIRDPARTY/DatabaseSuitability_in_spec.mzML;${DATA_DIR_TOPP}/THIRDPARTY/DatabaseSuitability_in_spec.mzML;-database;${DATA_DIR_TOPP}/THIRDPARTY/DatabaseSuitability_database.fasta;-out_idxml;${TESTS_TEMP_DIR}/ProSE_7_merged_fails_a.tmp.idXML;${TESTS_TEMP_DIR}/ProSE_7_merged_fails_b.tmp.idXML;-out_merged;${TESTS_TEMP_DIR}/ProSE_7_merged_fails.tmp.idparquet"
+  -DEXPECTED_CODE=5 "-DEXPECTED_OUTPUT_REGEX=not affected; only the pooled outputs are missing or incomplete"
+  "-DABSENT_OUTPUT_REGEX=not its final result" -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+set_tests_properties("TOPP_ProSE_7_merged_fails" PROPERTIES DEPENDS "TOPP_ProSE_7_merged_fails_prepare")
 
 # Test 8: decoys=auto (ProSEAlgorithm's default; the ProSE tool's default is 'generate') end-to-end, UNCONDITIONAL. The
 # other auto tests live in the WITH_OPENTIMS block below, so without this the auto mode has no standard-CI golden coverage.
