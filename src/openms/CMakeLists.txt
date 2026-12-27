@@ -329,6 +329,9 @@ if (OPENMP_FOUND)
   list(APPEND OPENMS_DEP_LIBRARIES OpenMP::OpenMP_CXX)
 endif()
 
+# dlsym() in SysInfo.cpp (a library of its own before glibc 2.34, empty where none is needed)
+list(APPEND OPENMS_DEP_PRIVATE_LIBRARIES ${CMAKE_DL_LIBS})
+
 # Files that cannot share a unity-build translation unit (ENABLE_UNITYBUILD) with their
 # neighbours: boost/sort/spreadsort cannot be combined with boost/range/algorithm/sort.hpp, and
 # the vendored mzPeak headers clash with a file-scope "using namespace std". They are compiled on

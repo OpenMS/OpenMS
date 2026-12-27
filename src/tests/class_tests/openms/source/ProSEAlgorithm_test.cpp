@@ -3569,13 +3569,8 @@ START_SECTION((MultiFileSearchResult searchWithModificationAnalysis(const std::v
 #else
   const bool unbound = true;
 #endif
-#ifdef KMP_VERSION_MAJOR
-  const bool libomp = true; // LLVM's OpenMP runtime crashes after threads that created OpenMP tasks have ended
-#else
-  const bool libomp = false;
-#endif
   // the overlap ran wherever each thread has its own OpenMP thread count and threads are not bound, but not with libomp
-  TEST_EQUAL(overlapped.shared.files_overlapped, !libomp && unbound && !SysInfo::ompThreadCountIsGlobal())
+  TEST_EQUAL(overlapped.shared.files_overlapped, !SysInfo::ompRuntimeIsLLVM() && unbound && !SysInfo::ompThreadCountIsGlobal())
 
   // An unreadable third file fails on the main thread while the second one is post-processed next to it: the second
   // file still reaches the consumer, as without the overlap.
@@ -7369,6 +7364,38 @@ START_SECTION(([EXTRA] rescore: the searches rescore every run with Percolator b
     }
     return hits;
   };
+
+#ifdef _OPENMP
+  // From 12 threads on, a file is post-processed next to the search of the next one (not with libomp): also with
+  // Percolator, whose OpenMP tasks must not belong to a thread that ends (use after free in libomp), and with the same PSMs.
+  {
+    ScopedOpenMPThreads scoped_threads(12);
+    const std::vector<std::string> files(3, spectra_file);
+    ProSEAlgorithm sequential;
+    configure(sequential, "", 0.05, 0.0);
+    Param p = sequential.getParameters();
+    p.setValue("low_memory", "true"); // no overlap
+    sequential.setParameters(p);
+    const ProSEAlgorithm::MultiFileSearchResult expected = sequential.searchWithModificationAnalysis(files, database_file);
+    ProSEAlgorithm algo;
+    configure(algo, "", 0.05, 0.0);
+    for (Size run = 0; run < 3; ++run) // (libomp does not crash in every search)
+    {
+      const ProSEAlgorithm::MultiFileSearchResult res = algo.searchWithModificationAnalysis(files, database_file);
+      ABORT_IF(res.per_file.size() != files.size() || expected.per_file.size() != files.size())
+      for (Size f = 0; f < files.size(); ++f)
+      {
+        TEST_TRUE(res.per_file[f].percolator.applied)
+        const PeptideIdentificationList& ids = res.per_file[f].peptide_ids;
+        const PeptideIdentificationList& expected_ids = expected.per_file[f].peptide_ids;
+        ABORT_IF(ids.empty() || ids.size() != expected_ids.size())
+        bool same = true;
+        for (Size i = 0; i < ids.size(); ++i) { same = same && ids[i].getHits() == expected_ids[i].getHits(); }
+        TEST_TRUE(same)
+      }
+    }
+  }
+#endif
 
   // Default, several files: each run is rescored on its own and reports the outcome; FDR:PSM is applied to
   // Percolator's q-values. The second file has no PSM against this database: it keeps ProSE's scores, with the reason,

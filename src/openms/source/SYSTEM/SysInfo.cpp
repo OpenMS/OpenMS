@@ -47,6 +47,9 @@
     #include <sched.h> // sched_getaffinity()
   #endif
 #endif
+#ifndef OPENMS_WINDOWSPLATFORM
+  #include <dlfcn.h> // dlsym()
+#endif
 
 namespace OpenMS
 {
@@ -499,6 +502,18 @@ namespace OpenMS
 #endif
   }
 
+  bool SysInfo::ompRuntimeIsLLVM()
+  {
+#if defined(KMP_VERSION_MAJOR) // (defined by libomp's omp.h)
+    return true;
+#elif defined(_OPENMP) && !defined(OPENMS_WINDOWSPLATFORM)
+    // compiled for libgomp, whose functions libomp has as well: look for one that only libomp has
+    static const bool llvm = dlsym(RTLD_DEFAULT, "__kmpc_fork_call") != nullptr;
+    return llvm;
+#else
+    return false;
+#endif
+  }
 
   UInt SysInfo::getAvailablePhysicalCores([[maybe_unused]] const std::vector<int>& cpus)
   {
