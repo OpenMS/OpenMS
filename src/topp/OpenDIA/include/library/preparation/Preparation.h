@@ -38,8 +38,9 @@ namespace OpenMS::OpenDIA::Preparation
 
     Estimates instrument and collision energy from target intensities and maps predicted RT and mobility
     to the target library's scale. Retains the historical annotation exclusions, stable fragment ordering,
-    short-assay policy and 80% compound/protein coverage requirement. No file I/O or analysis state is owned here.
-    Requires WITH_ONNX. Targets are passed by value so callers can transfer their storage with std::move.
+    short-assay policy and 80% compound/protein coverage requirement. Decoy fragment charges are limited per precursor
+    charge to those of the targets (libraryFragmentChargeCaps(), decoyFragmentChargeCap()).
+    No file I/O or analysis state is owned here. Requires WITH_ONNX. Targets are passed by value so callers can transfer their storage with std::move.
   */
   Assays predictDecoys(Assays targets, const PredictionOptions& options = {});
 }

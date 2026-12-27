@@ -69,8 +69,8 @@ public:
 
   /**
     @brief Generate the tags from the input deconvolved spectrum with given ppm tolerance
-    @param deconvolved_spectrum deconvolved spectrum from FLASHDeconv
-    @param ppm The acceptable ppm tolerance for mass
+    @param[in] deconvolved_spectrum deconvolved spectrum from FLASHDeconv
+    @param[in] ppm The acceptable ppm tolerance for mass
 
   */
   void run(const DeconvolvedSpectrum& deconvolved_spectrum, double ppm);
@@ -79,12 +79,12 @@ public:
    *@brief Match the tags against protein sequences.
    * The maximum modification mass is used to skip protein sequences that do not match with
    * tag flanking masses.
-   * @param hits protein hits to search against
-   * @param deconvolved_spectrum deconvolved spectrum from FLASHDeconv
-   * @param spec_vec
-   * @param vec_pro vector of protein prefix masses
-   * @param rev_vec_pro vector of protein suffix masses
-   * @param max_mod_mass maximum modification mass (a positive number)
+   * @param[in,out] hits protein hits to search against
+   * @param[in] deconvolved_spectrum deconvolved spectrum from FLASHDeconv
+   * @param[in] spec_vec
+   * @param[in] vec_pro vector of protein prefix masses
+   * @param[in] rev_vec_pro vector of protein suffix masses
+   * @param[in] max_mod_mass maximum modification mass (a positive number)
    */
   static void runMatching(std::vector<ProteinHit>& hits,
                           const DeconvolvedSpectrum& deconvolved_spectrum,
@@ -107,12 +107,12 @@ public:
    * count: P(Poisson(lambda) >= count) at the best shift times the number of shifts, where lambda is the expected number of chance
    * matches on this protein (masses that fall on it times 2 * margin * residues per Da). The larger of the N- and C-terminal sides.
    * Unlike a summed node score it does not grow with the protein length.
-   * @param hits protein hits to score (meta value FastaIndex)
-   * @param shifts the shifts of each hit, in the order of @p hits
-   * @param deconvolved_spectrum deconvolved spectrum
-   * @param prefix_masses per protein (FastaIndex), the sorted residue sums from the N-terminus, 0 included
-   * @param suffix_masses per protein, the sorted residue sums from the C-terminus, 0 included
-   * @param tol_ppm mass tolerance in ppm
+   * @param[in,out] hits protein hits to score (meta value FastaIndex)
+   * @param[in] shifts the shifts of each hit, in the order of @p hits
+   * @param[in] deconvolved_spectrum deconvolved spectrum
+   * @param[in] prefix_masses per protein (FastaIndex), the sorted residue sums from the N-terminus, 0 included
+   * @param[in] suffix_masses per protein, the sorted residue sums from the C-terminus, 0 included
+   * @param[in] tol_ppm mass tolerance in ppm
    */
   static void runMatchingExact(std::vector<ProteinHit>& hits,
                                const std::vector<ProteinShifts>& shifts,
@@ -173,8 +173,8 @@ public:
 
   /**
    * @brief fill tags with the length of @p tag_length in @p tags
-   * @param tags
-   * @param tag_length
+   * @param[in,out] tags matching tags are appended; existing contents are not cleared
+   * @param[in] tag_length
    */
   void fillTags(std::vector<TopDownHelperClasses::Tag>& tags, int tag_length = 0) const;
 
@@ -184,12 +184,12 @@ public:
   /**
   * Fill matched protein sequence positions and corresponding flankiing masses
   * for the input protein sequence (matched by tags)
-  * @param positions positions of the protein sequence matches
-  * @param masses flanking masses of the protein sequence matches
-  * @param flanking_mass_tol up to how large mass flanking mass is allowed?
-  * @param seq the input protein sequence
-  * @param tag the tags to be matched against sequence
-  * @param fixed fixed modifications of @p seq (position in @p seq, mass; ProteoformDatabase), added to the flanking residue sums; nullptr: none
+  * @param[in,out] positions positions of the protein sequence matches; appended, not cleared
+  * @param[in,out] masses flanking masses of the protein sequence matches; appended, not cleared
+  * @param[in] flanking_mass_tol up to how large mass flanking mass is allowed?
+  * @param[in] seq the input protein sequence
+  * @param[in] tag the tags to be matched against sequence
+  * @param[in] fixed fixed modifications of @p seq (position in @p seq, mass; ProteoformDatabase), added to the flanking residue sums; nullptr: none
   */
   static void fillMatchedPositionsAndFlankingMassDiffs(std::vector<int>& positions,
                                                       std::vector<double>& masses,
@@ -210,19 +210,19 @@ private:
   /**
     @brief generate sequence tags on the deconvolved spectrum.
     the generated tags are stored internally.
-    @param dspec deconvolved spectrum
-    @param ppm The acceptable ppm tolerance for mass.
-    @param mode process mode : 0 - process common n c ion shift. 1 - n 2 - c term exclusive ion shift
+    @param[in] dspec deconvolved spectrum
+    @param[in] ppm The acceptable ppm tolerance for mass.
+    @param[in] mode process mode : 0 - process common n c ion shift. 1 - n 2 - c term exclusive ion shift
   */
 
   void generateTags_(const DeconvolvedSpectrum& dspec, double ppm, int mode);
   /**
     @brief makes three vectors containing monoisotopic mass and score and scan numbers of each peakgroups.
-    @param mzs mass
-    @param scores score of each mass
-    @param scan scan number
-    @param ppm The acceptable ppm tolerance for mass.
-    @param mode process mode : 0 - process common n c ion shift. 1 - n 2 - c term exclusive ion shift
+    @param[in] mzs mass
+    @param[in] scores score of each mass
+    @param[in] scan scan number
+    @param[in] ppm The acceptable ppm tolerance for mass.
+    @param[in] mode process mode : 0 - process common n c ion shift. 1 - n 2 - c term exclusive ion shift
   */
   void getTags_(const std::vector<double>& mzs, const std::vector<int>& scores, int scan, double ppm, int mode);
   void constructDAG_(TopDownHelperClasses::DAG& dag, const std::vector<double>& mzs, const std::vector<int>& scores, int length, double tol, int mode);

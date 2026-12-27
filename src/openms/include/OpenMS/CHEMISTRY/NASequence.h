@@ -429,7 +429,7 @@ namespace OpenMS
      * @brief Get the Average Weight of a NASequence. NB returns the uncharged mass + or - proton masses to match the charge param
      *
      * @param[in] type fragment type to return
-     * @param[out] charge how many protons to add or subtract, NB the mass returned is the UNCHARGED MASS
+     * @param[in] charge how many protons to add or subtract, NB the mass returned is the UNCHARGED MASS
      *
      * @return double
      */
@@ -439,7 +439,7 @@ namespace OpenMS
      * @brief Get the formula for a NASequence
      *
      * @param[in] type fragment type for formula
-     * @param[out] charge how many H to add or subtract
+     * @param[in] charge how many H to add or subtract
      *
      * @return EmpiricalFormula
      */

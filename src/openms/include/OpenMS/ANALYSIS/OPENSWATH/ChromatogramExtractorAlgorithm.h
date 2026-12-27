@@ -89,11 +89,11 @@ public:
      * mass-to-charge. It will extract around mz +/- mz_extract_window / 2.0
      * and add the result to integrated_intensity.
      *
-     * @param[out] mz_start Start of the spectrum (m/z coordinates)
+     * @param[in] mz_start Start of the spectrum (m/z coordinates)
      * @param[in,out] mz_it Current m/z position (will be modified)
      * @param[in] mz_end End of the spectrum (m/z coordinates)
      * @param[in,out] int_it Current intensity position (will be modified)
-     * @param[out] mz Target m/z for the current ion
+     * @param[in] mz Target m/z for the current ion
      * @param[out] integrated_intensity Resulting intensity (will be overwritten)
      * @param[in] mz_extraction_window Extracts a window of this size in m/z
      * dimension (e.g. a window of 50 ppm means an extraction of 25 ppm on
@@ -128,8 +128,8 @@ public:
      * @param[in] mz_end End of the spectrum (m/z coordinates)
      * @param[in,out] int_it Current intensity position (will be modified)
      * @param[out] im_it Current ion mobility position (will be modified)
-     * @param[out] mz Target m/z for the current ion
-     * @param[out] im Target ion mobility for the current ion
+     * @param[in] mz Target m/z for the current ion
+     * @param[in] im Target ion mobility for the current ion
      * @param[out] integrated_intensity Resulting intensity (will be overwritten)
      * @param[in] mz_extraction_window Extracts a window of this size in m/z
      * dimension (e.g. a window of 50 ppm means an extraction of 25 ppm on

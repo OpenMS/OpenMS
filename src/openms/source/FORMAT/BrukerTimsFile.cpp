@@ -3005,8 +3005,8 @@ namespace OpenMS
   class RawFrameReader
   {
   public:
-    /// @param frames frame id and MS level of the frames, in the order of the next() calls
-    /// @param max_threads threads that decode ahead; 0: up to MAX_THREADS
+    /// @param[in] frames frame id and MS level of the frames, in the order of the next() calls
+    /// @param[in] max_threads threads that decode ahead; 0: up to MAX_THREADS
     RawFrameReader(TimsDataHandle& handle, std::vector<std::pair<uint32_t, int>> frames, int max_threads = 0) :
       handle_(handle),
       frames_(std::move(frames))

@@ -235,7 +235,7 @@ namespace OpenMS
      * @param[in] calibration_param Parameter for the m/z and im calibration (see SwathMapMassCorrection)
      * @param[in] mrm_mapping_param Parameter for mapping chromatograms to transitions (MRMMapping)
      * @param[in] debug_level Debug level (writes out the RT normalization chromatograms if larger than 1)
-     * @param[out] irt_mzml_out Output Chromatogram mzML containing the iRT peptides (if not empty,
+     * @param[in] irt_mzml_out Output Chromatogram mzML containing the iRT peptides (if not empty,
      *        iRT chromatograms will be stored in this file)
      * @param[in] pasef whether the data is PASEF data (should match transitions by their IM)
      * @param[in] load_into_memory Whether to cache the current SWATH map in memory
@@ -276,7 +276,7 @@ namespace OpenMS
      *   - Store transformation, using the selected model
      *
      * @param[in] targeted_exp The transitions for the normalization peptides
-     * @param[out] chromatograms The extracted chromatograms
+     * @param[in] chromatograms The extracted chromatograms
      * @param[out] im_trafo Ion mobility trafo values on the RT-normalization peptides
      * @param[in] swath_maps The raw data (swath maps)
      * @param[in] min_rsq Minimal R^2 value that is expected for the RT regression

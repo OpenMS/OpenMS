@@ -54,21 +54,21 @@ namespace OpenMS
 
     /** @brief Read in an OMS file and construct an IdentificationData object
      *
-     * @param[out] filename The input file
+     * @param[in] filename The input file
      * @param[in] id_data The IdentificationData object
      */
     void load(const std::string& filename, IdentificationData& id_data);
 
     /** @brief Read in an OMS file and construct a feature map
      *
-     * @param[out] filename The input file
+     * @param[in] filename The input file
      * @param[in] features The feature map
      */
     void load(const std::string& filename, FeatureMap& features);
 
     /** @brief Read in an OMS file and construct a consensus map
      *
-     * @param[out] filename The input file
+     * @param[in] filename The input file
      * @param[in] consensus The consensus map
      */
     void load(const std::string& filename, ConsensusMap& consensus);
@@ -76,7 +76,7 @@ namespace OpenMS
     /** @brief Read in an OMS file and write out the contents in JSON format
      *
      * @param[in] filename_in The input file (OMS)
-     * @param[out] filename_out The output file (JSON)
+     * @param[in] filename_out The output file (JSON)
      */
     void exportToJSON(const std::string& filename_in, const std::string& filename_out);
 

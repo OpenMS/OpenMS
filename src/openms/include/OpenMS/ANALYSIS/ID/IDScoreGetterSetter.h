@@ -67,7 +67,7 @@ namespace OpenMS
     /**
      * @brief  Fills the scores_labels vector from a vector of ProteinGroups @p grps for picked protein group FDR.
      *  @todo describe more
-     * @param[out]  picked_scores Target accessions to pairs of scores and target decoy labels (usually 1.0 for target and 0.0 for decoy) to be used for lookup.
+     * @param[in]  picked_scores Target accessions to pairs of scores and target decoy labels (usually 1.0 for target and 0.0 for decoy) to be used for lookup.
      * @param[out]  scores_labels Scores and target-decoy value for all groups that had at least one picked protein. Targets preferred.
      * @param[in]  grps The groups to iterate over
      * @param[in]  decoy_string The decoy string to remove before comparing accesions for pairs.
