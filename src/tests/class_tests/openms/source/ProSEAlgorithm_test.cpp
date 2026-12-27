@@ -6919,6 +6919,47 @@ START_SECTION(([EXTRA] decoys=auto warns when the supplied decoys do not start w
 }
 END_SECTION
 
+START_SECTION(([EXTRA] rescoring:terminal_features is off for every search of a context whose decoys rarely start with M))
+{
+  // The decoys of the database are reversed proteins, which lose the initial Met: the N-terminal rescoring options are
+  // switched off whichever object built the context, and whatever its own options were.
+  std::vector<FASTAFile::FASTAEntry> db;
+  FASTAFile().load(OPENMS_GET_TEST_DATA_PATH("../../../topp/ProSE_reversed_decoys.fasta"), db);
+  for (const std::string builder_option : {"true", "false"})
+  {
+    ProSEAlgorithm builder, other;
+    Param p = builder.getParameters();
+    p.setValue("decoys", "auto");
+    p.setValue("rescore", "false");
+    p.setValue("rescoring:terminal_features", builder_option);
+    builder.setParameters(p);
+    ProSEAlgorithm::SearchContext ctx = builder.prepareContext(db);
+    p.setValue("rescoring:terminal_features", "true");
+    other.setParameters(p);
+    PeakMap spectra;
+    MzMLFile().load(OPENMS_GET_TEST_DATA_PATH("../../../topp/SimpleSearchEngine_1.mzML"), spectra);
+    std::vector<ProteinIdentification> proteins;
+    PeptideIdentificationList peptides;
+    TEST_TRUE(other.search(spectra, ctx, proteins, peptides) == ProSEAlgorithm::ExitCodes::EXECUTION_OK)
+    ABORT_IF(proteins.empty())
+    const auto& sp = proteins[0].getSearchParameters();
+    TEST_EQUAL(sp.getMetaValue("rescoring:terminal_features").toString(), "false")
+    TEST_TRUE(sp.metaValueExists("rescoring:nterm_options_disabled"))
+    Size hits = 0, with_feature = 0;
+    for (const PeptideIdentification& id : peptides)
+    {
+      for (const PeptideHit& hit : id.getHits())
+      {
+        ++hits;
+        with_feature += hit.metaValueExists("met_clipped");
+      }
+    }
+    TEST_TRUE(hits > 0)
+    TEST_EQUAL(with_feature, 0)
+  }
+}
+END_SECTION
+
 START_SECTION(([EXTRA] mass accuracy scoring retains its kernel during calibration))
 {
   ProSEAlgorithm_test algo;
