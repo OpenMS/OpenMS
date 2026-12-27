@@ -31,8 +31,9 @@ namespace OpenMS::Internal
     // Find offset
     //-------------------------------------------------------------
 
-    index_offset_ = IndexedMzMLDecoder().findIndexListOffset(filename_);
-    if (index_offset_ == (std::streampos)-1)
+    auto index = std::make_shared<Index>();
+    index->index_offset = IndexedMzMLDecoder().findIndexListOffset(filename_);
+    if (index->index_offset == (std::streampos)-1)
     {
       std::cerr << "IndexedMzMLHandler: Could not find element indexListOffset at the end of "
                 << HTTPInputSource::redactURL(filename_)
@@ -44,31 +45,32 @@ namespace OpenMS::Internal
 
     // typedef std::vector< std::pair<std::string, std::streampos> > OffsetVector;
     IndexedMzMLDecoder::OffsetVector spectra_offsets, chromatograms_offsets;
-    int res = IndexedMzMLDecoder().parseOffsets(filename_, index_offset_, spectra_offsets, chromatograms_offsets);
+    int res = IndexedMzMLDecoder().parseOffsets(filename_, index->index_offset, spectra_offsets, chromatograms_offsets);
     for (const auto& off : spectra_offsets)
     {
-      spectra_native_ids_.emplace(off.first, spectra_offsets_.size());
-      spectra_offsets_.push_back(off.second);
+      index->spectra_native_ids.emplace(off.first, index->spectra_offsets.size());
+      index->spectra_offsets.push_back(off.second);
     }
     for (const auto& off : chromatograms_offsets)
     {
-      chromatograms_native_ids_.emplace(off.first, chromatograms_offsets_.size());
-      chromatograms_offsets_.push_back(off.second);
+      index->chromatograms_native_ids.emplace(off.first, index->chromatograms_offsets.size());
+      index->chromatograms_offsets.push_back(off.second);
     }
 
-    spectra_before_chroms_ = true;
-    if (!spectra_offsets_.empty() && !chromatograms_offsets_.empty())
+    index->spectra_before_chroms = true;
+    if (!index->spectra_offsets.empty() && !index->chromatograms_offsets.empty())
     {
-      if (spectra_offsets_[0] < chromatograms_offsets_[0])
+      if (index->spectra_offsets[0] < index->chromatograms_offsets[0])
       {
-        spectra_before_chroms_ = true;
+        index->spectra_before_chroms = true;
       }
       else
       {
-        spectra_before_chroms_ = false;
+        index->spectra_before_chroms = false;
       }
     }
 
+    index_ = std::move(index);
     parsing_success_ = (res == 0);
   }
 
@@ -86,10 +88,7 @@ namespace OpenMS::Internal
 
   IndexedMzMLHandler::IndexedMzMLHandler(const IndexedMzMLHandler& source) :
     filename_(source.filename_),
-    spectra_offsets_(source.spectra_offsets_),
-    chromatograms_offsets_(source.chromatograms_offsets_),
-    index_offset_(source.index_offset_),
-    spectra_before_chroms_(source.spectra_before_chroms_),
+    index_(source.index_),
     parsing_success_(source.parsing_success_),
     skip_xml_checks_(source.skip_xml_checks_)
   {
@@ -108,6 +107,9 @@ namespace OpenMS::Internal
     {
       filestream_.close();
     }
+    // forget the index of the file opened before
+    parsing_success_ = false;
+    index_ = std::make_shared<const Index>();
     filename_ = filename;
     if (!IndexedMzMLRemote::isRemote(filename_))
     {
@@ -123,17 +125,17 @@ namespace OpenMS::Internal
 
   size_t IndexedMzMLHandler::getNrSpectra() const
   {
-    return spectra_offsets_.size();
+    return index_->spectra_offsets.size();
   }
 
   size_t IndexedMzMLHandler::getNrChromatograms() const
   {
-    return chromatograms_offsets_.size();
+    return index_->chromatograms_offsets.size();
   }
 
   std::string IndexedMzMLHandler::readFragment_(std::streampos start, std::streampos end)
   {
-    if (start < 0 || end <= start || end > index_offset_)
+    if (start < 0 || end <= start || end > index_->index_offset)
     {
       throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
                                   HTTPInputSource::redactURL(filename_), "Invalid indexed mzML fragment offsets");
@@ -195,22 +197,22 @@ namespace OpenMS::Internal
 
     if (chromToGet == int(getNrChromatograms() - 1))
     {
-      startidx = chromatograms_offsets_[chromToGet];
-      if (spectra_offsets_.empty() || spectra_before_chroms_)
+      startidx = index_->chromatograms_offsets[chromToGet];
+      if (index_->spectra_offsets.empty() || index_->spectra_before_chroms)
       {
         // just take everything until the index starts
-        endidx = index_offset_;
+        endidx = index_->index_offset;
       }
       else
       {
         // just take everything until the chromatograms start
-        endidx = spectra_offsets_[0];
+        endidx = index_->spectra_offsets[0];
       }
     }
     else
     {
-      startidx = chromatograms_offsets_[chromToGet];
-      endidx = chromatograms_offsets_[chromToGet + 1];
+      startidx = index_->chromatograms_offsets[chromToGet];
+      endidx = index_->chromatograms_offsets[chromToGet + 1];
     }
 
     std::string text = readFragment_(startidx, endidx);
@@ -249,22 +251,22 @@ namespace OpenMS::Internal
 
     if (spectrumToGet == int(getNrSpectra() - 1))
     {
-      startidx = spectra_offsets_[spectrumToGet];
-      if (chromatograms_offsets_.empty() || !spectra_before_chroms_)
+      startidx = index_->spectra_offsets[spectrumToGet];
+      if (index_->chromatograms_offsets.empty() || !index_->spectra_before_chroms)
       {
         // just take everything until the index starts
-        endidx = index_offset_;
+        endidx = index_->index_offset;
       }
       else
       {
         // just take everything until the chromatograms start
-        endidx = chromatograms_offsets_[0];
+        endidx = index_->chromatograms_offsets[0];
       }
     }
     else
     {
-      startidx = spectra_offsets_[spectrumToGet];
-      endidx = spectra_offsets_[spectrumToGet + 1];
+      startidx = index_->spectra_offsets[spectrumToGet];
+      endidx = index_->spectra_offsets[spectrumToGet + 1];
     }
 
     std::string text = readFragment_(startidx, endidx);
@@ -294,12 +296,12 @@ namespace OpenMS::Internal
 
   void IndexedMzMLHandler::getMSSpectrumByNativeId(const std::string& id, MSSpectrum& s)
   {
-    if (!spectra_native_ids_.contains(id))
+    if (!index_->spectra_native_ids.contains(id))
     {
       throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, 
           std::string( "Could not find spectrum id " + std::string(id) ));
     }
-    getMSSpectrumById(spectra_native_ids_[id], s);
+    getMSSpectrumById(index_->spectra_native_ids.at(id), s);
   }
 
   void IndexedMzMLHandler::getMSSpectrumById(int id, MSSpectrum& s)
@@ -327,8 +329,8 @@ namespace OpenMS::Internal
 
   void IndexedMzMLHandler::getMSChromatogramByNativeId(const std::string& id, OpenMS::MSChromatogram& c)
   {
-    auto it = chromatograms_native_ids_.find(id);
-    if (it == chromatograms_native_ids_.end())
+    auto it = index_->chromatograms_native_ids.find(id);
+    if (it == index_->chromatograms_native_ids.end())
     {
       throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, 
           std::string("Could not find chromatogram id ") + id );
