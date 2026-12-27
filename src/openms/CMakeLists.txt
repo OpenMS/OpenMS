@@ -359,6 +359,17 @@ target_sources(OpenMS PRIVATE FILE_SET private_headers TYPE HEADERS
   BASE_DIRS source include
   FILES ${OpenMS_private_headers})
 
+## Compiled against a glibc before 2.34, libstdc++ decides through a weak reference to
+## libpthread whether a program has threads; if not, std::mutex does not lock and
+## std::shared_ptr counts its references without atomics. A program that starts threads only
+## through OpenMP has no other reference to libpthread: --as-needed drops the library, and
+## the linker can settle the weak reference as null (it does for -O0 code, as in the class
+## tests, with the default LDFLAGS of conda). Keep libpthread in every program that links
+## OpenMS. Where libc contains the threads, libpthread is an empty archive.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_link_options(OpenMS INTERFACE "LINKER:--push-state,--no-as-needed,-lpthread,--pop-state")
+endif()
+
 ## When an in-tree executable links libOpenMS.so, the linker has to locate the
 ## private shared dependencies of libOpenMS by soname. CMake passes -rpath-link
 ## for them only when the imported target is typed SHARED; find modules such as
