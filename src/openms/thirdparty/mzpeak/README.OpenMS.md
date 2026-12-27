@@ -158,6 +158,8 @@ the OpenMS interface.
   both columns is decoded row by row by its `chunk_encoding` (`Decoder::grid()`). Only the Numpress column was read
   before, so that a spectrum with a chunk of one point, which mzPeakConverter stores uncompressed, failed with a
   count error.
+- Run metadata (`src/run_metadata.cpp`): the names of Draft 6 of the specification (`c376de7`) are written, `software_id` (before:
+  `software_reference`) and `default_instrument_configuration_id` (before: `default_instrument_id`); both are read.
 - `sources.cmake`, `CMakeLists.txt`, this file.
 
 ## Updating

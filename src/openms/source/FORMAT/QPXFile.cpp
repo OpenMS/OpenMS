@@ -618,11 +618,11 @@ std::shared_ptr<arrow::Table> QPXFile::exportToArrow(
       else
       {
         (void)spectrum_reference_builder.Append(spec_ref);
-        const auto scan_components = ArrowIOHelpers::qpxScanComponents(spec_ref);
         // This internal schema stores a scalar scan, so an unrecognized reference is null here
         // rather than the empty list the QPX view writes.
-        if (!scan_components.empty()) { (void)scan_builder.Append(scan_components.front()); }
-        else                          { (void)scan_builder.AppendNull(); }
+        const auto scan = ArrowIOHelpers::scanNumber(spec_ref);
+        if (scan) { (void)scan_builder.Append(*scan); }
+        else      { (void)scan_builder.AppendNull(); }
       }
 
       // === rt ===

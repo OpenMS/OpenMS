@@ -17,6 +17,7 @@
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/FORMAT/FileTypes.h>
 #include <OpenMS/FORMAT/MzMLFile.h>
+#include <OpenMS/FORMAT/ZipArchiveFile.h>
 #include <OpenMS/IONMOBILITY/IMDataArrayUtils.h>
 #include <OpenMS/IONMOBILITY/IMDataConverter.h>
 #include <OpenMS/DATASTRUCTURES/DateTime.h>
@@ -33,8 +34,11 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <set>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -156,6 +160,45 @@ struct HookedProgress : ProgressLogger::ProgressLoggerImpl
     }
   }
 };
+
+/// The JSON value (object or array) of the last member @p key in @p text, up to its matching bracket (empty if
+/// missing). As between(), the last occurrence is the one in the index.
+std::string member(const std::string& text, const std::string& key)
+{
+  const std::string::size_type at = text.rfind("\"" + key + "\":");
+  if (at == std::string::npos) { return ""; }
+  const std::string::size_type begin = at + key.size() + 3;
+  if (begin >= text.size() || (text[begin] != '{' && text[begin] != '[')) { return ""; }
+  int depth = 0;
+  bool in_string = false;
+  for (std::string::size_type i = begin; i < text.size(); ++i)
+  {
+    const char c = text[i];
+    if (in_string)
+    {
+      if (c == '\\') { ++i; }
+      else if (c == '"') { in_string = false; }
+      continue;
+    }
+    if (c == '"') { in_string = true; }
+    else if (c == '{' || c == '[') { ++depth; }
+    else if ((c == '}' || c == ']') && --depth == 0) { return text.substr(begin, i - begin + 1); }
+  }
+  return "";
+}
+
+/// Whether the run of the archive text @p text has the properties that the mzPeak specification requires of a run
+/// (ms_run.json): its id and the three default references. Also true without a run (see store())
+bool runMeetsSchema(const std::string& text)
+{
+  const std::string run = member(text, "run");
+  if (run.empty()) { return text.rfind("\"run\":") == std::string::npos; } // (absent, not unparsable)
+  for (const std::string key : {"id", "default_instrument_configuration_id", "default_data_processing_id", "default_source_file_id"})
+  {
+    if (run.find("\"" + key + "\":") == std::string::npos) { return false; }
+  }
+  return true;
+}
 
 START_TEST(MzPeakFile, "$Id$")
 
@@ -397,11 +440,13 @@ START_SECTION((void store(const std::string& filename, const PeakMap& exp) const
     TEST_EQUAL(exp[i].getPrecursors()[0].metaValueExists("isolation window target m/z"), true)
     TEST_REAL_SIMILAR(double(exp[i].getPrecursors()[0].getMetaValue("isolation window target m/z")), 500.0)
   }
-  // the run's start time and its source file: checksum, file format and native ID format
+  // the run's start time (with its zone, which only the original timestamp carries) and its source file: checksum,
+  // file format and native ID format
   PeakMap with_source = reference;
   DateTime start;
   start.set("2007-06-27T15:23:45");
   with_source.setDateTime(start);
+  with_source.setMetaValue("mzml_start_time_stamp", "2007-06-27T15:23:45+02:00");
   SourceFile source;
   source.setNameOfFile("run.RAW");
   source.setPathToFile("file:///data");
@@ -413,6 +458,7 @@ START_SECTION((void store(const std::string& filename, const PeakMap& exp) const
   file.store(tmp, with_source);
   file.load(tmp, exp);
   TEST_STRING_EQUAL(exp.getDateTime().get(), "2007-06-27 15:23:45")
+  TEST_STRING_EQUAL(exp.getMetaValue("mzml_start_time_stamp").toString(), "2007-06-27T15:23:45+02:00")
   TEST_EQUAL(exp.getSourceFiles().size(), 1)
   ABORT_IF(exp.getSourceFiles().size() != 1)
   TEST_STRING_EQUAL(exp.getSourceFiles()[0].getNameOfFile(), "run.RAW")
@@ -424,9 +470,15 @@ START_SECTION((void store(const std::string& filename, const PeakMap& exp) const
   // milliseconds of the start time are kept
   start.set("2007-06-27T15:23:45.123");
   with_source.setDateTime(start);
+  with_source.setMetaValue("mzml_start_time_stamp", "2007-06-27T15:23:45.123Z");
   file.store(tmp, with_source);
   file.load(tmp, exp);
   TEST_STRING_EQUAL(exp.getDateTime().toString("yyyy-MM-ddThh:mm:ss.zzz"), "2007-06-27T15:23:45.123")
+  // a start time without a zone is not written (it could be hours off; start_time is optional)
+  with_source.removeMetaValue("mzml_start_time_stamp");
+  file.store(tmp, with_source);
+  file.load(tmp, exp);
+  TEST_FALSE(exp.getDateTime().isValid())
   // a failed write leaves the archive that was there (the new one is written beside it and moved when finished)
   file.store(tmp, reference);
   PeakMap bad = reference;
@@ -1002,6 +1054,198 @@ START_SECTION([EXTRA] store(): the spectrum type of each spectrum round-trips)
   TEST_REAL_SIMILAR(reloaded.getChromatograms()[0].getPrecursor().getMZ(), 300.0)
   TEST_REAL_SIMILAR(reloaded.getChromatograms()[0].getProduct().getMZ(), 100.0)
   for (Size i = 1; i < reloaded.size(); ++i) { TEST_TRUE(reloaded[i - 1].getRT() <= reloaded[i].getRT()) }
+}
+END_SECTION
+
+START_SECTION([EXTRA] store(): the run with the id and default references the mzPeak specification requires (#11071))
+{
+  std::string tmp;
+  NEW_TMP_FILE_EXT(tmp, ".mzpeak");
+  MzPeakFile file;
+  // an experiment that was not loaded from a file and has no run id: the id is the name of the source file
+  PeakMap with_source = reference;
+  with_source.setIdentifier("");
+  with_source.setLoadedNetFilePath(""); // (setLoadedFilePath() would make it absolute)
+  SourceFile source;
+  source.setNameOfFile("sample_01.RAW");
+  with_source.getSourceFiles() = {source};
+  with_source.getInstrument().getSoftware().setVersion("");
+  file.store(tmp, with_source);
+  std::string text = archiveText(tmp);
+  TEST_TRUE(runMeetsSchema(text))
+  TEST_EQUAL(text.find("\"accession\":\"\""), std::string::npos) // (no empty accession of the archive)
+  std::string run = member(text, "run");
+  TEST_TRUE(run.find("\"id\":\"sample_01\"") != std::string::npos)
+  TEST_TRUE(run.find("\"default_instrument_configuration_id\":0") != std::string::npos)
+  TEST_TRUE(run.find("\"default_data_processing_id\":\"OpenMS_conversion\"") != std::string::npos)
+  TEST_TRUE(run.find("\"default_source_file_id\":\"sf0\"") != std::string::npos)
+  // the references point at entries of the lists
+  TEST_TRUE(member(text, "source_files").find("\"id\":\"sf0\"") != std::string::npos)
+  std::string instruments = member(text, "instrument_configuration_list");
+  TEST_TRUE(instruments.find("\"id\":0") != std::string::npos)
+  TEST_TRUE(instruments.find("\"components\":[]") != std::string::npos)
+  TEST_TRUE(instruments.find("\"software_id\":\"so_in_0\"") != std::string::npos)
+  TEST_TRUE(member(text, "software_list").find("\"id\":\"so_in_0\",\"version\":\"\"") != std::string::npos) // (required)
+  std::string processing = member(text, "data_processing_method_list");
+  TEST_TRUE(processing.find("\"id\":\"OpenMS_conversion\"") != std::string::npos)
+  TEST_TRUE(processing.find("\"software_id\":\"OpenMS\"") != std::string::npos)
+  TEST_TRUE(processing.find("\"order\":1") != std::string::npos)
+  TEST_TRUE(processing.find("\"accession\":\"MS:1000530\"") != std::string::npos) // file format conversion
+  // the id is read back as a meta value, no accession is made up
+  PeakMap exp;
+  file.load(tmp, exp);
+  TEST_STRING_EQUAL(exp.getIdentifier(), "")
+  TEST_STRING_EQUAL(exp.getMetaValue("mzml_run_id").toString(), "sample_01")
+  // mzPeak -> mzPeak keeps the run id, whatever the names of the files
+  exp.getSourceFiles()[0].setNameOfFile("analysis.tdf");
+  exp.setLoadedFilePath("/data/other.mzML.gz");
+  file.store(tmp, exp);
+  TEST_TRUE(member(archiveText(tmp), "run").find("\"id\":\"sample_01\"") != std::string::npos)
+  // "ru_0", which MzMLFile writes for every run, is no run id: the name of the loaded file comes next, then that of the
+  // source file
+  exp.setMetaValue("mzml_run_id", "ru_0");
+  file.store(tmp, exp);
+  TEST_TRUE(member(archiveText(tmp), "run").find("\"id\":\"other\"") != std::string::npos)
+  exp.setLoadedNetFilePath(""); // (setLoadedFilePath() would make it absolute)
+  file.store(tmp, exp);
+  TEST_TRUE(member(archiveText(tmp), "run").find("\"id\":\"analysis\"") != std::string::npos)
+  exp.getSourceFiles()[0].setNameOfFile("");
+  file.store(tmp, exp);
+  TEST_TRUE(member(archiveText(tmp), "run").find("\"id\":\"run\"") != std::string::npos)
+  // an identifier is the accession, not the run id
+  with_source.setIdentifier("PXD000001");
+  file.store(tmp, with_source);
+  TEST_TRUE(runMeetsSchema(archiveText(tmp)))
+  TEST_TRUE(member(archiveText(tmp), "run").find("\"id\":\"sample_01\"") != std::string::npos)
+  file.load(tmp, exp);
+  TEST_STRING_EQUAL(exp.getIdentifier(), "PXD000001")
+  TEST_STRING_EQUAL(exp.getMetaValue("mzml_run_id").toString(), "sample_01")
+  // the archive of the reference converter: a run id, no accession
+  file.load(OPENMS_GET_TEST_DATA_PATH("MzPeakFile_small.mzpeak"), exp);
+  TEST_STRING_EQUAL(exp.getIdentifier(), "")
+  TEST_STRING_EQUAL(exp.getMetaValue("mzml_run_id").toString(), "small")
+  // mzPeak -> mzML -> mzPeak: the run id survives, and the mzML file gets an accession only if there is one
+  for (const std::string accession : {"", "PXD000001"})
+  {
+    std::string mzml;
+    NEW_TMP_FILE_EXT(mzml, ".mzML");
+    PeakMap run_in = with_source, run_out;
+    run_in.setIdentifier(accession);
+    file.store(tmp, run_in);
+    file.load(tmp, run_in);
+    MzMLFile().store(mzml, run_in);
+    MzMLFile().load(mzml, run_out);
+    TEST_STRING_EQUAL(run_out.getIdentifier(), accession)
+    file.store(tmp, run_out);
+    TEST_TRUE(member(archiveText(tmp), "run").find("\"id\":\"sample_01\"") != std::string::npos)
+    file.load(tmp, run_out);
+    TEST_STRING_EQUAL(run_out.getIdentifier(), accession)
+  }
+  // a run without a source file: the run is left out (default_source_file_id would have nothing to point at), the lists
+  // are still written. A populated experiment, as an in-memory PeakMap would be, with and
+  // without an identifier and a start time.
+  PeakMap no_source = reference;
+  no_source.setIdentifier("");
+  no_source.getSourceFiles().clear();
+  no_source.setDateTime(DateTime());
+  TEST_TRUE(no_source.getNrSpectra() > 0)
+  file.store(tmp, no_source);
+  text = archiveText(tmp);
+  TEST_TRUE(runMeetsSchema(text))
+  TEST_EQUAL(text.rfind("\"run\":"), std::string::npos)
+  TEST_TRUE(member(text, "instrument_configuration_list").find("\"id\":0") != std::string::npos)
+  TEST_TRUE(member(text, "data_processing_method_list").find("\"id\":\"OpenMS_conversion\"") != std::string::npos)
+  file.load(tmp, exp);
+  TEST_EQUAL(exp.getNrSpectra(), no_source.getNrSpectra())
+  no_source.setIdentifier("my_run");
+  DateTime zoned;
+  zoned.set("2021-10-08T16:01:31");
+  no_source.setDateTime(zoned);
+  no_source.setMetaValue("mzml_start_time_stamp", "2021-10-08T16:01:31Z");
+  file.store(tmp, no_source);
+  text = archiveText(tmp);
+  TEST_TRUE(runMeetsSchema(text))
+  TEST_EQUAL(text.rfind("\"run\":"), std::string::npos)
+  file.load(tmp, exp);
+  TEST_STRING_EQUAL(exp.getIdentifier(), "my_run") // (the accession does not need the run)
+  // the instrument model as its CV term, read back as the instrument name
+  PeakMap with_model = reference;
+  with_model.getInstrument().setName("LTQ Orbitrap");
+  file.store(tmp, with_model);
+  TEST_TRUE(runMeetsSchema(archiveText(tmp)))
+  TEST_TRUE(member(archiveText(tmp), "instrument_configuration_list").find("\"accession\":\"MS:1000449\"") != std::string::npos)
+  file.load(tmp, exp);
+  TEST_STRING_EQUAL(exp.getInstrument().getName(), "LTQ Orbitrap")
+  // (also if only the model is set)
+  with_model.getInstrument().setName("");
+  with_model.getInstrument().setModel("LTQ Orbitrap");
+  file.store(tmp, with_model);
+  TEST_TRUE(member(archiveText(tmp), "instrument_configuration_list").find("\"accession\":\"MS:1000449\"") != std::string::npos)
+  // an unknown model: the generic term, which is not read back as a name
+  with_model.getInstrument().setModel("");
+  file.store(tmp, with_model);
+  TEST_TRUE(member(archiveText(tmp), "instrument_configuration_list").find("\"accession\":\"MS:1000031\"") != std::string::npos)
+  file.load(tmp, exp);
+  TEST_STRING_EQUAL(exp.getInstrument().getName(), "")
+  // the instrument's software: its term and version, the vendor's term, a tool without a term, and an unknown one
+  const std::vector<std::pair<std::string, std::string>> software = {
+    {"Xcalibur", "\"version\":\"1.1\",\"parameters\":[{\"accession\":\"MS:1000532\""},
+    {"Bruker", "\"version\":\"1.1\",\"parameters\":[{\"accession\":\"MS:1000692\""},
+    {"my tool", "\"accession\":\"MS:1000799\",\"name\":\"custom unreleased software tool\",\"value\":\"my tool\""},
+    {"", "\"accession\":\"MS:1001455\""}};
+  with_model.getInstrument().getSoftware().setVersion("1.1");
+  for (const auto& [name, written] : software)
+  {
+    with_model.getInstrument().getSoftware().setName(name);
+    file.store(tmp, with_model);
+    TEST_TRUE(member(archiveText(tmp), "software_list").find(written) != std::string::npos)
+  }
+  // a name that is not UTF-8 (0xFC is Latin-1 for u umlaut) does not make the archive unreadable
+  PeakMap latin1 = with_source;
+  latin1.getSourceFiles()[0].setNameOfFile("lat\xfcn.RAW");
+  file.store(tmp, latin1);
+  file.load(tmp, exp);
+  TEST_STRING_EQUAL(exp.getMetaValue("mzml_run_id").toString(), "lat?n")
+  TEST_STRING_EQUAL(exp.getSourceFiles().at(0).getNameOfFile(), "lat?n.RAW")
+  // a start time with a negative offset is written as it is; one whose date and time differ from the run's is not
+  PeakMap timed = reference;
+  DateTime start;
+  start.set("2021-10-08T16:01:31");
+  timed.setDateTime(start);
+  timed.setMetaValue("mzml_start_time_stamp", "2021-10-08T16:01:31.867-07:00");
+  file.store(tmp, timed);
+  TEST_TRUE(runMeetsSchema(archiveText(tmp)))
+  TEST_TRUE(member(archiveText(tmp), "run").find("\"start_time\":\"2021-10-08T16:01:31.867-07:00\"") != std::string::npos)
+  timed.setMetaValue("mzml_start_time_stamp", "2020-01-01T00:00:00Z");
+  file.store(tmp, timed);
+  TEST_EQUAL(member(archiveText(tmp), "run").find("\"start_time\""), std::string::npos)
+  // a malformed stamp is not written: an offset out of range, text before the zone, an empty fraction, text after it
+  for (const std::string bad : {"2021-10-08T16:01:31+99:99", "2021-10-08T16:01:31+14:01", "2021-10-08T16:01:31-07:60",
+                                "2021-10-08T16:01:31+07x00", "2021-10-08T16:01:31+0700", "2021-10-08T16:01:31",
+                                "2021-10-08T16:01:31garbageZ", "2021-10-08T16:01:31.Z", "2021-10-08T16:01:31Zx",
+                                "2021-10-08T16:01:31+07:00x"})
+  {
+    timed.setMetaValue("mzml_start_time_stamp", bad);
+    file.store(tmp, timed);
+    TEST_EQUAL(member(archiveText(tmp), "run").find("\"start_time\""), std::string::npos)
+  }
+  // the bounds themselves are valid
+  timed.setMetaValue("mzml_start_time_stamp", "2021-10-08T16:01:31+14:00");
+  file.store(tmp, timed);
+  TEST_TRUE(member(archiveText(tmp), "run").find("\"start_time\":\"2021-10-08T16:01:31+14:00\"") != std::string::npos)
+  // reading: a start time with a malformed zone keeps its time, but not the timestamp, as MzMLFile would write it as it is
+  const std::vector<std::pair<std::string, std::string>> zones = {{"+14:00", "+14:00"}, {"z", "Z"}, {"+1400", ""}};
+  for (const auto& [zone, kept] : zones)
+  {
+    std::unique_ptr<TempDir> dir;
+    const std::string run_dir = ZipArchiveFile::unzipDirectory(tmp, dir);
+    std::string index = archiveText(run_dir + "/mzpeak_index.json");
+    index.replace(index.rfind("+14:00"), 6, zone);
+    std::ofstream(run_dir + "/mzpeak_index.json", std::ios::binary) << index;
+    file.load(run_dir, exp);
+    TEST_STRING_EQUAL(exp.getDateTime().get(), "2021-10-08 16:01:31")
+    TEST_STRING_EQUAL(exp.getMetaValue("mzml_start_time_stamp", "").toString(), kept.empty() ? "" : "2021-10-08T16:01:31" + kept)
+  }
 }
 END_SECTION
 

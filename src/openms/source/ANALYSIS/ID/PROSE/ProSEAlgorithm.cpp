@@ -2771,7 +2771,11 @@ namespace OpenMS
 #else
       const bool unbound = true;
 #endif
-      const bool overlap_files = unbound // (not limited to spare CPUs: pinned to as many CPUs as threads, the overlap measured 1-9 % faster)
+      // Not with LLVM's OpenMP runtime (libomp). When a thread that created OpenMP tasks (Percolator's cross-validation)
+      // ends, libomp frees their memory. The OpenMP threads that ran them still keep some of them in a list, which they
+      // walk and write to when they next free a task: a use after free, usually a crash in ___kmp_fast_free(). Without
+      // the overlap, the tasks are those of this thread. (Same speed on a Mac with 16 cores.)
+      const bool overlap_files = !SysInfo::ompRuntimeIsLLVM() && unbound // (not limited to spare CPUs: pinned to as many CPUs as threads, the overlap measured 1-9 % faster)
                                  && !reuse_across_files && !chimericSearch_() && !peptdeep_enable_ && in_spectra_files.size() > 1
                                  && threads_started >= 12 && !SysInfo::ompThreadCountIsGlobal() && !param_.getValue("low_memory").toBool();
       struct InFlight
