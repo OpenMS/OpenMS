@@ -96,6 +96,15 @@ public:
   */
   static void importMapIdentifications(FeatureMap& map, const MapPeptideIdentifications& identifications);
   static void importMapIdentifications(ConsensusMap& map, const MapPeptideIdentifications& identifications);
+  /**
+    @brief importMapIdentifications() for a map read from the file @p filename, which errors name
+
+    @throw Exception::IncompatibleScores if the identifications have different scores
+    @throw Exception::ParseError for other identifications that identification data cannot hold (e.g. scores that are not
+    finite)
+  */
+  static void importMapIdentifications(FeatureMap& map, const MapPeptideIdentifications& identifications, const std::string& filename);
+  static void importMapIdentifications(ConsensusMap& map, const MapPeptideIdentifications& identifications, const std::string& filename);
 
   /// @name Maps for code that works on identification data
   ///@{

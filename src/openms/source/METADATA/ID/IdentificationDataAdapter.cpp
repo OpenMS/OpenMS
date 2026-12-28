@@ -196,7 +196,7 @@ namespace
     // unless import recorded another one.
     if (run.getPrimaryScore() && ! run.getSettings().metaValueExists(LEGACY_PROTEIN_SCORE_TYPE))
     {
-      proteins.setScoreType(run.getScoreDefinition(*run.getPrimaryScore()).name);
+      proteins.setScoreType(Adapter::legacyScoreType(run.getScoreDefinition(*run.getPrimaryScore())));
       proteins.setHigherScoreBetter(run.getScoreDefinition(*run.getPrimaryScore()).higher_better);
     }
     const auto files = Adapter::legacyFiles(run);
@@ -493,6 +493,11 @@ IdentificationDataAdapter::ImportResult IdentificationDataAdapter::importLegacy(
   for (const auto& [name, original] : originals)
     used_names.insert(name);
 
+  // The scores of the identifications with hits, per protein run
+  std::map<std::string, std::set<std::pair<std::string, bool>>> hit_scores;
+  for (const auto& item : peptides)
+    if (! item.getHits().empty()) hit_scores[item.getIdentifier()].emplace(item.getScoreType(), item.isHigherScoreBetter());
+
   auto create_run = [&](const Contract& contract) -> ID::Run& {
     const auto& original_id = std::get<0>(contract);
     const auto original = originals.find(original_id);
@@ -539,6 +544,10 @@ IdentificationDataAdapter::ImportResult IdentificationDataAdapter::importLegacy(
     ID::ScoreDefinition definition;
     definition.name = std::get<1>(contract);
     definition.higher_better = std::get<2>(contract);
+    // Several tools of OpenMS 3.6 wrote hits without a score type; they keep their scores under a neutral name.
+    if (definition.name.empty())
+      if (const auto hits = hit_scores.find(original_id); hits != hit_scores.end() && hits->second.contains({"", definition.higher_better}))
+        definition.name = UNNAMED_SCORE;
     // A derived score belongs to the tool that recorded itself as its producer, not to the search engine.
     std::tie(definition.software, definition.software_version) = configuration.getScoreSoftware(definition.name);
     if (! definition.name.empty())
@@ -560,9 +569,6 @@ IdentificationDataAdapter::ImportResult IdentificationDataAdapter::importLegacy(
   // type as metadata, which export restores. A run of its own would declare a score (with the software and version of
   // its protein run) that the one score schema of the data may reject, although no value needs it. The run of a
   // protein run without hits is therefore scoreless.
-  std::map<std::string, std::set<std::pair<std::string, bool>>> hit_scores;
-  for (const auto& item : peptides)
-    if (! item.getHits().empty()) hit_scores[item.getIdentifier()].emplace(item.getScoreType(), item.isHigherScoreBetter());
   const auto own_score = [&](const PeptideIdentification& item) {
     if (! item.getHits().empty() || item.getScoreType().empty()) return true;
     const auto found = hit_scores.find(item.getIdentifier());
@@ -608,7 +614,6 @@ IdentificationDataAdapter::ImportResult IdentificationDataAdapter::importLegacy(
     result.queries.push_back({run.getUuid(), query});
     for (const auto& hit : item.getHits())
     {
-      if (! run.getPrimaryScore()) invalid("A legacy peptide hit requires a nonempty score type");
       ID::MatchData match;
       static_cast<MetaInfoInterface&>(match) = hit;
       match.representation = hit.getSequence().toString();
@@ -748,7 +753,7 @@ void IdentificationDataAdapter::replacePrimaryScore(ID& data, const ID::ScoreDef
 {
   const auto previous = data.getPrimaryScoreDefinition();
   if (! previous) return;
-  const std::string previous_name = previous_meta.empty() ? previous->name + previous_suffix : previous_meta;
+  const std::string previous_name = previous_meta.empty() ? legacyScoreType(*previous) + previous_suffix : previous_meta;
   // An invalid meta value name throws here, before any run gets the new score (as in FalseDiscoveryRate::apply()).
   MetaInfoInterface::metaRegistry().registerName(previous_name);
   if (keep_different) MetaInfoInterface::metaRegistry().registerName(previous_name + "~");
@@ -769,7 +774,7 @@ std::string IdentificationDataAdapter::legacyIdentifier(const ID::Run& run)
 ID::Run& IdentificationDataAdapter::unscoredRun(ID& data, const std::string& identifier)
 {
   auto& run = data.getRun(identifier);
-  if (! run.getPrimaryScore()) return run;
+  if (! run.getPrimaryScore() || legacyScoreType(run.getScoreDefinition(*run.getPrimaryScore())).empty()) return run;
   const auto legacy = legacyIdentifier(run);
   const auto settings_of = [](const ID::Run& item) {
     auto settings = item.getSettings();
@@ -1108,6 +1113,10 @@ double IdentificationDataAdapter::legacyScore(const PeptideIdentification& item,
   invalid(message + ". Identification data (and its format .idparquet) holds finite scores only; remove such hits, or write idXML.");
 }
 
+const std::string IdentificationDataAdapter::UNNAMED_SCORE = "unnamed score";
+std::string IdentificationDataAdapter::legacyScoreType(const ID::ScoreDefinition& definition)
+{ return definition.name == UNNAMED_SCORE ? "" : definition.name; }
+
 StringList IdentificationDataAdapter::legacyFiles(const ID::Run& run)
 {
   StringList files;
@@ -1255,7 +1264,7 @@ IdentificationDataAdapter::LegacyResult IdentificationDataAdapter::toLegacy(cons
     item.setIdentifier(exported.identifier);
     if (primary)
     {
-      item.setScoreType(run.getScoreDefinition(*primary).name);
+      item.setScoreType(legacyScoreType(run.getScoreDefinition(*primary)));
       item.setHigherScoreBetter(run.getScoreDefinition(*primary).higher_better);
     }
     // the score type of an identification without hits in a run of another score (see importLegacy())

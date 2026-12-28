@@ -89,7 +89,8 @@ public:
     protein run instead (a run of its own would declare a score that the one score schema of the data rejects); its
     score type stays metadata of the identification ("identification:legacy_score_type",
     "identification:legacy_higher_score_better"), which export restores while it has no matches. Only identifications
-    with hits declare scores, so the run of a protein run without hits is scoreless.
+    with hits declare scores, so the run of a protein run without hits is scoreless. Hits without a score type, as several
+    tools of OpenMS 3.6 wrote them, keep their scores under the name @ref UNNAMED_SCORE.
   */
   static ImportResult importLegacy(const std::vector<ProteinIdentification>& proteins, const PeptideIdentificationList& peptides);
   /// Convenience import without the optional legacy-order mapping.
@@ -165,9 +166,9 @@ public:
     A legacy peptide identification has a score type even without hits. Import gives peptide identifications whose
     score type is not the first one of their protein run a run of their own, which export writes into that protein run
     (except for identifications without hits of a score type that no identification with hits has, see importLegacy()).
-    This is the run that import makes for an empty score type: the run @p identifier itself if it has no primary score,
-    else a run without scores that has its legacy protein run, settings, sources and databases and is an input of its
-    inference results (an existing one, or a new one).
+    This is the run that import makes for an empty score type: the run @p identifier itself if it has no primary score
+    or one without a legacy score type (@ref UNNAMED_SCORE), else a run without scores that has its legacy protein run,
+    settings, sources and databases and is an input of its inference results (an existing one, or a new one).
   */
   static IdentificationData::Run& unscoredRun(IdentificationData& data, const std::string& identifier);
   /**
@@ -263,6 +264,11 @@ public:
     finite scores only (NaN is the missing value of its score columns)
   */
   static double legacyScore(const PeptideIdentification& item, const PeptideHit& hit);
+  /// The name of the score of legacy hits without a score type. Export writes an empty score type for it, but for
+  /// oligonucleotide and compound runs the name (see IdentificationDataConverter::exportIDs()).
+  static const std::string UNNAMED_SCORE;
+  /// The legacy score type of a score: its name, or empty for @ref UNNAMED_SCORE
+  static std::string legacyScoreType(const IdentificationData::ScoreDefinition& definition);
   /// The legacy file list of @p run: the paths of its sources that name a file, in order.
   static StringList legacyFiles(const IdentificationData::Run& run);
   //@}

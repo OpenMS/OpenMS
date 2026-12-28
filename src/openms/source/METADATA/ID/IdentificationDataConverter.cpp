@@ -53,6 +53,25 @@ namespace
     const auto& value = metadata.getMetaValue(name);
     if (value.valueType() == DataValue::STRING_VALUE && value.toString() == restored) metadata.removeMetaValue(name);
   }
+  /// Whether @p hit is one of AccurateMassSearch of OpenMS 3.6: a compound without a sequence and without the meta values
+  /// "molecule_type" and "label", named by the database entries in "identifier"
+  bool isUnlabeledCompound(const PeptideHit& hit)
+  { return hit.getSequence().empty() && hit.metaValueExists("identifier") && ! hit.metaValueExists("molecule_type"); }
+  /// The database entries that AccurateMassSearch lists for a hit (meta value "identifier")
+  StringList compoundIdentifiers(const PeptideHit& hit)
+  {
+    if (! hit.metaValueExists("identifier")) return {};
+    const auto& value = hit.getMetaValue("identifier");
+    return value.valueType() == DataValue::STRING_LIST ? value.toStringList() : StringList {value.toString()};
+  }
+  /// Whether peptide identifications include hits that are no peptides, so that the peptide import cannot hold them
+  bool hasOtherMolecules(const PeptideIdentificationList& peptides)
+  {
+    return std::any_of(peptides.begin(), peptides.end(), [](const auto& query) {
+      return std::any_of(query.getHits().begin(), query.getHits().end(),
+                         [](const auto& hit) { return hit.metaValueExists("molecule_type") || isUnlabeledCompound(hit); });
+    });
+  }
   /**
     The molecule details of a compound hit in the convention of AccurateMassSearch, which OpenMS 3.6 also wrote for compound
     runs: name, formula and adduct are the meta values "description", "chemical_formula" and "adduct". They fill the details
@@ -65,12 +84,7 @@ namespace
   */
   void importCompoundMetaValues(const PeptideHit& hit, ID::MatchData& match)
   {
-    Size entries = match.details.value_or_default().identifiers.size();
-    if (hit.metaValueExists("identifier"))
-    {
-      const auto& value = hit.getMetaValue("identifier");
-      entries = std::max(entries, value.valueType() == DataValue::STRING_LIST ? value.toStringList().size() : Size(1));
-    }
+    const Size entries = std::max(match.details.value_or_default().identifiers.size(), compoundIdentifiers(hit).size());
     if (entries <= 1 && ! hit.metaValueExists("identification:name") && hit.metaValueExists("description"))
     {
       const auto& value = hit.getMetaValue("description");
@@ -115,7 +129,7 @@ namespace
       if (! processing.emplace(protein.getIdentifier(), &protein).second) invalid("Duplicate input run identifier");
     std::map<std::pair<std::string, ID::MoleculeKind>, ID::Run*> runs;
     const auto hit_kind = [](const PeptideHit& hit) {
-      if (! hit.metaValueExists("molecule_type")) return ID::MoleculeKind::PEPTIDE;
+      if (! hit.metaValueExists("molecule_type")) return isUnlabeledCompound(hit) ? ID::MoleculeKind::COMPOUND : ID::MoleculeKind::PEPTIDE;
       const auto value = hit.getMetaValue("molecule_type").toString();
       if (value == "RNA") return ID::MoleculeKind::OLIGONUCLEOTIDE;
       if (value == "compound") return ID::MoleculeKind::COMPOUND;
@@ -123,8 +137,12 @@ namespace
     };
     // The kind and the score type of a run are those of its first identification with hits: one without hits scores nothing.
     using RunKey = std::pair<std::string, ID::MoleculeKind>;
-    const auto score_type_of
-      = [](const auto& item) { return std::make_pair(item.getScoreType(), item.getScoreType().empty() || item.isHigherScoreBetter()); };
+    // (hits with a molecule type but without a score type are those of a run without scores, as exportIDs() writes them)
+    const auto score_type_of = [](const auto& item) {
+      const bool unnamed = item.getScoreType().empty() && ! item.getHits().front().metaValueExists("molecule_type");
+      const std::string name = unnamed ? Adapter::UNNAMED_SCORE : item.getScoreType();
+      return std::make_pair(name, name.empty() || item.isHigherScoreBetter());
+    };
     std::map<std::string, ID::MoleculeKind> kinds;
     std::map<RunKey, std::pair<std::string, bool>> score_types;
     for (const auto& item : peptides)
@@ -220,8 +238,11 @@ namespace
         if (kind == ID::MoleculeKind::PEPTIDE) match.representation = hit.getSequence().toString();
         else
         {
-          if (! hit.metaValueExists("label")) invalid("RNA/compound idXML identification has no label");
-          match.representation = hit.getMetaValue("label").toString();
+          if (hit.metaValueExists("label")) match.representation = hit.getMetaValue("label").toString();
+          else if (isUnlabeledCompound(hit) && ! compoundIdentifiers(hit).empty())
+            match.representation = compoundIdentifiers(hit).front(); // as AccurateMassSearch names it now
+          else
+            invalid("RNA/compound idXML identification has no label");
           match.encoding = kind == ID::MoleculeKind::OLIGONUCLEOTIDE ? ID::Encoding::NA_SEQUENCE : ID::Encoding::DATABASE_ID;
           if (hit.metaValueExists("identification:encoding"))
             match.encoding = static_cast<ID::Encoding>(static_cast<int>(hit.getMetaValue("identification:encoding")));
@@ -306,10 +327,7 @@ namespace
   Adapter::FeatureImportResult importLocations(const std::vector<ProteinIdentification>& proteins, const PeptideIdentificationList& queries,
                                                std::vector<Adapter::FeatureAssociation> associations)
   {
-    const bool generic = std::any_of(queries.begin(), queries.end(), [](const auto& query) {
-      return std::any_of(query.getHits().begin(), query.getHits().end(), [](const auto& hit) { return hit.metaValueExists("molecule_type"); });
-    });
-    if (! generic) return Adapter::importLegacyMap(proteins, queries, std::move(associations));
+    if (! hasOtherMolecules(queries)) return Adapter::importLegacyMap(proteins, queries, std::move(associations));
     auto imported = importGeneric(proteins, queries);
     for (Size i = 0; i < associations.size(); ++i)
     {
@@ -322,22 +340,20 @@ namespace
     return Adapter::FeatureImportResult {std::move(imported.data), std::move(associations)};
   }
 
-  /// Replace the links of the features of @p map (and their subordinates) by the associations
+  /// Replace the links of the features of @p map (and their subordinates) by the associations; an invalid path throws
+  /// before anything changes
   template<class Map>
   void applyLinks(Map& map, const std::vector<Adapter::FeatureAssociation>& associations)
   {
-    const auto clear = [&](const auto& self, auto& feature) -> void {
-      feature.getIDMatches().clear();
-      feature.getIDQueries().clear();
-      if constexpr (std::is_same_v<std::remove_cvref_t<decltype(feature)>, Feature>)
-        for (auto& child : feature.getSubordinates())
-          self(self, child);
-    };
-    for (auto& feature : map)
-      clear(clear, feature);
+    std::vector<BaseFeature*> features;
+    features.reserve(associations.size());
     for (const auto& association : associations)
     {
-      if (association.unassigned) continue;
+      if (association.unassigned)
+      {
+        features.push_back(nullptr);
+        continue;
+      }
       if (association.feature_path.empty() || association.feature_path[0] >= map.size()) invalid("Invalid feature association path");
       auto* feature = &map[association.feature_path[0]];
       if constexpr (std::is_same_v<Map, FeatureMap>)
@@ -350,9 +366,23 @@ namespace
       }
       else if (association.feature_path.size() != 1)
         invalid("Invalid consensus association path");
-      feature->addIDQuery(association.query);
-      for (auto match : association.matches)
-        feature->addIDMatch({association.query.run_uuid, match});
+      features.push_back(feature);
+    }
+    const auto clear = [&](const auto& self, auto& feature) -> void {
+      feature.getIDMatches().clear();
+      feature.getIDQueries().clear();
+      if constexpr (std::is_same_v<std::remove_cvref_t<decltype(feature)>, Feature>)
+        for (auto& child : feature.getSubordinates())
+          self(self, child);
+    };
+    for (auto& feature : map)
+      clear(clear, feature);
+    for (Size i = 0; i < associations.size(); ++i)
+    {
+      if (features[i] == nullptr) continue;
+      features[i]->addIDQuery(associations[i].query);
+      for (auto match : associations[i].matches)
+        features[i]->addIDMatch({associations[i].query.run_uuid, match});
     }
   }
 
@@ -399,10 +429,7 @@ namespace
 } // namespace
 void IdentificationDataConverter::importIDs(ID& data, const std::vector<ProteinIdentification>& proteins, const PeptideIdentificationList& peptides)
 {
-  const bool generic = std::any_of(peptides.begin(), peptides.end(), [](const auto& query) {
-    return std::any_of(query.getHits().begin(), query.getHits().end(), [](const auto& hit) { return hit.metaValueExists("molecule_type"); });
-  });
-  auto imported = generic ? importGeneric(proteins, peptides).data : Adapter::fromLegacy(proteins, peptides);
+  auto imported = hasOtherMolecules(peptides) ? importGeneric(proteins, peptides).data : Adapter::fromLegacy(proteins, peptides);
   // Into an empty dataset, the import is the result: merging would copy it.
   if (data.empty()) data.swap(imported);
   else data.merge(imported);
@@ -450,6 +477,12 @@ std::vector<std::string> IdentificationDataConverter::exportIDs(const ID& data,
         || std::any_of(inference.inputs.begin(), inference.inputs.end(), [](const auto& input) { return input.score.has_value(); }))
       loss("Legacy export of oligonucleotide or compound runs cannot retain the score definitions of the inference result " + inference.identifier);
   }
+  // Hits with a molecule type but without a score type are those of a run without scores (see importGeneric()), so the
+  // unnamed score of an oligonucleotide or compound run is exported by its name.
+  const auto score_type = [](const ID::Run& run) {
+    const auto& definition = run.getScoreDefinition(*run.getPrimaryScore());
+    return run.getMoleculeKind() == ID::MoleculeKind::PEPTIDE ? Adapter::legacyScoreType(definition) : definition.name;
+  };
   std::vector<ProteinIdentification> added_proteins;
   PeptideIdentificationList added_peptides;
   for (const auto& run : data.getRuns())
@@ -466,7 +499,7 @@ std::vector<std::string> IdentificationDataConverter::exportIDs(const ID& data,
     // unless the run records another one (see IdentificationDataAdapter::settingsToLegacy())
     if (run.getPrimaryScore() && ! Adapter::recordsLegacyProteinScoreType(run))
     {
-      processing.setScoreType(run.getScoreDefinition(*run.getPrimaryScore()).name);
+      processing.setScoreType(score_type(run));
       processing.setHigherScoreBetter(run.getScoreDefinition(*run.getPrimaryScore()).higher_better);
     }
     std::vector<ProteinHit> database_sequences;
@@ -549,9 +582,8 @@ std::vector<std::string> IdentificationDataConverter::exportIDs(const ID& data,
         if (query.mz) item.setMZ(*query.mz);
         if (run.getPrimaryScore())
         {
-          const auto& definition = run.getScoreDefinition(*run.getPrimaryScore());
-          item.setScoreType(definition.name);
-          item.setHigherScoreBetter(definition.higher_better);
+          item.setScoreType(score_type(run));
+          item.setHigherScoreBetter(run.getScoreDefinition(*run.getPrimaryScore()).higher_better);
         }
         for (const auto& match : query.getMatches())
         {
@@ -705,10 +737,26 @@ namespace
       associations.push_back(std::move(association));
     }
     auto converted = importLocations(identifications.proteins, queries, std::move(associations));
-    auto updated = map;
-    updated.getIdentificationData() = std::move(converted.data);
-    applyLinks(updated, converted.associations);
-    map = std::move(updated);
+    applyLinks(map, converted.associations);
+    map.getIdentificationData() = std::move(converted.data);
+  }
+
+  template<class Map>
+  void importFileIdentifications(Map& map, const IdentificationDataConverter::MapPeptideIdentifications& identifications, const std::string& filename)
+  {
+    try
+    {
+      importIdentifications(map, identifications);
+    }
+    catch (const Exception::IncompatibleScores& e)
+    {
+      throw Exception::IncompatibleScores(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                          "'" + filename + "' has identifications with different scores. " + e.getReason());
+    }
+    catch (const Exception::BaseException& e)
+    {
+      throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename, std::string("The identifications cannot be loaded: ") + e.what());
+    }
   }
 } // namespace
 
@@ -720,6 +768,10 @@ void IdentificationDataConverter::importMapIdentifications(FeatureMap& map, cons
 { importIdentifications(map, identifications); }
 void IdentificationDataConverter::importMapIdentifications(ConsensusMap& map, const MapPeptideIdentifications& identifications)
 { importIdentifications(map, identifications); }
+void IdentificationDataConverter::importMapIdentifications(FeatureMap& map, const MapPeptideIdentifications& identifications, const std::string& filename)
+{ importFileIdentifications(map, identifications, filename); }
+void IdentificationDataConverter::importMapIdentifications(ConsensusMap& map, const MapPeptideIdentifications& identifications, const std::string& filename)
+{ importFileIdentifications(map, identifications, filename); }
 
 namespace
 {

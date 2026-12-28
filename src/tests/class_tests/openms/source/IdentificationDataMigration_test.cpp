@@ -4,15 +4,19 @@
 // $Authors: Timo Sachsenberg $
 #include <OpenMS/CONCEPT/ClassTest.h>
 #include <OpenMS/CHEMISTRY/EmpiricalFormula.h>
+#include <OpenMS/FORMAT/ConsensusXMLFile.h>
 #include <OpenMS/FORMAT/FeatureXMLFile.h>
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/FORMAT/MzTabM.h>
+#include <OpenMS/KERNEL/ConsensusMap.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
 #include <OpenMS/METADATA/ID/IdentificationData.h>
+#include <OpenMS/METADATA/ID/IdentificationDataAdapter.h>
 #include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/test_config.h>
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <iterator>
 #include <map>
 #include <set>
@@ -437,6 +441,131 @@ START_SECTION(([EXTRA] compound featureXML of OpenMS 3.6 (from MzTabMFile_input_
   TEST_EQUAL(migrated_evidence.size(), 312)
   TEST_TRUE(migrated_evidence == native_evidence)
   TEST_EQUAL(std::get<1>(*migrated_evidence.begin()).empty(), false)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] feature and consensus maps of OpenMS 3.6 without a score type load))
+{
+  // Many tools of OpenMS 3.6 wrote hits without a score type. They keep their scores, and export restores the empty type.
+  FeatureMap map;
+  FeatureXMLFile().load(OPENMS_GET_TEST_DATA_PATH("IdentificationDataMigration36_IDMapper_1_output.featureXML"), map);
+  ABORT_IF(map.size() != 1 || map.getIdentificationData().getRuns().size() != 1)
+  const auto& run = map.getIdentificationData().getRuns().front();
+  TEST_TRUE(run.getMoleculeKind() == ID::MoleculeKind::PEPTIDE)
+  TEST_EQUAL(run.getScoreDefinitions().size(), 1)
+  TEST_EQUAL(run.getScoreDefinitions().front().name, IdentificationDataAdapter::UNNAMED_SCORE)
+  TEST_TRUE(run.getScoreDefinitions().front().higher_better)
+  TEST_EQUAL(run.getNumberOfMatches(), 10)
+  TEST_EQUAL(map[0].getIDMatches().size(), 8)
+  const auto ids = IdentificationDataConverter::exportMapIdentifications(map);
+  TEST_EQUAL(ids.unassigned.size(), 2)
+  ABORT_IF(ids.at({0}).size() != 8)
+  std::string sequences;
+  for (const auto& peptide : ids.at({0}))
+  {
+    TEST_EQUAL(peptide.getScoreType(), "")
+    TEST_TRUE(peptide.isHigherScoreBetter())
+    TEST_REAL_SIMILAR(peptide.getSignificanceThreshold(), 31.8621)
+    ABORT_IF(peptide.getHits().size() != 1)
+    TEST_REAL_SIMILAR(peptide.getHits()[0].getScore(), 35)
+    sequences += peptide.getHits()[0].getSequence().toString();
+  }
+  TEST_EQUAL(sequences, "AKCDEFHI") // in the order of the file
+
+  ConsensusMap consensus;
+  ConsensusXMLFile().load(OPENMS_GET_TEST_DATA_PATH("IdentificationDataMigration36_ProteinQuantifier_input.consensusXML"), consensus);
+  TEST_EQUAL(consensus.size(), 4)
+  const auto consensus_ids = IdentificationDataConverter::exportMapIdentifications(consensus);
+  ABORT_IF(consensus_ids.proteins.size() != 1 || consensus_ids.at({3}).size() != 1)
+  TEST_EQUAL(consensus_ids.at({3})[0].getScoreType(), "")
+  TEST_REAL_SIMILAR(consensus_ids.at({3})[0].getHits()[0].getScore(), 1)
+  // the score type of the proteins is another one
+  TEST_EQUAL(consensus_ids.proteins[0].getScoreType(), "Posterior Probability")
+  TEST_REAL_SIMILAR(consensus_ids.proteins[0].getHits()[0].getScore(), 0.9097144245)
+
+  // through the XML and the native format; the reader of featureXML names the runs of a file itself
+  const auto unnamed = [](PeptideIdentificationList peptides) {
+    for (auto& peptide : peptides) peptide.setIdentifier("");
+    return peptides;
+  };
+  const auto xml = temporary(".featureXML");
+  FeatureXMLFile().store(xml, map);
+  const auto parquet = temporary(".featureparquet");
+  FileHandler().storeFeatures(parquet, map, {FileTypes::FEATUREPARQUET});
+  for (const auto& path : {xml, parquet})
+  {
+    FeatureMap loaded;
+    FileHandler().loadFeatures(path, loaded, {FileTypes::FEATUREXML, FileTypes::FEATUREPARQUET});
+    const auto loaded_ids = IdentificationDataConverter::exportMapIdentifications(loaded);
+    TEST_TRUE(unnamed(loaded_ids.at({0})) == unnamed(ids.at({0})))
+    TEST_TRUE(unnamed(loaded_ids.unassigned) == unnamed(ids.unassigned))
+  }
+}
+END_SECTION
+
+START_SECTION(([EXTRA] compounds of AccurateMassSearch of OpenMS 3.6 without a molecule type load))
+{
+  FeatureMap map;
+  FeatureXMLFile().load(OPENMS_GET_TEST_DATA_PATH("IdentificationDataMigration36_AccurateMassSearch_2_output.featureXML"), map);
+  ABORT_IF(map.size() != 2 || map.getIdentificationData().getRuns().size() != 1)
+  const auto& run = map.getIdentificationData().getRuns().front();
+  TEST_TRUE(run.getMoleculeKind() == ID::MoleculeKind::COMPOUND)
+  TEST_EQUAL(run.getSettings().software, "AccurateMassSearch")
+  ABORT_IF(queries(run).empty() || queries(run).front()->getMatches().size() != 1)
+  const auto& first = queries(run).front()->getMatches().front();
+  TEST_EQUAL(first.representation, "b6db36a2-5130-11e9-8f91-784f43534648")
+  TEST_TRUE(first.encoding == ID::Encoding::DATABASE_ID)
+  TEST_EQUAL(first.charge, 1)
+  TEST_EQUAL(first.details.value_or_default().name, "Lenacil")
+  TEST_EQUAL(first.details.value_or_default().formula.value_or(""), "C13H18N2O2")
+  TEST_EQUAL(map[0].getIDMatches().size(), 1)
+
+  // once more through the XML format, now with the molecule type
+  const auto path = temporary(".featureXML");
+  FeatureXMLFile().store(path, map);
+  FeatureMap loaded;
+  FeatureXMLFile().load(path, loaded);
+  ABORT_IF(loaded.size() != map.size())
+  ABORT_IF(loaded.getIdentificationData().getRuns().size() != 1)
+  TEST_TRUE(loaded.getIdentificationData().getRuns().front().getMoleculeKind() == ID::MoleculeKind::COMPOUND)
+  TEST_EQUAL(loaded.getIdentificationData().getRuns().front().getScoreDefinitions().front().name, IdentificationDataAdapter::UNNAMED_SCORE)
+  const auto describe = [](const ID::Run& of, const ID::Match& match) {
+    const auto& details = match.details.value_or_default();
+    Compound result {match.representation, details.name, details.formula.value_or(""), match.getMetaValue("modifications").toString(), match.charge};
+    result.ppm = *of.getScores(match).at(0);
+    result.dalton = static_cast<double>(match.getMetaValue("mz_error_Da"));
+    return result;
+  };
+  const auto [different, first_difference] = compoundDifferences(linkedCompounds(map, describe), linkedCompounds(loaded, describe));
+  TEST_EQUAL(different, 0)
+  TEST_EQUAL(first_difference, "")
+}
+END_SECTION
+
+START_SECTION(([EXTRA] an error in the identifications of a map names the file))
+{
+  // identification data holds finite scores only
+  std::ifstream in(OPENMS_GET_TEST_DATA_PATH("IdentificationDataMigration36_IDMapper_1_output.featureXML"));
+  std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  const std::string hit = "<PeptideHit score=\"35\" sequence=\"K\"";
+  const auto position = text.find(hit);
+  ABORT_IF(position == std::string::npos)
+  text.replace(position, hit.size(), "<PeptideHit score=\"nan\" sequence=\"K\"");
+  const auto path = temporary(".featureXML");
+  std::ofstream(path) << text;
+  FeatureMap map;
+  std::string message;
+  try
+  {
+    FeatureXMLFile().load(path, map);
+  }
+  catch (const Exception::ParseError& e)
+  {
+    message = e.what();
+  }
+  TEST_TRUE(message.find(path) != std::string::npos)
+  TEST_TRUE(message.find("The identifications cannot be loaded") != std::string::npos)
+  TEST_TRUE(message.find("finite scores only") != std::string::npos)
 }
 END_SECTION
 

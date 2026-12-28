@@ -401,9 +401,11 @@ and other formats through strict export. Reading a bundle into protein and pepti
 tools do, is strict as well: if they cannot hold everything, the error lists what would be lost, and
 `IDFileConverter -allow_loss` converts the bundle without it.
 
-Import needs the score type of every peptide identification with hits, because it names the primary
-score of the run; identifications without one (e.g. a hand-written idXML file) are rejected. TOPPView
-loads identification files through this import and reports such a file as not loadable.
+The score type of the peptide identifications names the primary score of the run. Hits without a score
+type (e.g. of Digestor, or in many feature and consensus maps of OpenMS 3.6) get the score name
+`unnamed score`; export writes an empty score type again (for RNA and compounds, the name). Feature maps that AccurateMassSearch of
+OpenMS 3.6 annotated have hits without a sequence and without a `molecule_type`, which name their
+compounds in the meta value `identifier`: they are imported as compounds.
 
 TOPP tools using the owning model: IDMerger merges native bundles (its options `add_to`, `pepxml_protxml` and
 `merge_proteins_add_PSMs` work on peptide identifications), and MapAlignerIdentification aligns them; NucleicAcidSearchEngine writes its digest and results as native
@@ -481,4 +483,5 @@ example by an Arrow patch) are stored by writing a new bundle. Arbitrary non-UTF
 
 Scores are finite numbers; NaN stands for a missing value in the score columns. A legacy hit with a NaN or
 infinite score cannot be imported or stored as `.idparquet`: the error names its spectrum and hit. Remove such
-hits first, or keep the idXML file.
+hits first, or keep the idXML file. A featureXML or consensusXML file with such a hit cannot be loaded: the
+identifications of a map are always imported. The error names the file as well.
