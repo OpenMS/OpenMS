@@ -369,11 +369,6 @@ namespace OpenMS::OpenDIA
     grid_lanes_[lane_index].cell_rts.push_back(rt);
     grid_lanes_[lane_index].cell_ids.push_back(cell.id);
 
-    // Pack m/z-sorted cells into a bounded batch so one worker team handles several scans.
-    if (!batch_cells_.empty() && (batch_cells_.size() >= MAX_BATCH_CELLS || grid_points_.size() >= MAX_BATCH_POINTS))
-    {
-      flushBatch_();
-    }
     const auto t_points = std::chrono::steady_clock::now();
     cell.point_begin = grid_points_.size();
     // Copy in parallel by peak index (a diaPASEF frame has millions of points), then drop the rare unusable points.
@@ -408,7 +403,8 @@ namespace OpenMS::OpenDIA
     }
     cell.point_end = grid_points_.size();
     points_s_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - t_points).count();
-    // The points are sorted by m/z per cell in flushBatch_, cells in parallel.
+    // Cells form a bounded batch, so one worker team handles several scans. flushBatch_ sorts the points of each cell by
+    // m/z, cells in parallel.
     batch_cells_.push_back(cell);
     if (batch_cells_.size() >= MAX_BATCH_CELLS || grid_points_.size() >= MAX_BATCH_POINTS)
     {
@@ -458,14 +454,19 @@ namespace OpenMS::OpenDIA
     const std::size_t first_chunk = lane.chunks.size();
     lane.chunks.resize(first_chunk + chunk_count);
     lane.timed_chunks = first_chunk + timed_chunks;
-    for (std::size_t index = 0; index < chunk_count; ++index)
+    // Members [first, last) of a chunk.
+    const auto memberRange = [&](std::size_t index)
     {
       const bool is_timed = index < timed_chunks;
       const std::size_t first = is_timed ? index * CANDIDATES_PER_CHUNK : timed + (index - timed_chunks) * CANDIDATES_PER_CHUNK;
-      const std::size_t last = std::min(is_timed ? timed : members.size(), first + CANDIDATES_PER_CHUNK);
+      return std::make_pair(first, std::min(is_timed ? timed : members.size(), first + CANDIDATES_PER_CHUNK));
+    };
+    for (std::size_t index = 0; index < chunk_count; ++index)
+    {
+      const auto [first, last] = memberRange(index);
       std::size_t query_count = 0;
       for (std::size_t m = first; m < last; ++m)
-        query_count += ms1 ? 3 : candidate_query_offsets_[members[m] + 1] - candidate_query_offsets_[members[m]];
+        query_count += ms1 ? MS1_ISOTOPES : candidate_query_offsets_[members[m] + 1] - candidate_query_offsets_[members[m]];
       lane.chunks[first_chunk + index].queries.reserve(query_count);
     }
     const auto signed_chunks = static_cast<std::ptrdiff_t>(chunk_count);
@@ -476,8 +477,7 @@ namespace OpenMS::OpenDIA
     {
       const std::size_t index = static_cast<std::size_t>(k);
       const bool is_timed = index < timed_chunks;
-      const std::size_t first = is_timed ? index * CANDIDATES_PER_CHUNK : timed + (index - timed_chunks) * CANDIDATES_PER_CHUNK;
-      const std::size_t last = std::min(is_timed ? timed : members.size(), first + CANDIDATES_PER_CHUNK);
+      const auto [first, last] = memberRange(index);
       Chunk& chunk = lane.chunks[first_chunk + index];
       constexpr double inf = std::numeric_limits<double>::infinity();
       chunk.first_rt = inf;
@@ -512,9 +512,9 @@ namespace OpenMS::OpenDIA
         }
         for (std::size_t q = begin; q < end; ++q)
         {
-          const double mz = fragment_mz_[q];
-          lane_query.low_mz = mz - halfWidth_(mz);
-          lane_query.high_mz = mz + halfWidth_(mz);
+          const double mz = fragment_mz_[q], half = halfWidth_(mz);
+          lane_query.low_mz = mz - half;
+          lane_query.high_mz = mz + half;
           lane_query.slot = static_cast<std::uint16_t>(q - begin);
           chunk.queries.push_back(lane_query);
         }
@@ -920,14 +920,12 @@ namespace OpenMS::OpenDIA
         for (auto it = first; it != last; ++it) scans.push_back({*it, {0.0f, 0.0f, 0.0f}});
         if (!scans.empty())
         {
-          const std::uint32_t first_id = lane.cell_ids[static_cast<std::size_t>(first - lane.cell_rts.begin())];
+          const auto ids_begin = lane.cell_ids.begin() + (first - lane.cell_rts.begin()), ids_end = ids_begin + (last - first);
           for (const Entry& entry : entries)
           {
             if (entry.slot < fragments) continue;
-            const auto id = std::lower_bound(lane.cell_ids.begin(), lane.cell_ids.end(), entry.cell);
-            if (id == lane.cell_ids.end() || *id != entry.cell || entry.cell < first_id) continue;
-            const std::size_t s = static_cast<std::size_t>(id - lane.cell_ids.begin()) - static_cast<std::size_t>(first - lane.cell_rts.begin());
-            if (s < scans.size()) scans[s].second[entry.slot - fragments] += entry.intensity;
+            const auto id = std::lower_bound(ids_begin, ids_end, entry.cell);
+            if (id != ids_end && *id == entry.cell) scans[static_cast<std::size_t>(id - ids_begin)].second[entry.slot - fragments] += entry.intensity;
           }
           double best = std::numeric_limits<double>::infinity();
           std::vector<double> x, y;

@@ -2504,7 +2504,6 @@ namespace OpenMS::OpenDIA
     result.features.assign(n * d, 0.0f);
     double noise = 1.0;
     {
-      // Median of the nonzero central areas of library fragments over all windows (FragmentGrid::noiseLevel()).
       std::vector<double> v;
       for (std::size_t i = 0; i < n; ++i)
       {

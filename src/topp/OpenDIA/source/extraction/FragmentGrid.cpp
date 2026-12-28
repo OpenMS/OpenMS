@@ -150,15 +150,6 @@ namespace OpenMS::OpenDIA
     return {toFloat(d_all), toFloat(d_search), toFloat(lib_all)};
   }
 
-  double FragmentGrid::noiseLevel(const std::vector<InterferenceResolver::Window>& windows, const std::vector<InterferenceResolver::Precursor>& precursors)
-  {
-    std::vector<double> v;
-    for (const auto& w : windows)
-      for (std::size_t f = 0; f < K; ++f)
-        if (w.core_area[f] > 0.0 && precursors[w.precursor].library[f] > 0.0) v.push_back(w.core_area[f]);
-    return noiseLevel(v);
-  }
-
   double FragmentGrid::noiseLevel(std::vector<double>& v)
   {
     return v.empty() ? 1.0 : medianInPlace(v);
