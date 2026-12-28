@@ -85,7 +85,9 @@ namespace
         winners at q <= 0.2 are the claimants of the claim competition. The survey uses the spectrum cache of the run.</li>
     <li><b>Search candidate peaks.</b> The calibrated library is searched in the DIA data. Native-scan chromatograms
         are used to find candidate peaks, retaining the strongest candidate windows for each precursor and its decoy.
-        Candidate selection is performed using the calibrated m/z and mobility coordinates and the refined RT. This is
+        Candidate selection is performed using the calibrated m/z and mobility coordinates and the refined RT. With the
+        default @p -extraction:max_peaks (0), each precursor then keeps at most its 16 best windows by a pre-score that
+        is fitted per run and pass on the claimants of the claim competition; without a valid fit, all windows are kept. This is
         the only full search of the run before the cross-run pass.</li>
     <li><b>Collect scoring evidence.</b> A second spectrum pass extracts fragment traces, apex b/y-ion evidence,
         fragment-grid evidence, precursor evidence and shared-signal interference features for each candidate window.</li>
