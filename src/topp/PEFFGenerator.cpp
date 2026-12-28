@@ -295,6 +295,7 @@ void buildTranscript_(Transcript& t, const map<string, string>& genome)
   if (it == genome.end())
   {
     throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                 "genome.at(t.seqid)",
                                  "contig '" + t.seqid + "' not found in genome FASTA");
   }
   const string& g = it->second;
@@ -304,14 +305,16 @@ void buildTranscript_(Transcript& t, const map<string, string>& genome)
     if (c.end > (Int)g.size())
     {
       throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                   "CDS segment " + t.seqid + ":" + String(c.start) + "-" + String(c.end) +
-                                   " exceeds contig length " + String(g.size()));
+                                   "c.end <= g.size()",
+                                   "CDS segment " + t.seqid + ":" + std::to_string(c.start) + "-" + std::to_string(c.end) +
+                                   " exceeds contig length " + std::to_string(g.size()));
     }
     s += g.substr(c.start - 1, c.end - c.start + 1);
   }
   if (t.strand == '-') s = reverseComplement_(s);
   t.cds_seq = s;
   t.protein = translate_(s);
+  if (!t.protein.empty() && t.protein.back() == '*') t.protein.pop_back(); // reference proteins exclude the stop codon
 }
 
 /// 0-based offset of genomic position in the CDS sequence, or -1 if outside all CDS segments
@@ -451,16 +454,14 @@ bool passesFilters_(const Variant& v, const string& gene,
   }
   if (!sig_filter.empty() && v.info.count("CLNSIG"))
   {
-    string clnsig = v.info.at("CLNSIG");
-    for (char& c : clnsig) if (c == '_') c = ' ';
+    // CLNSIG is a '/'-separated list (e.g. "Pathogenic/Likely_pathogenic"); match whole tokens
+    vector<string> tokens;
+    StringUtils::split(v.info.at("CLNSIG"), '/', tokens);
     bool hit = false;
-    for (const auto& s : sig_filter)
+    for (auto& tok : tokens)
     {
-      string needle = s;
-      for (char& c : needle) c = std::tolower(static_cast<unsigned char>(c));
-      string hay = clnsig;
-      for (char& c : hay) c = std::tolower(static_cast<unsigned char>(c));
-      if (hay.find(needle) != string::npos) { hit = true; break; }
+      for (char& c : tok) c = std::tolower(static_cast<unsigned char>(c));
+      if (sig_filter.count(tok) > 0) { hit = true; break; }
     }
     if (!hit) return false;
   }
@@ -489,7 +490,7 @@ protected:
     registerInputFile_("in_variants", "<file>", "", "Variants in VCF format (plain text; e.g. a ClinVar subset exported via E-utilities or a patient VCF).");
     registerOutputFile_("out", "<file>", "", "Output PEFF file.");
     registerStringList_("genes", "<list>", StringList(), "Restrict output to these gene names (matches GFF3 Name and VCF GENEINFO). Empty = all genes.", false);
-    registerStringList_("significance", "<list>", StringList(), "Keep only variants whose VCF CLNSIG contains one of these terms (e.g. 'Pathogenic', 'Likely pathogenic', 'Uncertain significance'). Empty = keep all.", false);
+    registerStringList_("significance", "<list>", StringList(), "Keep only variants whose VCF CLNSIG contains one of these terms as a whole '/'-separated token, case-insensitive (e.g. 'Pathogenic' 'Likely_pathogenic' 'Uncertain_significance'). Empty = keep all.", false);
     registerFlag_("include_synonymous", "Also annotate synonymous variants (as custom annotation; they do not change the protein sequence).");
     registerIntOption_("max_variants_per_protein", "<n>", 500, "Maximum number of variant annotations per protein entry (safety cap).", false, true);
     setMinInt_("max_variants_per_protein", 1);
@@ -501,26 +502,46 @@ protected:
     string in_annotation = getStringOption_("in_annotation");
     string in_variants = getStringOption_("in_variants");
     string out = getStringOption_("out");
-    set<string> genes_filter(getStringList_("genes").begin(), getStringList_("genes").end());
-    set<string> sig_filter(getStringList_("significance").begin(), getStringList_("significance").end());
+    // CLI passes list options as a single string; split on commas ourselves
+    const StringList genes_list = getStringList_("genes");
+    const StringList sig_list = getStringList_("significance");
+    set<string> genes_filter;
+    for (const auto& item : genes_list)
+    {
+      vector<string> parts;
+      StringUtils::split(item, ',', parts);
+      for (const auto& p : parts) if (!p.empty()) genes_filter.insert(p);
+    }
+    set<string> sig_filter;
+    for (const auto& item : sig_list)
+    {
+      vector<string> parts;
+      StringUtils::split(item, ',', parts);
+      for (auto p : parts)
+      {
+        if (p.empty()) continue;
+        for (char& c : p) c = std::tolower(static_cast<unsigned char>(c));
+        sig_filter.insert(p);
+      }
+    }
     bool include_syn = getFlag_("include_synonymous");
     Int max_var = getIntOption_("max_variants_per_protein");
 
-    writeLog_("Loading genome: " + in_genome);
+    writeLogInfo_("Loading genome: " + in_genome);
     map<string, string> genome;
     loadGenome_(in_genome, genome);
 
-    writeLog_("Loading annotation: " + in_annotation);
+    writeLogInfo_("Loading annotation: " + in_annotation);
     vector<Transcript> transcripts = loadTranscripts_(in_annotation);
     for (auto& t : transcripts) buildTranscript_(t, genome);
-    writeLog_("Built " + String(transcripts.size()) + " transcript CDS/protein sequences");
+    writeLogInfo_("Built " + std::to_string(transcripts.size()) + " transcript CDS/protein sequences");
 
     Size n_skipped_contig = 0, n_skipped_symbolic = 0;
-    writeLog_("Loading variants: " + in_variants);
+    writeLogInfo_("Loading variants: " + in_variants);
     vector<Variant> variants = loadVariants_(in_variants, genome, n_skipped_contig, n_skipped_symbolic);
-    writeLog_("Loaded " + String(variants.size()) + " variant alleles" +
-              (n_skipped_contig ? " (" + String(n_skipped_contig) + " skipped: unknown contig)" : "") +
-              (n_skipped_symbolic ? " (" + String(n_skipped_symbolic) + " skipped: symbolic/missing ALT)" : ""));
+    writeLogInfo_("Loaded " + std::to_string(variants.size()) + " variant alleles" +
+              (n_skipped_contig ? " (" + std::to_string(n_skipped_contig) + " skipped: unknown contig)" : "") +
+              (n_skipped_symbolic ? " (" + std::to_string(n_skipped_symbolic) + " skipped: symbolic/missing ALT)" : ""));
 
     // index transcripts by contig for fast lookup
     map<string, vector<size_t>> by_contig;
@@ -548,7 +569,7 @@ protected:
         string tag = v.info.count("CLNSIG") ? v.info.at("CLNSIG") : "";
         if (changes[ti].size() >= (size_t)max_var)
         {
-          writeLog_("Warning: variant cap (" + String(max_var) + ") reached for " + t.gene + "; dropping further variants");
+          writeLogInfo_("Warning: variant cap (" + std::to_string(max_var) + ") reached for " + t.gene + "; dropping further variants");
           break;
         }
         changes[ti].push_back(ch);
@@ -556,8 +577,8 @@ protected:
       }
     }
 
-    writeLog_("Projection summary: " + String(n_synonymous) + " synonymous, " +
-              String(n_not_in_cds) + " outside CDS / REF mismatch, " + String(n_filtered) + " filtered out");
+    writeLogInfo_("Projection summary: " + std::to_string(n_synonymous) + " synonymous, " +
+              std::to_string(n_not_in_cds) + " outside CDS / REF mismatch, " + std::to_string(n_filtered) + " filtered out");
 
     // emit PEFF
     PEFFDatabaseMetadata header;
@@ -598,7 +619,7 @@ protected:
     }
     header.number_of_entries = entries.size();
 
-    writeLog_("Writing " + String(entries.size()) + " PEFF entries to " + out);
+    writeLogInfo_("Writing " + std::to_string(entries.size()) + " PEFF entries to " + out);
     PEFFFile().store(out, entries, header);
     return EXECUTION_OK;
   }
