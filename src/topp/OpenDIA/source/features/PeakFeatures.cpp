@@ -468,6 +468,12 @@ namespace OpenMS::OpenDIA
             peak.peak_rank, std::log1p(peak.peaks_in_window)};
   }
 
+  const std::array<std::string, SIBLING_FEATURES>& siblingFeatureNames()
+  {
+    static const std::array<std::string, SIBLING_FEATURES> names = {"s_n", "s_co", "s_best", "s_best_d"};
+    return names;
+  }
+
   std::vector<float> siblingFeatures(const std::vector<std::uint32_t>& group, const std::vector<std::uint32_t>& precursor,
                                            const std::vector<double>& rt, const std::vector<float>& score,
                                            const std::vector<std::uint32_t>& group_precursors, float not_kept, double rt_tolerance)

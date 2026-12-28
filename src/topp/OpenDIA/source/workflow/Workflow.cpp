@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <workflow/Workflow.h>
+#include <common/Median.h>
 #include <common/Random.h>
 #include <common/ResidueLetters.h>
 #include <workflow/CrossRunRT.h>
@@ -27,12 +28,9 @@
 
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CONCEPT/Exception.h>
-#include <OpenMS/CONCEPT/LogStream.h>
-#include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/FORMAT/OPTIONS/PeakFileOptions.h>
 #include <OpenMS/SYSTEM/File.h>
-#include <OpenMS/SYSTEM/PathUtils.h>
 #include <OpenMS/SYSTEM/SysInfo.h>
 
 #include <algorithm>
@@ -41,10 +39,7 @@
 #include <chrono>
 #include <cmath>
 #include <exception>
-#include <filesystem>
 #include <limits>
-#include <fstream>
-#include <map>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -53,6 +48,7 @@
 #include <set>
 #include <sstream>
 #include <thread>
+#include <tuple>
 #include <unordered_set>
 
 #ifdef _OPENMP
@@ -695,11 +691,8 @@ namespace OpenMS::OpenDIA
       }
       void run()
       {
-        if (threads > 0) SysInfo::setOmpThreadsOfThisThread(threads);
-#ifdef _OPENMP
-        const int previous_omp_threads = threads > 0 && !SysInfo::ompThreadCountIsGlobal() ? omp_get_max_threads() : 0;
-        if (previous_omp_threads > 0) omp_set_num_threads(threads);
-#endif
+        std::optional<ThreadsOfThisThread> scope;
+        if (threads > 0) scope.emplace(threads);
         for (;;)
         {
           MSSpectrum s;
@@ -727,10 +720,6 @@ namespace OpenMS::OpenDIA
           }
           space.notify_all();
         }
-#ifdef _OPENMP
-        if (previous_omp_threads > 0) omp_set_num_threads(previous_omp_threads);
-#endif
-        if (threads > 0) SysInfo::setOmpThreadsOfThisThread(0);
       }
       Interfaces::IMSDataConsumer& inner;
       std::size_t capacity;
@@ -1157,6 +1146,15 @@ namespace OpenMS::OpenDIA
     }
   }
 
+  RunAnalysis::Log RunAnalysis::logTo_(RunResult& result) const
+  {
+    return [this, &result](const std::string& line)
+    {
+      result.log.push_back(line + memoryNote());
+      if (log_) log_(result.log.back());
+    };
+  }
+
   void RunAnalysis::closeCache_(const std::string& path)
   {
     // Called from a destructor: an error only loses the kept cache.
@@ -1215,11 +1213,10 @@ namespace OpenMS::OpenDIA
     // Calibrated: the library (predicted) fragments, which rank the precursors better than every b and y ion (D3, D7,
     // D8b: 0.4-2.0 % more DIA-NN precursors in the top 1.6M pairs). Uncalibrated: every b and y ion, so that the search
     // needs no fragment prediction.
-    const bool predicted = cal != nullptr;
-    const auto fragments = [&lib, cal, im, predicted](std::uint32_t pi, double& precursor_mz, double& precursor_im, std::vector<double>& out)
+    const auto fragments = [&lib, cal, im](std::uint32_t pi, double& precursor_mz, double& precursor_im, std::vector<double>& out)
     {
       const auto& p = lib.precursors[pi];
-      if (predicted)
+      if (cal != nullptr)
       {
         for (std::uint64_t i = lib.fragment_offset[pi]; i < lib.fragment_offset[pi + 1]; ++i) out.push_back(lib.fragments[i].product_mz);
         precursor_mz = p.mz;
@@ -1296,22 +1293,26 @@ namespace OpenMS::OpenDIA
       // The search chooses only from a pool larger than the panel. Otherwise its panel is the library panel without the
       // pairs it did not score, which narrows the RT spread fit (0010R: 130 s instead of 182 s tolerance, -30% IDs).
       const auto& pool = lib.search_pairs.empty() ? lib.calibration_pairs : lib.search_pairs;
+      // Searches the spectra for a panel (over a sample of the pool or all of it), and selects it if it has enough pairs.
+      const auto search_panel = [&](bool sample)
+      {
+        searched = panelSearch_(path, copt, say, sample).panel(copt.panel_targets);
+        say("Calibration: spectrum search panel=" + std::to_string(searched.size()) + " pairs");
+        if (searched.size() < CalibrationCollector::MIN_PAIRS) return false;
+        panel = &searched;
+        return true;
+      };
       if (options_.panel_search_first && pool.size() <= copt.panel_targets)
         say("Calibration: library panel, the search pool (" + std::to_string(pool.size()) + " pairs) fits in the panel");
       else if (options_.panel_search_first)
       {
         // A sample of the pool first (fast); the whole pool if its panel fails (a weak run has few found pairs).
         sampled = copt.search_pool > 0 && pool.size() > copt.search_pool;
-        searched = panelSearch_(path, copt, say, true).panel(copt.panel_targets);
-        say("Calibration: spectrum search panel=" + std::to_string(searched.size()) + " pairs");
-        if (searched.size() >= CalibrationCollector::MIN_PAIRS) panel = &searched;
-        else if (sampled)
+        if (!search_panel(true) && sampled)
         {
           say("Calibration: spectrum search sample has too few pairs; searching the whole pool");
           sampled = false;
-          searched = panelSearch_(path, copt, say, false).panel(copt.panel_targets);
-          say("Calibration: spectrum search panel=" + std::to_string(searched.size()) + " pairs");
-          if (searched.size() >= CalibrationCollector::MIN_PAIRS) panel = &searched;
+          search_panel(false);
         }
       }
       while (!calibrated)
@@ -1329,6 +1330,7 @@ namespace OpenMS::OpenDIA
         }
         catch (const std::runtime_error& error)
         {
+          const bool run_data = dynamic_cast<const RunDataError*>(&error) != nullptr; // the data of this run, not the call
           if (!window && options_.window_panel_targets > copt.panel_targets && retry_window)
           {
             say(std::string("Calibration: whole-run pass failed (") + error.what() + "); windowed pass with up to " +
@@ -1339,36 +1341,24 @@ namespace OpenMS::OpenDIA
           }
           // The library panel failed, also in its windowed pass (too few of its members in this run): a panel from the
           // run's own evidence, once, calibrated from the start.
-          if (searched.empty() && options_.panel_search && dynamic_cast<const RunDataError*>(&error) != nullptr)
+          if (searched.empty() && options_.panel_search && run_data)
           {
             say(std::string("Calibration: library panel failed (") + error.what() + "); spectrum search for a panel.");
             window.reset();
             copt = options_.calibration;
-            searched = panelSearch_(path, copt, say).panel(copt.panel_targets);
-            say("Calibration: spectrum search panel=" + std::to_string(searched.size()) + " pairs");
-            if (searched.size() >= CalibrationCollector::MIN_PAIRS)
-            {
-              panel = &searched;
-              continue;
-            }
+            if (search_panel(false)) continue;
           }
           // A sampled search panel can be too small to calibrate, which leaves the library panel selected. Search the
           // whole pool before retrying the library panel in that case.
-          if (sampled && dynamic_cast<const RunDataError*>(&error) != nullptr)
+          if (sampled && run_data)
           {
             say(std::string("Calibration: spectrum search panel of the pool sample failed (") + error.what() + "); spectrum search of the whole pool.");
             window.reset();
             copt = options_.calibration;
             sampled = false;
-            searched = panelSearch_(path, copt, say).panel(copt.panel_targets);
-            say("Calibration: spectrum search panel=" + std::to_string(searched.size()) + " pairs");
-            if (searched.size() >= CalibrationCollector::MIN_PAIRS)
-            {
-              panel = &searched;
-              continue;
-            }
+            if (search_panel(false)) continue;
           }
-          if (panel == &searched && dynamic_cast<const RunDataError*>(&error) != nullptr)
+          if (panel == &searched && run_data)
           {
             say(std::string("Calibration: spectrum search panel failed (") + error.what() + "); library panel.");
             window.reset();
@@ -1477,12 +1467,8 @@ namespace OpenMS::OpenDIA
   {
     RunResult result;
     result.run = path;
-    const auto say = [&](const std::string& line)
-    {
-      result.log.push_back(line + memoryNote());
-      if (log_) log_(result.log.back());
-    };
-    struct CacheScope { RunAnalysis& analysis; const std::string& path; ~CacheScope() { analysis.closeCache_(path); } } cache_scope{*this, path};
+    const Log say = logTo_(result);
+    const CacheScope cache_scope{*this, path};
     openCache_(path, say);
     calibrate_(path, result, say, std::chrono::steady_clock::now());
     auto surveyed = surveySearch_(path, result, say, false);
@@ -1581,25 +1567,9 @@ namespace OpenMS::OpenDIA
     return survey;
   }
 
-  RunResult RunAnalysis::run(const std::string& path)
+  std::pair<std::vector<double>, double> RunAnalysis::surveyRun_(const std::string& path, const RunResult& result, const Log& say,
+                                                                 std::vector<double>& claim_rank)
   {
-    RunResult result;
-    result.run = path;
-    const auto say = [&](const std::string& line)
-    {
-      result.log.push_back(line + memoryNote());
-      if (log_) log_(result.log.back());
-    };
-    const auto t_run = std::chrono::steady_clock::now();
-    struct CacheScope
-    {
-      RunAnalysis& analysis;
-      const std::string& path;
-      ~CacheScope() { analysis.closeCache_(path); }
-    } cache_scope{*this, path};
-    openCache_(path, say);
-    const auto anchors = calibrate_(path, result, say, t_run);
-    result.anchors = anchors;
     const auto survey_start = std::chrono::steady_clock::now();
     const auto survey = surveySearch_(path, result, say, true);
     const double survey_seconds = seconds(survey_start);
@@ -1611,9 +1581,7 @@ namespace OpenMS::OpenDIA
       pair_of[i] = lib.precursors[i].pair;
       pairs = std::max(pairs, pair_of[i] + 1);
     }
-    std::vector<double> pair_mass(pairs, 0.0);
-    for (std::size_t i = 0; i < lib.precursors.size(); ++i)
-      if (!lib.precursors[i].decoy) pair_mass[pair_of[i]] = (lib.precursors[i].mz - 1.007276) * lib.precursors[i].charge;
+    const std::vector<double> pair_mass = SurveyModel::pairMasses(lib, pair_of, pairs);
     std::vector<std::uint32_t> precursor;
     std::vector<float> x, s1;
     std::vector<double> apex;
@@ -1643,7 +1611,7 @@ namespace OpenMS::OpenDIA
     std::vector<std::size_t> train;
     std::vector<double> y;
     std::vector<std::uint32_t> folds;
-    std::vector<double> claim_rank(2 * lib.precursors.size(), std::numeric_limits<double>::quiet_NaN());
+    claim_rank.assign(2 * lib.precursors.size(), std::numeric_limits<double>::quiet_NaN());
     std::size_t target_hits = 0, decoy_hits = 0;
     const std::size_t stage1_precursors = std::count_if(survey.best.begin(), survey.best.end(), [](const auto& peak) { return peak.precursor != UINT32_MAX; });
     for (std::size_t k = 0; k < pairs; ++k)
@@ -1667,20 +1635,28 @@ namespace OpenMS::OpenDIA
     say("Run survey: stage1_precursors=" + std::to_string(stage1_precursors) + " stage2_rows=" + std::to_string(precursor.size()) +
         " stage2_pairs=" + std::to_string(pairs) + " hits_target=" + std::to_string(target_hits) + " hits_decoy=" + std::to_string(decoy_hits) +
         " training_ids=" + std::to_string(train.size()) + " survey_seconds=" + std::to_string(survey_seconds));
-    // One full search. The survey hits give the RT refinement (if there are sufficient hits) and the claim competition.
-    std::pair<std::vector<double>, double> refined{{}, result.calibration.tolerance_s};
     if (options_.rt_refine && train.size() >= options_.rt_refine_min_ids)
-      refined = refineRT_(train, y, folds, result.calibration.tolerance_s, "RT refine (run survey)", say);
-    if (refined.first.empty())
-    {
-      refined.second = result.calibration.tolerance_s;
-      say("RT refinement is not available. Search with the calibration RT map.");
-    }
+      return refineRT_(train, y, folds, result.calibration.tolerance_s, "RT refine (run survey)", say);
+    say("RT refinement is not available. Search with the calibration RT map.");
+    return {{}, result.calibration.tolerance_s};
+  }
+
+  RunResult RunAnalysis::run(const std::string& path)
+  {
+    RunResult result;
+    result.run = path;
+    const Log say = logTo_(result);
+    const auto t_run = std::chrono::steady_clock::now();
+    const CacheScope cache_scope{*this, path};
+    openCache_(path, say);
+    result.anchors = calibrate_(path, result, say, t_run);
+    // One full search. The survey hits give the RT refinement (if there are sufficient hits) and the claim competition.
+    std::vector<double> claim_rank;
+    std::tie(result.rt_correction, result.rt_tolerance_s) = surveyRun_(path, result, say, claim_rank);
     result.max_peaks = options_.max_peaks == 0 ? SURVEY_REFINE_PEAKS : options_.max_peaks;
     say("Candidate peaks: " + std::to_string(result.max_peaks));
-    result.rt_correction = refined.first;
-    result.rt_tolerance_s = refined.second;
-    searchAndScore_(path, result, anchors, refined.first, refined.second, say, t_run, &claim_rank, refined.first.empty() ? "calibrated" : "rt_refined");
+    searchAndScore_(path, result, result.anchors, result.rt_correction, result.rt_tolerance_s, say, t_run, &claim_rank,
+                    result.rt_correction.empty() ? "calibrated" : "rt_refined");
     finishRun_(path, result, say);
     return result;
   }
@@ -1780,18 +1756,9 @@ namespace OpenMS::OpenDIA
   bool RunAnalysis::crossRunPass(const std::string& path, RunResult& result, const CrossRunRT& cross)
   {
     const auto& lib = library_;
-    const auto say = [&](const std::string& line)
-    {
-      result.log.push_back(line + memoryNote());
-      if (log_) log_(result.log.back());
-    };
+    const Log say = logTo_(result);
     const auto t_run = std::chrono::steady_clock::now();
-    struct CacheScope
-    {
-      RunAnalysis& analysis;
-      const std::string& path;
-      ~CacheScope() { analysis.closeCache_(path); }
-    } cache_scope{*this, path};
+    const CacheScope cache_scope{*this, path};
     if (cross.targets == 0)
     {
       // The earlier result is kept: its final steps (deferred by the first pass) run on it now.
@@ -1897,11 +1864,6 @@ namespace OpenMS::OpenDIA
                                                                 const std::string& label, const Log& say)
   {
     auto& lib = library_;
-    if (train.size() < options_.rt_refine_min_ids)
-    {
-      say(label + ": skipped (" + std::to_string(train.size()) + " training IDs)");
-      return {};
-    }
     const RTRefineModel model(lib.precursors.size(), [&lib](std::size_t i) -> const std::string& { return lib.precursors[i].sequence; });
     const std::size_t dim = model.dimension();
     std::vector<double> x;
@@ -1918,40 +1880,27 @@ namespace OpenMS::OpenDIA
     }
     auto refine = fitRTRefine(x, dim, dense_train, y, folds);
     std::vector<double>().swap(x);
-    // Predict the full library with only one feature row resident at a time.
+    // Predict the full library with only one feature row resident at a time. The paired decoy of a training target gets the
+    // held-out model of that target's fold: the final model saw the target's apex, so it would treat the two members of
+    // the pair differently. All other precursors get the final model.
+    constexpr std::size_t NONE = std::numeric_limits<std::size_t>::max();
+    std::vector<std::size_t> trained_pair(lib.pairs, NONE);
+    for (std::size_t k = 0; k < train.size(); ++k) trained_pair[lib.precursors[train[k]].pair] = k;
     refine.correction.resize(lib.precursors.size());
     for (std::size_t i = 0; i < lib.precursors.size(); ++i)
     {
       const auto& p = lib.precursors[i];
+      const std::size_t k = p.decoy ? trained_pair[p.pair] : NONE;
       const auto f = model.features(p.sequence, p.charge, p.mz);
-      refine.correction[i] = refine.fit.predict(f.data());
+      refine.correction[i] = (k == NONE ? refine.fit : refine.fold_fits.at(folds[k])).predict(f.data());
     }
-    // Training targets get their cross-fitted prediction, so their own survey apex does not shift their RT. All
-    // other precursors get the final model, which never saw them either (paired decoys of training targets excepted).
+    // Training targets get their cross-fitted prediction, so their own survey apex does not shift their RT.
     for (std::size_t k = 0; k < train.size(); ++k) refine.correction[train[k]] = refine.out_of_fold[k];
-    // The paired decoy of a training target gets the held-out model of that target's fold. The final model saw the
-    // target's apex, so it would treat the two members of the pair differently.
-    {
-      constexpr std::size_t NONE = std::numeric_limits<std::size_t>::max();
-      std::vector<std::size_t> trained_pair(lib.pairs, NONE);
-      for (std::size_t k = 0; k < train.size(); ++k) trained_pair[lib.precursors[train[k]].pair] = k;
-      for (std::size_t i = 0; i < lib.precursors.size(); ++i)
-      {
-        const auto& p = lib.precursors[i];
-        if (!p.decoy || trained_pair[p.pair] == NONE) continue;
-        const auto f = model.features(p.sequence, p.charge, p.mz);
-        refine.correction[i] = refine.fold_fits.at(folds[trained_pair[p.pair]]).predict(f.data());
-      }
-    }
     const auto p95 = [](std::vector<double> v)
     {
       for (auto& e : v) e = std::abs(e);
       std::sort(v.begin(), v.end());
-      // Linear interpolation between order statistics (numpy's default quantile).
-      const double pos = 0.95 * static_cast<double>(v.size() - 1);
-      const std::size_t lo = static_cast<std::size_t>(pos);
-      const std::size_t hi = std::min(lo + 1, v.size() - 1);
-      return v[lo] + (pos - static_cast<double>(lo)) * (v[hi] - v[lo]);
+      return sortedQuantile(v, 0.95);
     };
     std::vector<double> residual(y.size());
     for (std::size_t r = 0; r < y.size(); ++r) residual[r] = y[r] - refine.out_of_fold[r];
@@ -2048,7 +1997,7 @@ namespace OpenMS::OpenDIA
       result.feature_names = runFeatureNames();
       if (claim_rank != nullptr)
         for (const char* s : InterferenceResolver::claimFeatureNames()) result.feature_names.emplace_back(s);
-      for (const char* nm : {"s_n", "s_co", "s_best", "s_best_d"}) result.feature_names.emplace_back(nm);
+      result.feature_names.insert(result.feature_names.end(), siblingFeatureNames().begin(), siblingFeatureNames().end());
       result.features.clear();
       say("Scoring: pass=" + std::string(pass) + " no candidates passed the population filter; run total seconds=" +
           std::to_string(seconds(t_run)));
@@ -2683,7 +2632,7 @@ namespace OpenMS::OpenDIA
         std::copy_n(sib.data() + i * S, S, f.data() + i * d2 + d);
         if (sib[i * S + 1] > 0.0f) (lib.precursors[prec[i]].decoy ? co_d : co_t) += 1;
       }
-      for (const char* nm : {"s_n", "s_co", "s_best", "s_best_d"}) result.feature_names.emplace_back(nm);
+      result.feature_names.insert(result.feature_names.end(), siblingFeatureNames().begin(), siblingFeatureNames().end());
       input.dimension = d2;
       // The rescoring starts from the first run: its seed positives are the first run's target winners at the GBM
       // positive q (out-of-fold scores, as the GBM positives), not the anchors. On a weak run (few anchors) a model that

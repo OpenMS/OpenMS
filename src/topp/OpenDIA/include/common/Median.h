@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 namespace OpenMS::OpenDIA
@@ -29,5 +30,14 @@ namespace OpenMS::OpenDIA
   inline double median(std::vector<double> values)
   {
     return medianInPlace(values);
+  }
+
+  /// Quantile @p f of sorted @p v with linear interpolation (numpy's default). NaN for an empty @p v.
+  inline double sortedQuantile(const std::vector<double>& v, double f)
+  {
+    if (v.empty()) return std::numeric_limits<double>::quiet_NaN();
+    const double pos = f * static_cast<double>(v.size() - 1);
+    const std::size_t lo = static_cast<std::size_t>(pos), hi = std::min(lo + 1, v.size() - 1);
+    return v[lo] + (pos - static_cast<double>(lo)) * (v[hi] - v[lo]);
   }
 }

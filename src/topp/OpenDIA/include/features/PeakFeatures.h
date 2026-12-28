@@ -202,6 +202,8 @@ namespace OpenMS::OpenDIA
 {
   /// Number of charge-state sibling features: s_n, s_co, s_best, s_best_d.
   constexpr std::size_t SIBLING_FEATURES = 4;
+  /// Column names of siblingFeatures().
+  const std::array<std::string, SIBLING_FEATURES>& siblingFeatureNames();
 
   /**
     @brief Charge-state sibling features per window.

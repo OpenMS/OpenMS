@@ -40,6 +40,9 @@ namespace OpenMS::OpenDIA::SurveyModel
   std::vector<float> stage2Features(const AnalysisLibrary& lib, std::uint32_t pi, const SearchPeak& s1, const SearchCandidate& s2,
                                     double rt_tolerance_s, double pair_mass);
 
+  /// Neutral mass of the target precursor of each of the @p pairs pairs, 0 without one. @p pair_of: pair of each library precursor.
+  std::vector<double> pairMasses(const AnalysisLibrary& lib, const std::vector<std::size_t>& pair_of, std::size_t pairs);
+
   /// Logistic regression by Newton steps (L2 @p l2 on the slopes): b[0] intercept, b[1..d] slopes. @p x is n x d (row
   /// major), @p y is 0 or 1. The same result for the same thread count.
   std::vector<double> fitLogistic(const std::vector<double>& x, const std::vector<double>& y, std::size_t d, double l2 = 1e-3, int steps = 25);

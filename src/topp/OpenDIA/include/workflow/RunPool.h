@@ -23,6 +23,20 @@ namespace OpenMS::OpenDIA
     std::string reason;
   };
 
+  /// Sets the OpenMP threads of the calling thread (regions without a num_threads clause use them) and restores the
+  /// previous number at the end of its scope.
+  class ThreadsOfThisThread
+  {
+  public:
+    explicit ThreadsOfThisThread(int threads);
+    ~ThreadsOfThisThread();
+    ThreadsOfThisThread(const ThreadsOfThisThread&) = delete;
+    ThreadsOfThisThread& operator=(const ThreadsOfThisThread&) = delete;
+
+  private:
+    int previous_ = 0;
+  };
+
   /**
     @brief Analyses the runs of one call, several at the same time if the cores and the memory of the job permit.
 
