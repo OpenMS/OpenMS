@@ -85,6 +85,27 @@ namespace OpenMS::OpenDIA
         const std::size_t i = 2 * std::size_t(precursor) + 1;
         return i < claim_rank.size() ? claim_rank[i] : std::numeric_limits<double>::quiet_NaN();
       }
+
+      /// Gauss-Jordan elimination with partial pivoting of the system [A | b] in @p a: afterwards x[i] = a[i][N] / a[i][i].
+      /// False if A is singular.
+      template <std::size_t N>
+      bool eliminate(double (&a)[N][N + 1])
+      {
+        for (std::size_t col = 0; col < N; ++col)
+        {
+          std::size_t pivot = col;
+          for (std::size_t r = col + 1; r < N; ++r) if (std::abs(a[r][col]) > std::abs(a[pivot][col])) pivot = r;
+          if (a[pivot][col] == 0.0) return false;
+          for (std::size_t j = 0; j <= N; ++j) std::swap(a[col][j], a[pivot][j]);
+          for (std::size_t r = 0; r < N; ++r)
+          {
+            if (r == col) continue;
+            const double factor = a[r][col] / a[col][col];
+            for (std::size_t j = col; j <= N; ++j) a[r][j] -= factor * a[col][j];
+          }
+        }
+        return true;
+      }
     }
 
     Fit fitLda(const std::vector<Candidate>& candidates, const std::vector<double>& claim_rank, double rt_tolerance_s)
@@ -148,26 +169,14 @@ namespace OpenMS::OpenDIA
         }
       const double beta2 = std::min(delta2, (sum_x4 / n - s_norm2) / n);
       out.shrinkage = delta2 > 0.0 ? std::max(0.0, beta2) / delta2 : 1.0;
-      // LDA direction: solve the shrunk covariance against the class mean difference (Gauss-Jordan, partial pivoting).
+      // LDA direction: solve the shrunk covariance against the class mean difference.
       double a[N_FEATURES][N_FEATURES + 1] {};
       for (std::size_t i = 0; i < N_FEATURES; ++i)
       {
         for (std::size_t j = 0; j < N_FEATURES; ++j) a[i][j] = (1.0 - out.shrinkage) * s[i][j] + (i == j ? out.shrinkage * mu : 0.0);
         a[i][N_FEATURES] = (mp[i] - mn[i]) / sd[i];
       }
-      for (std::size_t col = 0; col < N_FEATURES; ++col)
-      {
-        std::size_t pivot = col;
-        for (std::size_t r = col + 1; r < N_FEATURES; ++r) if (std::abs(a[r][col]) > std::abs(a[pivot][col])) pivot = r;
-        if (a[pivot][col] == 0.0) return out;
-        for (std::size_t j = 0; j <= N_FEATURES; ++j) std::swap(a[col][j], a[pivot][j]);
-        for (std::size_t r = 0; r < N_FEATURES; ++r)
-        {
-          if (r == col) continue;
-          const double factor = a[r][col] / a[col][col];
-          for (std::size_t j = col; j <= N_FEATURES; ++j) a[r][j] -= factor * a[col][j];
-        }
-      }
+      if (!eliminate(a)) return out;
       for (std::size_t i = 0; i < N_FEATURES; ++i) out.weights[i] = a[i][N_FEATURES] / a[i][i] / sd[i];
       out.valid = true;
       return out;
@@ -243,19 +252,7 @@ namespace OpenMS::OpenDIA
           }
         }
         for (std::size_t j = 0; j < P; ++j) h[j][j] += 1e-6, h[j][P] = g[j] + (j + 1 < P ? 1e-6 * w[j] : 0.0);
-        for (std::size_t col = 0; col < P; ++col)
-        {
-          std::size_t pivot = col;
-          for (std::size_t r = col + 1; r < P; ++r) if (std::abs(h[r][col]) > std::abs(h[pivot][col])) pivot = r;
-          if (h[pivot][col] == 0.0) return Fit {};
-          for (std::size_t j = 0; j <= P; ++j) std::swap(h[col][j], h[pivot][j]);
-          for (std::size_t r = 0; r < P; ++r)
-          {
-            if (r == col) continue;
-            const double factor = h[r][col] / h[col][col];
-            for (std::size_t j = col; j <= P; ++j) h[r][j] -= factor * h[col][j];
-          }
-        }
+        if (!eliminate(h)) return Fit {};
         std::array<double, P> step_values {};
         double step_inf = 0.0;
         for (std::size_t j = 0; j < P; ++j)
