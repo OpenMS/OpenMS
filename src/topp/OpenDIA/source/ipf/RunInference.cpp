@@ -11,6 +11,7 @@
 #include <extraction/IonGrid.h>
 #include <ipf/CrossRun.h>
 #include <ipf/Inference.h>
+#include <scoring/Scorer.h>
 
 #include <boost/math/special_functions/erf.hpp>
 
@@ -33,13 +34,6 @@ namespace OpenMS::OpenDIA::IPF
 
   namespace
   {
-    std::uint64_t fnv1a(const std::string& s)
-    {
-      std::uint64_t h = 1469598103934665603ull;
-      for (unsigned char c : s) h = (h ^ c) * 1099511628211ull;
-      return h;
-    }
-
     double median(std::vector<double> v)
     {
       if (v.empty()) return 0.0;
@@ -283,7 +277,7 @@ namespace OpenMS::OpenDIA::IPF
         detection_ion.push_back(i);
       }
       const double det_area = median(detection_area);
-      const std::uint8_t fold = static_cast<std::uint8_t>(fnv1a(out.class_keys[planned[w].isomer_class]) % options.folds);
+      const std::uint8_t fold = static_cast<std::uint8_t>(CrossFitScorer::fnv1a(out.class_keys[planned[w].isomer_class]) % options.folds);
       for (std::uint32_t i = gw.ion_begin; i < gw.ion_end; ++i)
       {
         if (ion_role[i].first == Role::DETECTION) continue;
