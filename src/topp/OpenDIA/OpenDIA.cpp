@@ -309,7 +309,7 @@ protected:
                           "panel if it fails)", false, true);
     setValidStrings_("calibration:panel", {"library", "search"});
     registerIntOption_("extraction:max_peaks", "<n>", 0, "Advanced: candidate peaks kept per precursor by the search, best fragment co-elution first "
-                       "(0: 10 in the run survey, 28 in the full search)", false, true);
+                       "(0: 10 in the run survey, 28 in the full search). A user-set peak count turns window pruning off", false, true);
     setMinInt_("extraction:max_peaks", 0);
     registerDoubleOption_("extraction:valley_fraction", "<fraction>", 0.5, "Advanced: in the search, two maxima stay separate candidate peaks only if the valley "
                           "between them is at most this fraction of the lower one (1 keeps every smoothed maximum)", false, true);
