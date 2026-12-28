@@ -313,26 +313,32 @@ namespace OpenMS::OpenDIA
 
     std::vector<std::size_t> keep(const std::vector<Candidate>& candidates, std::size_t k, const Fit& fit, double rt_tolerance_s)
     {
-      std::vector<std::size_t> order(candidates.size());
-      std::iota(order.begin(), order.end(), std::size_t {0});
       // Without a fitted pre-score there is no ranking: keep all windows.
-      if (!fit.valid) return order;
-      std::vector<double> scores(candidates.size());
-      for (std::size_t i = 0; i < candidates.size(); ++i) scores[i] = score(candidates[i], rt_tolerance_s, fit.weights);
-      std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b)
+      std::vector<char> kept(candidates.size(), 1);
+      if (fit.valid)
       {
-        if (candidates[a].precursor != candidates[b].precursor) return candidates[a].precursor < candidates[b].precursor;
-        return scores[a] != scores[b] ? scores[a] > scores[b] : a < b;
-      });
-      std::vector<std::size_t> result;
-      for (std::size_t begin = 0; begin < order.size();)
-      {
-        std::size_t end = begin;
-        while (end < order.size() && candidates[order[end]].precursor == candidates[order[begin]].precursor) ++end;
-        result.insert(result.end(), order.begin() + begin, order.begin() + std::min(end, begin + k));
-        begin = end;
+        std::vector<std::size_t> begin;
+        for (std::size_t i = 0; i < candidates.size(); ++i)
+          if (i == 0 || candidates[i].precursor != candidates[i - 1].precursor) begin.push_back(i);
+        const std::ptrdiff_t groups = static_cast<std::ptrdiff_t>(begin.size());
+        begin.push_back(candidates.size());
+#pragma omp parallel num_threads(SysInfo::ompThreadsOfThisThread())
+        {
+          std::vector<std::pair<double, std::size_t>> ranked;
+#pragma omp for schedule(static)
+          for (std::ptrdiff_t g = 0; g < groups; ++g)
+          {
+            if (begin[g + 1] - begin[g] <= k) continue;
+            ranked.clear();
+            for (std::size_t i = begin[g]; i < begin[g + 1]; ++i)
+              ranked.emplace_back(-score(candidates[i], rt_tolerance_s, fit.weights), i);
+            std::nth_element(ranked.begin(), ranked.begin() + k, ranked.end());
+            for (std::size_t j = k; j < ranked.size(); ++j) kept[ranked[j].second] = 0;
+          }
+        }
       }
-      std::sort(result.begin(), result.end());
+      std::vector<std::size_t> result;
+      for (std::size_t i = 0; i < kept.size(); ++i) if (kept[i]) result.push_back(i);
       return result;
     }
   }
@@ -2015,13 +2021,16 @@ namespace OpenMS::OpenDIA
     }
     // Window pruning: with a run survey, keep the K best windows of each precursor under a pre-score that is fitted on
     // the survey claimants of this run (WindowPrune::fit). Without a valid fit, the run keeps all windows.
-    if (claim_rank != nullptr && !result.windows.empty())
+    if (claim_rank != nullptr && options_.max_peaks == 0 && !result.windows.empty())
     {
-      std::vector<WindowPrune::Candidate> input;
-      input.reserve(result.windows.size());
-      for (const auto& w : result.windows) input.push_back({w.precursor, w.peak, lib.precursors[w.precursor].decoy});
-      const auto fit = WindowPrune::fit(input, *claim_rank, rt_tolerance_s);
-      const auto kept = WindowPrune::keep(input, WINDOW_PRUNE_K, fit, rt_tolerance_s);
+      std::vector<WindowPrune::Candidate> candidates;
+      candidates.reserve(result.windows.size());
+      for (const auto& w : result.windows) candidates.push_back({w.precursor, w.peak, lib.precursors[w.precursor].decoy});
+      const auto fit = WindowPrune::fit(candidates, *claim_rank, rt_tolerance_s);
+      const auto kept = WindowPrune::keep(candidates, WINDOW_PRUNE_K, fit, rt_tolerance_s);
+      std::size_t precursor_count = 0;
+      for (std::size_t i = 0; i < candidates.size(); ++i)
+        if (i == 0 || candidates[i].precursor != candidates[i - 1].precursor) ++precursor_count;
       const std::size_t before = result.windows.size();
       if (kept.size() < before)
       {
@@ -2032,10 +2041,8 @@ namespace OpenMS::OpenDIA
       }
       say("Window prune fit: " + std::string(fit.valid ? "fitted weights" : "too few rows, all windows kept") +
           " positives=" + std::to_string(fit.positives) + " negatives=" + std::to_string(fit.negatives));
-      std::set<std::uint32_t> precursors;
-      for (const auto& c : input) precursors.insert(c.precursor);
       say("Window prune: k=" + std::to_string(WINDOW_PRUNE_K) + " windows_before=" + std::to_string(before) +
-          " windows_after=" + std::to_string(result.windows.size()) + " precursors=" + std::to_string(precursors.size()) +
+          " windows_after=" + std::to_string(result.windows.size()) + " precursors=" + std::to_string(precursor_count) +
           " train_pos=" + std::to_string(fit.positives) + " train_neg=" + std::to_string(fit.negatives));
     }
     auto& windows = result.windows;

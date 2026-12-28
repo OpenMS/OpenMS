@@ -1258,6 +1258,47 @@ void windowPruneTests()
           "claimants without mixed labels do not produce a fit");
 }
 
+void windowPruneRankingTests()
+{
+  // 40 survey claimants train the fit; the right windows of 20 other precursors must survive a small budget. The right
+  // window is the last of its precursor and has only about the 5th best co-elution, so neither the input order nor the
+  // co-elution rank finds it: the ranking has to use the area and the RT error with the right sign.
+  std::vector<WindowPrune::Candidate> c;
+  std::vector<double> claim;
+  std::vector<std::size_t> right;
+  for (std::uint32_t p = 0; p < 60; ++p)
+  {
+    const double apex = 1000.0 + p;
+    claim.push_back(p < 40 ? 1.0 : std::numeric_limits<double>::quiet_NaN());
+    claim.push_back(p < 40 ? apex : std::numeric_limits<double>::quiet_NaN());
+    for (int j = 0; j < 20; ++j)
+    {
+      const bool is_right = j == 19;
+      WindowPrune::Candidate x;
+      x.precursor = p;
+      x.peak.rt_apex = is_right ? apex : apex + 20.0 * (j + 1);
+      x.peak.rt_start = x.peak.rt_apex - 2.0;
+      x.peak.rt_end = x.peak.rt_apex + 2.0;
+      x.peak.coelution = is_right ? 1.62 : 2.0 - 0.1 * j + 0.01 * (p % 5);
+      x.peak.transition_support = 3 + (p + j) % 3;
+      x.peak.matched_scans = 5 + (p * j) % 4;
+      // 3 of the 19 wrong windows have a large area, 3 others a small RT error; only the right window has both.
+      x.peak.area = std::exp((is_right || j % 6 == 1 ? 12.0 : 9.0) + 0.1 * ((p + 3 * j) % 7));
+      x.peak.apex_intensity = 1000.0 + 10.0 * ((p + j) % 11);
+      x.peak.peaks_in_window = 20;
+      x.peak.apex_rt_error_seconds = is_right || j % 6 == 2 ? 1.0 : 10.0 + j;
+      if (is_right) right.push_back(c.size());
+      c.push_back(x);
+    }
+  }
+  const auto fit = WindowPrune::fit(c, claim, 20.0);
+  require(fit.valid && fit.weights[3] > 0.0 && fit.weights[6] < 0.0, "the pre-score rewards area and penalizes the RT error");
+  const auto kept = WindowPrune::keep(c, 3, fit, 20.0);
+  require(kept.size() == 180, "three windows per precursor");
+  require(std::includes(kept.begin(), kept.end(), right.begin(), right.end()),
+          "the right window survives a small budget, also for precursors that are not survey claimants");
+}
+
 int main(int argc, char** argv)
 {
   if (argc < 2) return 2;
@@ -1267,6 +1308,7 @@ int main(int argc, char** argv)
   runLogTests();
   adaptivePeakTests();
   windowPruneTests();
+  windowPruneRankingTests();
   const fs::path dir = fs::path(argv[1]) / "OpenDIAWorkflow_test";
   fs::remove_all(dir);
   fs::create_directories(dir);
