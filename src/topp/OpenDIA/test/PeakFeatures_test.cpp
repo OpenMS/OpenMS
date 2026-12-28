@@ -219,15 +219,6 @@ int main()
     require(OpenDIA::boundaryFeatures(empty.data(), library, mz, fullEvidence(), options)[4] == 0.0, "empty window gives zero features");
   }
 
-  // 10. b/y ion features: counts copied from the evidence.
-  {
-    auto e = fullEvidence();
-    e.byion_b = 7;
-    e.byion_y = 9;
-    const auto f = OpenDIA::byIonFeatures(e);
-    require(f[0] == 7.0 && f[1] == 9.0, "byion features copy the counts");
-  }
-
   // 12. Evidence block: copies of the extraction features, core areas and mobility.
   {
     std::vector<std::vector<double>> p;

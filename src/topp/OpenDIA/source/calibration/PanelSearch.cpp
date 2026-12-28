@@ -8,13 +8,15 @@
 
 #include <calibration/PanelSearch.h>
 
+#include <common/IonMobility.h>
+#include <common/ParallelError.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <bit>
 #include <chrono>
 #include <cmath>
-#include <exception>
 #include <limits>
 #include <mutex>
 #include <stdexcept>
@@ -102,7 +104,7 @@ namespace OpenMS::OpenDIA
     std::vector<std::vector<float>> per(members);
     std::vector<double> precursor_mz(members, 0.0);
     member_im_.assign(members, -1.0f);
-    std::exception_ptr error = nullptr;
+    ParallelError error;
 #pragma omp parallel num_threads(threads_) if (threads_ > 1)
     {
       std::vector<double> mz;
@@ -123,12 +125,11 @@ namespace OpenMS::OpenDIA
         }
         catch (...)
         {
-#pragma omp critical(OpenDIA_PanelSearch_error)
-          { if (!error) error = std::current_exception(); }
+          error.capture();
         }
       }
     }
-    if (error) std::rethrow_exception(error);
+    error.rethrow();
     offset_.assign(members + 1, 0);
     for (std::size_t m = 0; m < members; ++m)
     {
@@ -202,20 +203,10 @@ namespace OpenMS::OpenDIA
   void PanelSearch::consumeSpectrum(MSSpectrum& spectrum)
   {
     if (spectrum.getMSLevel() != 2 || spectrum.empty() || !std::isfinite(spectrum.getRT())) return;
-    const DataArrays::FloatDataArray* mobility = nullptr;
-    if (spectrum.containsIMData())
-    {
-      const auto [index, unit] = spectrum.getIMData();
-      // 1/K0 only (as the extraction without its opt-in): other units are searched without mobility.
-      if (index < spectrum.getFloatDataArrays().size() && spectrum.getFloatDataArrays()[index].size() == spectrum.size() &&
-          (unit == DriftTimeUnit::VSSC || (im_array_as_vssc_ && unit != DriftTimeUnit::CCS)))
-      {
-        mobility = &spectrum.getFloatDataArrays()[index];
-      }
-    }
-    const double scalar_im = spectrum.getDriftTime();
-    const bool scalar_valid = mobility == nullptr && spectrum.getDriftTimeUnit() == DriftTimeUnit::VSSC &&
-                              std::isfinite(scalar_im) && scalar_im > 0.0;
+    // 1/K0 only (as the extraction without its opt-in): other units are searched without mobility.
+    const DataArrays::FloatDataArray* mobility = mobilityArray(spectrum, im_array_as_vssc_);
+    const double scalar_im = scalarMobility(spectrum);
+    const bool scalar_valid = mobility == nullptr && scalar_im > 0.0;
     // Only the windows and the usable peaks are kept here: slices and clusters are made in parallel in finish().
     Raw raw;
     raw.rt = spectrum.getRT();
@@ -386,7 +377,7 @@ namespace OpenMS::OpenDIA
     const auto t0 = std::chrono::steady_clock::now();
     // The pseudo-spectra of the batch, in parallel and in the order of the spectra.
     std::vector<std::vector<Pending>> split(raw_.size());
-    std::exception_ptr error = nullptr;
+    ParallelError error;
 #pragma omp parallel for num_threads(threads_) schedule(dynamic, 4) if (threads_ > 1)
     for (std::ptrdiff_t r = 0; r < static_cast<std::ptrdiff_t>(raw_.size()); ++r)
     {
@@ -396,12 +387,11 @@ namespace OpenMS::OpenDIA
       }
       catch (...)
       {
-#pragma omp critical(OpenDIA_PanelSearch_error)
-        { if (!error) error = std::current_exception(); }
+        error.capture();
       }
     }
     raw_.clear();
-    if (error) std::rethrow_exception(error);
+    error.rethrow();
     for (auto& pseudo : split)
       for (auto& pending : pseudo) batch_.push_back(std::move(pending));
     for (const auto& pending : batch_) stats_.clusters += pending.lo.size();
@@ -427,11 +417,10 @@ namespace OpenMS::OpenDIA
       }
       catch (...)
       {
-#pragma omp critical(OpenDIA_PanelSearch_error)
-        { if (!error) error = std::current_exception(); }
+        error.capture();
       }
     }
-    if (error) std::rethrow_exception(error);
+    error.rethrow();
     for (const auto& [window, bounds] : fresh)
     {
       stats_.bands += window->bands.size();
@@ -541,8 +530,7 @@ namespace OpenMS::OpenDIA
         }
         catch (...)
         {
-#pragma omp critical(OpenDIA_PanelSearch_error)
-          { if (!error) error = std::current_exception(); }
+          error.capture();
         }
       }
       std::atomic_ref<std::uint64_t>(stats_.entries).fetch_add(scanned, std::memory_order_relaxed);
@@ -550,7 +538,7 @@ namespace OpenMS::OpenDIA
     }
     batch_.clear();
     stats_.match_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - t2).count();
-    if (error) std::rethrow_exception(error);
+    error.rethrow();
   }
 
   PanelSearch::Pairs PanelSearch::panel(std::size_t count) const

@@ -7,6 +7,9 @@
 // --------------------------------------------------------------------------
 #include <extraction/Traces.h>
 
+#include <common/IonMobility.h>
+#include <common/ParallelError.h>
+
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/IONMOBILITY/IMTypes.h>
@@ -15,7 +18,6 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
-#include <exception>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -413,19 +415,9 @@ namespace OpenMS::OpenDIA
     }
     mz_index_.build(spectrum);
 
-    const DataArrays::FloatDataArray* mobilities = nullptr;
-    if (spectrum.containsIMData())
-    {
-      const auto [index, unit] = spectrum.getIMData();
-      if (spectrum.getFloatDataArrays()[index].size() == spectrum.size() &&
-          (unit == DriftTimeUnit::VSSC || (ion_mobility_array_as_vssc_ && unit != DriftTimeUnit::CCS)))
-      {
-        mobilities = &spectrum.getFloatDataArrays()[index];
-      }
-    }
-    const double scalar_im = spectrum.getDriftTime();
-    const bool scalar_valid = spectrum.getDriftTimeUnit() == DriftTimeUnit::VSSC &&
-                               std::isfinite(scalar_im) && scalar_im > 0.0;
+    const DataArrays::FloatDataArray* mobilities = mobilityArray(spectrum, ion_mobility_array_as_vssc_);
+    const double scalar_im = scalarMobility(spectrum);
+    const bool scalar_valid = scalar_im > 0.0;
     // Isolation windows of this spectrum (same tests as per sample before; a NaN bound never isolates).
     std::vector<std::pair<double, double>>& isolation = isolation_;
     isolation.clear();
@@ -475,7 +467,7 @@ namespace OpenMS::OpenDIA
         }
       }
     }
-    std::exception_ptr error = nullptr;
+    ParallelError error;
     if (!byion_range_.empty() && !hits_.empty())
     {
       // b/y ion floor: the median peak intensity of this spectrum (upper median for an even count).
@@ -565,13 +557,10 @@ namespace OpenMS::OpenDIA
     }
     catch (...)
     {
-#pragma omp critical (OpenDIA_TraceCollector_error)
-      {
-        if (!error) error = std::current_exception();
-      }
+      error.capture();
     }
     }
-    if (error) std::rethrow_exception(error);
+    error.rethrow();
   }
 
   float* TraceCollector::tensor_(std::size_t index)

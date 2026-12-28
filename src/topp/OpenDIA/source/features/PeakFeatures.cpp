@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <features/PeakFeatures.h>
+#include <common/Median.h>
 #include <extraction/PeakPicker.h>
 
 #include <algorithm>
@@ -38,6 +39,22 @@ namespace OpenMS::OpenDIA
       return sxx > 0.0 && syy > 0.0 ? sxy / std::sqrt(sxx * syy) : 0.0;
     }
 
+    /// Mean Pearson correlation over all pairs of @p traces (at least two).
+    double meanPairwisePearson(const std::vector<std::vector<double>>& traces)
+    {
+      double sum = 0.0;
+      std::size_t pairs = 0;
+      for (std::size_t i = 0; i < traces.size(); ++i)
+      {
+        for (std::size_t j = i + 1; j < traces.size(); ++j)
+        {
+          sum += pearson(traces[i], traces[j]);
+          ++pairs;
+        }
+      }
+      return sum / pairs;
+    }
+
     /// IM-summed fragment traces of one window over its scan bins, and the peak group picked around the centre bin.
     struct PickedWindow
     {
@@ -45,7 +62,7 @@ namespace OpenMS::OpenDIA
       std::vector<std::size_t> channels;  ///< Non-padding fragment channels.
       std::vector<float> traces;          ///< channels x n, fragment-major.
       std::size_t n = 0;
-      PickedPeak peak;                    ///< peak.found is false with fewer than 3 scan bins, no channel or no signal.
+      PickedPeak peak;                    ///< peak.found is false without scan bin, channel or signal.
     };
 
     PickedWindow pickWindow(const float* tensor, const std::array<double, 6>& fragment_mz, const TraceEvidence& evidence)
@@ -61,7 +78,7 @@ namespace OpenMS::OpenDIA
         if (fragment_mz[c] != 0.0) w.channels.push_back(c);
       }
       w.n = w.bins.size();
-      if (w.n < 3 || w.channels.empty()) return w;
+      if (w.n == 0 || w.channels.empty()) return w;
       w.traces.assign(w.channels.size() * w.n, 0.0f);
       for (std::size_t k = 0; k < w.channels.size(); ++k)
       {
@@ -128,20 +145,7 @@ namespace OpenMS::OpenDIA
       }
     }
     f[1] = valid ? static_cast<double>(with_signal) / valid : 0.0;
-    if (traces.size() >= 2 && ms2_bins.size() >= 3)
-    {
-      double sum = 0.0;
-      std::size_t pairs = 0;
-      for (std::size_t i = 0; i < traces.size(); ++i)
-      {
-        for (std::size_t j = i + 1; j < traces.size(); ++j)
-        {
-          sum += pearson(traces[i], traces[j]);
-          ++pairs;
-        }
-      }
-      f[2] = sum / pairs;
-    }
+    if (traces.size() >= 2 && ms2_bins.size() >= 3) f[2] = meanPairwisePearson(traces);
     if (valid >= 3 && with_signal >= 2)
     {
       std::vector<double> a, l;
@@ -197,11 +201,6 @@ namespace OpenMS::OpenDIA
     return names;
   }
 
-  std::array<double, BYION_FEATURES> byIonFeatures(const TraceEvidence& evidence)
-  {
-    return {static_cast<double>(evidence.byion_b), static_cast<double>(evidence.byion_y)};
-  }
-
   const std::array<std::string, BOUNDARY_FEATURES>& boundaryFeatureNames()
   {
     static const std::array<std::string, BOUNDARY_FEATURES> names = {
@@ -215,7 +214,7 @@ namespace OpenMS::OpenDIA
   {
     std::array<double, BOUNDARY_FEATURES> f{};
     const PickedWindow picked = pickWindow(tensor, fragment_mz, evidence);
-    if (!picked.peak.found) return f;
+    if (picked.n < 3 || !picked.peak.found) return f;
     const std::size_t n = picked.n;
     const auto& channels = picked.channels;
     const auto& traces = picked.traces;
@@ -237,20 +236,7 @@ namespace OpenMS::OpenDIA
       library.push_back(std::sqrt(std::max(0.0, library_intensities[channels[k]])));
       if (area > 0.0) inside.push_back(std::move(trace));
     }
-    if (inside.size() >= 2 && span >= 3)
-    {
-      double sum = 0.0;
-      std::size_t pairs = 0;
-      for (std::size_t i = 0; i < inside.size(); ++i)
-      {
-        for (std::size_t j = i + 1; j < inside.size(); ++j)
-        {
-          sum += pearson(inside[i], inside[j]);
-          ++pairs;
-        }
-      }
-      f[2] = sum / pairs;
-    }
+    if (inside.size() >= 2 && span >= 3) f[2] = meanPairwisePearson(inside);
     if (channels.size() >= 3 && inside.size() >= 2) f[3] = pearson(areas, library);
     f[4] = static_cast<double>(peak.agreeing_fragments) / static_cast<double>(channels.size());
     return f;
@@ -318,50 +304,12 @@ namespace OpenMS::OpenDIA
     {
       f[9] = IM_BINS / 2.0;
     }
-    if (profiles.size() >= 2)
-    {
-      double sum = 0.0;
-      std::size_t pairs = 0;
-      for (std::size_t i = 0; i < profiles.size(); ++i)
-        for (std::size_t j = i + 1; j < profiles.size(); ++j)
-        {
-          sum += pearson(profiles[i], profiles[j]);
-          ++pairs;
-        }
-      f[10] = sum / pairs;
-    }
+    if (profiles.size() >= 2) f[10] = meanPairwisePearson(profiles);
     return f;
   }
 
   namespace
   {
-    // Median of a copy (average of the two middle values for even length); 0 for empty input.
-    double mfMedian(std::vector<double> v)
-    {
-      if (v.empty()) return 0.0;
-      std::sort(v.begin(), v.end());
-      const std::size_t n = v.size();
-      return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2.0;
-    }
-
-    double mfPearson(const std::vector<double>& x, const std::vector<double>& y)
-    {
-      const double n = static_cast<double>(x.size());
-      double mx = 0.0, my = 0.0;
-      for (std::size_t i = 0; i < x.size(); ++i) { mx += x[i]; my += y[i]; }
-      mx /= n;
-      my /= n;
-      double sxy = 0.0, sxx = 0.0, syy = 0.0;
-      for (std::size_t i = 0; i < x.size(); ++i)
-      {
-        sxy += (x[i] - mx) * (y[i] - my);
-        sxx += (x[i] - mx) * (x[i] - mx);
-        syy += (y[i] - my) * (y[i] - my);
-      }
-      if (sxx <= 0.0 || syy <= 0.0) return 0.0;
-      return sxy / std::sqrt(sxx * syy);
-    }
-
     double mfSlog(double x) { return (x < 0.0 ? -1.0 : 1.0) * std::log1p(std::abs(x)); }
   }
 
@@ -379,9 +327,9 @@ namespace OpenMS::OpenDIA
     std::vector<double> bg = collect(a > 1 ? a - 1 : 0, b + 1);
     if (bg.size() < 3) bg = collect(centre > 3 ? centre - 3 : 0, centre + 4);
     if (bg.empty()) return 0.0;
-    const double med = mfMedian(bg);
+    const double med = medianInPlace(bg);
     for (double& v : bg) v = std::abs(v - med);
-    const double mad = mfMedian(bg);
+    const double mad = medianInPlace(bg);
     return (s[centre] - med) / (1.4826 * mad + std::sqrt(std::max(med, 0.0)) + 1.0);
   }
 
@@ -452,31 +400,16 @@ namespace OpenMS::OpenDIA
 
     // Peak boundaries picked around the centre over scanned bins.
     std::size_t a = ca - 1, bnd = ca + 2;
-    std::vector<std::size_t> bins;
-    for (std::size_t b = 0; b < RT_BINS; ++b)
-      if (evidence.ms2_mask >> b & 1u) bins.push_back(b);
-    if (!bins.empty())
+    const PickedWindow picked = pickWindow(tensor, fragment_mz, evidence);
+    if (picked.peak.found)
     {
-      std::size_t hint = 0;
-      const auto distance = [](std::size_t b) { return b > RT_BINS / 2 ? b - RT_BINS / 2 : RT_BINS / 2 - b; };
-      for (std::size_t s = 1; s < bins.size(); ++s)
-        if (distance(bins[s]) < distance(bins[hint])) hint = s;
-      std::vector<float> traces(nf * bins.size(), 0.0f);
-      for (std::size_t c = 0; c < nf; ++c)
-        for (std::size_t s = 0; s < bins.size(); ++s)
-          for (std::size_t m = 0; m < IM_BINS; ++m) traces[c * bins.size() + s] += tensor[(channels[c] * RT_BINS + bins[s]) * IM_BINS + m];
-      std::vector<double> scratch;
-      const PickedPeak peak = pickPeakGroup(traces.data(), nf, bins.size(), bins.size(), 1, hint, PeakPickerOptions{}, scratch);
-      if (peak.found)
-      {
-        a = bins[peak.left];
-        bnd = bins[peak.right] + 1;
-      }
+      a = picked.bins[picked.peak.left];
+      bnd = picked.bins[picked.peak.right] + 1;
     }
 
     std::vector<double> z(nf);
     for (std::size_t k = 0; k < nf; ++k) z[k] = robustZ(X[k], ca, a, bnd);
-    f[static_cast<std::size_t>(F::Z_MED)] = mfSlog(mfMedian(z));
+    f[static_cast<std::size_t>(F::Z_MED)] = mfSlog(median(z));
     {
       std::vector<double> sorted = z;
       std::sort(sorted.begin(), sorted.end());
@@ -504,10 +437,10 @@ namespace OpenMS::OpenDIA
           if (j != k) r += X[j][b];
         rest.push_back(r);
       }
-      corrs[k] = mfPearson(own, rest);
+      corrs[k] = pearson(own, rest);
       if (corrs[k] > 0.5) f[static_cast<std::size_t>(F::LOO_N)] += 1.0;
     }
-    f[static_cast<std::size_t>(F::LOO_MED)] = mfMedian(corrs);
+    f[static_cast<std::size_t>(F::LOO_MED)] = median(corrs);
 
     // Centre-bin cosine and dominance.
     double dot = 0.0, vv = 0.0, vs = 0.0;
@@ -534,10 +467,7 @@ namespace OpenMS::OpenDIA
     return {peak.transition_support, std::log1p(peak.matched_scans), std::log1p(peak.peak_width_seconds), peak.abs_rt_error_seconds,
             peak.peak_rank, std::log1p(peak.peaks_in_window)};
   }
-}
 
-namespace OpenMS::OpenDIA
-{
   std::vector<float> siblingFeatures(const std::vector<std::uint32_t>& group, const std::vector<std::uint32_t>& precursor,
                                            const std::vector<double>& rt, const std::vector<float>& score,
                                            const std::vector<std::uint32_t>& group_precursors, float not_kept, double rt_tolerance)

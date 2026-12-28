@@ -8,6 +8,9 @@
 
 #include <extraction/FragmentGrid.h>
 
+#include <common/IonMobility.h>
+#include <common/Median.h>
+
 #include <OpenMS/METADATA/Precursor.h>
 
 #include <algorithm>
@@ -158,11 +161,7 @@ namespace OpenMS::OpenDIA
 
   double FragmentGrid::noiseLevel(std::vector<double>& v)
   {
-    if (v.empty()) return 1.0;
-    const std::size_t h = v.size() / 2;
-    std::nth_element(v.begin(), v.begin() + h, v.end());
-    if (v.size() % 2) return v[h];
-    return 0.5 * (v[h] + *std::max_element(v.begin(), v.begin() + h));
+    return v.empty() ? 1.0 : medianInPlace(v);
   }
 
   // ------------------------------------------------------------------------------------------------ collector
@@ -310,20 +309,8 @@ namespace OpenMS::OpenDIA
     double scalar_im = 0.0;
     if (im_half_ > 0.0)
     {
-      if (spectrum.containsIMData())
-      {
-        const auto [index, unit] = spectrum.getIMData();
-        if (spectrum.getFloatDataArrays()[index].size() == spectrum.size() &&
-            (unit == DriftTimeUnit::VSSC || (im_array_as_vssc_ && unit != DriftTimeUnit::CCS)))
-        {
-          mobilities = &spectrum.getFloatDataArrays()[index];
-        }
-      }
-      if (mobilities == nullptr && spectrum.getDriftTimeUnit() == DriftTimeUnit::VSSC && std::isfinite(spectrum.getDriftTime()) &&
-          spectrum.getDriftTime() > 0.0)
-      {
-        scalar_im = spectrum.getDriftTime();
-      }
+      mobilities = mobilityArray(spectrum, im_array_as_vssc_);
+      if (mobilities == nullptr) scalar_im = scalarMobility(spectrum);
     }
     const bool spectrum_has_im = mobilities != nullptr || scalar_im > 0.0;
     // Serially: the precursors this spectrum reaches, in the former visiting order. In parallel: their fragment sums

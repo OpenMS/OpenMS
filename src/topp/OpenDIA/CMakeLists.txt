@@ -53,6 +53,13 @@ add_library(OpenDIA_impl STATIC
   source/ipf/Report.cpp
   source/extraction/IonGrid.cpp
   source/io/PeakMapExport.cpp
+  include/common/CompetitionQ.h
+  include/common/IonMobility.h
+  include/common/Median.h
+  include/common/ParallelError.h
+  include/common/PyProphet.h
+  include/common/Random.h
+  include/common/ResidueLetters.h
   include/results/Annotations.h
   include/results/EntityInference.h
   include/results/Quantification.h

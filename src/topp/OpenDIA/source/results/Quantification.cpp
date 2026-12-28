@@ -14,6 +14,7 @@
 #include <map>
 #include <numeric>
 #include <results/EntityInference.h>
+#include <common/CompetitionQ.h>
 #include <results/Quantification.h>
 #include <set>
 #include <stdexcept>
@@ -264,15 +265,7 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
       if (library.precursors[a].decoy != library.precursors[b].decoy) return library.precursors[a].decoy;
       return a < b;
     });
-    std::vector<double> q(ranked.size());
-    double t = 0.0, d = 0.0;
-    for (std::size_t i = 0; i < ranked.size(); ++i)
-    {
-      (library.precursors[ranked[i]].decoy ? d : t) += 1.0;
-      q[i] = std::min(1.0, (d + 1.0) / std::max(t, 1.0));
-    }
-    for (std::size_t i = q.size(); i-- > 1;)
-      q[i - 1] = std::min(q[i - 1], q[i]);
+    const auto q = competitionQ(ranked.size(), [&](std::size_t i) { return library.precursors[ranked[i]].decoy; });
     for (std::size_t i = 0; i < ranked.size(); ++i)
       out.global_precursor_q[ranked[i]] = q[i];
   }
@@ -314,15 +307,7 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
       if (a.decoy != b.decoy) return a.decoy;
       return a.target < b.target;
     });
-    std::vector<double> q(ranked.size());
-    double t = 0.0, d = 0.0;
-    for (std::size_t i = 0; i < ranked.size(); ++i)
-    {
-      (ranked[i].decoy ? d : t) += 1.0;
-      q[i] = std::min(1.0, (d + 1.0) / std::max(t, 1.0));
-    }
-    for (std::size_t i = q.size(); i-- > 1;)
-      q[i - 1] = std::min(q[i - 1], q[i]);
+    const auto q = competitionQ(ranked.size(), [&](std::size_t i) { return ranked[i].decoy; });
     for (std::size_t i = 0; i < ranked.size(); ++i)
       if (! ranked[i].decoy) out.library_run_q[r][ranked[i].target] = q[i];
   }

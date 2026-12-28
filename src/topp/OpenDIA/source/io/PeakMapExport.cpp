@@ -6,11 +6,11 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 #include <io/PeakMapExport.h>
+#include <common/IonMobility.h>
 #include <OpenMS/FORMAT/ArrowSchemaRegistry.h>
 #include <OpenMS/FORMAT/QPXIdentity.h>
 #include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/SYSTEM/PathUtils.h>
-#include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/FORMAT/ArrowIOHelpers.h>
 #include <algorithm>
@@ -92,18 +92,9 @@ namespace OpenMS::OpenDIA
           }
         }
         if (!spectrum.isSorted()) spectrum.sortByPosition();
-        const DataArrays::FloatDataArray* mobility = nullptr;
-        if (spectrum.containsIMData())
-        {
-          const auto [index, unit] = spectrum.getIMData();
-          if (spectrum.getFloatDataArrays()[index].size() == spectrum.size() &&
-              (unit == DriftTimeUnit::VSSC || (options_.im_array_as_vssc && unit != DriftTimeUnit::CCS)))
-          {
-            mobility = &spectrum.getFloatDataArrays()[index];
-          }
-        }
-        const double scalar = spectrum.getDriftTime();
-        const bool scalar_valid = spectrum.getDriftTimeUnit() == DriftTimeUnit::VSSC && std::isfinite(scalar) && scalar > 0;
+        const DataArrays::FloatDataArray* mobility = mobilityArray(spectrum, options_.im_array_as_vssc);
+        const double scalar = scalarMobility(spectrum);
+        const bool scalar_valid = scalar > 0.0;
         for (auto& map : maps_)
         {
           if ((map.transition < 0 ? 1u : 2u) != level) continue;

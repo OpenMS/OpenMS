@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <extraction/Search.h>
+#include <common/IonMobility.h>
 #include <extraction/ParallelSort.h>
 
 #include <OpenMS/CONCEPT/Exception.h>
@@ -320,25 +321,9 @@ namespace OpenMS::OpenDIA
 
     // Bruker TDF exposes one calibrated VSSC mobility value per peak. Other compatible OpenMS readers may expose a
     // scalar VSSC drift time per spectrum. Unsupported or missing units keep m/z-only matching.
-    const DataArrays::FloatDataArray* im_values = nullptr;
-    double scalar_im = 0.0;
-    bool has_scalar_im = false;
-    if (spectrum.containsIMData())
-    {
-      const auto [im_index, im_unit] = spectrum.getIMData();
-      const auto& arrays = spectrum.getFloatDataArrays();
-      if (im_index < arrays.size() && arrays[im_index].size() == spectrum.size() &&
-          (im_unit == DriftTimeUnit::VSSC || (options_.ion_mobility_array_as_vssc && im_unit != DriftTimeUnit::CCS)))
-      {
-        im_values = &arrays[im_index];
-      }
-    }
-    if (im_values == nullptr && spectrum.getDriftTime() != IMTypes::DRIFTTIME_NOT_SET &&
-        spectrum.getDriftTimeUnit() == DriftTimeUnit::VSSC)
-    {
-      scalar_im = spectrum.getDriftTime();
-      has_scalar_im = std::isfinite(scalar_im) && scalar_im > 0.0;
-    }
+    const DataArrays::FloatDataArray* im_values = mobilityArray(spectrum, options_.ion_mobility_array_as_vssc);
+    double scalar_im = im_values == nullptr ? scalarMobility(spectrum) : 0.0;
+    bool has_scalar_im = scalar_im > 0.0;
     // TDF spectra commonly repeat one mobility value for every centroid: store it once per cell.
     bool uniform_per_peak_im = im_values != nullptr && !im_values->empty() && std::isfinite((*im_values)[0]) && (*im_values)[0] > 0.0f;
     if (uniform_per_peak_im)

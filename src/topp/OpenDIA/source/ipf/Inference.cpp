@@ -8,8 +8,9 @@
 
 #include <ipf/Inference.h>
 
+#include <common/PyProphet.h>
+
 #include <OpenMS/CONCEPT/Exception.h>
-#include <OpenMS/MATH/STATISTICS/MultipleTesting.h>
 
 #include <algorithm>
 #include <cmath>
@@ -21,13 +22,6 @@ namespace OpenMS::OpenDIA::IPF
 {
   namespace
   {
-    using Math::MultipleTesting;
-
-    // As EntityInference: PyProphet's np.arange(0.1, 0.5, 0.05) in binary64, probit lfdr adj 1.5, eps 1e-8.
-    const std::vector<double> PI0_LAMBDA{0.1, 0.15000000000000002, 0.20000000000000004, 0.25000000000000006,
-                                         0.30000000000000004, 0.3500000000000001, 0.40000000000000013, 0.45000000000000007};
-    constexpr double LFDR_ADJ = 1.5;
-    constexpr double LFDR_EPS = 1e-8;
     constexpr double SD_MIN = 1e-12;
 
     [[noreturn]] void invalid(const char* message)
@@ -53,12 +47,6 @@ namespace OpenMS::OpenDIA::IPF
       }
       return saa > 0.0 && sbb > 0.0 ? sab / std::sqrt(saa * sbb) : 0.0;
     }
-  }
-
-  const std::array<const char*, ION_FEATURES>& ionFeatureNames()
-  {
-    static const std::array<const char*, ION_FEATURES> names{"coelution", "shape", "apex_shift", "log_area", "area_ratio", "sn", "ppm", "points"};
-    return names;
   }
 
   IonFeatures ionFeatures(const Profile& ion, const Profile& detection, std::size_t begin, std::size_t end,
@@ -99,12 +87,11 @@ namespace OpenMS::OpenDIA::IPF
   }
 
   std::vector<double> crossFitIonScores(const std::vector<float>& features, const std::vector<std::uint8_t>& labels,
-                                        const std::vector<bool>& train, const std::vector<std::uint8_t>& fold,
-                                        std::size_t folds, double l2)
+                                        const std::vector<std::uint8_t>& fold, std::size_t folds, double l2)
   {
     constexpr std::size_t D = ION_FEATURES;
     const std::size_t n = labels.size();
-    if (features.size() != n * D || train.size() != n || fold.size() != n) invalid("crossFitIonScores: inconsistent sizes");
+    if (features.size() != n * D || fold.size() != n) invalid("crossFitIonScores: inconsistent sizes");
     if (folds < 2) invalid("crossFitIonScores: folds must be >= 2");
     if (!(l2 >= 0.0)) invalid("crossFitIonScores: l2 must be >= 0");
     for (auto f : fold)
@@ -121,7 +108,7 @@ namespace OpenMS::OpenDIA::IPF
       std::vector<std::size_t> rows;
       bool pos = false, neg = false;
       for (std::size_t i = 0; i < n; ++i)
-        if (train[i] && fold[i] != test) rows.push_back(i), (labels[i] ? pos : neg) = true;
+        if (fold[i] != test) rows.push_back(i), (labels[i] ? pos : neg) = true;
       if (!pos || !neg) continue;  // rows of this fold keep score 0
 
       std::array<double, D> mean{}, sd{};
@@ -215,10 +202,10 @@ namespace OpenMS::OpenDIA::IPF
     std::vector<double> pep;
     try
     {
-      const std::vector<double> p = MultipleTesting::pEmp(sorted, sorted_null);
-      const double pi0 = MultipleTesting::pi0Est(p, PI0_LAMBDA, MultipleTesting::Pi0Method::Bootstrap, 3, false, 0.001, true).pi0;
+      const std::vector<double> p = Math::MultipleTesting::pEmp(sorted, sorted_null);
+      const double pi0 = PyProphet::pi0(p);
       if (!(pi0 > 0.0)) return out;
-      pep = MultipleTesting::lfdr(p, pi0, true, true, MultipleTesting::LfdrTransform::Probit, LFDR_ADJ, LFDR_EPS);
+      pep = PyProphet::localFDR(p, pi0);
     }
     catch (const std::invalid_argument&)
     {

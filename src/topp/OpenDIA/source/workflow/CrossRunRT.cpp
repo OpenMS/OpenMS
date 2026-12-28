@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <workflow/CrossRunRT.h>
+#include <common/CompetitionQ.h>
 
 #include <algorithm>
 #include <cmath>
@@ -363,14 +364,8 @@ namespace OpenMS::OpenDIA
       if (better(a.first, b.first) != better(b.first, a.first)) return better(a.first, b.first);
       return lib.precursors[windows[a.first].precursor].decoy > lib.precursors[windows[b.first].precursor].decoy;
     });
-    std::vector<double> subset_q(winners.size());
-    double targets = 0.0, decoys = 0.0;
-    for (std::size_t i = 0; i < winners.size(); ++i)
-    {
-      (lib.precursors[windows[winners[i].first].precursor].decoy ? decoys : targets) += 1.0;
-      subset_q[i] = std::min(1.0, (decoys + 1.0) / std::max(targets, 1.0));
-    }
-    for (std::size_t i = subset_q.size(); i-- > 1;) subset_q[i - 1] = std::min(subset_q[i - 1], subset_q[i]);
+    const auto subset_q = competitionQ(winners.size(), [&](std::size_t i)
+                                       { return lib.precursors[windows[winners[i].first].precursor].decoy; });
     // Per transferred target: its pair's subset q (1 when the decoy won).
     std::vector<double> floor_q(np, 0.0);
     std::size_t passed = 0;

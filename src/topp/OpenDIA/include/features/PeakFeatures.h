@@ -172,13 +172,6 @@ namespace OpenMS::OpenDIA
   /// b/y ion column names, in ByIonFeature order.
   const std::array<std::string, BYION_FEATURES>& byIonFeatureNames();
   /**
-    @brief b/y ion count features of one window; zero if no isolating MS2 spectrum fell inside the core window.
-    @param[in] evidence Window evidence collected with TraceCollector::enableByIonCounts().
-    @return Features in ByIonFeature order.
-  */
-  std::array<double, BYION_FEATURES> byIonFeatures(const TraceEvidence& evidence);
-
-  /**
     @brief Peak-group evidence of one search candidate.
 
     These come from the candidate search, not from the trace tensor, and are computed identically for targets and decoys.

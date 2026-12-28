@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 #include <library/preparation/FastaLibrary.h>
 #include <library/preparation/PredictionStore.h>
+#include <common/ParallelError.h>
 
 #include <library/Library.h>
 #include <library/preparation/DecoySequences.h>
@@ -76,7 +77,7 @@ namespace OpenMS::OpenDIA::Preparation
     template <typename Body>
     void parallelFor(std::size_t n, int threads, const Body& body)
     {
-      std::exception_ptr failure;
+      ParallelError failure;
 #pragma omp parallel for schedule(dynamic, 256) num_threads(std::max(1, threads)) if (n > 1024 && threads > 1)
       for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(n); ++i)
       {
@@ -86,11 +87,10 @@ namespace OpenMS::OpenDIA::Preparation
         }
         catch (...)
         {
-#pragma omp critical(OpenDIA_FastaLibrary_parallelFor)
-          if (!failure) failure = std::current_exception();
+          failure.capture();
         }
       }
-      if (failure) std::rethrow_exception(failure);
+      failure.rethrow();
     }
 
     [[noreturn]] void invalid(const std::string& message, const std::string& value)

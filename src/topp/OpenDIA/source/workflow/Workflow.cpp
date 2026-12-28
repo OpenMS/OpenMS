@@ -7,6 +7,8 @@
 // --------------------------------------------------------------------------
 
 #include <workflow/Workflow.h>
+#include <common/Random.h>
+#include <common/ResidueLetters.h>
 #include <workflow/CrossRunRT.h>
 #include <workflow/RunPool.h>
 #include <workflow/SurveyModel.h>
@@ -392,15 +394,7 @@ namespace OpenMS::OpenDIA
       }
       catch (const Exception::BaseException&)
       {
-        std::string out;
-        int depth = 0;
-        for (char c : sequence)
-        {
-          if (c == '(' || c == '[') ++depth;
-          else if (c == ')' || c == ']') --depth;
-          else if (depth == 0 && c >= 'A' && c <= 'Z') out += c;
-        }
-        return out;
+        return residueLetters(sequence);
       }
     }
 
@@ -2648,17 +2642,10 @@ namespace OpenMS::OpenDIA
         if (lib.precursors[windows[i].precursor].decoy && !negative_rows.contains(i)) decoys.push_back(i);
       // Deterministic sample (splitmix64 partial shuffle).
       std::uint64_t state = options_.seed + 13;
-      const auto next = [&state]()
-      {
-        std::uint64_t z = (state += 0x9e3779b97f4a7c15ULL);
-        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
-        z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
-        return z ^ (z >> 31);
-      };
       const std::size_t take = std::min(options_.decoy_seeds, decoys.size());
       for (std::size_t k = 0; k < take; ++k)
       {
-        std::swap(decoys[k], decoys[k + next() % (decoys.size() - k)]);
+        std::swap(decoys[k], decoys[k + splitmix64(state) % (decoys.size() - k)]);
         const auto& p = lib.precursors[windows[decoys[k]].precursor];
         input.seeds.push_back({decoys[k], false, p.family_seed});
       }
