@@ -818,9 +818,23 @@ void writeQpxDataset(const std::string& directory,
     if (error) std::rethrow_exception(error);
   }
   std::vector<std::vector<std::string>> group_accessions(quant.protein_groups.size());
+  {
+    std::exception_ptr error;
 #pragma omp parallel for schedule(dynamic, 256)
-  for (std::ptrdiff_t g = 0; g < static_cast<std::ptrdiff_t>(quant.protein_groups.size()); ++g)
-    group_accessions[g] = groupAccessions(quant.protein_groups[g], decoy_prefix, target_accessions);
+    for (std::ptrdiff_t g = 0; g < static_cast<std::ptrdiff_t>(quant.protein_groups.size()); ++g)
+    {
+      try
+      {
+        group_accessions[g] = groupAccessions(quant.protein_groups[g], decoy_prefix, target_accessions);
+      }
+      catch (...)
+      {
+#pragma omp critical(OpenDIA_QpxGroup_error)
+        if (! error) error = std::current_exception();
+      }
+    }
+    if (error) std::rethrow_exception(error);
+  }
   // Protein groups with evidence per run (sparse, from the groups' run evidence), so a run visits only its own groups.
   std::vector<std::vector<std::uint32_t>> run_groups(runs.size());
   for (std::size_t g = 0; g < quant.protein_groups.size(); ++g)
@@ -843,13 +857,23 @@ void writeQpxDataset(const std::string& directory,
     const std::string run_file_name = runName(run.run);
     {
       const auto& groups = run_groups[r];
+      std::exception_ptr error;
 #pragma omp parallel for schedule(dynamic, 256)
       for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(groups.size()); ++i)
       {
-        const std::uint32_t g = groups[i];
-        pg_ids[g] = QPXIdentity::pgId(group_accessions[g], {run_file_name}, std::string("LFQ"));
-        pg_id_run[g] = r;
+        try
+        {
+          const std::uint32_t g = groups[i];
+          pg_ids[g] = QPXIdentity::pgId(group_accessions[g], {run_file_name}, std::string("LFQ"));
+          pg_id_run[g] = r;
+        }
+        catch (...)
+        {
+#pragma omp critical(OpenDIA_QpxGroup_error)
+          if (! error) error = std::current_exception();
+        }
       }
+      if (error) std::rethrow_exception(error);
     }
     for (std::size_t raw_chunk = 0; raw_chunk < run.windows.size(); raw_chunk += CHUNK_SIZE)
     {
