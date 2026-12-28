@@ -1470,6 +1470,35 @@ START_SECTION((static void keepBestPerPeptidePerRun(ConsensusMap& map, bool igno
 }
 END_SECTION
 
+START_SECTION(([EXTRA] keepBestPerPeptidePerRun(), keepBestPerPeptide() and keepNBestSpectra() with an identification that several features link))
+{
+  const auto reference = [](const ConsensusMap& map, Size query, Size match) {
+    const auto& run = map.getIdentificationData().getRuns()[0];
+    return IdentificationData::MatchReference {run.getUuid(), run.getSources()[0].identifications[query].getMatches()[match].getId()};
+  };
+  // both features link the best match of PEPTIDEA: it stays the best one when it is seen again
+  auto map = nativeMap();
+  const auto best = reference(map, 0, 0);
+  map[1].addIDMatch(best);
+  for (const bool per_run : {true, false})
+  {
+    auto filtered = map;
+    if (per_run) IDFilter::keepBestPerPeptidePerRun(filtered, false, false, 1);
+    else IDFilter::keepBestPerPeptide(filtered, false, false, 1);
+    TEST_EQUAL(ListUtils::concatenate(matchSequences(filtered), ","), "PEPTIDEA,PEPTIDEC")
+    TEST_EQUAL(filtered[0].getIDMatches().contains(best), true)
+    TEST_EQUAL(filtered[1].getIDMatches().contains(best), true)
+  }
+
+  // the features link different matches of the best identification: its best match counts, not that of the first feature
+  map = nativeMap();
+  map[0].getIDMatches() = {reference(map, 0, 1)};
+  map[1].addIDMatch(reference(map, 0, 0));
+  IDFilter::keepNBestSpectra(map, 1);
+  TEST_EQUAL(ListUtils::concatenate(matchSequences(map), ","), "PEPTIDEA,PEPTIDEB")
+}
+END_SECTION
+
 START_SECTION((static void annotateBestPerPeptidePerRun(FeatureMap& map, bool ignore_mods, bool ignore_charges, Size nr_best_spectrum)))
 {
   FeatureMap map;

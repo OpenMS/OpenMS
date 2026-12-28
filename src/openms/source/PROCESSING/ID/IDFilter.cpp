@@ -419,7 +419,7 @@ namespace OpenMS
             annotations[reference] = 1;
             found->second = {reference, score};
           }
-          else
+          else if (found->second.first != reference) // else another feature links the best match as well: it stays the best
           {
             annotations[reference] = 0;
           }
@@ -606,12 +606,20 @@ namespace OpenMS
         bool higher_better;
       };
       vector<Candidate> candidates;
-      std::set<ID::QueryReference> seen;
+      std::map<ID::QueryReference, Size> positions;
       for (const auto& entry : legacyEntries(map))
       {
         ID::QueryReference reference {entry.run->getUuid(), entry.query->getId()};
-        if (!seen.insert(reference).second) continue;
-        candidates.push_back({std::move(reference), bestScore(*entry.run, entry.matches), higherBetter(*entry.run)});
+        const double best = bestScore(*entry.run, entry.matches);
+        const auto [position, inserted] = positions.emplace(reference, candidates.size());
+        if (inserted)
+        {
+          candidates.push_back({std::move(reference), best, higherBetter(*entry.run)});
+          continue;
+        }
+        // several features link the identification, possibly with different matches: the best of all counts
+        auto& candidate = candidates[position->second];
+        if (std::isnan(candidate.best) || (candidate.higher_better ? best > candidate.best : best < candidate.best)) candidate.best = best;
       }
       // as keepNBestSpectra() for peptide identifications: better best matches first, identifications without matches last
       std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {

@@ -1291,7 +1291,8 @@ namespace OpenMS
        (meta value "best_per_peptide"; see annotateBestPerPeptideWithData())
 
        Works on identification data: the matches that features link count once per feature, the unassigned ones
-       once; the protein run of a run is the inference result that covers it, else the run itself.
+       once; a match that several features link has one annotation. The protein run of a run is the inference result
+       that covers it, else the run itself.
     */
     static void annotateBestPerPeptidePerRun(FeatureMap& map, bool ignore_mods, bool ignore_charges, Size nr_best_spectrum);
     static void annotateBestPerPeptidePerRun(ConsensusMap& map, bool ignore_mods, bool ignore_charges, Size nr_best_spectrum);
