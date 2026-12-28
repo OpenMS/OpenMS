@@ -92,17 +92,14 @@ int main()
   // fitLogistic does not depend on the thread count, also for more rows than one block of its sums.
   {
     constexpr std::size_t rows = 20000, d = 5;
-    std::mt19937_64 random(7);
+    std::mt19937_64 rng(7);
+    std::normal_distribution<double> noise(0.0, 1.0);
     std::vector<double> x, y;
     for (std::size_t i = 0; i < rows; ++i)
     {
-      double sum = 0.0;
-      for (std::size_t j = 0; j < d; ++j)
-      {
-        x.push_back(static_cast<double>(random() % 100000) / 25000.0 - 2.0);
-        sum += x.back();
-      }
-      y.push_back(sum + static_cast<double>(random() % 1000) / 250.0 - 2.0 > 0.0 ? 1.0 : 0.0);
+      double sum = noise(rng);
+      for (std::size_t j = 0; j < d; ++j) sum += x.emplace_back(noise(rng));
+      y.push_back(sum > 0.0 ? 1.0 : 0.0);
     }
     const int original = omp_get_max_threads();
     omp_set_num_threads(1);

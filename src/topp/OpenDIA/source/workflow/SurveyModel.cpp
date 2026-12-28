@@ -75,20 +75,22 @@ namespace OpenMS::OpenDIA::SurveyModel
     // Sums over blocks of a fixed size, added in block order: the result does not depend on the thread count.
     constexpr std::size_t BLOCK = 4096;
     const std::size_t n = y.size(), m = d + 1, blocks = (n + BLOCK - 1) / BLOCK;
+    // Per block: gradient (m), Hessian (m x m) and the current row (m). The gap keeps the blocks on separate cache lines.
+    const std::size_t stride = m * (m + 2) + 16;
     std::vector<double> b(m, 0.0);
     for (int step = 0; step < steps; ++step)
     {
       // Allocated before the loop: an exception must not leave an OpenMP loop.
-      std::vector<double> gl(blocks * m, 0.0), hl(blocks * m * m, 0.0), rows(blocks * m);
+      std::vector<double> sums(blocks * stride, 0.0);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(static)
 #endif
       for (std::ptrdiff_t t = 0; t < static_cast<std::ptrdiff_t>(blocks); ++t)
       {
         const std::size_t first = BLOCK * static_cast<std::size_t>(t), last = std::min(n, first + BLOCK);
-        double* gt = &gl[static_cast<std::size_t>(t) * m];
-        double* ht = &hl[static_cast<std::size_t>(t) * m * m];
-        double* row = &rows[static_cast<std::size_t>(t) * m];
+        double* gt = &sums[static_cast<std::size_t>(t) * stride];
+        double* ht = gt + m;
+        double* row = ht + m * m;
         for (std::size_t i = first; i < last; ++i)
         {
           row[0] = 1.0;
@@ -105,7 +107,7 @@ namespace OpenMS::OpenDIA::SurveyModel
       }
       std::vector<double> g(m, 0.0), h(m * m, 0.0);
       for (std::size_t t = 0; t < blocks; ++t)
-        for (std::size_t j = 0; j < m * m; ++j) { h[j] += hl[t * m * m + j]; if (j < m) g[j] += gl[t * m + j]; }
+        for (std::size_t j = 0; j < m * m; ++j) { h[j] += sums[t * stride + m + j]; if (j < m) g[j] += sums[t * stride + j]; }
       for (std::size_t j = 0; j < m; ++j)
       {
         g[j] = g[j] / double(n) + (j > 0 ? l2 * b[j] : 0.0);
