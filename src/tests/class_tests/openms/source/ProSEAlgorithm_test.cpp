@@ -56,6 +56,7 @@
 #include <set>
 #include <sstream>
 #include <string_view>
+#include <tuple>
 #include <iomanip>
 #include <cerrno>
 #include <cstdio>
@@ -164,6 +165,9 @@ public:
   using ProSEAlgorithm::bestRescoredHitFirst_;
   using ProSEAlgorithm::refreshToleranceEstimates_;
   using ProSEAlgorithm::rescoreFilesTogether_;
+  using ProSEAlgorithm::ReuseRun_;
+  using ProSEAlgorithm::trainReuseModel_;
+  using ProSEAlgorithm::rescoreWithReuseModel_;
   using ProSEAlgorithm::pool_files_;
   using ProSEAlgorithm::CalibrationResult_;
   using ProSEAlgorithm::MzRecalibration_;
@@ -191,10 +195,33 @@ public:
   using ProSEAlgorithm::residualSpectrum_;
   using ProSEAlgorithm::transferSample_;
   using ProSEAlgorithm::tdcQValues_;
+  using ProSEAlgorithm::warnIfNoPsmPasses_;
   using ProSEAlgorithm::CandidatePoolStats_;
   using ProSEAlgorithm::collectRunStatistics_;
   using ProSEAlgorithm::measuredCoverage_;
 };
+
+// The q-values of PSMs (score, higher is better; decoy) by their definition: the lowest (D + 1) / T, at most 1, over
+// the score thresholds that a PSM passes
+std::vector<double> plusOneQValues(const std::vector<std::pair<double, bool>>& psms)
+{
+  std::vector<double> q(psms.size(), 1.0);
+  for (const auto& [threshold, unused] : psms)
+  {
+    Size targets = 0, decoys = 0;
+    for (const auto& [score, decoy] : psms)
+    {
+      if (score >= threshold) { (decoy ? decoys : targets) += 1; }
+    }
+    if (targets == 0) { continue; }
+    const double estimate = static_cast<double>(decoys + 1) / static_cast<double>(targets);
+    for (Size i = 0; i < psms.size(); ++i)
+    {
+      if (psms[i].first >= threshold) { q[i] = std::min(q[i], estimate); }
+    }
+  }
+  return q;
+}
 
 // A progress display that counts how often a progress display starts and ends, and throws when one with the label
 // prefix throw_at starts (the scoring of the main search: after the calibration pass).
@@ -1195,6 +1222,89 @@ START_SECTION(([EXTRA] resolveDecoyStrategy_ / buildDecoyAugmentedDB_: auto/gene
     TEST_EQUAL(s.have_decoys, true)
     TEST_STRING_EQUAL(s.decoy_string, suffix)
     TEST_EQUAL(s.is_prefix, false)
+  }
+
+  // --- auto, generate: decoys under a name ProSE does not know are refused, not searched as targets ---
+  // They would be reported as identifications, and the decoys generated from them would repeat target peptides.
+  {
+    const std::vector<FASTAFile::FASTAEntry> unknown_db = {
+      FASTAFile::FASTAEntry("sp|P1|A", "", "PEPTIDEKAAR"),
+      FASTAFile::FASTAEntry("sp|P2|B", "", "SAMPLERPEPTIDEK"),
+      FASTAFile::FASTAEntry("zz1", "", "RAAKEDITPEP"),
+      FASTAFile::FASTAEntry("zz2", "", "KEDITPEPRELPMAS") };
+    for (const std::string mode : {"auto", "generate"})
+    {
+      ProSEAlgorithm_test algo;
+      Param p = algo.getParameters();
+      p.setValue("decoys", mode);
+      algo.setParameters(p);
+      TEST_EXCEPTION(Exception::InvalidParameter, algo.resolveDecoyStrategy_(unknown_db))
+      // the stop codon at the end of the targets does not hide them
+      std::vector<FASTAFile::FASTAEntry> stop_db = unknown_db;
+      stop_db[0].sequence += "*";
+      stop_db[1].sequence += "*";
+      TEST_EXCEPTION(Exception::InvalidParameter, algo.resolveDecoyStrategy_(stop_db))
+      // nor do lowercase residues, which are searched as uppercase ones
+      std::vector<FASTAFile::FASTAEntry> lowercase_db = unknown_db;
+      lowercase_db[2].sequence = "raakeditpep";
+      lowercase_db[3].sequence = "keditpeprelpmas";
+      TEST_EXCEPTION(Exception::InvalidParameter, algo.resolveDecoyStrategy_(lowercase_db))
+      // named by the user, they are known
+      p.setValue("decoy_prefix", "zz");
+      algo.setParameters(p);
+      TEST_EQUAL(algo.resolveDecoyStrategy_(unknown_db).have_decoys, true)
+      TEST_EQUAL(algo.resolveDecoyStrategy_(unknown_db).generate, mode == "generate")
+    }
+    // the message names repeated target peptides only where the generated decoys repeat them: decoys made with 'reverse',
+    // also as the fallback of 'keep_termini' in a semi-specific search
+    for (const auto& [method, specificity, repeats] : std::vector<std::tuple<std::string, std::string, bool>> {
+           {"reverse", "full", true}, {"keep_termini", "full", false}, {"keep_termini", "semi", true}})
+    {
+      ProSEAlgorithm_test algo;
+      Param p = algo.getParameters();
+      p.setValue("decoy_method", method);
+      p.setValue("peptide:enzyme_specificity", specificity);
+      algo.setParameters(p);
+      std::string message;
+      try { algo.resolveDecoyStrategy_(unknown_db); }
+      catch (const Exception::InvalidParameter& e) { message = e.what(); }
+      TEST_EQUAL(StringUtils::hasSubstring(message, "reported as targets"), true)
+      TEST_EQUAL(StringUtils::hasSubstring(message, "would repeat target peptides"), repeats)
+    }
+    // no decoys are used or made: nothing to refuse
+    ProSEAlgorithm_test algo;
+    Param p = algo.getParameters();
+    p.setValue("decoys", "ignore");
+    algo.setParameters(p);
+    TEST_EQUAL(algo.resolveDecoyStrategy_(unknown_db).have_decoys, false)
+  }
+
+  // --- auto: palindromes, a few reversed pairs and short ones that meet their reverse by chance are no decoys ---
+  {
+    std::vector<FASTAFile::FASTAEntry> targets = {
+      FASTAFile::FASTAEntry("sp|P1|A", "", "PEPTIDEKAAR"),
+      FASTAFile::FASTAEntry("sp|P2|B", "", "RAAKEDITPEP"),
+      FASTAFile::FASTAEntry("sp|P3|C", "", "SAMPLERPEPTIDEK"),
+      FASTAFile::FASTAEntry("sp|P4|D", "", "KEDITPEPR"),
+      FASTAFile::FASTAEntry("sp|P5|E", "", "MKAKM"), // reads the same both ways
+      FASTAFile::FASTAEntry("sp|P6|F", "", "ACDEFGHIK") };
+    ProSEAlgorithm_test algo;
+    TEST_EQUAL(algo.resolveDecoyStrategy_(targets).generate, true) // 2 of 6
+    // repeated entries of an in-memory database are searched once, and counted once
+    targets.push_back(targets[0]);
+    targets.push_back(targets[0]);
+    TEST_EQUAL(algo.resolveDecoyStrategy_(targets).generate, true) // 2 of 6, not 4 of 8
+    // (nor do the repeats raise the length from which on sequences count)
+    std::vector<FASTAFile::FASTAEntry> repeats(19, FASTAFile::FASTAEntry("sp|P1|A", "", "AC"));
+    repeats.emplace_back("zz1", "", "CA");
+    TEST_EXCEPTION(Exception::InvalidParameter, algo.resolveDecoyStrategy_(repeats))
+    targets = {FASTAFile::FASTAEntry("sp|P1|A", "", "PEPTIDEKAAR")};
+    for (const std::string& pair : {"EI", "GT", "AV", "LK", "MN", "DS", "FW", "HY", "PQ", "CR", "AE"})
+    {
+      targets.emplace_back("sp|" + pair, "", pair);
+      targets.emplace_back("sp|r" + pair, "", std::string(pair.rbegin(), pair.rend()));
+    }
+    TEST_EQUAL(algo.resolveDecoyStrategy_(targets).generate, true) // 22 of 23, but of two residues
   }
 }
 END_SECTION
@@ -3569,8 +3679,8 @@ START_SECTION((MultiFileSearchResult searchWithModificationAnalysis(const std::v
 #else
   const bool unbound = true;
 #endif
-  // the overlap ran wherever each thread has its own OpenMP thread count and threads are not bound
-  TEST_EQUAL(overlapped.shared.files_overlapped, unbound && !SysInfo::ompThreadCountIsGlobal())
+  // the overlap ran wherever each thread has its own OpenMP thread count and threads are not bound, but not with libomp
+  TEST_EQUAL(overlapped.shared.files_overlapped, !SysInfo::ompRuntimeIsLLVM() && unbound && !SysInfo::ompThreadCountIsGlobal())
 
   // An unreadable third file fails on the main thread while the second one is post-processed next to it: the second
   // file still reaches the consumer, as without the overlap.
@@ -5404,18 +5514,21 @@ START_SECTION(([EXTRA] every hit gets its own delta score and z-score, not those
   // The z-score of any score against the pool; zScore() is that of the best one. Pool 9, 6, 3: mean 6, population
   // SD sqrt(6).
   ProSEAlgorithm_test::CandidatePoolStats_ stats;
-  for (double score : {6.0, 9.0, 3.0}) stats.add(score);
+  const vector<AASequence> peptides = {AASequence::fromString("PEPTIDEK"), AASequence::fromString("SAMPLER"), AASequence::fromString("THQPSK")};
+  stats.add(6.0, peptides[0]);
+  stats.add(9.0, peptides[1]);
+  stats.add(3.0, peptides[2]);
   TEST_REAL_SIMILAR(stats.zScore(), 3.0 / std::sqrt(6.0))
   TEST_EQUAL(stats.zScore(), stats.zScore(stats.best))
   TEST_EQUAL(stats.zScore(6.0), 0.0)
   TEST_REAL_SIMILAR(stats.zScore(3.0), -3.0 / std::sqrt(6.0))
   // fewer than two candidates, or all of them scored the same: 0 for every score
   ProSEAlgorithm_test::CandidatePoolStats_ single;
-  single.add(5.0);
+  single.add(5.0, peptides[0]);
   TEST_EQUAL(single.zScore(5.0), 0.0)
   ProSEAlgorithm_test::CandidatePoolStats_ flat;
-  flat.add(5.0);
-  flat.add(5.0);
+  flat.add(5.0, peptides[0]);
+  flat.add(5.0, peptides[1]);
   TEST_EQUAL(flat.zScore(5.0), 0.0)
 
   // Three peptides of the same mass compete for one spectrum of the first; all three are reported (report:top_hits).
@@ -5488,13 +5601,98 @@ START_SECTION(([EXTRA] every hit gets its own delta score and z-score, not those
 }
 END_SECTION
 
+START_SECTION(([EXTRA] the same peptide with I instead of L is no competitor of the best hit))
+{
+  // I and L have the same mass, so a spectrum cannot tell THQPSANLDIK from THQPSANIDIK: both get the same score. The
+  // margin of the best hit is the one to the best other peptide (THQPSALNDIK), whether or not its twin is searched.
+  const AASequence peptide = AASequence::fromString("THQPSANLDIK");
+  const vector<FASTAFile::FASTAEntry> without_twin = {{"P1", "", peptide.toString()}, {"P2", "", "THQPSALNDIK"}};
+  vector<FASTAFile::FASTAEntry> with_twin = without_twin;
+  with_twin.emplace_back("P3", "", "THQPSANIDIK");
+  MSSpectrum spectrum;
+  TheoreticalSpectrumGenerator().getSpectrum(spectrum, peptide, 1, 1);
+  spectrum.setMSLevel(2);
+  spectrum.setNativeID("scan=1");
+  Precursor precursor;
+  precursor.setMZ(peptide.getMZ(2));
+  precursor.setCharge(2);
+  spectrum.setPrecursors({precursor});
+  ProSEAlgorithm algo;
+  Param p = algo.getParameters();
+  p.setValue("fragment:mass_tolerance", 20.0);
+  p.setValue("fragment:mass_tolerance_unit", "ppm");
+  p.setValue("fragment:deisotope", "false");
+  p.setValue("fragment:min_mz", 0);
+  p.setValue("fragment:min_ion_index", 0);
+  p.setValue("fragment:min_matched_ions", 3);
+  p.setValue("peptide:missed_cleavages", 0);
+  p.setValue("report:top_hits", 10);
+  p.setValue("rescore", "false");
+  p.setValue("decoys", "ignore");
+  p.setValue("calibration:enabled", "false");
+  p.setValue("FDR:PSM", 0.0);
+  p.setValue("FDR:protein", 0.0);
+  p.setValue("modifications:fixed", vector<string> {});
+  p.setValue("modifications:variable", vector<string> {});
+  algo.setParameters(p);
+  auto hits_of = [&](const vector<FASTAFile::FASTAEntry>& db)
+  {
+    PeakMap spectra;
+    spectra.addSpectrum(spectrum);
+    vector<ProteinIdentification> proteins;
+    PeptideIdentificationList ids;
+    algo.search(spectra, db, proteins, ids);
+    return ids.empty() ? vector<PeptideHit> {} : ids[0].getHits();
+  };
+  auto delta = [](const PeptideHit& hit) { return static_cast<double>(hit.getMetaValue(Constants::UserParam::DELTA_SCORE)); };
+
+  // The summary itself, in every order of the candidates; the twins may also differ in score (another precursor charge)
+  vector<pair<double, AASequence>> candidates = {{9.0, peptide}, {9.0, AASequence::fromString("THQPSANIDIK")},
+                                                 {7.0, AASequence::fromString("THQPSANIDLK")}, {5.0, AASequence::fromString("THQPSALNDIK")},
+                                                 {4.0, AASequence::fromString("THQPSAIN(Deamidated)DLK")}};
+  auto by_score_and_sequence = [](const auto& a, const auto& b)
+  {
+    return a.first != b.first ? a.first < b.first : a.second.toString() < b.second.toString();
+  };
+  sort(candidates.begin(), candidates.end(), by_score_and_sequence);
+  bool same_margin = true;
+  do
+  {
+    ProSEAlgorithm_test::CandidatePoolStats_ stats;
+    for (const auto& [score, sequence] : candidates) { stats.add(score, sequence); }
+    same_margin = same_margin && stats.count == 5 && stats.best == 9.0 && stats.second_best == 5.0
+      && stats.deltaScore(7.0, peptide) == 2.0 && stats.deltaScore(5.0, AASequence::fromString("THQPSALNDLK")) == -4.0;
+  } while (next_permutation(candidates.begin(), candidates.end(), by_score_and_sequence));
+  TEST_TRUE(same_margin)
+  // a modification makes another peptide
+  using Pool = ProSEAlgorithm_test::CandidatePoolStats_;
+  TEST_TRUE(Pool::peptideKey(AASequence::fromString("PEPTIDEM(Oxidation)K")) == Pool::peptideKey(AASequence::fromString("PEPTLDEM(Oxidation)K")))
+  TEST_TRUE(Pool::peptideKey(AASequence::fromString("PEPTIDEM(Oxidation)K")) != Pool::peptideKey(AASequence::fromString("PEPTIDEMK")))
+
+  const vector<PeptideHit> alone = hits_of(without_twin);
+  ABORT_IF(alone.size() != 2)
+  const double margin = alone[0].getScore() - alone[1].getScore();
+  TEST_TRUE(margin > 1.0)
+  TEST_REAL_SIMILAR(delta(alone[0]), margin)
+
+  const vector<PeptideHit> hits = hits_of(with_twin);
+  ABORT_IF(hits.size() != 3)
+  TEST_REAL_SIMILAR(hits[0].getScore(), hits[1].getScore())
+  // both twins lead the other peptide by the same margin, which has its own (negative) distance to them
+  TEST_REAL_SIMILAR(delta(hits[0]), margin)
+  TEST_REAL_SIMILAR(delta(hits[1]), margin)
+  TEST_EQUAL(hits[2].getSequence().toString(), "THQPSALNDIK")
+  TEST_REAL_SIMILAR(delta(hits[2]), -margin)
+}
+END_SECTION
+
 START_SECTION(([EXTRA] a candidate that fragment:min_matched_ions drops is in its pool, but not its best or runner-up))
 {
   // Pool 9 (not reportable), 6, 3: mean, SD and count over all three, best and runner-up over the other two
   ProSEAlgorithm_test::CandidatePoolStats_ stats;
-  stats.add(9.0, false);
-  stats.add(6.0);
-  stats.add(3.0);
+  stats.add(9.0, AASequence::fromString("PEPTIDEK"), false);
+  stats.add(6.0, AASequence::fromString("SAMPLER"));
+  stats.add(3.0, AASequence::fromString("THQPSK"));
   TEST_EQUAL(stats.count, 3)
   TEST_EQUAL(stats.best, 6.0)
   TEST_EQUAL(stats.second_best, 3.0)
@@ -6712,8 +6910,19 @@ START_SECTION((void annotatePsmQValues(PeptideIdentificationList& peptide_ids) c
     ids.push_back(PeptideIdentification()); // a spectrum without hits
     return ids;
   };
-  // q-values FalseDiscoveryRate gives the PSMs selected by @p keep, competing alone (by spectrum index)
-  auto reference = [&make_ids](const std::function<bool(const PeptideIdentification&)>& keep)
+  // the score and label of the best hit of each PSM
+  auto best_hits = [](const PeptideIdentificationList& ids)
+  {
+    std::vector<std::pair<double, bool>> best;
+    for (const PeptideIdentification& id : ids)
+    {
+      const PeptideHit& hit = *std::max_element(id.getHits().begin(), id.getHits().end(), [](const PeptideHit& a, const PeptideHit& b) { return a.getScore() < b.getScore(); });
+      best.emplace_back(hit.getScore(), hit.isDecoy());
+    }
+    return best;
+  };
+  // (D + 1) / T q-values of the PSMs selected by @p keep, competing alone (by spectrum index)
+  auto reference = [&make_ids, &best_hits](const std::function<bool(const PeptideIdentification&)>& keep)
   {
     PeptideIdentificationList all = make_ids(), part;
     std::vector<Size> index;
@@ -6721,13 +6930,9 @@ START_SECTION((void annotatePsmQValues(PeptideIdentificationList& peptide_ids) c
     {
       if (keep(all[i])) { part.push_back(all[i]); index.push_back(i); }
     }
-    FalseDiscoveryRate fdr;
-    Param fp = fdr.getParameters();
-    fp.setValue("add_decoy_peptides", "true");
-    fdr.setParameters(fp);
-    fdr.apply(part);
+    const std::vector<double> values = plusOneQValues(best_hits(part));
     std::map<Size, double> q;
-    for (Size k = 0; k < part.size(); ++k) { q[index[k]] = part[k].getHits()[0].getScore(); }
+    for (Size k = 0; k < part.size(); ++k) { q[index[k]] = values[k]; }
     return q;
   };
   auto best_charge = [](const PeptideIdentification& id) { return id.getHits().empty() ? 0 : std::max_element(id.getHits().begin(), id.getHits().end(), [](const PeptideHit& a, const PeptideHit& b) { return a.getScore() < b.getScore(); })->getCharge(); };
@@ -6762,7 +6967,7 @@ START_SECTION((void annotatePsmQValues(PeptideIdentificationList& peptide_ids) c
   ABORT_IF(grouped.size() != 662)
   for (Size i = 0; i + 1 < grouped.size(); ++i)
   {
-    TEST_EQUAL(grouped[i].getHits().size(), 1) // FalseDiscoveryRate keeps the best hit
+    TEST_EQUAL(grouped[i].getHits().size(), 1) // the best hit is kept
     TEST_EQUAL(grouped[i].getScoreType(), "q-value")
     const auto& q = best_charge(original[i]) == 2 ? q_two : q_more;
     TEST_REAL_SIMILAR(grouped[i].getHits()[0].getScore(), q.at(i))
@@ -6808,21 +7013,50 @@ START_SECTION((void annotatePsmQValues(PeptideIdentificationList& peptide_ids) c
       if (best_charge(id) == 2 && id.getHits().size() == 2 && std::max(id.getHits()[0].getScore(), id.getHits()[1].getScore()) < 5.0) { continue; }
       no_two_decoys.push_back(id);
     }
-    PeptideIdentificationList expected = no_two_decoys;
-    FalseDiscoveryRate fdr;
-    Param fp = fdr.getParameters();
-    fp.setValue("add_decoy_peptides", "true");
-    fdr.setParameters(fp);
-    fdr.apply(expected);
+    ABORT_IF(!no_two_decoys.back().getHits().empty()) // the spectrum without hits
+    PeptideIdentificationList with_hits = no_two_decoys;
+    with_hits.pop_back();
+    const std::vector<double> expected = plusOneQValues(best_hits(with_hits));
     algo.annotatePsmQValues(no_two_decoys);
-    ABORT_IF(expected.size() != no_two_decoys.size())
+    ABORT_IF(expected.size() + 1 != no_two_decoys.size())
     for (Size i = 0; i < expected.size(); ++i)
     {
-      TEST_EQUAL(no_two_decoys[i].getHits() == expected[i].getHits(), true)
+      TEST_REAL_SIMILAR(no_two_decoys[i].getHits()[0].getScore(), expected[i])
     }
   }
 }
 END_SECTION
+
+// Adds a decoy with I instead of L (or the reverse) to the spectra whose best hit is a target with one of them.
+const auto add_decoy_twins = [](PeptideIdentificationList& peptides)
+{
+  Size twins = 0;
+  for (PeptideIdentification& id : peptides)
+  {
+    if (id.getHits().empty() || id.getHits()[0].isDecoy()) { continue; }
+    PeptideHit twin = id.getHits()[0];
+    std::string sequence = twin.getSequence().toString();
+    int depth = 0;
+    for (char& c : sequence)
+    {
+      depth += (c == '(') - (c == ')');
+      if (depth == 0 && (c == 'I' || c == 'L')) { c = c == 'I' ? 'L' : 'I'; }
+    }
+    if (sequence == twin.getSequence().toString()) { continue; }
+    twin.setSequence(AASequence::fromString(sequence));
+    twin.setTargetDecoyType(PeptideHit::TargetDecoyType::DECOY);
+    // tied with the target, or found with another charge and score
+    const bool tied = twins % 2 == 0;
+    if (!tied)
+    {
+      twin.setCharge(twin.getCharge() == 2 ? 3 : 2);
+      twin.setScore(twin.getScore() - 0.5);
+    }
+    id.getHits().insert(id.getHits().begin() + (tied ? 0 : 1), twin);
+    ++twins;
+  }
+  return twins;
+};
 
 // Search results shared by the rescoreWithPercolator() and applyDeferredPsmFDR() sections: the ProSE search of
 // TOPP_ProSE_11_rescore, before and after Percolator rescoring.
@@ -6856,19 +7090,19 @@ START_SECTION(([EXTRA] annotatePsmQValues without a decoy PSM gives the conserva
     TEST_REAL_SIMILAR(id.getHits()[0].getScore(), 1.0 / 3.0)
     TEST_TRUE(id.getHits()[0].metaValueExists("ln(hyperscore)_score")) // the search engine score is kept
   }
-  // with a decoy among them, FalseDiscoveryRate's q-values as before
+  // a decoy below the targets does not lower the estimate of the targets to 0 either: (0 + 1) / 2
   ids.back().getHits()[0].setTargetDecoyType(PeptideHit::TargetDecoyType::DECOY);
   ids.back().getHits()[0].setScore(10.0);
   for (PeptideIdentification& id : ids) { id.setScoreType("ln(hyperscore)"); id.setHigherScoreBetter(true); }
   ids[0].getHits()[0].setScore(30.0);
   ids[1].getHits()[0].setScore(20.0);
   algo.annotatePsmQValues(ids);
-  TEST_REAL_SIMILAR(ids[0].getHits()[0].getScore(), 0.0)
-  TEST_REAL_SIMILAR(ids[1].getHits()[0].getScore(), 0.0)
+  TEST_REAL_SIMILAR(ids[0].getHits()[0].getScore(), 0.5)
+  TEST_REAL_SIMILAR(ids[1].getHits()[0].getScore(), 0.5)
 }
 END_SECTION
 
-START_SECTION((static void tdcQValues_(PeptideIdentificationList& peptide_ids, bool plus_one)))
+START_SECTION((static void tdcQValues_(PeptideIdentificationList& peptide_ids)))
 {
   // PSMs of one run by a higher-better score; decoys where marked
   auto make_ids = [](const std::vector<std::pair<double, bool>>& psms)
@@ -6894,22 +7128,30 @@ START_SECTION((static void tdcQValues_(PeptideIdentificationList& peptide_ids, b
   psms.emplace_back(1.0, true);
   PeptideIdentificationList ids = make_ids(psms);
   ProSEAlgorithm_test::tdcQValues_(ids);
-  TEST_REAL_SIMILAR(ids[0].getHits()[0].getScore(), 0.0)
-  ids = make_ids(psms);
-  ProSEAlgorithm_test::tdcQValues_(ids, true);
   for (Size i = 0; i < 10; ++i) { TEST_REAL_SIMILAR(ids[i].getHits()[0].getScore(), 0.1) }
   TEST_REAL_SIMILAR(ids[10].getHits()[0].getScore(), 0.2) // (1 + 1) / 10
   TEST_STRING_EQUAL(ids[0].getScoreType(), "q-value")
   psms.pop_back();
   ids = make_ids(psms);
-  ProSEAlgorithm_test::tdcQValues_(ids, true);
+  ProSEAlgorithm_test::tdcQValues_(ids);
   for (const PeptideIdentification& id : ids) { TEST_REAL_SIMILAR(id.getHits()[0].getScore(), 0.1) }
 
   // a decoy between targets, ties scored together, and the minimum of the estimate at and below a score: (D + 1) / T is
   // 1/1, 2/1 (decoy), 2/3 (two tied targets), 2/4, so the q-values are 0.5 for all but the decoy, which gets 0.5 as well
   ids = make_ids({{10.0, false}, {9.0, true}, {8.0, false}, {8.0, false}, {7.0, false}});
-  ProSEAlgorithm_test::tdcQValues_(ids, true);
+  ProSEAlgorithm_test::tdcQValues_(ids);
   for (const PeptideIdentification& id : ids) { TEST_REAL_SIMILAR(id.getHits()[0].getScore(), 0.5) }
+
+  // a PSM with an invalid score gets q-value 1 and changes nothing for the others, as a target or as a decoy
+  const double nan = std::numeric_limits<double>::quiet_NaN(), infinity = std::numeric_limits<double>::infinity();
+  ids = make_ids({{10.0, false}, {nan, false}, {9.0, false}, {nan, true}, {infinity, true}, {8.0, false}, {-infinity, false}, {1.0, true}});
+  ProSEAlgorithm_test::tdcQValues_(ids);
+  for (Size i : {0, 2, 5}) { TEST_REAL_SIMILAR(ids[i].getHits()[0].getScore(), 1.0 / 3.0) }
+  for (Size i : {1, 3, 4, 6}) { TEST_REAL_SIMILAR(ids[i].getHits()[0].getScore(), 1.0) }
+  TEST_REAL_SIMILAR(ids[7].getHits()[0].getScore(), 2.0 / 3.0)
+  ids = make_ids({{nan, false}, {nan, true}});
+  ProSEAlgorithm_test::tdcQValues_(ids);
+  for (const PeptideIdentification& id : ids) { TEST_REAL_SIMILAR(id.getHits()[0].getScore(), 1.0) }
 }
 END_SECTION
 
@@ -7218,6 +7460,49 @@ START_SECTION((static PercolatorRescoring rescoreWithPercolator(std::vector<Prot
   // the search engine's own search parameters are kept
   TEST_EQUAL(sp.db, percolator_search_proteins[0].getSearchParameters().db)
   TEST_TRUE(sp.metaValueExists("extra_features"))
+
+  // A decoy with I instead of L (or the reverse) of a target hit of the same spectrum is that target for the spectrum, as
+  // an identical decoy is ('target+decoy'): the result is the one without it. Percolator would give the decoy the tie.
+  std::vector<ProteinIdentification> twin_proteins = percolator_search_proteins;
+  PeptideIdentificationList twin_peptides = percolator_search_peptides;
+  const Size twins = add_decoy_twins(twin_peptides);
+  TEST_TRUE(twins > 50)
+  const PeptideIdentificationList with_twins = twin_peptides;
+  rescoring = ProSEAlgorithm::rescoreWithPercolator(twin_proteins, twin_peptides, 2);
+  TEST_TRUE(rescoring.applied)
+  TEST_TRUE(twin_peptides == percolator_rescored_peptides)
+
+  // The same holds for the training of the models that rescore_reuse shares between files.
+  {
+    ProSEAlgorithm_test reuse;
+    auto rescored_by_model_of = [&](PeptideIdentificationList training)
+    {
+      const auto model = reuse.trainReuseModel_({ProSEAlgorithm_test::ReuseRun_{0, &percolator_search_proteins, &training}}, 2);
+      std::vector<ProteinIdentification> model_proteins = percolator_search_proteins;
+      PeptideIdentificationList model_peptides = percolator_search_peptides;
+      TEST_TRUE(reuse.rescoreWithReuseModel_(model_proteins, model_peptides, 0, *model, false, 2, nullptr).applied)
+      return model_peptides;
+    };
+    TEST_TRUE(rescored_by_model_of(with_twins) == rescored_by_model_of(percolator_search_peptides))
+  }
+
+  // A run that is not rescored keeps these decoys: if there are no other decoys, and if Percolator fails.
+  for (const bool other_decoys : {false, true})
+  {
+    make_ids(150, other_decoys, proteins, peptides);
+    PeptideHit twin = peptides[1].getHits()[0];
+    TEST_FALSE(twin.isDecoy())
+    twin.setSequence(AASequence::fromString("PEPTLDEK"));
+    twin.setTargetDecoyType(PeptideHit::TargetDecoyType::DECOY);
+    peptides[1].getHits().insert(peptides[1].getHits().begin(), twin);
+    peptides[4].getHits().push_back(twin);
+    proteins_before = proteins;
+    peptides_before = peptides;
+    rescoring = ProSEAlgorithm::rescoreWithPercolator(proteins, peptides, 1);
+    TEST_FALSE(rescoring.applied)
+    TEST_TRUE(rescoring.skipped_reason.starts_with(other_decoys ? "Percolator failed: " : "No decoy PSMs"))
+    TEST_TRUE(unchanged(proteins, peptides, proteins_before, peptides_before))
+  }
 }
 END_SECTION
 
@@ -7271,11 +7556,12 @@ START_SECTION((bool applyDeferredPsmFDR(const std::vector<ProteinIdentification>
     PeptideIdentificationList peptides = rescored ? percolator_rescored_peptides : percolator_search_peptides;
     PeptideIdentificationList looser = peptides, inference_only;
     TEST_TRUE(algo.applyDeferredPsmFDR(proteins, looser, rescored, 0.1))
-    TEST_TRUE(algo.applyDeferredPsmFDR(proteins, peptides, rescored, 0.001, &inference_only))
+    TEST_TRUE(algo.applyDeferredPsmFDR(proteins, peptides, rescored, 0.002, &inference_only))
+    TEST_TRUE(all_hits_within(peptides, 0.002) > 0)
     TEST_TRUE(!inference_only.empty())
     TEST_EQUAL(all_hits_within(inference_only, 0.1), inference_only.size())
     Size above = 0;
-    for (const PeptideIdentification& id : inference_only) { above += id.getHits()[0].getScore() > 0.001; }
+    for (const PeptideIdentification& id : inference_only) { above += id.getHits()[0].getScore() > 0.002; }
     TEST_EQUAL(above, inference_only.size())
     const auto with_hits = [](const PeptideIdentificationList& ids)
     {
@@ -7285,10 +7571,10 @@ START_SECTION((bool applyDeferredPsmFDR(const std::vector<ProteinIdentification>
     // nothing with FDR:protein_inference_PSM at or below psm_fdr, or without a filter
     ProSEAlgorithm same;
     Param p = same.getParameters();
-    p.setValue("FDR:protein_inference_PSM", 0.001);
+    p.setValue("FDR:protein_inference_PSM", 0.002);
     same.setParameters(p);
     peptides = rescored ? percolator_rescored_peptides : percolator_search_peptides;
-    TEST_TRUE(same.applyDeferredPsmFDR(proteins, peptides, rescored, 0.001, &inference_only))
+    TEST_TRUE(same.applyDeferredPsmFDR(proteins, peptides, rescored, 0.002, &inference_only))
     TEST_EQUAL(inference_only.size(), 0)
     inference_only.resize(1);
     TEST_FALSE(algo.applyDeferredPsmFDR(proteins, peptides, rescored, 0.0, &inference_only))
@@ -7364,6 +7650,38 @@ START_SECTION(([EXTRA] rescore: the searches rescore every run with Percolator b
     }
     return hits;
   };
+
+#ifdef _OPENMP
+  // From 12 threads on, a file is post-processed next to the search of the next one (not with libomp): also with
+  // Percolator, whose OpenMP tasks must not belong to a thread that ends (use after free in libomp), and with the same PSMs.
+  {
+    ScopedOpenMPThreads scoped_threads(12);
+    const std::vector<std::string> files(3, spectra_file);
+    ProSEAlgorithm sequential;
+    configure(sequential, "", 0.05, 0.0);
+    Param p = sequential.getParameters();
+    p.setValue("low_memory", "true"); // no overlap
+    sequential.setParameters(p);
+    const ProSEAlgorithm::MultiFileSearchResult expected = sequential.searchWithModificationAnalysis(files, database_file);
+    ProSEAlgorithm algo;
+    configure(algo, "", 0.05, 0.0);
+    for (Size run = 0; run < 3; ++run) // (libomp does not crash in every search)
+    {
+      const ProSEAlgorithm::MultiFileSearchResult res = algo.searchWithModificationAnalysis(files, database_file);
+      ABORT_IF(res.per_file.size() != files.size() || expected.per_file.size() != files.size())
+      for (Size f = 0; f < files.size(); ++f)
+      {
+        TEST_TRUE(res.per_file[f].percolator.applied)
+        const PeptideIdentificationList& ids = res.per_file[f].peptide_ids;
+        const PeptideIdentificationList& expected_ids = expected.per_file[f].peptide_ids;
+        ABORT_IF(ids.empty() || ids.size() != expected_ids.size())
+        bool same = true;
+        for (Size i = 0; i < ids.size(); ++i) { same = same && ids[i].getHits() == expected_ids[i].getHits(); }
+        TEST_TRUE(same)
+      }
+    }
+  }
+#endif
 
   // Default, several files: each run is rescored on its own and reports the outcome; FDR:PSM is applied to
   // Percolator's q-values. The second file has no PSM against this database: it keeps ProSE's scores, with the reason,
@@ -7941,6 +8259,189 @@ START_SECTION(([EXTRA] mergeFileResults keeps files apart that share a basename)
 }
 END_SECTION
 
+START_SECTION(([EXTRA] PSM q-values are (decoys + 1) / targets whether Percolator scored the PSMs or not, and a file without a PSM at FDR:PSM is named))
+{
+  TEST_STRING_EQUAL(ProSEAlgorithm().getParameters().getValue("rescoring:use_pi0").toString(), "false")
+  TEST_STRING_EQUAL(ProSEAlgorithm::PercolatorTraining().use_pi0, "false")
+  TEST_TRUE(ProSEAlgorithm::PercolatorTraining().train_use_pi0)
+  TEST_STRING_EQUAL(ProSEAlgorithm().getParameters().getValue("rescoring:train_use_pi0").toString(), "true")
+
+  // 60 spectra: fewer than 100 PSMs, so Percolator does not rescore this file when it is searched alone
+  PeakMap all, some;
+  FileHandler().loadExperiment(merge_spectra_file, all, {FileTypes::MZML});
+  for (const MSSpectrum& spectrum : all)
+  {
+    if (spectrum.getMSLevel() == 2 && some.size() < 60) { some.addSpectrum(spectrum); }
+  }
+  std::string small_file;
+  NEW_TMP_FILE_EXT(small_file, ".mzML")
+  FileHandler().storeExperiment(small_file, some, {FileTypes::MZML});
+
+  const auto search = [&](const StringList& files, double psm_fdr, std::string& warnings, const std::string& name = "", const std::string& value = "")
+  {
+    ProSEAlgorithm algo;
+    configure_merge(algo, "generate");
+    Param p = algo.getParameters();
+    p.setValue("FDR:PSM", psm_fdr);
+    if (!name.empty()) { p.setValue(name, value); }
+    algo.setParameters(p);
+    std::ostringstream captured;
+    OPENMS_LOG_WARN.insert(captured);
+    ProSEAlgorithm::MultiFileSearchResult result = algo.searchWithModificationAnalysis(files, merge_database_file);
+    OPENMS_LOG_WARN.remove(captured);
+    warnings = captured.str();
+    return result;
+  };
+  const auto occurrences = [](const std::string& text, const std::string& what)
+  {
+    Size n = 0;
+    for (Size pos = text.find(what); pos != std::string::npos; pos = text.find(what, pos + 1)) { ++n; }
+    return n;
+  };
+
+  // FDR:PSM 1: q-values of all PSMs. Alone, the large file is rescored, the small one is not; next to the large one it
+  // gets the scores of the large one's model.
+  for (const StringList& files : {StringList{merge_spectra_file}, StringList{small_file}, StringList{merge_spectra_file, small_file}})
+  {
+    std::string warnings;
+    const ProSEAlgorithm::MultiFileSearchResult result = search(files, 1.0, warnings);
+    ABORT_IF(result.per_file.size() != files.size())
+    TEST_EQUAL(occurrences(warnings, "passes FDR:PSM"), 0)
+    for (Size f = 0; f < files.size(); ++f)
+    {
+      const ProSEAlgorithm::SearchResult& file = result.per_file[f];
+      TEST_EQUAL(file.percolator.applied, files[f] != small_file || files.size() > 1)
+      const std::string score = file.percolator.applied ? "MS:1001492" : "ln(hyperscore)_score";
+      std::vector<std::pair<double, bool>> psms;
+      std::vector<double> q_values;
+      for (const PeptideIdentification& id : file.peptide_ids)
+      {
+        if (id.getHits().empty()) { continue; }
+        const PeptideHit& hit = id.getHits()[0];
+        ABORT_IF(!hit.metaValueExists(score))
+        psms.emplace_back(static_cast<double>(hit.getMetaValue(score)), hit.isDecoy());
+        q_values.push_back(hit.getScore());
+      }
+      ABORT_IF(psms.empty())
+      const std::vector<double> expected = plusOneQValues(psms);
+      Size different = 0;
+      for (Size i = 0; i < psms.size(); ++i) { different += std::fabs(q_values[i] - expected[i]) > 1e-9; }
+      TEST_EQUAL(different, 0)
+      TEST_REAL_SIMILAR(file.stats.lowest_psm_q_value, *std::min_element(expected.begin(), expected.end()))
+    }
+  }
+
+  // A threshold that no file can reach: no PSM, and one warning per file that names it, on every path
+  for (const StringList& files : {StringList{merge_spectra_file}, StringList{small_file}, StringList{merge_spectra_file, small_file}})
+  {
+    std::string warnings;
+    const ProSEAlgorithm::MultiFileSearchResult result = search(files, 1e-6, warnings);
+    ABORT_IF(result.per_file.size() != files.size())
+    for (Size f = 0; f < files.size(); ++f)
+    {
+      TEST_TRUE(result.per_file[f].stats.lowest_psm_q_value > 1e-6)
+      TEST_EQUAL(result.per_file[f].stats.target_psms, 0)
+      TEST_EQUAL(occurrences(warnings, "No PSM of " + File::basename(files[f]) + " passes FDR:PSM"), 1)
+    }
+    TEST_EQUAL(occurrences(warnings, "passes FDR:PSM"), files.size())
+    TEST_EQUAL(occurrences(warnings, "These are too few for this threshold"), files.size())
+  }
+
+  // The cause named by the warning: too few target PSMs for the threshold, or decoys among the best PSMs
+  {
+    ProSEAlgorithm_test algo;
+    Param p = algo.getParameters();
+    p.setValue("FDR:PSM", 0.01);
+    algo.setParameters(p);
+    const auto warning = [&algo](Size targets, double lowest, bool charge_groups = false)
+    {
+      ProSEAlgorithm::RunStatistics stats;
+      stats.fdr_applied = true;
+      stats.psm_fdr_targets = targets;
+      stats.psm_fdr_charge_groups = charge_groups;
+      stats.lowest_psm_q_value = lowest;
+      std::ostringstream captured;
+      OPENMS_LOG_WARN.insert(captured);
+      algo.warnIfNoPsmPasses_(stats);
+      OPENMS_LOG_WARN.remove(captured);
+      return captured.str();
+    };
+    TEST_EQUAL(occurrences(warning(50, 0.02), "(50 target PSMs). These are too few for this threshold"), 1)
+    TEST_EQUAL(occurrences(warning(270, 0.942), "(270 target PSMs). Too many decoys rank among the best PSMs."), 1)
+    TEST_EQUAL(occurrences(warning(120, 1.0 / 60.0, true), "or each charge group (FDR:PSM_groups) has too few target PSMs."), 1)
+    TEST_TRUE(warning(270, 0.005).empty())
+    // with pi0 in the q-values, and with those of RESET, neither cause has to hold
+    for (const auto& [name, value] : {std::pair<std::string, std::string>{"rescoring:use_pi0", "true"}, {"rescore_method", "reset"}})
+    {
+      Param other = p;
+      other.setValue(name, value);
+      algo.setParameters(other);
+      const std::string without_cause = warning(50, 0.02);
+      TEST_EQUAL(occurrences(without_cause, "(50 target PSMs)."), 1)
+      TEST_EQUAL(occurrences(without_cause, "too few") + occurrences(without_cause, "Too many"), 0)
+    }
+  }
+
+  // pooled PSM FDR: the threshold does not apply to each file, so no file is named
+  {
+    std::string warnings;
+    const ProSEAlgorithm::MultiFileSearchResult result =
+      search(StringList{merge_spectra_file, small_file}, 1e-6, warnings, "FDR:PSM_scope", "pooled");
+    TEST_TRUE(result.pooled_psm_fdr)
+    TEST_EQUAL(occurrences(warnings, "passes FDR:PSM"), 0)
+  }
+
+  // rescoring:use_pi0 'true' and the default have the same scores (both train with pi0); its q-values are lower
+  {
+    std::string warnings;
+    const ProSEAlgorithm::MultiFileSearchResult without = search(StringList{merge_spectra_file}, 1.0, warnings);
+    const ProSEAlgorithm::MultiFileSearchResult with_pi0 = search(StringList{merge_spectra_file}, 1.0, warnings, "rescoring:use_pi0", "true");
+    ABORT_IF(without.per_file.size() != 1 || with_pi0.per_file.size() != 1)
+    const PeptideIdentificationList& a = without.per_file[0].peptide_ids;
+    const PeptideIdentificationList& b = with_pi0.per_file[0].peptide_ids;
+    ABORT_IF(a.size() != b.size())
+    Size compared = 0, different = 0;
+    for (Size i = 0; i < a.size(); ++i)
+    {
+      if (a[i].getHits().empty() || b[i].getHits().empty()) { continue; }
+      ++compared;
+      different += static_cast<double>(a[i].getHits()[0].getMetaValue("MS:1001492")) != static_cast<double>(b[i].getHits()[0].getMetaValue("MS:1001492"));
+    }
+    TEST_TRUE(compared > 0)
+    TEST_EQUAL(different, 0)
+    TEST_TRUE(with_pi0.per_file[0].stats.lowest_psm_q_value < without.per_file[0].stats.lowest_psm_q_value)
+  }
+
+  // search() of one file names it as well, with the whole database and in chunks; a later search in memory has no file
+  for (const int chunk_size : {0, 20}) // (the database has 98 proteins)
+  {
+    ProSEAlgorithm algo;
+    configure_merge(algo, "generate");
+    Param p = algo.getParameters();
+    p.setValue("FDR:PSM", 1e-6);
+    p.setValue("database:chunk_size", chunk_size);
+    algo.setParameters(p);
+    std::vector<ProteinIdentification> proteins;
+    PeptideIdentificationList peptides;
+    std::ostringstream captured;
+    OPENMS_LOG_WARN.insert(captured);
+    const ProSEAlgorithm::ExitCodes of_file = algo.search(small_file, merge_database_file, proteins, peptides);
+    const std::string file_warnings = captured.str();
+    captured.str("");
+    std::vector<FASTAFile::FASTAEntry> database;
+    FASTAFile().load(merge_database_file, database);
+    PeakMap spectra = some;
+    const ProSEAlgorithm::ExitCodes in_memory = algo.search(spectra, database, proteins, peptides);
+    OPENMS_LOG_WARN.remove(captured);
+    TEST_TRUE(of_file == ProSEAlgorithm::ExitCodes::EXECUTION_OK)
+    TEST_TRUE(in_memory == ProSEAlgorithm::ExitCodes::EXECUTION_OK)
+    TEST_EQUAL(occurrences(file_warnings, "No PSM of " + File::basename(small_file) + " passes FDR:PSM"), 1)
+    TEST_EQUAL(occurrences(file_warnings, "passes FDR:PSM"), 1)
+    TEST_EQUAL(occurrences(captured.str(), "No PSM passes FDR:PSM"), 1)
+  }
+}
+END_SECTION
+
 START_SECTION(([EXTRA] a file too small for its own Percolator model gets the scores of a model of the other files, and mergeFileResults ranks the proteins by PEP))
 {
   // The second input has 60 spectra: fewer than 100 PSMs, too few for a Percolator model of its own. The first input is
@@ -8024,7 +8525,7 @@ START_SECTION(([EXTRA] a file too small for its own Percolator model gets the sc
     if (psm_fdr == 0.0) // all PSMs of the file: its own target-decoy q-values, (D + 1) / T as Percolator's
     {
       TEST_TRUE(run_peptide_q_values(small_psms))
-      ProSEAlgorithm_test::tdcQValues_(by_svm, true);
+      ProSEAlgorithm_test::tdcQValues_(by_svm);
       Size other_q = 0;
       for (Size i = 0, k = 0; i < small_psms.size(); ++i)
       {
@@ -8216,6 +8717,33 @@ START_SECTION(([EXTRA] a file rescored with the other files gets the tolerance e
     check_tolerances(algo, small);
     if (open_search) { check_analysis(small, tolerance); }
     else { TEST_EQUAL(small.modification_analysis.delta_mass_stats.total_psms, 99999) } // (closed search: none)
+
+    // Decoy I/L twins of targets take part neither in the training of the model of the other files nor in the scoring
+    // with it: the result is the one without them.
+    if (!open_search)
+    {
+      Param p = algo.getParameters();
+      p.setValue("rescoring:top_hits", 0); // no cut, which would count the twins
+      p.setValue("FDR:PSM", 0.0);
+      p.setValue("FDR:protein", 0.0);
+      algo.setParameters(p);
+      algo.pool_files_ = files.size();
+      const auto rescored = [&](bool in_training, bool in_small)
+      {
+        ProSEAlgorithm::MultiFileSearchResult copy = result;
+        copy.per_file[1].percolator = ProSEAlgorithm::PercolatorRescoring();
+        copy.per_file[1].percolator.skipped_reason = "test";
+        if (in_training) { TEST_TRUE(add_decoy_twins(copy.per_file[0].pre_fdr_peptide_ids) > 50) }
+        if (in_small) { TEST_TRUE(add_decoy_twins(copy.per_file[1].pre_fdr_peptide_ids) > 5) }
+        algo.rescoreFilesTogether_(copy, files, {});
+        TEST_TRUE(copy.per_file[1].percolator.applied)
+        return copy.per_file[1].peptide_ids;
+      };
+      const PeptideIdentificationList without = rescored(false, false);
+      TEST_FALSE(without.empty())
+      TEST_TRUE(rescored(true, false) == without)
+      TEST_TRUE(rescored(false, true) == without)
+    }
   }
   // rescore_reuse joint (closed searches only): every file is rescored after all are searched
   // (finishDeferredRescoring_()); its tolerance estimates are those of its final PSMs
@@ -9608,7 +10136,7 @@ START_SECTION(([EXTRA] FDR:protein_inference_PSM: the protein inference of the s
     p.setValue("fragment:mass_tolerance_unit", "ppm");
     p.setValue("modifications:fixed", std::vector<std::string>{"Carbamidomethyl (C)"});
     p.setValue("modifications:variable", std::vector<std::string>{"Oxidation (M)"});
-    p.setValue("FDR:PSM", 0.001);
+    p.setValue("FDR:PSM", 0.002);
     p.setValue("FDR:protein", protein_fdr);
     p.setValue("FDR:protein_inference_PSM", inference_psm_fdr);
     algo.setParameters(p);
@@ -9656,13 +10184,13 @@ START_SECTION(([EXTRA] FDR:protein_inference_PSM: the protein inference of the s
   ProSEAlgorithm::MultiFileSearchResult same_search = same.searchWithModificationAnalysis(files, database_file);
   ProSEAlgorithm::MultiFileSearchResult no_fdr_search = no_protein_fdr.searchWithModificationAnalysis(files, database_file);
   ABORT_IF(looser_search.per_file.size() != 1 || same_search.per_file.size() != 1 || no_fdr_search.per_file.size() != 1)
-  const Size inference_only = within(looser_search.per_file[0].inference_only_peptide_ids, 0.001, 0.1);
+  const Size inference_only = within(looser_search.per_file[0].inference_only_peptide_ids, 0.002, 0.1);
   TEST_TRUE(inference_only > 0)
   TEST_EQUAL(inference_only, looser_search.per_file[0].inference_only_peptide_ids.size())
   TEST_EQUAL(same_search.per_file[0].inference_only_peptide_ids.size(), 0)
   TEST_EQUAL(no_fdr_search.per_file[0].inference_only_peptide_ids.size(), 0)
   TEST_TRUE(psms(looser_search.per_file[0].peptide_ids) == psms(same_search.per_file[0].peptide_ids))
-  TEST_TRUE(within(looser_search.per_file[0].peptide_ids, -1.0, 0.001) > 0)
+  TEST_TRUE(within(looser_search.per_file[0].peptide_ids, -1.0, 0.002) > 0)
 
   // The single-file searches finalize the protein FDR on the looser set: the same reported PSMs, the protein scores of
   // the inference are the search engine scores (no rescoring), and the proteins are those of the reported PSMs.

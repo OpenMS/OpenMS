@@ -81,6 +81,28 @@ namespace OpenMS::OpenDIA
       malloc_trim(0);
 #endif
     }
+
+    /// The thread budget of the run on this worker thread (RunPool::threadBudget); null outside a pool worker.
+    thread_local const std::function<int()>* worker_budget = nullptr;
+
+    /// Installs @p budget for the calling worker thread for the scope.
+    class BudgetOfThisThread
+    {
+    public:
+      explicit BudgetOfThisThread(const std::function<int()>& budget) : previous_(worker_budget) { worker_budget = &budget; }
+      ~BudgetOfThisThread() { worker_budget = previous_; }
+      BudgetOfThisThread(const BudgetOfThisThread&) = delete;
+      BudgetOfThisThread& operator=(const BudgetOfThisThread&) = delete;
+
+    private:
+      const std::function<int()>* previous_;
+    };
+  }
+
+  int RunPool::threadBudget(int current)
+  {
+    if (worker_budget == nullptr) return current;
+    return std::max(current, (*worker_budget)());
   }
 
   std::uint64_t RunPool::inputSize(const std::string& name)
@@ -307,12 +329,21 @@ namespace OpenMS::OpenDIA
     // With runs at the same time, a run gets the thread share of the measured run, so its peak is the measured peak.
     const int run_threads = parallel > 1 && measured_threads > 0 ? measured_threads : std::max(1, threads / parallel);
     const bool alone = parallel == 1;
+    // With no run waiting, the runs still running share every thread: a lone last run takes them all at its next pass.
+    // No other run starts after that, so its larger peak shares the memory with no one. Results do not depend on threads.
+    const std::function<int()> budget = [&]()
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      if (next < runs || running == 0) return run_threads;
+      return std::max(run_threads, threads / static_cast<int>(running));
+    };
 
     // Worker k takes the next run in order. A run starts only if the available memory holds one transient peak (when
     // measured), or if no other run is running.
     const auto worker = [&]()
     {
       const ThreadsOfThisThread scope(run_threads);
+      const BudgetOfThisThread budget_scope(budget);
       for (;;)
       {
         std::size_t r = 0;

@@ -261,6 +261,10 @@ ArrayIndex::ArrayIndex(EntityType entity_type, const json::object& obj)
     for (const auto& entry_obj : entries_ary) {
       if (entry_obj.is_object()) {
         const auto& eo(entry_obj.as_object());
+        // An "index" entry describes the column of the spectrum (or chromatogram) index:
+        // one value per row, not a signal array (OpenMS local change).
+        if (eo.at("buffer_format").as_string() == "index") continue;
+
         Entry entry;
         entry.array_name = eo.at("array_name").as_string();
         entry.buffer_format =
@@ -295,7 +299,11 @@ ArrayIndex::ArrayIndex(EntityType entity_type, const json::object& obj)
 
         entry.array_type =
             PSI::array_type_from_string(eo.at("array_type").as_string());
-        entry.unit = eo.at("unit").as_string();
+        // (the unit may be null or missing; OpenMS local change)
+        if (auto unit = eo.find("unit");
+            unit != eo.end() && !unit->value().is_null()) {
+          entry.unit = unit->value().as_string();
+        }
 
         if (auto bp = eo.find("buffer_priority");
             bp != eo.end() && bp->value().is_string()) {
@@ -329,6 +337,21 @@ ArrayIndex::ArrayIndex(EntityType entity_type, const json::object& obj)
 
         entries_.push_back(std::move(entry));
       }
+    }
+  }
+
+  // Where the index column is listed, it has sorting_rank 0 and the main axis (m/z)
+  // rank 1. Without the index column the main axis has rank 0 again, which
+  // needs_delta_model() relies on (OpenMS local change).
+  std::optional<std::size_t> lowest;
+  for (const Entry& entry : entries_) {
+    if (entry.sorting_rank && (!lowest || *entry.sorting_rank < *lowest)) {
+      lowest = entry.sorting_rank;
+    }
+  }
+  if (lowest) {
+    for (Entry& entry : entries_) {
+      if (entry.sorting_rank) *entry.sorting_rank -= *lowest;
     }
   }
 

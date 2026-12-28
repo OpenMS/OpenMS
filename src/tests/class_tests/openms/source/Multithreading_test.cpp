@@ -21,6 +21,7 @@
     #include <omp.h>
 #endif
 #include <climits>
+#include <mutex>
 
 ///////////////////////////
 
@@ -74,6 +75,25 @@ START_SECTION((OpenMP test))
 
   TEST_EQUAL(threads, wanted_threads)
   TEST_EQUAL(max, wanted_threads)
+}
+END_SECTION
+
+START_SECTION([EXTRA] std::mutex locks in OpenMP threads)
+{
+  // If libstdc++ takes the program for single-threaded, try_lock() succeeds although another thread holds the mutex,
+  // and std::shared_ptr counts its references without atomics (see the link options of OpenMS in
+  // src/openms/CMakeLists.txt).
+  int locked_twice = 0;
+  #ifdef _OPENMP
+  std::mutex mutex;
+  mutex.lock();
+  #pragma omp parallel num_threads(2) reduction(+: locked_twice)
+  {
+    if (omp_get_thread_num() != 0 && mutex.try_lock()) { ++locked_twice; }
+  }
+  mutex.unlock();
+  #endif
+  TEST_EQUAL(locked_twice, 0)
 }
 END_SECTION
 

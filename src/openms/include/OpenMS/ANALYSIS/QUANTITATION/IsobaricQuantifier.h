@@ -43,7 +43,7 @@ public:
       @brief Using the raw isobaric intensities we apply isotope correction, normalization (using median).
 
       @param[in] consensus_map_in Raw isobaric channel intensities from channel extraction.
-      @param[in] consensus_map_out Corrected and normalized isobaric channel ratios for peptides.
+      @param[out] consensus_map_out Corrected and normalized isobaric channel ratios for peptides.
 
       @throws Exception::FailedAPICall is least-squares fit fails
       @throws Exception::InvalidParameter if parameter is invalid (e.g. reference_channel)

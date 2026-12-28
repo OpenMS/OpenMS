@@ -219,6 +219,13 @@ The most important CMake variables are:
     <code>wnetalign</code> are fetched automatically via FetchContent. (Default: Off)</td>
   </tr>
   <tr>
+    <th valign="top">ENABLE_TDL=On/Off</td>
+    <td>Build with the Tool Description Library (TDL), which the TOPP tools need to write CWL descriptions of
+    themselves (<code>-write_cwl</code>). TDL needs <code>yaml-cpp</code> 0.9 or newer: vcpkg builds install it
+    automatically (manifest feature <code>tdl</code>), other builds use an installed one or fetch it via
+    FetchContent. (Default: Off)</td>
+  </tr>
+  <tr>
     <th valign="top">WITH_ONNX=On/Off</td>
     <td>Enables ONNX Runtime support for machine-learning based inference modules,
     currently used by the PeptDeep predictors. This option requires an external

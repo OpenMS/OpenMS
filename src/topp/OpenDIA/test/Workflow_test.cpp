@@ -27,6 +27,7 @@
 #include <iostream>
 #include <limits>
 #include <numeric>
+#include <set>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -370,6 +371,25 @@ void searchLibraryTests()
   const auto b = searchRows(by_library, [&](std::uint32_t p) { return std::string(lib.precursors[by_library.precursorKey(p)].id); });
   require(!a.empty() && a == b, "SearchLibrary from makeSearchLibrary and the former query list give other candidates");
 
+  // population: only the selected precursors get a query (library keys), with the same candidates as in the full search.
+  {
+    std::vector<char> population(lib.precursors.size(), 0);
+    std::set<std::string> selected;
+    for (std::size_t pi = 0; pi < lib.precursors.size(); pi += 2) population[pi] = 1, selected.insert(std::string(lib.precursors[pi].id));
+    const SearchLibrary part = makeSearchLibrary(lib, cal, {}, nullptr, 0, {}, &population);
+    bool keys = !part.precursors.empty();
+    for (const auto& p : part.precursors) keys = keys && population[p.key] == 1;
+    require(keys, "makeSearchLibrary population: only selected precursors, library keys");
+    StreamSearch by_part(part, options);
+    const auto c = searchRows(by_part, [&](std::uint32_t p) { return std::string(lib.precursors[by_part.precursorKey(p)].id); });
+    std::remove_const_t<decltype(c)> expected;
+    for (const auto& row : b)
+      if (selected.count(std::get<0>(row))) expected.push_back(row);
+    require(!c.empty() && c == expected, "makeSearchLibrary population: same candidates as the full search for the selected precursors");
+    const std::vector<char> none(lib.precursors.size(), 0);
+    require(makeSearchLibrary(lib, cal, {}, nullptr, 0, {}, &none).precursors.empty(), "makeSearchLibrary population: empty selection");
+  }
+
   // fixed_rt keeps library order and skips NaN.
   std::vector<double> fixed(lib.precursors.size(), std::nan(""));
   fixed[3] = 40.0;
@@ -703,6 +723,35 @@ void runPoolTests()
     });
     require(most == 1, "RunPool runs one run without OpenMP synchronization");
     require(order == std::vector<std::size_t>{0, 1, 2}, "RunPool keeps input order without OpenMP synchronization");
+  }
+  {
+    // Two runs at the same time (2 threads each of 4). Outside a run the budget is the given number. While a run waits
+    // or both run, a run keeps its share; once run 0 ended and none waits, run 1 may take all 4 threads.
+    require(RunPool::threadBudget(3) == 3, "RunPool::threadBudget outside a pool keeps the threads");
+    RunPool::Options two = one;
+    two.parallel_runs = 2;
+    two.openmp_synchronization = true;
+    std::atomic<bool> first_done{false};
+    std::atomic<bool> both_started{false};
+    std::atomic<int> started{0};
+    int shared_budget = 0, lone_budget = 0;
+    RunPool::run({1, 1}, two, [&](std::size_t r, int t, bool)
+    {
+      if (++started == 2) both_started = true;
+      while (!both_started) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      if (r == 0)
+      {
+        shared_budget = RunPool::threadBudget(t);
+        first_done = true;
+        return;
+      }
+      while (!first_done) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      // Run 0 counts as running until its worker leaves the analysis.
+      for (int i = 0; i < 2000 && RunPool::threadBudget(t) == t; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      lone_budget = RunPool::threadBudget(t);
+    });
+    require(shared_budget == 2, "RunPool::threadBudget keeps the share while runs share the threads");
+    require(lone_budget == 4, "RunPool::threadBudget gives a lone last run every thread");
   }
   {
     constexpr std::size_t GB = 1024 * 1024;

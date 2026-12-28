@@ -87,7 +87,9 @@ private:
   /// model parameters and integer indices, not a list of values, so a dimension
   /// holding any grid rows cannot go through the list-shaped pipeline below and
   /// is decoded here -- all of its rows, grid and plain alike, because a
-  /// consuming read leaves the columns to exactly one reader.
+  /// consuming read leaves the columns to exactly one reader.  A main axis that
+  /// has a Numpress column beside its plain one takes this path as well (OpenMS
+  /// local change): each row is decoded by its own chunk_encoding.
   template <typename N, typename V>
   void grid(const ArrayIndex::Dimension& dim,
             const N& null_decoder,
@@ -229,7 +231,16 @@ void Decoder<T>::decode_with_nulls(const ArrayIndex::Dimension& dim,
   // Before `values_entry()`: on a secondary axis that mixes plain and grid rows
   // it names the plain column, and dispatching on it alone dropped the grid
   // rows without a word.
-  if (std::ranges::any_of(dim.entries, &Transformer::Grid::is_grid_encoded)) {
+  //
+  // The same holds for a main axis with a Numpress column beside its plain one: the
+  // chunk_encoding of each chunk says which of them has its values. mzPeakConverter stores a
+  // chunk of one point without compression, and only as its chunk_start; with the
+  // Numpress column alone that point was missing (OpenMS local change).
+  const bool numpress_and_plain =
+      dim.is_main_axis() && dim.entry_with(Schema::BufferFormat::ChunkValues) &&
+      dim.entry_with(Schema::BufferFormat::ChunkTransform);
+  if (numpress_and_plain ||
+      std::ranges::any_of(dim.entries, &Transformer::Grid::is_grid_encoded)) {
     grid<N, V>(dim, null_decoder, v);
     return;
   }
@@ -321,7 +332,8 @@ void Decoder<T>::grid(const ArrayIndex::Dimension& dim,
                                          : std::shared_ptr<Util::Slice::Raw>();
   };
   const std::shared_ptr<Util::Slice::Raw> grid_raw =
-      take(signals_->column(*grid_entry));
+      grid_entry != dim.entries.end() ? take(signals_->column(*grid_entry))
+                                      : std::shared_ptr<Util::Slice::Raw>();
   const std::shared_ptr<Util::Slice::Raw> values_raw =
       take(signals_->column(dim, main_axis ? BF::ChunkValues : BF::ChunkSecondary));
   const std::shared_ptr<Util::Slice::Raw> bytes_raw =
@@ -473,6 +485,8 @@ void Decoder<T>::grid(const ArrayIndex::Dimension& dim,
           }
           switch (*encoding) {
           case Encoding::Type::NoCompression:
+            // (no values and a start of 0: an empty chunk, not a point; OpenMS local change)
+            if (*start == 0.0 && src->length() == 0) break;
             v.push_back(static_cast<V>(*start));
             scalar.decode(src, v);
             break;
@@ -518,7 +532,8 @@ void Decoder<T>::grid(const ArrayIndex::Dimension& dim,
           previous_start = s;
           if (e) {
             previous_end = e;
-          } else if (points > 0) {
+          } else if (points > 0 && *encoding != Encoding::Type::NumpressLinear) {
+            // (a Numpress value is rounded, so it may exceed the next start; OpenMS local change)
             previous_end = static_cast<double>(v.back());
           }
         }

@@ -197,6 +197,7 @@ original input data exactly:
     res = oms.MSNumpressCoder().encodeNP(data, False, c)
     print(res)
 
+    r = []  # start with an empty list again, the decoded values are appended
     oms.MSNumpressCoder().decodeNP(res, r, False, c)
     print(r)
 

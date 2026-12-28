@@ -13,19 +13,28 @@ The OpenDIA-specific options are grouped into the `library`, `fasta_library`, `c
 
 ### Several runs at the same time
 
-OpenDIA can analyse several runs of one call at the same time. Each run gets an equal share of `-threads`. The results
+OpenDIA can analyse several runs of one call at the same time. Each run gets an equal share of `-threads`. When no run
+waits any more, the runs that are left share all threads from their next search or scoring step on. The results
 do not depend on the number of runs at the same time: each run has its own data and options, and the cross-run reports
 get the runs in input order.
 
 - `-parallel_runs 0` (default): automatic. The cores of the job (its CPU affinity and cgroup quota, at most `-threads`)
-  give one run for each 8 threads. The automatic default uses 8 threads per run. One run scales to about 16 threads (measured on 16 timsTOF Ultra runs: 74 % of 16
+  give one run for each 8 threads. One run scales to about 16 threads (measured on 16 timsTOF Ultra runs: 74 % of 16
   threads busy, 53 % of 48 and of 96 threads). The largest run (by input size) then runs first and alone. OpenDIA
   measures its peak memory and the memory that it keeps, and starts only as many runs as the available memory holds.
   Before each run starts, the available memory must hold one more peak, else the run waits.
+  The cross-run pass reuses this measurement, plus twice the largest feature matrix for each run, if it leaves room for
+  more than one run. It then starts as many runs as the cores and the memory allow, and does not first measure one run
+  alone.
 - `-parallel_runs <n>`: at most `n` runs at the same time, without the measurement.
 - The spectrum cache uses one cache for each concurrent run. Make sure that the cache directory has room for the selected number of runs.
-  A complete cache stays for a later stage that reads the same run again (FASTA survey to run stage, first pass to
+  A complete cache stays for a later stage that reads the same run again (FASTA survey to run stage, run stage to
   cross-run pass), but only while the disk has room for one more cache per concurrent run.
+- With cross-run RT (two or more runs), the feature matrix of each run waits for the cross-run pass on disk, in
+  `opendia_feature_spill/` under `-extraction:spectrum_cache_dir` (`-out_dir` if that is not set, or with
+  `-extraction:no_spectrum_cache`). This needs about one matrix size
+  per run in free disk space. A matrix stays in memory if less than twice its size is free when it is written. The
+  `Feature matrix:` log line of the run says which. The files are removed when they are read back.
 - `-memory_limit <GB>`: the memory for the whole process. Default 0: the smallest of the cgroup memory limit of the job
   (also on a cgroup above the task), SLURM's memory request and the free system memory. A container can hide the job
   limits (for example Singularity `--cleanenv`): then only the free memory of the machine is left. Set
@@ -54,22 +63,30 @@ Per run:
    The search, grid and interference use 0.6 × the calibrated 1/K0 half width (`-extraction:im_tolerance_scale`, with
    +4.3 % IDs at 1 % true FDP on the r ≈ 7 HeLa entrapment, calibration unchanged). `-extraction:im_tolerance_scale 1` restores
    the calibrated width.
-2. **Candidate search** with the calibrated library: native-scan XIC peak picking, up to 10 peaks per precursor in the first
-   pass. The later passes keep a count from the co-elution ranks of the first-pass IDs (`-extraction:max_peaks 0`,
-   default; a fixed count otherwise). A
+2. **Run survey** with the calibrated library and the spectrum cache of the run (about 1-3 s): a spectrum-centric search
+   of every target-decoy pair, then a fragment and MS1 search around the best spectrum of each pair. A survey model
+   trained on this run only scores the pairs (pooled pair q-values). The log line `Run survey:` gives the counts.
+   - **RT refine**: a ridge RT correction on sequence composition is fitted from the survey pair winners at a fixed
+     q ≤ 0.01. `-report:q` does not change this cut. The full search uses the corrected RTs and a narrower RT window.
+     With fewer than `-calibration:rt_refine_min_ids` winners, or with `-calibration:no_rt_refine`, it uses the
+     calibration RT map.
+   - The survey pair winners at q ≤ 0.2 are the claimants of the claim competition (see below).
+3. **Candidate search** (the only full search of the run before the cross-run pass): native-scan XIC peak picking, up
+   to 28 peaks per precursor (`-extraction:max_peaks 0`, default; a fixed count otherwise). A
    fragment's value in a scan is the sum of the points inside its m/z and 1/K0 window (on diaPASEF, one fragment is
    many points of a frame), as in the extraction grid and the calibration.
-3. **Population**: every candidate of each target-decoy pair whose best candidate has at least 3 supporting fragments.
-4. **One more pass over the spectra** collects the scoring evidence: 6-fragment traces (each fragment within ±10 ppm,
+4. **Population**: every candidate of each target-decoy pair whose best candidate has at least 3 supporting fragments.
+5. **One more pass over the spectra** collects the scoring evidence: 6-fragment traces (each fragment within ±10 ppm,
    `-scoring:trace_tolerance_ppm`) and apex b/y ions (a match counts above the median peak intensity of the spectrum), and the 12-fragment grid of every window. A grid is held only while its
    window is open.
-5. **51 scorer features**:
+6. **55 scorer features**:
    - search 6 (with the co-elution rank of the peak and the peaks in the window), boundary 5, b/y ions 2, 12-fragment evidence 6, fragment deficit 3, shared-signal interference 4;
    - evidence block 12 (core fragment and MS1 mass error, MS1 co-elution, isotope and area, MS2 area, ion-mobility
      centroid, co-elution and share);
    - matched filter 9 (`mt_`; per-fragment robust z, leave-one-out correlation, cosine, dominance, LLR);
-   - charge-state siblings 4 (`s_n`, `s_co`, `s_best`, `s_best_d`, from the first scoring pass; see step 6).
-6. **Scoring**:
+   - charge-state siblings 4 (`s_n`, `s_co`, `s_best`, `s_best_d`, from the first scoring round; see step 7);
+   - claim competition 4 (`cc_*`).
+7. **Scoring**:
    - `OpenDIA::CrossFitScorer`, three folds by peptide family. Seeds are the calibration anchors' windows and decoy
      windows. The scorer is a small network with a decoy-whitened readout and two self-training rounds (the first also keeps
      the seed positives; more rounds follow while the positives grow by more than the q share), then one window
@@ -90,23 +107,24 @@ Per run:
      The per-fold q-value has a floor: every q of a fold is at least 1 / T, with T the fold's target pair winners.
      Thus a fold needs at least 100 target winners before its own targets can reach q ≤ 0.01. Each fold has its own
      floor. A warning is logged for each fold that has target winners but none at q ≤ 0.01.
-7. **RT refine**: a ridge RT correction on sequence composition is fitted from the run's own target IDs at a fixed
-   q ≤ 0.01. `-report:q` does not change this cut. Then steps 2-6 run again with corrected RTs and a narrower RT
-   window (`-calibration:no_rt_refine` skips it, about half the wall time). The second pass adds four claim-competition
-   features (`cc_*`).
 
-**Claim competition.** The second pass lets a strong first-pass result claim shared fragment signal from a weaker
-candidate. A precursor can claim only if its first-pass pair winner has q ≤ 0.01. Targets and decoys follow the same
-rule. The fixed cut q = 0.01 only selects the claimants. It does not depend on `-report:q`. A claimant ranks by its
-first-pass score. It can claim from a window only if its rank is higher than the rank of the window's own precursor.
+**Claim competition.** The full search lets a strong survey result claim shared fragment signal from a weaker
+candidate. A precursor can claim only if it is the survey pair winner at q ≤ 0.2. Targets and decoys follow the same
+rule. The fixed cut q = 0.2 only selects the claimants. It does not depend on `-report:q`. A survey finds fewer IDs
+than a full search: at 100-250 pg (PXD046357, PXD049412) claimants at q ≤ 0.01 alone lost 2.6 % of the precursors.
+A claimant ranks by its survey score. It can claim from a window only if its rank is higher than the rank of the window's own precursor.
 A precursor that is not a claimant has no rank, so every claimant ranks above it. Precursors of one peptide family share
 `family_seed` (the unmodified target sequence). This includes the decoy of a target, its charge states and its modified
-forms. A precursor cannot claim from a window of its own family. The rule uses no label other than the first-pass
+forms. A precursor cannot claim from a window of its own family. The rule uses no label other than the survey
 q-value. It does not use the target or decoy status. Thus targets and decoys compete with the same chance, and the
 paired target-decoy competition stays valid.
+The cross-run pass has its own claimants: the pair winners of the run's earlier result at q ≤ 0.01, ranked by their
+score there.
 
 Decoys come from the library, or with `-library:decoys predict` (`-library:decoy_model_dir`, `-library:decoy_cache`) pseudo-reversed decoys are
-predicted like the targets.
+predicted like the targets, matching each precursor charge's fragment-charge cap from the library's annotated detecting target `b`/`y` transitions
+of supported charge (allowing a fragment charge present in at least 1% of those transitions for that precursor charge, falling back to
+`max(1, min(2, z - 1))` when unannotated).
 
 **FASTA library** (`-fasta` instead of `-lib`; needs a WITH_ONNX build):
 
@@ -197,7 +215,7 @@ analysis table. Search fragments retain only m/z, intensity and the numeric tran
 sets are interned, and folds, pair hashes, decoy partners and sibling groups are computed once. A separate scoring
 library is streamed into the twelve lowest transition IDs per precursor, not retained as another library. Calibration
 and trace collectors read indexed coordinates. Search applies calibration and RT corrections on the fly, without
-copying the library for either pass. RT refinement keeps feature rows only for its training IDs and predicts the
+copying the library for any pass. RT refinement keeps feature rows only for its training IDs and predicts the
 remaining rows individually. The first PQP read still materializes the source library to create the automatic cache.
 
 Across runs, a precursor's global q-value comes from its best run score, by paired target-decoy competition.
@@ -247,14 +265,24 @@ filter reports and quantities, not the underlying candidate evidence.
 
 - Peptide quantities additionally require peptide cuts. A peptide is a **canonical modified sequence**, summed across
   accepted charge states. Different modifications remain separate analytes, consistent with PQP peptide identities.
-- Protein quantities require the peak-group and protein cuts, independently of the peptide reporting cut. Only
-  modified peptides mapping to exactly one supplied protein accession contribute protein scores and areas. The
-  `protein_groups` files contain singleton supplied accessions, not inferred indistinguishable groups.
+- Protein quantities require the peak-group and protein cuts, independently of the peptide reporting cut. Every
+  modified peptide with a supplied accession contributes to exactly one protein group, its razor group. The protein
+  score is the sum of the positive peptide log-odds log10((1 - PEP) / PEP) of the group: a peptide counts when its run
+  PEP is below 0.5. A group without such a peptide has the largest peptide log-odds (a peptide without a PEP counts
+  as PEP = 1). Equal scores are ordered by the best precursor score of the group in the run, kept below the next
+  larger protein score of the run.
+  The `protein_groups` files contain inferred indistinguishable groups. A shared peptide goes to its candidate group
+  with the largest sum of positive global peptide log-odds (the observed evidence of the group). Ties use the number
+  of library peptides of the group, then the group name. Targets and decoys use the same rule. The assignment uses
+  the global PEP over all runs, so a run analysed alone can give a different assignment. QPX `unique` is true only
+  when all accessions of the peptide are in its assigned group.
 - Peptide and protein inference is OpenDIA's own `EntityInference` (`source/results/EntityInference.cpp`), the
   method of PyProphet and Rosenberger et al. (2017), DOI `10.1038/nmeth.4398`, with PyProphet's default settings.
   It uses only OpenMS's general `MultipleTesting` statistics, no OpenSWATH code. Best entity scores are selected
-  before report filtering. Target and decoy classes remain separate, actual decoy sequences/accessions are retained,
-  and no matched target/decoy counterpart is required.
+  before report filtering. Target and decoy classes remain separate. A matched decoy takes its candidate groups from
+  its target precursor, so the decoy accession prefix is not used. Then it uses the same razor rule with the decoy
+  evidence. Decoy groups are named `DECOY_` plus the target-space group name. Peptide mappings keep the source decoy
+  accessions.
 - Run-specific statistics use separate distributions per run. Experiment-wide statistics pool entity/run best scores.
   Global statistics use the best score per entity over all runs. The defaults are empirical p-values, bootstrap
   pi0 estimation and probit local-FDR estimation. Unestimable contexts are null with explicit warnings, without a
@@ -295,7 +323,7 @@ peak-map extraction overhead. XIPM is separate from QPX for now, with candidate 
 - Search: 30-40 s.
 - Evidence pass: 5-6 min. It holds about 90,000 open 12-fragment grids and the 6-fragment trace tensor of 1.6 M windows.
 - Scorer: 1-2 min.
-- Calibration adds 1-2 passes; the RT refine second pass repeats search, evidence and scoring.
+- Calibration adds 1-2 passes; the run survey takes 1-3 s from the spectrum cache.
 
 ## Interference features
 
@@ -330,13 +358,13 @@ the same module directories, with no `OpenDIA` prefix on header or implementatio
 
 | Module | Files |
 | --- | --- |
-| `workflow/` | `Workflow`, `FastaWorkflow`, `CrossRunRT`, `RunPool`, `RunLog`, `RunDataError`, `SurveyModel` |
+| `workflow/` | `Workflow`, `FastaWorkflow`, `CrossRunRT`, `FeatureSpill`, `RunPool`, `RunLog`, `RunDataError`, `SurveyModel` |
 | `library/` | `Library`, `LibraryParquet` |
 | `library/openswath/` | `OpenSwathFormats` (the OpenSWATH file-format boundary: TSV and PQP reader/writer) |
-| `library/preparation/` | `Assay`, `DecoySequences`, `AssayPrediction`, `Preparation`, `FastaLibrary` |
+| `library/preparation/` | `Assay`, `DecoySequences`, `AssayPrediction`, `PredictionStore`, `Preparation`, `FastaLibrary` |
 | `io/` | `SpectrumCache`, `PeakMapExport` |
 | `results/` | `Annotations`, `EntityInference`, `Quantification`, `QpxExport`, `ReportExport` |
-| `calibration/` | `Calibration`, `RTMap`, `RTRefine` |
+| `calibration/` | `Calibration`, `PanelSearch`, `RTMap`, `RTRefine` |
 | `extraction/` | `Search`, `Traces`, `FragmentGrid`, `IonGrid`, `PeakPicker`, `MzIndex`, `ParallelSort` |
 | `features/` | `PeakFeatures`, `Interference` |
 | `scoring/` | `Scorer`, `GBM` |
@@ -367,8 +395,9 @@ Run `ctest -R 'OpenDIA'` to include the TOPP INI/CTD checks as well as the core 
   `OpenDIAPeakMapExport_test` round-trips real sampled points through the native XIPM reader.
   `OpenDIAAnnotations_test` checks optional PQP/Parquet gene metadata.
 - **`OpenDIAPreparation_test`:** sequence and annotation eligibility against the legacy decoy generator.
-  With ONNX, **`OpenDIAPreparation_prediction_test`** also compares real-model assay predictions and fresh generated
-  PQP bytes against the legacy preparation path. Legacy dependencies occur only in these test oracles.
+  With ONNX, **`OpenDIAPreparation_prediction_test`** also checks real-model assay predictions, field-by-field
+  parity with the legacy preparation path outside charge-2 decoys, and the per-precursor-charge fragment-charge cap
+  on both `1+`-only and mixed `1+`/`2+` charge-2 target libraries. Legacy dependencies occur only in these test oracles.
 - **`OpenDIAFastaLibrary_test`:** the shared pseudo-reverse rule (also through `decoySequences`), ion ladders against
   `AASequence`, the survey and predicted fragment rules, candidate pairs, proteins and modifications from a small
   FASTA, the calibration panel stride, pair selection and the streaming Parquet writer. With ONNX, the survey and final

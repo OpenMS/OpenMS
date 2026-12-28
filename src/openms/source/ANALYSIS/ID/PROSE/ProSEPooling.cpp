@@ -304,7 +304,7 @@ namespace OpenMS
           id.setScoreType(svm_score);
           id.setHigherScoreBetter(true);
         }
-        if (!ids.empty()) { tdcQValues_(ids, true); }
+        if (!ids.empty()) { tdcQValues_(ids); }
       }
       for (PeptideIdentification& id : ids)
       {
@@ -339,8 +339,12 @@ namespace OpenMS
       }
       pf.inference_only_peptide_ids = PeptideIdentificationList();
       bool filtered = false;
+      pf.stats.lowest_psm_q_value = -1.0;
+      pf.stats.psm_fdr_targets = 0;
+      pf.stats.psm_fdr_charge_groups = false; // (one competition of the file)
       if (fdr_psm_ > 0.0)
       {
+        recordPsmFdrInput_(ids, pf.stats);
         if (fdr_protein_ > 0.0) { collectInferenceOnlyPsms_(ids, fdr_psm_, pf.inference_only_peptide_ids); }
         IDFilter::filterHitsByScore(ids, fdr_psm_);
         filtered = true;
@@ -450,6 +454,7 @@ namespace OpenMS
       {
         Percolator perc;
         perc.setParameters(pp);
+        dropDecoyTwins_(training); // as in rescoreWithPercolator_()
         const PercolatorModel model = perc.trainPSMs(training, feature_set, enzyme, min_charge, max_charge);
         const std::string transferred = "its PSMs are scored with a model trained on the PSMs of the "
           + StringUtils::toStr(own.size()) + " input(s) that Percolator rescored on their own, on the scale of that "
@@ -474,6 +479,7 @@ namespace OpenMS
         // the best hit of each spectrum by the SVM score (the q-values of the training PSMs at a score have plateaus,
         // which would leave ties to the search engine's order); target-decoy competition follows in adopt()
         cut_to_rescored(ids);
+        dropDecoyTwins_(ids);
         perc.scorePSMs(ids, model, training, feature_set, enzyme, min_charge, max_charge, "svm");
         IDFilter::keepNBestHits(ids, 1);
         std::vector<PeptideIdentificationList> parts(mfres.per_file.size());

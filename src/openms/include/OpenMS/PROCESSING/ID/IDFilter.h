@@ -719,7 +719,7 @@ namespace OpenMS
     /**
        @brief Extracts all unique peptide sequences from a list of peptide IDs
 
-       @param[in,out] peptides Input
+       @param[in] peptides Input
        @param[out] sequences Output
        @param[in] ignore_mods Extract sequences without modifications?
     */
@@ -733,7 +733,7 @@ namespace OpenMS
     static std::map<std::string, std::vector<ProteinHit>> extractUnassignedProteins(ConsensusMap& cmap);
 
     /**
-       @brief remove peptide evidences based on a filter
+       @brief Keeps only the peptide evidences for which @p filter returns true (the filter is copied for each hit)
        @param[in] filter filter function that overloads ()(PeptideEvidence&) operator
        @param[in] peptides a collection of peptide evidences
      */
@@ -818,8 +818,8 @@ namespace OpenMS
     /**
        @brief Update protein groups after protein hits were filtered
 
-       @param[in] groups Input/output protein groups
-       @param[in,out] hits Available protein hits (all others are removed from the groups)
+       @param[in,out] groups Input/output protein groups
+       @param[in] hits Available protein hits (all others are removed from the groups)
 
        @return Returns whether the groups are still valid (which is the case if only whole groups, if any, were removed).
     */
@@ -828,8 +828,8 @@ namespace OpenMS
     /**
        @brief Update protein hits after protein groups were filtered
 
-       @param[in,out] groups Available protein groups with protein accessions to keep
-       @param[in] hits Input/output hits (all others are removed from the groups)
+       @param[in] groups Available protein groups with protein accessions to keep
+       @param[in,out] hits Input/output hits (all others are removed from the groups)
     */
     static void removeUngroupedProteins(const std::vector<ProteinIdentification::ProteinGroup>& groups, std::vector<ProteinHit>& hits);
     ///@}
@@ -1149,7 +1149,7 @@ namespace OpenMS
 
        Filters the peptide hits by the probability (p-value) of a correct peptide identification having a deviation between observed and predicted RT equal to or greater than allowed.
 
-       @param[in] peptides Input/output
+       @param[in,out] peptides Input/output
        @param[in] metavalue_key Name of the meta value that holds the p-value: "predicted_RT_p_value" or "predicted_RT_p_value_first_dim"
        @param[in] threshold P-value threshold
 

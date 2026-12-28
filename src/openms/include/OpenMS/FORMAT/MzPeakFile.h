@@ -36,10 +36,11 @@ namespace OpenMS
     minutes the format stores), MS level, native ID, polarity, centroid/profile representation, spectrum type (as the
     scan mode, e.g. SRM; a type without one is kept as the meta value "spectrum type"), scan windows, ion
     mobility (drift time with its unit), precursors (isolation window, selected ion m/z, charge, intensity, ion mobility,
-    activation methods and energy) and chromatograms; run-level metadata (run start time, source files, instrument
-    model). The scan-level PeakFileOptions (MS levels, RT range, precursor m/z range) are applied before the peaks are
-    decoded; the peak-level options (m/z, intensity, ion mobility ranges) after. The spectra are decoded in parallel with
-    the OpenMP threads of the calling thread (one reader per thread, as the library's thread-safety model requires).
+    activation methods and energy) and chromatograms; run-level metadata (accession, run id and start time, source
+    files, instrument model). The scan-level PeakFileOptions (MS levels, RT range, precursor m/z range) are applied
+    before the peaks are decoded; the peak-level options (m/z, intensity, ion mobility ranges) after. The spectra are
+    decoded in parallel with the OpenMP threads of the calling thread (one reader per thread, as the library's
+    thread-safety model requires).
     An archive file that is read again while an earlier load() or transform() of it is still running (on another thread,
     or from that transform's consumer) is not opened a second time: the reads share the open archive, so its spectrum
     metadata is read once. Nothing stays open once the reads end. A file replaced in between (store(), or a rename over
@@ -55,13 +56,24 @@ namespace OpenMS
 
     Writing: m/z, intensity, representation, MS level, retention time, polarity, native ID, spectrum type (from the
     scan mode, else the meta value "spectrum type"), precursors (isolation window, selected ion, charge, intensity) and
-    the spectrum's ion mobility; run-level metadata (run start time, source files with their checksum, file format and
-    native ID format, the file content as spectrum type CV terms, and OpenMS as the software with its CV term). Not
-    written (yet), with a warning: other data arrays, activation methods and energies, and chromatograms; without one:
-    scan windows and instrument metadata. (FileHandler::storeExperiment() writes SRM chromatograms as SRM spectra,
-    which FileHandler::loadExperiment() turns back into chromatograms.) An
+    the spectrum's ion mobility; run-level metadata (the accession, the run with its default instrument configuration,
+    data processing and source file, source files with their checksum, file format and native ID format, the file
+    content as spectrum type CV terms, OpenMS and the instrument's software with their CV terms, the instrument model,
+    and the conversion by OpenMS as the data processing). The run is written only for an experiment with a source
+    file, as it has to reference one (Draft 6 of the specification requires a run, so an archive without one does not
+    validate). Its start time is written only if the time zone is known (the original timestamp kept as the meta value
+    "mzml_start_time_stamp", with 'Z' or an offset), as DateTime has none.
+    Not written (yet), with a warning: other data arrays, activation methods and energies, and chromatograms; without
+    one: scan windows and the other instrument metadata. (FileHandler::storeExperiment() writes SRM chromatograms as
+    SRM spectra, which FileHandler::loadExperiment() turns back into chromatograms.) An
     experiment with a per-peak ion mobility array is refused (Exception::IllegalArgument), as storing it without one
     would change what its peaks are.
+
+    Identifiers: the identifier of the experiment (getIdentifier()) is the archive's accession (metadata.accession), as
+    it is the accession of an mzML file. The id of the run (metadata.run.id) is the meta value "mzml_run_id". Without
+    one, or with "ru_0", which MzMLFile writes for every run, the id is made from the name of the loaded file
+    (getLoadedFilePath(), which e.g. MzMLFile::transform() does not set), else from that of the first source file.
+    MzMLFile does not read the id of an mzML run.
 
     @ingroup FileIO
   */
@@ -144,6 +156,13 @@ public:
     /**
       @brief Stores a run as an mzPeak archive (ZIP) at @p filename
 
+      The spectra are written with storeStreaming(), see there for what the writer cannot store yet. The chromatograms
+      of @p exp are not written either (with a warning).
+
+      @param[in] filename The archive to write; an existing file is replaced
+      @param[in] exp The run to store
+
+      @exception Exception::IllegalArgument is thrown if a spectrum has an ion mobility per peak
       @exception Exception::UnableToCreateFile is thrown if the file could not be created
       @exception Exception::NotImplemented is thrown if OpenMS was built without mzPeak support
     */
@@ -157,7 +176,17 @@ public:
       comes from @p settings. The destination is replaced only after the archive has
       been sealed. The writer retains spectrum metadata and a bounded buffer of peaks.
       Per-peak ion mobility is rejected, as in store().
+      Data arrays of the spectra and the activation methods and energies of their precursors are not written; one
+      warning for each names the number of spectra concerned.
 
+      @param[in] filename The archive to write; an existing file is replaced
+      @param[in] settings The run metadata (source files, start time, instrument model and its software)
+      @param[in] next Returns the next spectrum, or nullptr at the end. An OpenMS exception it throws is passed on, any
+                      other std::exception is reported as Exception::UnableToCreateFile with its message. Both end the
+                      writing, and an existing file at @p filename is kept.
+
+      @exception Exception::IllegalArgument is thrown if a spectrum has an ion mobility per peak
+      @exception Exception::UnableToCreateFile is thrown if the file could not be created
       @exception Exception::NotImplemented is thrown if OpenMS was built without mzPeak support
     */
     void storeStreaming(const std::string& filename, const ExperimentalSettings& settings,

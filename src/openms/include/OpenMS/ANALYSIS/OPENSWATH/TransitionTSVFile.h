@@ -217,7 +217,7 @@ private:
     /** @brief Determine separator in a CSV file and check for correct headers
      *
      * @param[in] line The header to be parsed
-     * @param[in] delimiter The delimiter which will be determined from the input
+     * @param[out] delimiter The delimiter which will be determined from the input
      * @param[in] header_dict The map which maps the fields in the header to their position
      *
     */
@@ -258,7 +258,7 @@ private:
      *
      * @param[in] filename The input file
      * @param[in] filetype The type of file ("mrm" or "tsv")
-     * @param[in] transition_list The output list of transitions
+     * @param[out] transition_list The output list of transitions
      *
     */
     void readUnstructuredTSVInput_(const char* filename, FileTypes::Type filetype, std::vector<TSVTransition>& transition_list);

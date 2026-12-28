@@ -133,9 +133,12 @@ Decoder<T>::Decoder(std::shared_ptr<Signals> signals,
         for (int64_t r = 0; r < ends->length(); ++r, ++flat) {
           if (ends->IsNull(r) || flat >= chunk_start_.size()) continue;
           const T start = chunk_start_[flat];
-          const T end = ends->Value(r);
+          T end = ends->Value(r);
           // start == end == 0 is the empty-chunk sentinel.
           if (start == T{} && end == T{}) continue;
+          // The reference writer records an end of 0 for a chunk of one point, see
+          // Transformer::Grid::check_bounds() (OpenMS local change).
+          if (end == T{}) end = start;
           if (!(start <= end)) {
             throw InvalidFormatError("chunk_start exceeds chunk_end (" + dim.name +
                                      ")");

@@ -205,12 +205,12 @@ public:
     /**
       @brief Loads a file into an MSExperiment
 
-      @param[out] filename The file name of the file to load.
+      @param[in] filename The file name of the file to load.
       @param[in] exp The experiment to load the data into.
       @param[in] allowed_types A vector of supported filetypes. If the vector is empty, load from any type that we have a handler for. Otherwise @p getType() is called internally to check the type
       @param[in] log Progress logging mode
       @param[in] rewrite_source_file Set's the SourceFile name and path to the current file. Note that this looses the link to the primary MS run the file originated from.
-      @param[out] compute_hash If source files are rewritten, this flag triggers a recomputation of hash values. A SHA1 string gets stored in the checksum member of SourceFile.
+      @param[in] compute_hash If source files are rewritten, this flag triggers a recomputation of hash values. A SHA1 string gets stored in the checksum member of SourceFile.
 
       @note Thermo .raw files (OpenMS built with WITH_THERMO_RAW) are read with Thermo's peak picking, like FileConverter does by default, so profile scans are returned centroided. Use ThermoRawFile directly to keep the scans as they were acquired.
       As for mzML, SRM scans (triple quadrupoles) are converted to chromatograms.
@@ -332,7 +332,7 @@ public:
       MzPeakFile loading exposes the individual spectra.
 
       @param[in] filename The name of the file to store the data in.
-      @param[out] exp The experiment to store.
+      @param[in] exp The experiment to store.
       @param[in] allowed_types A vector of supported filetypes. If empty we try to guess based on the filename. If that fails we throw UnableToCreateFile. If there is only one allowed type, check whether it agrees with the filename, and throw UnableToCreateFile if they disagree.
       @param[in] log Progress logging mode
 
@@ -380,7 +380,7 @@ public:
       @brief Store a FeatureMap
 
       @param[in] filename the file name of the file to write.
-      @param[out] map The FeatureMap to store.
+      @param[in] map The FeatureMap to store.
       @param[in] allowed_types Restricts the set of file formats this call may write.
         - Empty: infer the format from the filename extension; if that fails, throw InvalidFileType.
         - Size 1: if the filename's type is UNKNOWN (e.g. TOPPAS intermediate ".unknown" files),
@@ -414,7 +414,7 @@ public:
       @brief Store a ConsensusFeatureMap
 
       @param[in] filename the file name of the file to write.
-      @param[out] map The ConsensusMap to store.
+      @param[in] map The ConsensusMap to store.
       @param[in] allowed_types Restricts the set of file formats this call may write.
         - Empty: infer the format from the filename extension; if that fails, throw InvalidFileType.
         - Size 1: if the filename's type is UNKNOWN (e.g. TOPPAS intermediate ".unknown" files),
@@ -483,8 +483,8 @@ public:
     /**
       @brief Store transitions of a spectral library
 
-      @param[out] filename the file name of the file to write.
-      @param[out] library The TargetedExperiment to store.
+      @param[in] filename the file name of the file to write.
+      @param[in] library The TargetedExperiment to store.
       @param[in] allowed_types A vector of supported filetypes. If empty we try to guess based on the filename. If that fails we throw UnableToCreateFile. If there is only one allowed type, check whether it agrees with the filename, and throw UnableToCreateFile if they disagree.
       @param[in] log Progress logging mode
 
@@ -509,7 +509,7 @@ public:
     /**
       @brief Store Transformations
 
-      @param[out] filename the file name of the file to write.
+      @param[in] filename the file name of the file to write.
       @param[in] map The Transformations to store.
       @param[in] allowed_types A vector of supported filetypes. If empty we try to guess based on the filename. If that fails we throw UnableToCreateFile. If there is only one allowed type, check whether it agrees with the filename, and throw UnableToCreateFile if they disagree.
 

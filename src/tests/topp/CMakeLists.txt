@@ -816,6 +816,13 @@ add_test("TOPP_FileConverter_38" ${TOPP_BIN_PATH}/FileConverter -test -in ${DATA
 set_tests_properties("TOPP_FileConverter_38" PROPERTIES PASS_REGULAR_EXPRESSION "The streaming mzML writer .* cannot compress")
 add_test("TOPP_FileConverter_39" ${TOPP_BIN_PATH}/FileConverter -test -in ${DATA_DIR_TOPP}/FileFilter_1_input.mzML -out ${TESTS_TEMP_DIR}/FileConverter_39.tmp.mgf.gz)
 set_tests_properties("TOPP_FileConverter_39" PROPERTIES PASS_REGULAR_EXPRESSION "ends in '.gz', but it would be written uncompressed. OpenMS cannot write mgf compressed")
+# possible charges of a precursor without a known charge are written to MGF with a flag only:
+add_test("TOPP_FileConverter_40" ${TOPP_BIN_PATH}/FileConverter -test -in ${DATA_DIR_TOPP}/FileConverter_40_input.mgf -out ${TESTS_TEMP_DIR}/FileConverter_40.tmp.mgf)
+add_test("TOPP_FileConverter_40_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/FileConverter_40.tmp.mgf -in2 ${DATA_DIR_TOPP}/FileConverter_40_output.mgf -whitelist "TITLE")
+set_tests_properties("TOPP_FileConverter_40_out1" PROPERTIES DEPENDS "TOPP_FileConverter_40")
+add_test("TOPP_FileConverter_41" ${TOPP_BIN_PATH}/FileConverter -test -in ${DATA_DIR_TOPP}/FileConverter_40_input.mgf -MGF_possible_charges -out ${TESTS_TEMP_DIR}/FileConverter_41.tmp.mgf)
+add_test("TOPP_FileConverter_41_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/FileConverter_41.tmp.mgf -in2 ${DATA_DIR_TOPP}/FileConverter_41_output.mgf -whitelist "TITLE")
+set_tests_properties("TOPP_FileConverter_41_out1" PROPERTIES DEPENDS "TOPP_FileConverter_41")
 # Compressed Thermo .raw input that neither reader can read is rejected before a reader starts (#10645): gzip (by
 # TOPPBase, as FileTypes::supportsCompressedReading() allows ZIP only), and a ZIP archive with more than one .raw file
 # (by FileConverter). No RAW data or .NET runtime needed.
@@ -3660,6 +3667,20 @@ if (NOT MSVC) # currently some minor numeric differences on windows. needs fixin
     -DEXPECTED_CODE=6
     "-DEXPECTED_OUTPUT_REGEX=NuXL:oligo_fragment_adducts: 'C' is not one of the nucleotides that can cross-link"
     -DABSENT_FILE=${TESTS_TEMP_DIR}/OpenNuXL_oligo_not_xl.tmp.idXML
+    -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+
+  # only the prefix DECOY_ marks a decoy: identifiers shorter than it and targets with '_' as 6th character are targets
+  add_test(NAME "TOPP_OpenNuXL_decoy_prefix" COMMAND ${CMAKE_COMMAND}
+    "-DCOMMAND=${TOPP_BIN_PATH}/OpenNuXL;-test;-precursor:mass_tolerance;10.0;-in;${DATA_DIR_TOPP}/OpenNuXL_1_input.mzML;-database;${DATA_DIR_TOPP}/OpenNuXL_decoy_prefix.fasta;-out;${TESTS_TEMP_DIR}/OpenNuXL_decoy_prefix.tmp.idXML;-NuXL:decoys;false"
+    -DEXPECTED_CODE=0
+    "-DEXPECTED_OUTPUT_REGEX=Peptides \\(targets\\): [1-9][0-9]*[^0-9]+Peptides \\(decoys\\): 0[^0-9]"
+    -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+
+  # decoys of a supplied database are recognized by the prefix that PeptideIndexing detects, not only by DECOY_
+  add_test(NAME "TOPP_OpenNuXL_decoy_prefix_lowercase" COMMAND ${CMAKE_COMMAND}
+    "-DCOMMAND=${TOPP_BIN_PATH}/OpenNuXL;-test;-precursor:mass_tolerance;10.0;-in;${DATA_DIR_TOPP}/OpenNuXL_1_input.mzML;-database;${DATA_DIR_TOPP}/OpenNuXL_decoy_prefix_lowercase.fasta;-out;${TESTS_TEMP_DIR}/OpenNuXL_decoy_prefix_lowercase.tmp.idXML;-NuXL:decoys;false"
+    -DEXPECTED_CODE=0
+    "-DEXPECTED_OUTPUT_REGEX=Peptides \\(targets\\): [1-9][0-9]*[^0-9]+Peptides \\(decoys\\): [1-9]"
     -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
 
   # -out_qpx: the QPX mz view of the spectra of the PSMs of -out (runs/<basename>.mz.parquet). The search of
@@ -7006,12 +7027,12 @@ foreach(_rescore OFF ON)
 endforeach()
 add_test("TOPP_ProSE_12_pin_rescore_vs_norescore_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProSE_12_pin_rescore.tmp.tsv -in2 ${TESTS_TEMP_DIR}/ProSE_12_pin.tmp.tsv)
 set_tests_properties("TOPP_ProSE_12_pin_rescore_vs_norescore_out" PROPERTIES DEPENDS "TOPP_ProSE_12_pin_rescore;TOPP_ProSE_12_pin")
-# Test 12 (open search): -out_pin changes no other output. FDR:PSM 0.0005 removes the PSMs ranked below the one decoy,
+# Test 12 (open search): -out_pin changes no other output. FDR:PSM 0.002 removes the PSMs ranked below the first decoys,
 # so the idXML and the modification-analysis tables count fewer PSMs than the .pin, which equals the .pin without FDR.
 set(_open -Search:rescore false -Search:precursor:mass_tolerance_lower 100 -Search:precursor:mass_tolerance_upper 300
   -Search:precursor:mass_tolerance_unit Da -Search:FDR:protein 0)
 foreach(_v pin nopin nofdr)
-  set(_opt -Search:FDR:PSM 0.0005 -out_idxml ${TESTS_TEMP_DIR}/ProSE_12_open_${_v}.tmp.idXML -out_mod_analysis_dir ${TESTS_TEMP_DIR}/ProSE_12_open_${_v})
+  set(_opt -Search:FDR:PSM 0.002 -out_idxml ${TESTS_TEMP_DIR}/ProSE_12_open_${_v}.tmp.idXML -out_mod_analysis_dir ${TESTS_TEMP_DIR}/ProSE_12_open_${_v})
   if(_v STREQUAL "pin")
     list(APPEND _opt -out_pin ${TESTS_TEMP_DIR}/ProSE_12_open_pin.tmp.tsv)
   elseif(_v STREQUAL "nofdr")
@@ -7026,6 +7047,10 @@ set_tests_properties("TOPP_ProSE_12_open_pin_out" PROPERTIES DEPENDS "TOPP_ProSE
 add_test("TOPP_ProSE_12_open_idXML_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/ProSE_12_open_pin.tmp.idXML -in2 ${TESTS_TEMP_DIR}/ProSE_12_open_nopin.tmp.idXML
   -whitelist "IdentificationRun date" "search_engine_version")
 set_tests_properties("TOPP_ProSE_12_open_idXML_out" PROPERTIES DEPENDS "TOPP_ProSE_12_open_pin;TOPP_ProSE_12_open_nopin")
+# (PSMs are reported: two empty outputs would be equal as well)
+add_test("TOPP_ProSE_12_open_info" ${TOPP_BIN_PATH}/FileInfo -test -in ${TESTS_TEMP_DIR}/ProSE_12_open_pin.tmp.idXML)
+set_tests_properties("TOPP_ProSE_12_open_info" PROPERTIES DEPENDS "TOPP_ProSE_12_open_pin"
+  PASS_REGULAR_EXPRESSION "peptide hits: +[1-9]")
 foreach(_t DeltaMassStats OutputTable PTMStats)
   add_test("TOPP_ProSE_12_open_${_t}_out" ${DIFF}
     -in1 ${TESTS_TEMP_DIR}/ProSE_12_open_pin/DatabaseSuitability_in_spec_ModificationAnalysis_${_t}.tsv
@@ -7189,9 +7214,10 @@ add_test("TOPP_ProSE_15_empty_merged_summary" ${CMAKE_COMMAND}
 set_tests_properties("TOPP_ProSE_15_empty_merged_summary" PROPERTIES DEPENDS "TOPP_ProSE_15_empty_merged")
 
 # Test 16: Search:FDR:protein_inference_PSM. The protein inference and the protein FDR use the PSMs up to it (default 0.1),
-# while FDR:PSM still filters the reported PSMs. With ProSE's own scores and FDR:PSM 0.001 the search leaves PSMs between
-# the two cutoffs (113 on Linux), which the inference uses (the log says how many); with the cutoff at 0 it uses the PSMs of
-# FDR:PSM only. The reported PSMs are the same either way (FileInfo counts, produced-vs-produced).
+# while FDR:PSM still filters the reported PSMs. With ProSE's own scores and FDR:PSM 0.002 the search reports PSMs and
+# leaves others between the two cutoffs (668 and 228 on Linux), which the inference uses (the log says how many); with the
+# cutoff at 0 it uses the PSMs of FDR:PSM only. The reported PSMs are the same either way (FileInfo counts,
+# produced-vs-produced).
 foreach(_v looser fdr_psm)
   set(_opt)
   set(_log "Protein inference on [0-9]+ PSMs \\([1-9][0-9]* of them up to FDR:protein_inference_PSM")
@@ -7200,7 +7226,7 @@ foreach(_v looser fdr_psm)
     set(_log "Protein inference on [0-9]+ PSMs \\(0 of them up to FDR:protein_inference_PSM")
   endif()
   add_test("TOPP_ProSE_16_inference_${_v}" ${TOPP_BIN_PATH}/ProSE -test -ini ${DATA_DIR_TOPP}/ProSE_6_fdr.ini
-    -Search:rescore false -Search:FDR:PSM 0.001 ${_opt}
+    -Search:rescore false -Search:FDR:PSM 0.002 ${_opt}
     -in ${DATA_DIR_TOPP}/THIRDPARTY/DatabaseSuitability_in_spec.mzML
     -database ${DATA_DIR_TOPP}/THIRDPARTY/DatabaseSuitability_database.fasta
     -out_idxml ${TESTS_TEMP_DIR}/ProSE_16_inference_${_v}.tmp.idXML)
@@ -7208,17 +7234,24 @@ foreach(_v looser fdr_psm)
   add_test("TOPP_ProSE_16_inference_${_v}_info" ${TOPP_BIN_PATH}/FileInfo -test
     -in ${TESTS_TEMP_DIR}/ProSE_16_inference_${_v}.tmp.idXML
     -out_tsv ${TESTS_TEMP_DIR}/ProSE_16_inference_${_v}_info.tmp.tsv)
-  set_tests_properties("TOPP_ProSE_16_inference_${_v}_info" PROPERTIES DEPENDS "TOPP_ProSE_16_inference_${_v}")
+  set_tests_properties("TOPP_ProSE_16_inference_${_v}_info" PROPERTIES DEPENDS "TOPP_ProSE_16_inference_${_v}"
+    PASS_REGULAR_EXPRESSION "peptide hits: +[1-9]")
 endforeach()
 # The same with Percolator rescoring: the PSMs between FDR:PSM and FDR:protein_inference_PSM are collected from the
-# rescored q-values as well (here every PSM with q <= 0.1 is above FDR:PSM 0.001, so the inference uses only those).
+# rescored q-values as well. An open search, whose rescored PSMs include enough decoys for PSMs on both sides of FDR:PSM
+# (964 reported and 254 more for the inference on Linux).
 add_test("TOPP_ProSE_16_inference_rescore" ${TOPP_BIN_PATH}/ProSE -test -ini ${DATA_DIR_TOPP}/ProSE_6_fdr.ini
-  -Search:rescore true -Search:FDR:PSM 0.001
+  -Search:rescore true -Search:FDR:PSM 0.002 -Search:precursor:mass_tolerance_lower 100
+  -Search:precursor:mass_tolerance_upper 300 -Search:precursor:mass_tolerance_unit Da
   -in ${DATA_DIR_TOPP}/THIRDPARTY/DatabaseSuitability_in_spec.mzML
   -database ${DATA_DIR_TOPP}/THIRDPARTY/DatabaseSuitability_database.fasta
   -out_idxml ${TESTS_TEMP_DIR}/ProSE_16_inference_rescore.tmp.idXML)
 set_tests_properties("TOPP_ProSE_16_inference_rescore" PROPERTIES
   PASS_REGULAR_EXPRESSION "Protein inference on [1-9][0-9]* PSMs \\([1-9][0-9]* of them up to FDR:protein_inference_PSM")
+add_test("TOPP_ProSE_16_inference_rescore_info" ${TOPP_BIN_PATH}/FileInfo -test
+  -in ${TESTS_TEMP_DIR}/ProSE_16_inference_rescore.tmp.idXML)
+set_tests_properties("TOPP_ProSE_16_inference_rescore_info" PROPERTIES DEPENDS "TOPP_ProSE_16_inference_rescore"
+  PASS_REGULAR_EXPRESSION "peptide hits: +[1-9]")
 add_test("TOPP_ProSE_16_inference_psms" ${DIFF}
   -in1 ${TESTS_TEMP_DIR}/ProSE_16_inference_looser_info.tmp.tsv
   -in2 ${TESTS_TEMP_DIR}/ProSE_16_inference_fdr_psm_info.tmp.tsv

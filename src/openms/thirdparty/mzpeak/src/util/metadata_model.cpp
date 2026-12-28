@@ -1634,7 +1634,13 @@ read_spectra_metadata_(const SpectraMetadataFiles& files, MetadataDetail detail)
       const StringColumn data_processing(column("data_processing_ref"));
       // The delta model is a list or a large_list of float64 -- which one is a
       // property of the column, so it is cast once here too.
-      const arrow::Array* delta_model = column("mz_delta_model");
+      // Its name changed twice; without the model a null m/z beside a single point
+      // gets the m/z of that point (OpenMS local change).
+      const arrow::Array* delta_model = nullptr;
+      for (const char* name : {"polynomial_delta_coordinate_interpolation_parameters",
+                               "polynomial_delta_coordinate_interpolation", "mz_delta_model"}) {
+        if ((delta_model = column(name))) break;
+      }
       const auto* dm_large = dynamic_cast<const arrow::LargeListArray*>(delta_model);
       const auto* dm_list = dynamic_cast<const arrow::ListArray*>(delta_model);
       // (float64 values only: another value type would be read past its buffer)

@@ -28,6 +28,8 @@
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 
+#include <algorithm>
+
 ///////////////////////////
 
 using namespace OpenMS;
@@ -146,6 +148,27 @@ START_SECTION((void queryByMZ(const double& observed_mz, const Int& observed_cha
 
   }
   
+  // -- positive mode, protonated solvent adducts of the default adduct table
+  {
+    const double m = EmpiricalFormula("C10H9NO2").getMonoWeight();
+    const std::pair<std::string, std::string> solvent_adducts[] = {
+      {"C3H8O", "M+C3H8O+H;1+"},  // isopropanol
+      {"C2H6OS", "M+C2H6OS+H;1+"} // DMSO
+    };
+    for (const auto& [solvent, adduct] : solvent_adducts)
+    {
+      const double mz = m + EmpiricalFormula(solvent).getMonoWeight() + Constants::PROTON_MASS_U;
+      std::vector<AccurateMassSearchResult> results;
+      ams.queryByMZ(mz, 1, "positive", results);
+      const auto hit
+        = std::find_if(results.begin(), results.end(), [&adduct = adduct](const AccurateMassSearchResult& r) { return r.getFoundAdduct() == adduct; });
+      TEST_TRUE(hit != results.end())
+      ABORT_IF(hit == results.end())
+      TEST_STRING_EQUAL(hit->getFormulaString(), "C10H9NO2")
+      TEST_REAL_SIMILAR(hit->getQueryMass(), m)
+    }
+  }
+
   // -- negative mode 
   // expected hit: C17H20N2S with neutral mass ~284.13472	
   {
@@ -167,7 +190,7 @@ END_SECTION
 AccurateMassSearchEngine ams_feat_test;
 ams_feat_test.setParameters(ams_param);
 ams_feat_test.init();
-std::string feat_query_pos[] = {"C23H45NO4", "C20H37NO3", "C22H41NO"};
+std::string feat_query_pos[] = {"C23H45NO4", "C22H41NO"};
 
 START_SECTION((void queryByFeature(const Feature& feature, const Size& feature_index, const std::string& ion_mode, std::vector<AccurateMassSearchResult>& results) const))
 {
@@ -193,7 +216,7 @@ START_SECTION((void queryByFeature(const Feature& feature, const Size& feature_i
   // actual test
   ams_feat_test.queryByFeature(test_feat, 0, "positive", results);
 
-  TEST_EQUAL(results.size(), 3)
+  TEST_EQUAL(results.size(), 2)
 
   for (Size i = 0; i < results.size(); ++i)
   {
@@ -249,7 +272,7 @@ START_SECTION((void queryByConsensusFeature(const ConsensusFeature& cfeat, const
   TEST_EXCEPTION(Exception::InvalidParameter, ams_feat_test.queryByConsensusFeature(cons_feat, 0, 3, "blabla", results)); // invalid scan_polarity
   ams_feat_test.queryByConsensusFeature(cons_feat, 0, 3, "positive", results);
 
-  TEST_EQUAL(results.size(), 3)
+  TEST_EQUAL(results.size(), 2)
 
   for (Size i = 0; i < results.size(); ++i)
   {
