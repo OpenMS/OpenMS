@@ -1342,9 +1342,6 @@ std::vector<ID::QueryMatches> ID::resolveLinks(const std::set<QueryReference>& q
     entry.query = &query;
     entry.matches.push_back(match);
   }
-  std::map<const Run*, Size> positions;
-  for (const auto& run : runs_)
-    positions.emplace(&run, positions.size());
   std::vector<QueryMatches> result;
   result.reserve(linked.size());
   for (auto& [reference, entry] : linked)
@@ -1353,7 +1350,13 @@ std::vector<ID::QueryMatches> ID::resolveLinks(const std::set<QueryReference>& q
     std::sort(entry.matches.begin(), entry.matches.end(), std::less<const Match*>());
     result.push_back(std::move(entry));
   }
-  // As export orders them: by ID, then run, or by run, then ID if runs share IDs.
+  // As export orders them: by ID, then run, or by run, then ID if runs share IDs. Links to one run, as most features have
+  // them, are in this order already ('linked' orders them by ID); the check for shared IDs takes time linear in the number
+  // of runs, and after an edit in the number of identifications.
+  if (std::all_of(result.begin(), result.end(), [&](const QueryMatches& entry) { return entry.run == result.front().run; })) return result;
+  std::map<const Run*, Size> positions;
+  for (const auto& run : runs_)
+    positions.emplace(&run, positions.size());
   const bool shared = sharesQueryIds_();
   std::stable_sort(result.begin(), result.end(), [&](const QueryMatches& a, const QueryMatches& b) {
     if (shared) return std::make_pair(positions[a.run], a.query->getId()) < std::make_pair(positions[b.run], b.query->getId());

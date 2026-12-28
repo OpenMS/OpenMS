@@ -1135,6 +1135,22 @@ START_SECTION((std::vector<QueryMatches> resolveLinks(...) const))
   TEST_EQUAL(linked[0].run->getIdentifier(), "A")
   TEST_EQUAL(linked[1].run->getIdentifier(), "B")
   TEST_EQUAL(data.getUnlinked({}, {}).front().run->getIdentifier(), "A")
+  // Those of one run are ordered by ID, and matches as in their identification.
+  {
+    ID::MatchData match;
+    match.representation = "PEPTIDE";
+    auto& b = data.getRun("B");
+    const auto first = b.addMatch(references[3].query, match);
+    const auto second = b.addMatch(references[3].query, match);
+    linked = data.resolveLinks({references[2]}, {{b.getUuid(), second}, {b.getUuid(), first}});
+    ABORT_IF(linked.size() != 2)
+    TEST_TRUE(linked[0].query->getId() == references[2].query)
+    TEST_TRUE(linked[1].query->getId() == references[3].query)
+    ABORT_IF(linked[1].matches.size() != 2)
+    TEST_TRUE(linked[1].matches[0]->getId() == first)
+    TEST_TRUE(linked[1].matches[1]->getId() == second)
+    TEST_TRUE(data.resolveLinks({}, {}).empty())
+  }
 
   // Without shared IDs the order is by ID, then run (the order of the peptide identifications an import numbers).
   ID unique;
