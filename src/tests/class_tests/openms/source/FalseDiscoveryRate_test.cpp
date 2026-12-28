@@ -351,6 +351,26 @@ START_SECTION((void applyPickedProteinFDR(ProteinIdentification& id, std::string
     TEST_EQUAL(run.getHits().size(), 2)
   }
 
+  // (2d) A target that starts like a decoy, with a suffix as decoy string: one of the three decoys has the prefix, which
+  // is enough for the detection on the decoys alone, but only a string of all decoys marks them. All targets win: q 1/6.
+  {
+    const vector<string> accessions = {"rev_P1", "P2", "P3", "P4", "P5", "P6", "rev_P1_REV", "P2_REV", "P3_REV"};
+    vector<pair<string, double>> hits;
+    vector<pair<double, vector<string>>> groups;
+    for (Size i = 0; i < accessions.size(); ++i)
+    {
+      hits.emplace_back(accessions[i], 0.9 - 0.1 * i);
+      groups.push_back({0.9 - 0.1 * i, {accessions[i]}});
+    }
+    ProteinIdentification run = picked_run(true, hits, groups);
+    for (Size i = 6; i < accessions.size(); ++i) { run.getHits()[i].setMetaValue("target_decoy", "decoy"); }
+    fdr.applyPickedProteinFDR(run);
+    TEST_EQUAL(run.getHits().size(), 6)
+    for (const ProteinHit& hit : run.getHits()) { TEST_REAL_SIMILAR(hit.getScore(), 1.0 / 6.0) }
+    TEST_REAL_SIMILAR(group_qvalues(run)[0], 1.0 / 6.0)
+    TEST_REAL_SIMILAR(group_qvalues(run)[5], 1.0 / 6.0)
+  }
+
   // (3) No group votes (the only group lost its pair): nothing to calibrate group q-values on.
   {
     ProteinIdentification run = picked_run(true, {{"A", 0.9}, {"DECOY_A", 0.95}}, {{0.9, {"A"}}});
