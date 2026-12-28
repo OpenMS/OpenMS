@@ -13,6 +13,7 @@
 #include <OpenMS/FORMAT/IdXMLFile.h>
 #include <OpenMS/test_config.h>
 #include <OpenMS/FORMAT/ConsensusXMLFile.h>
+#include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/METADATA/PeptideEvidence.h>
@@ -431,6 +432,36 @@ START_TEST(BasicProteinInferenceAlgorithm, "$Id$")
           bpia.run(cmap, cmap.getProteinIdentifications()[0], true);
           check(cmap.getProteinIdentifications()[0], cmap.getUnassignedPeptideIdentifications(), min_peptides == 0);
         }
+      }
+
+      // The run of a ConsensusMap keeps its previous groups. They must not refer to the decoy protein that was removed
+      // (consensusXML could not be stored otherwise).
+      for (const std::string regroup : {"false", "true"})
+      {
+        BasicProteinInferenceAlgorithm bpia;
+        Param p = bpia.getParameters();
+        p.setValue("annotate_indistinguishable_groups", regroup);
+        bpia.setParameters(p);
+        ConsensusMap cmap;
+        cmap.setProteinIdentifications(prots);
+        cmap.setUnassignedPeptideIdentifications(peps);
+        ProteinIdentification& run = cmap.getProteinIdentifications()[0];
+        ProteinIdentification::ProteinGroup mixed, decoy_only;
+        mixed.accessions = {"DECOY_T2", "T1"};
+        decoy_only.accessions = {"DECOY_T2"};
+        run.getIndistinguishableProteins() = {mixed, decoy_only};
+        run.getProteinGroups() = {mixed, decoy_only};
+        bpia.run(cmap, run, true);
+        for (const auto* groups : {&run.getIndistinguishableProteins(), &run.getProteinGroups()})
+        {
+          TEST_FALSE(groups->empty())
+          TEST_TRUE(std::none_of(groups->begin(), groups->end(), [](const auto& group) {
+            return group.accessions.empty() || std::find(group.accessions.begin(), group.accessions.end(), "DECOY_T2") != group.accessions.end(); }))
+          TEST_TRUE(std::any_of(groups->begin(), groups->end(), [](const auto& group) { return group.accessions == std::vector<std::string>{"T1"}; }))
+        }
+        std::string out_file;
+        NEW_TMP_FILE_EXT(out_file, ".consensusXML")
+        FileHandler().storeConsensusFeatures(out_file, cmap, {FileTypes::CONSENSUSXML});
       }
 
       // the peptide of T3 stays with T3 also if DECOY_T3 has a better peptide of its own

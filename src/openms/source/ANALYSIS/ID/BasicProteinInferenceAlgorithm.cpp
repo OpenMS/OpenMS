@@ -241,6 +241,9 @@ namespace OpenMS
           IDFilter::HasMaxMetaValue<ProteinHit>("nr_found_peptides", static_cast<int>(min_peptides_per_protein) - 1));
 
       IDFilter::removeDanglingProteinReferences(cmap, prot_run, true);
+      // the previous groups of the run are kept (unlike in processRun_())
+      IDFilter::updateProteinGroups(prot_run.getIndistinguishableProteins(), prot_run.getHits());
+      IDFilter::updateProteinGroups(prot_run.getProteinGroups(), prot_run.getHits());
     }
 
     if (group)

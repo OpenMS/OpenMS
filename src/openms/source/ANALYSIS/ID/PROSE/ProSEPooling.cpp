@@ -762,8 +762,8 @@ namespace OpenMS
       // the files between FDR:PSM and FDR:protein_inference_PSM, and finalizes the result: with remove_decoys it strips
       // the decoys, and in any case the proteins without a pooled PSM and the references to removed proteins (peptide
       // evidences, indistinguishable proteins and protein groups), so that the result can still be stored as idXML.
-      // Without the protein FDR the merged output is a pooled intermediate that retains the target+decoy evidence for
-      // a downstream FDR.
+      // Without the protein FDR the merged output is a pooled intermediate that retains the target and the decoy evidence
+      // for a downstream FDR ('target+decoy' PSMs are evidence for their target proteins only).
       const bool protein_fdr = fdr_protein_ > 0.0 && result.have_decoys && !decoy_string.empty();
       startProgress(0, 1, protein_fdr ? "Pooled protein inference and protein FDR" : "Pooled protein inference");
       const OnScopeExit end_progress([this]() { endProgress(); }); // also when it fails

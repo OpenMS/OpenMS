@@ -963,7 +963,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      *    same), and the filter applies to them as to the targets; the decoy PSMs and the decoy proteins that pass are
      *    kept, and only the references to the proteins the filter removed go (peptide evidences, indistinguishable
      *    proteins and protein groups), so that the result can still be stored, e.g. as idXML. Without the protein
-     *    FDR the result keeps the targets and decoys.
+     *    FDR the result keeps the targets and decoys, but for the decoy proteins that only 'target+decoy' PSMs
+     *    reference and these references (see inferProteins(); the files' own runs keep these proteins).
      *
      * @param[in,out] result The search result. Its pooled aggregate's identifications are moved into the returned
      *                       result; without an aggregate, the PSMs of the files that were searched are, while the runs
