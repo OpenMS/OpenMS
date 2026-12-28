@@ -432,6 +432,7 @@ namespace OpenMS::OpenDIA
 
   void ParquetLibraryWriter::close()
   {
+    if (impl_->closed) return;
     impl_->batch->close();
     std::filesystem::rename(to_path(impl_->partial), to_path(impl_->path));
     impl_->closed = true;
@@ -520,6 +521,7 @@ namespace OpenMS::OpenDIA
 
   void FragmentStoreWriter::close()
   {
+    if (impl_->closed) return;
     // A closed stream is a complete file: a call after a failed rename only renames it again.
     if (!impl_->stream->closed())
     {
