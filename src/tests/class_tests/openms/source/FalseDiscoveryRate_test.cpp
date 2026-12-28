@@ -314,6 +314,31 @@ START_SECTION((void applyPickedProteinFDR(ProteinIdentification& id, std::string
     TEST_REAL_SIMILAR(qs[3], 1.0 / 3.0)
   }
 
+  // (2b) Without a decoy string, it is detected on the proteins annotated as decoys, however few they are (here 2 of 8):
+  // the inference and a PSM filter can leave less than the 30 % that the detection needs among all proteins. It assumed
+  // DECOY_ then, and the lookup of the pairs failed. Higher score = better; the decoy of T3 wins (0.75 > 0.5):
+  // FDR 0.9: 1/1, 0.8: 1/2, 0.75: 2/2, 0.7: 2/3, 0.6: 2/4, 0.4: 3/4, 0.3: 3/5; q 1/2 down to 0.6, then 3/5.
+  for (const auto& [prefix, suffix] : vector<pair<string, string>>{{"rev_", ""}, {"", "_REV"}, {"DECOY_", ""}})
+  {
+    const string d3 = prefix + "T3" + suffix, d9 = prefix + "T9" + suffix;
+    ProteinIdentification run = picked_run(true,
+      {{"T1", 0.9}, {"T2", 0.8}, {d3, 0.75}, {"T4", 0.7}, {"T5", 0.6}, {"T3", 0.5}, {d9, 0.4}, {"T6", 0.3}},
+      {{0.9, {"T1"}}, {0.8, {"T2"}}, {0.75, {d3}}, {0.7, {"T4"}}, {0.6, {"T5"}}, {0.5, {"T3"}}, {0.4, {d9}}, {0.3, {"T6"}}});
+    for (ProteinHit& hit : run.getHits())
+    {
+      if (hit.getAccession() == d3 || hit.getAccession() == d9) { hit.setMetaValue("target_decoy", "decoy"); }
+    }
+    fdr.applyPickedProteinFDR(run);
+    const vector<double> qs = group_qvalues(run);
+    TEST_REAL_SIMILAR(qs[0], 0.5)
+    TEST_REAL_SIMILAR(qs[4], 0.5)
+    TEST_REAL_SIMILAR(qs[7], 0.6)
+    TEST_EQUAL(run.getHits().size(), 6) // the decoys are removed
+    TEST_REAL_SIMILAR(run.getHits().front().getScore(), 0.5)
+    TEST_STRING_EQUAL(run.getHits().back().getAccession(), "T6")
+    TEST_REAL_SIMILAR(run.getHits().back().getScore(), 0.6)
+  }
+
   // (3) No group votes (the only group lost its pair): nothing to calibrate group q-values on.
   {
     ProteinIdentification run = picked_run(true, {{"A", 0.9}, {"DECOY_A", 0.95}}, {{0.9, {"A"}}});

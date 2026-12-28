@@ -1280,7 +1280,14 @@ namespace OpenMS
 
     if (decoy_string.empty())
     {
-      auto r = FalseDiscoveryRate::DecoyStringHelper::findDecoyString(id);
+      // Look at the proteins annotated as decoys only (if there are any): the detection needs a minimum share of proteins
+      // with a decoy string, but few of the proteins that a PSM filter and the inference left may be decoys.
+      ProteinIdentification decoys;
+      for (const ProteinHit& hit : id.getHits())
+      {
+        if (hit.isDecoy()) { decoys.insertHit(hit); }
+      }
+      auto r = FalseDiscoveryRate::DecoyStringHelper::findDecoyString(decoys.getHits().empty() ? id : decoys);
       if (!r.success)
       {
         r.is_prefix = true;
