@@ -221,12 +221,7 @@ namespace OpenMS::OpenDIA
         if (compound_name.empty())
         {
           c.sequence = modified.empty() ? peptide : modified;
-          if (!proteins.empty())
-          {
-            std::vector<std::string> parts;
-            StringUtils::split(proteins, ';', parts);
-            c.protein_refs.assign(parts.begin(), parts.end());
-          }
+          if (!proteins.empty()) StringUtils::split(proteins, ';', c.protein_refs);
         }
         lib.compounds.push_back(std::move(c));
       }
@@ -262,7 +257,7 @@ namespace OpenMS::OpenDIA
     t.fragment_nr = f.fragment_nr;
     t.fragment_type = f.fragment_type;
     t.decoy = f.decoy;
-    if (seen_.try_emplace(t.peptide_ref, static_cast<std::uint32_t>(library.compounds.size())).second)
+    if (seen_.insert(t.peptide_ref).second)
     {
       LibraryCompound c;
       c.id = p.id;

@@ -46,6 +46,7 @@ add_library(OpenDIA_impl STATIC
   source/results/Quantification.cpp
   source/results/QpxExport.cpp
   source/results/ReportExport.cpp
+  source/results/StagedFiles.cpp
   source/ipf/Inference.cpp
   source/ipf/Peptidoforms.cpp
   source/ipf/RunInference.cpp
@@ -65,6 +66,7 @@ add_library(OpenDIA_impl STATIC
   include/results/Quantification.h
   include/results/QpxExport.h
   include/results/ReportExport.h
+  include/results/StagedFiles.h
   include/io/PeakMapExport.h
   include/ipf/Inference.h
   include/ipf/Peptidoforms.h

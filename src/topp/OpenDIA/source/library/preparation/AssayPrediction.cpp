@@ -84,10 +84,6 @@ namespace OpenMS::OpenDIA::Preparation
   struct AssayPredictor::Impl {};
 #endif
 
-  AssayPredictor::AssayPredictor() : AssayPredictor(Config{})
-  {
-  }
-
   AssayPredictor::AssayPredictor(const Config& config)
 #ifdef WITH_ONNX
     : impl_(std::make_unique<Impl>(config))
