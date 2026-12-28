@@ -78,7 +78,8 @@ namespace OpenMS::OpenDIA::SurveyModel
     std::vector<double> b(m, 0.0);
     for (int step = 0; step < steps; ++step)
     {
-      std::vector<double> gl(blocks * m, 0.0), hl(blocks * m * m, 0.0);
+      // Allocated before the loop: an exception must not leave an OpenMP loop.
+      std::vector<double> gl(blocks * m, 0.0), hl(blocks * m * m, 0.0), rows(blocks * m);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(static)
 #endif
@@ -87,7 +88,7 @@ namespace OpenMS::OpenDIA::SurveyModel
         const std::size_t first = BLOCK * static_cast<std::size_t>(t), last = std::min(n, first + BLOCK);
         double* gt = &gl[static_cast<std::size_t>(t) * m];
         double* ht = &hl[static_cast<std::size_t>(t) * m * m];
-        std::vector<double> row(m);
+        double* row = &rows[static_cast<std::size_t>(t) * m];
         for (std::size_t i = first; i < last; ++i)
         {
           row[0] = 1.0;
