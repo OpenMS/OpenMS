@@ -15,10 +15,6 @@
 #include <random>
 #include <string>
 
-#ifdef _OPENMP
-#include <omp.h>
-#endif
-
 namespace OpenMS::OpenDIA::SurveyModel
 {
   PeakEvidence peakEvidence(const AnalysisLibrary& lib, std::uint32_t pi, const SearchCandidate& c)
@@ -76,22 +72,19 @@ namespace OpenMS::OpenDIA::SurveyModel
 
   std::vector<double> fitLogistic(const std::vector<double>& x, const std::vector<double>& y, std::size_t d, double l2, int steps)
   {
-    const std::size_t n = y.size(), m = d + 1;
+    // Sums over blocks of a fixed size, added in block order: the result does not depend on the thread count.
+    constexpr std::size_t BLOCK = 4096;
+    const std::size_t n = y.size(), m = d + 1, blocks = (n + BLOCK - 1) / BLOCK;
     std::vector<double> b(m, 0.0);
     for (int step = 0; step < steps; ++step)
     {
-      // Per-thread sums over fixed row blocks, added in block order: the same result for the same thread count.
-      std::size_t threads = 1;
+      std::vector<double> gl(blocks * m, 0.0), hl(blocks * m * m, 0.0);
 #ifdef _OPENMP
-      threads = static_cast<std::size_t>(std::max(1, omp_get_max_threads()));
+#pragma omp parallel for schedule(static)
 #endif
-      std::vector<double> gl(threads * m, 0.0), hl(threads * m * m, 0.0);
-#ifdef _OPENMP
-#pragma omp parallel for schedule(static, 1)
-#endif
-      for (std::ptrdiff_t t = 0; t < static_cast<std::ptrdiff_t>(threads); ++t)
+      for (std::ptrdiff_t t = 0; t < static_cast<std::ptrdiff_t>(blocks); ++t)
       {
-        const std::size_t first = n * static_cast<std::size_t>(t) / threads, last = n * (static_cast<std::size_t>(t) + 1) / threads;
+        const std::size_t first = BLOCK * static_cast<std::size_t>(t), last = std::min(n, first + BLOCK);
         double* gt = &gl[static_cast<std::size_t>(t) * m];
         double* ht = &hl[static_cast<std::size_t>(t) * m * m];
         std::vector<double> row(m);
@@ -110,7 +103,7 @@ namespace OpenMS::OpenDIA::SurveyModel
         }
       }
       std::vector<double> g(m, 0.0), h(m * m, 0.0);
-      for (std::size_t t = 0; t < threads; ++t)
+      for (std::size_t t = 0; t < blocks; ++t)
         for (std::size_t j = 0; j < m * m; ++j) { h[j] += hl[t * m * m + j]; if (j < m) g[j] += gl[t * m + j]; }
       for (std::size_t j = 0; j < m; ++j)
       {

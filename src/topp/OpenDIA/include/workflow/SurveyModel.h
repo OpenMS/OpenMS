@@ -41,7 +41,7 @@ namespace OpenMS::OpenDIA::SurveyModel
                                     double rt_tolerance_s, double pair_mass);
 
   /// Logistic regression by Newton steps (L2 @p l2 on the slopes): b[0] intercept, b[1..d] slopes. @p x is n x d (row
-  /// major), @p y is 0 or 1. The same result for the same thread count.
+  /// major), @p y is 0 or 1. The result does not depend on the thread count.
   std::vector<double> fitLogistic(const std::vector<double>& x, const std::vector<double>& y, std::size_t d, double l2 = 1e-3, int steps = 25);
 
   /// Pair q-values of the pair competition: winner max(target, decoy), the target wins only above the decoy. q is the
