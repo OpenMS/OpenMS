@@ -5,11 +5,19 @@
 # $Authors: Justin Sing $
 # --------------------------------------------------------------------------
 
-# Output contracts are tested through both native readers and direct Parquet inspection.
-foreach(_output_test IN ITEMS Quantification EntityInferenceParity PeakMapExport ReportExport Annotations)
+# Tests with a scratch directory. Output contracts are tested through both native readers and direct Parquet inspection.
+foreach(_output_test IN ITEMS Quantification EntityInferenceParity PeakMapExport ReportExport Annotations IPFReport
+                              FastaLibrary PredictionStore)
   add_executable(OpenDIA${_output_test}_test ${_output_test}_test.cpp)
   target_link_libraries(OpenDIA${_output_test}_test PRIVATE OpenDIA_impl)
   add_test(NAME OpenDIA${_output_test}_test COMMAND OpenDIA${_output_test}_test ${CMAKE_CURRENT_BINARY_DIR}/OpenDIA${_output_test}_test_data)
+endforeach()
+# Tests without files or with their own temporary directory.
+foreach(_test IN ITEMS Calibration CrossRun FeatureSpill FragmentGrid GBM Inference Interference IonGrid MzIndex PanelSearch
+                       PeakFeatures PeakPicker Peptidoforms RTRefine RunInference Scorer Search SpectrumCache SurveyModel Traces)
+  add_executable(OpenDIA${_test}_test ${_test}_test.cpp)
+  target_link_libraries(OpenDIA${_test}_test PRIVATE OpenDIA_impl)
+  add_test(NAME OpenDIA${_test}_test COMMAND OpenDIA${_test}_test)
 endforeach()
 # This test reads the nested QPX views OpenDIA writes with Arrow itself, as the QPX class tests of libOpenMS do. It
 # links the Arrow and Parquet targets OpenMS is built with, which only a build of OpenMS itself has.
@@ -48,95 +56,6 @@ else()
   add_test(NAME OpenDIAWorkflow_test COMMAND OpenDIAWorkflow_test ${CMAKE_CURRENT_BINARY_DIR})
 endif()
 
-add_executable(OpenDIAFeatureSpill_test FeatureSpill_test.cpp)
-target_link_libraries(OpenDIAFeatureSpill_test PRIVATE OpenDIA_impl)
-add_test(NAME OpenDIAFeatureSpill_test COMMAND OpenDIAFeatureSpill_test)
-
-add_executable(OpenDIASearch_test Search_test.cpp)
-target_link_libraries(OpenDIASearch_test PRIVATE OpenDIA_impl)
-add_test(NAME OpenDIASearch_test COMMAND OpenDIASearch_test)
-
-add_executable(OpenDIAInference_test Inference_test.cpp)
-target_link_libraries(OpenDIAInference_test PRIVATE OpenDIA_impl)
-add_test(NAME OpenDIAInference_test COMMAND OpenDIAInference_test)
-
-add_executable(OpenDIAPeptidoforms_test Peptidoforms_test.cpp)
-target_link_libraries(OpenDIAPeptidoforms_test PRIVATE OpenDIA_impl)
-add_test(NAME OpenDIAPeptidoforms_test COMMAND OpenDIAPeptidoforms_test)
-
-add_executable(OpenDIAIonGrid_test IonGrid_test.cpp)
-target_link_libraries(OpenDIAIonGrid_test PRIVATE OpenDIA_impl)
-add_test(NAME OpenDIAIonGrid_test COMMAND OpenDIAIonGrid_test)
-
-add_executable(OpenDIACrossRun_test CrossRun_test.cpp)
-target_link_libraries(OpenDIACrossRun_test PRIVATE OpenDIA_impl)
-add_test(NAME OpenDIACrossRun_test COMMAND OpenDIACrossRun_test)
-
-add_executable(OpenDIAIPFReport_test IPFReport_test.cpp)
-target_link_libraries(OpenDIAIPFReport_test PRIVATE OpenDIA_impl)
-add_test(NAME OpenDIAIPFReport_test COMMAND OpenDIAIPFReport_test ${CMAKE_CURRENT_BINARY_DIR}/OpenDIAIPFReport_test_data)
-
-add_executable(OpenDIARunInference_test RunInference_test.cpp)
-target_link_libraries(OpenDIARunInference_test PRIVATE OpenDIA_impl)
-add_test(NAME OpenDIARunInference_test COMMAND OpenDIARunInference_test)
-
-add_executable(OpenDIASurveyModel_test SurveyModel_test.cpp)
-target_link_libraries(OpenDIASurveyModel_test PRIVATE OpenDIA_impl)
-add_test(NAME OpenDIASurveyModel_test COMMAND OpenDIASurveyModel_test)
-
-add_executable(OpenDIAFastaLibrary_test FastaLibrary_test.cpp)
-target_link_libraries(OpenDIAFastaLibrary_test PRIVATE OpenDIA_impl)
-add_test(NAME OpenDIAFastaLibrary_test COMMAND OpenDIAFastaLibrary_test ${CMAKE_CURRENT_BINARY_DIR}/OpenDIAFastaLibrary_test_data)
-
-add_executable(OpenDIAPredictionStore_test PredictionStore_test.cpp)
-target_link_libraries(OpenDIAPredictionStore_test PRIVATE OpenDIA_impl)
-add_test(NAME OpenDIAPredictionStore_test COMMAND OpenDIAPredictionStore_test ${CMAKE_CURRENT_BINARY_DIR}/OpenDIAPredictionStore_test_data)
-
-add_executable(OpenDIATraces_test Traces_test.cpp)
-target_link_libraries(OpenDIATraces_test PRIVATE OpenDIA_impl)
-add_test(NAME OpenDIATraces_test COMMAND OpenDIATraces_test ${CMAKE_CURRENT_BINARY_DIR}/OpenDIATraces_test)
-
-add_executable(OpenDIACalibration_test Calibration_test.cpp)
-target_link_libraries(OpenDIACalibration_test PRIVATE OpenDIA_impl)
-add_test(NAME OpenDIACalibration_test COMMAND OpenDIACalibration_test)
-
-add_executable(OpenDIAPanelSearch_test PanelSearch_test.cpp)
-target_link_libraries(OpenDIAPanelSearch_test PRIVATE OpenDIA_impl)
-add_test(NAME OpenDIAPanelSearch_test COMMAND OpenDIAPanelSearch_test)
-
-add_executable(OpenDIAPeakFeatures_test PeakFeatures_test.cpp)
-target_link_libraries(OpenDIAPeakFeatures_test PRIVATE OpenDIA_impl)
-add_test(NAME OpenDIAPeakFeatures_test COMMAND OpenDIAPeakFeatures_test)
-
-add_executable(OpenDIASpectrumCache_test SpectrumCache_test.cpp)
-target_link_libraries(OpenDIASpectrumCache_test PRIVATE OpenDIA_impl)
-add_test(NAME OpenDIASpectrumCache_test COMMAND OpenDIASpectrumCache_test)
-
-add_executable(OpenDIAPeakPicker_test PeakPicker_test.cpp)
-target_link_libraries(OpenDIAPeakPicker_test PRIVATE OpenDIA_impl)
-add_test(NAME OpenDIAPeakPicker_test COMMAND OpenDIAPeakPicker_test)
-
-add_executable(OpenDIAInterference_test Interference_test.cpp)
-target_link_libraries(OpenDIAInterference_test PRIVATE OpenDIA_impl)
-add_test(NAME OpenDIAInterference_test COMMAND OpenDIAInterference_test)
-
-add_executable(OpenDIAScorer_test Scorer_test.cpp)
-target_link_libraries(OpenDIAScorer_test PRIVATE OpenDIA_impl)
-add_test(NAME OpenDIAScorer_test COMMAND OpenDIAScorer_test)
-
-add_executable(OpenDIAGBM_test GBM_test.cpp)
-target_link_libraries(OpenDIAGBM_test PRIVATE OpenDIA_impl)
-add_test(NAME OpenDIAGBM_test COMMAND OpenDIAGBM_test)
-
-add_executable(OpenDIAFragmentGrid_test FragmentGrid_test.cpp)
-target_link_libraries(OpenDIAFragmentGrid_test PRIVATE OpenDIA_impl)
-add_test(NAME OpenDIAFragmentGrid_test COMMAND OpenDIAFragmentGrid_test)
-add_executable(OpenDIAMzIndex_test MzIndex_test.cpp)
-target_link_libraries(OpenDIAMzIndex_test PRIVATE OpenDIA_impl)
-add_test(NAME OpenDIAMzIndex_test COMMAND OpenDIAMzIndex_test)
-add_executable(OpenDIARTRefine_test RTRefine_test.cpp)
-target_link_libraries(OpenDIARTRefine_test PRIVATE OpenDIA_impl)
-add_test(NAME OpenDIARTRefine_test COMMAND OpenDIARTRefine_test)
 if(EXISTS "${CMAKE_SOURCE_DIR}/src/tests/topp/TargetedFileConverter_10_input.pqp")
   # Copies the PQP fixture into the build tree first, so no Parquet copy is ever written into src/tests.
   add_executable(OpenDIALibraryParquet_test LibraryParquet_test.cpp)

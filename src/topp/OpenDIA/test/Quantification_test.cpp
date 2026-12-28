@@ -6,6 +6,8 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 
+#include "TestHelpers.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -21,15 +23,8 @@ using namespace OpenMS::OpenDIA;
 
 namespace
 {
-int failures = 0;
-void check(bool condition, const std::string& message)
-{
-  if (! condition)
-  {
-    ++failures;
-    std::cerr << "FAIL: " << message << '\n';
-  }
-}
+using OpenMS::OpenDIA::Test::check;
+using OpenMS::OpenDIA::Test::failures;
 void near(double actual, double expected, const std::string& message)
 {
   check(std::isfinite(actual) && std::isfinite(expected) && std::abs(actual - expected) < 1e-12, message);

@@ -6,6 +6,8 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 
+#include "TestHelpers.h"
+
 #include <ipf/Inference.h>
 
 #include <OpenMS/CONCEPT/Exception.h>
@@ -23,22 +25,14 @@ using namespace OpenMS::OpenDIA::IPF;
 
 namespace
 {
-  void require(bool condition, const std::string& message)
-  {
-    if (!condition) throw std::runtime_error(message);
-  }
+  using OpenMS::OpenDIA::Test::normal;
+  using OpenMS::OpenDIA::Test::require;
   bool near(double a, double b, double tol) { return std::abs(a - b) <= tol; }
   template <class F> bool throws(F f)
   {
     try { f(); }
     catch (const OpenMS::Exception::InvalidParameter&) { return true; }
     return false;
-  }
-  /// Portable standard normal (Box-Muller on mt19937 words).
-  double normal(std::mt19937& rng)
-  {
-    const double u = (rng() + 0.5) / 4294967296.0, v = (rng() + 0.5) / 4294967296.0;
-    return std::sqrt(-2.0 * std::log(u)) * std::cos(6.283185307179586 * v);
   }
   double mean(const std::vector<double>& v) { return std::accumulate(v.begin(), v.end(), 0.0) / static_cast<double>(v.size()); }
 }

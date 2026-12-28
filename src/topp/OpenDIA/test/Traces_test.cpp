@@ -5,6 +5,8 @@
 // $Maintainer: Justin Sing $
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
+#include "TestHelpers.h"
+
 #include <extraction/Traces.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/IONMOBILITY/IMDataConverter.h>
@@ -13,7 +15,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <fstream>
 #include <limits>
 #include <numeric>
 #include <stdexcept>
@@ -22,13 +23,7 @@ using namespace OpenMS;
 
 namespace
 {
-  void require(bool value, const char* message)
-  {
-    if (!value)
-    {
-      throw std::runtime_error(message);
-    }
-  }
+  using OpenMS::OpenDIA::Test::require;
 
   template <typename Action> void rejects(Action action)
   {
@@ -71,10 +66,8 @@ namespace
   }
 }
 
-int main(int argc, char** argv)
+int main()
 {
-  require(argc == 2, "Expected unique test output prefix.");
-  const std::string prefix(argv[1]);
   OpenDIA::Library library;
   OpenDIA::LibraryCompound compound;
   compound.id = "target";
@@ -415,7 +408,5 @@ int main(int argc, char** argv)
     rejects([&] { OpenDIA::TraceCollector invalid({10}, {2}, precursors, 0.02, 15, 0.03, 3, 100000); });
     rejects([&] { OpenDIA::TraceCollector invalid({-1}, {0}, precursors, 0.02, 15, 0.03, 3, 100000); });
   }
-
-  // Retain the tiny .npy/metadata fixture for a real NumPy interoperability check.
   return 0;
 }

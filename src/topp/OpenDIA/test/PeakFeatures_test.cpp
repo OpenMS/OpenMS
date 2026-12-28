@@ -6,6 +6,8 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 
+#include "TestHelpers.h"
+
 #include <features/PeakFeatures.h>
 
 #include <OpenMS/KERNEL/MSSpectrum.h>
@@ -24,13 +26,7 @@ using OpenDIA::TraceCollector;
 
 namespace
 {
-  void require(bool condition, const char* message)
-  {
-    if (!condition)
-    {
-      throw std::runtime_error(message);
-    }
-  }
+  using OpenMS::OpenDIA::Test::require;
 
   constexpr std::size_t RT = TraceCollector::RT_BINS;
   constexpr std::size_t IM = TraceCollector::IM_BINS;
