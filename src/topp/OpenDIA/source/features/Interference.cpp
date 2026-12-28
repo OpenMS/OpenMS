@@ -23,8 +23,6 @@ namespace OpenMS::OpenDIA
     constexpr std::size_t C0 = Resolver::CORE_BEGIN;
     constexpr std::size_t C1 = Resolver::CORE_END;
     constexpr long NB = static_cast<long>(Resolver::BINS);
-    /// Scans closer than this to a window apex are the apex scan (the apex is written with ~1e-5 s precision).
-    constexpr double APEX_SNAP_S = 1e-3;
     /// Upper limit of fragment index bins over the m/z span of the fragments (16 MiB per bin table).
     constexpr double MAX_INDEX_BINS = 1 << 22;
     /// Lower limit of the index bin width in log(m/z) (about 0.001 ppm). |log(m/z)| <= 745 for a positive finite double,

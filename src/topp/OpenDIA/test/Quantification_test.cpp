@@ -81,10 +81,6 @@ const QuantifiedEntity& protein(const Quantification& result, std::size_t p)
   if (group == UINT32_MAX) throw std::runtime_error("missing protein group for precursor " + std::to_string(p));
   return result.protein_groups.at(group);
 }
-bool hasRun(const QuantifiedEntity& entity, std::size_t run)
-{
-  return std::any_of(entity.runs.begin(), entity.runs.end(), [run](const auto& row) { return row.run == run; });
-}
 std::string sequence(std::size_t i)
 {
   std::string result = "PEPTIDE";
