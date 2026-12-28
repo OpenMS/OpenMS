@@ -450,9 +450,13 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      * place (they previously existed as copies that could drift).
      *
      * Precondition: @p protein_ids is non-empty and the set is statistically complete —
-     * picked-protein FDR does not compose across runs. The caller gates on "decoys present"
-     * and "FDR requested"; this helper additionally skips (with a warning) when no decoy
-     * proteins survive inference, to avoid target-only q-values.
+     * picked-protein FDR does not compose across runs. The caller gates on "decoys in the searched
+     * database" and "FDR requested".
+     *
+     * The q-values are estimated as (decoys + 1) / targets (see FalseDiscoveryRate), also if no decoy protein is left
+     * after the inference (with a warning): each of T target proteins then has the q-value 1 / T. So no protein passes
+     * @p protein_fdr with fewer than 1 / @p protein_fdr target protein groups (e.g. 100 at 1 %): the result is then
+     * empty, without PSMs too, and a warning tells the number needed.
      *
      * With @p remove_decoys false the decoys are kept, as mergeFileResults() keeps them: the picked-protein FDR keeps
      * the decoy proteins, with q-values, the filter at @p protein_fdr applies to them as to the targets, the decoy PSMs
@@ -471,8 +475,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      *                                No default, so that a caller cannot drop the searches' inference-only PSMs
      *                                unnoticed: pass the search result's (empty with FDR:PSM 0 or FDR:protein_inference_PSM
      *                                at or below FDR:PSM), or an empty list for PSMs without them.
-     * @return Whether the picked-protein FDR was applied: false if it was skipped (an empty @p decoy_string, or no decoy
-     *         protein left after the inference, which uses the best hit of each PSM only).
+     * @return Whether the picked-protein FDR was applied: false if it was skipped (an empty @p decoy_string, or no
+     *         protein left after the inference).
      */
     static bool applyCompleteSetProteinFDR(std::vector<ProteinIdentification>& protein_ids,
                                            PeptideIdentificationList& peptide_ids,
@@ -956,8 +960,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      *  - With FDR:protein > 0 and decoys in the searched database: applyCompleteSetProteinFDR(), whose inference also
      *    uses the PSMs of the files between FDR:PSM and FDR:protein_inference_PSM
      *    (@c per_file[i].inference_only_peptide_ids, which are moved out), with picked-protein FDR (Savitski et al.
-     *    2015) and the filter at FDR:protein, provided the inference identified decoy proteins (otherwise a warning,
-     *    and nothing is filtered). The finalization then removes the decoys, the proteins without a pooled PSM and the
+     *    2015) and the filter at FDR:protein (also if the inference identified no decoy protein, see there). The
+     *    finalization then removes the decoys, the proteins without a pooled PSM and the
      *    references to removed proteins. With @p remove_decoys false the picked-protein FDR keeps the decoy proteins
      *    in the run, with q-values (FalseDiscoveryRate's add_decoy_proteins; the q-values of the targets are the
      *    same), and the filter applies to them as to the targets; the decoy PSMs and the decoy proteins that pass are

@@ -756,9 +756,8 @@ namespace OpenMS
       }
 
       // Cross-file protein inference (inferProteins(): the best PEP, or search engine score, per peptide per protein) and
-      // the optional picked-protein FDR. Picked-protein FDR needs identified decoy proteins: gate on DB-level decoys here,
-      // applyCompleteSetProteinFDR() checks the result of the inference (it could be target-only even with a decoy
-      // database if no decoy survived in any file). It infers the proteins on the pooled PSMs together with the PSMs of
+      // the optional picked-protein FDR, which needs decoys in the database (not among the inferred proteins, see
+      // applyCompleteSetProteinFDR()). It infers the proteins on the pooled PSMs together with the PSMs of
       // the files between FDR:PSM and FDR:protein_inference_PSM, and finalizes the result: with remove_decoys it strips
       // the decoys, and in any case the proteins without a pooled PSM and the references to removed proteins (peptide
       // evidences, indistinguishable proteins and protein groups), so that the result can still be stored as idXML.

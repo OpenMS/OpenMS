@@ -6994,8 +6994,8 @@ set_tests_properties("TOPP_ProSE_10_out" PROPERTIES DEPENDS "TOPP_ProSE_10")
 # PSM/protein FDR. Scores carry the same cross-platform FP noise as Test 6, so check that every file
 # was rescored and that the output carries Percolator q-values; no exact diff. The ProSE runs have no
 # PASS_REGULAR_EXPRESSION, so that ctest checks their exit code; FileInfo checks their output.
-# No decoy PSM is left after the rescoring of this file: the decoys of its 'target+decoy' PSMs are no evidence, so the
-# protein FDR is skipped, and the proteins keep the score of the inference (Tests 13 and 14 apply the protein FDR).
+# No decoy PSM is left after the rescoring of this file, and the decoys of its 'target+decoy' PSMs are no evidence: the
+# protein FDR is (0 + 1) / targets, and all proteins pass (Tests 13 and 14 have decoy proteins).
 add_test("TOPP_ProSE_11_rescore" ${TOPP_BIN_PATH}/ProSE -test
   -ini ${DATA_DIR_TOPP}/ProSE_6_fdr.ini
   -in ${DATA_DIR_TOPP}/THIRDPARTY/DatabaseSuitability_in_spec.mzML
@@ -7009,7 +7009,7 @@ set_tests_properties("TOPP_ProSE_11_rescore_info" PROPERTIES DEPENDS "TOPP_ProSE
 # the PSMs carry the q-values of their peptides among the run's peptides, 'peptide q-value' (the name EntrapmentEvaluator reads).
 add_test("TOPP_ProSE_11_rescore_structure" ${CMAKE_COMMAND}
   -DINPUT_FILE=${TESTS_TEMP_DIR}/ProSE_11_rescore_out.tmp.idXML
-  "-DEXPECTED=<ProteinIdentification score_type=\"Posterior Probability\";name=\"peptide q-value\""
+  "-DEXPECTED=<ProteinIdentification score_type=\"q-value\";name=\"Posterior Probability_score\";name=\"peptide q-value\""
   "-DFORBIDDEN=name=\"q-value_score\";accession=\"DECOY_"
   -P ${DATA_DIR_TOPP}/check_file_contains.cmake)
 set_tests_properties("TOPP_ProSE_11_rescore_structure" PROPERTIES DEPENDS "TOPP_ProSE_11_rescore")
@@ -7042,7 +7042,7 @@ add_test(NAME "TOPP_ProSE_11_rescore_mixed" COMMAND ${CMAKE_COMMAND}
 set_tests_properties("TOPP_ProSE_11_rescore_mixed" PROPERTIES DEPENDS "TOPP_ProSE_11_rescore_mixed_clean;TOPP_ProSE_18_inputs")
 # (both inputs were rescored, so the merged PSMs carry peptide-level q-values across them)
 add_test("TOPP_ProSE_11_rescore_mixed_merged" ${CMAKE_COMMAND} -DINPUT_FILE=${TESTS_TEMP_DIR}/ProSE_11_rescore_mixed.tmp.idXML
-  "-DEXPECTED=search_engine=\"Percolator\";<ProteinIdentification score_type=\"Posterior Probability\";name=\"peptide q-value\""
+  "-DEXPECTED=search_engine=\"Percolator\";name=\"Posterior Probability_score\";name=\"peptide q-value\""
   -P ${DATA_DIR_TOPP}/check_file_contains.cmake)
 set_tests_properties("TOPP_ProSE_11_rescore_mixed_merged" PROPERTIES DEPENDS "TOPP_ProSE_11_rescore_mixed")
 add_test("TOPP_ProSE_11_rescore_mixed_run" ${TOPP_BIN_PATH}/ParquetDiff
@@ -7141,8 +7141,8 @@ foreach(_t DeltaMassStats OutputTable PTMStats)
   set_tests_properties("TOPP_ProSE_12_open_${_t}_out" PROPERTIES DEPENDS "TOPP_ProSE_12_open_pin;TOPP_ProSE_12_open_nopin")
 endforeach()
 
-# An open search, for the tests of the protein FDR after the Percolator rescoring: it finds decoy proteins with decoy PSMs
-# (4 on Linux), while the closed search of the same file finds none, and the protein FDR is skipped without them.
+# An open search, for the tests of the protein FDR with decoy proteins after the Percolator rescoring: it finds some with
+# decoy PSMs (4 on Linux), while the closed search of the same file finds none.
 set(_prose_open_window -Search:precursor:mass_tolerance_lower 100 -Search:precursor:mass_tolerance_upper 300
   -Search:precursor:mass_tolerance_unit Da)
 
@@ -7215,7 +7215,7 @@ set_tests_properties("TOPP_ProSE_20_idparquet_info_out" PROPERTIES DEPENDS "TOPP
 # alias -out_idxml) and as idparquet; per input and merged, the bundles have the PSMs and proteins of the idXML files.
 set(_prose20_multi -test -ini ${DATA_DIR_TOPP}/ProSE_6_fdr.ini
   -in ${DATA_DIR_TOPP}/THIRDPARTY/DatabaseSuitability_in_spec.mzML ${TESTS_TEMP_DIR}/ProSE_18_small.mzML
-  -database ${DATA_DIR_TOPP}/THIRDPARTY/DatabaseSuitability_database.fasta -Search:FDR:protein 0.05 ${_prose_open_window})
+  -database ${DATA_DIR_TOPP}/THIRDPARTY/DatabaseSuitability_database.fasta -Search:FDR:protein 0.05)
 add_test("TOPP_ProSE_20_multi_idxml" ${TOPP_BIN_PATH}/ProSE ${_prose20_multi}
   -out_idxml ${TESTS_TEMP_DIR}/ProSE_20_multi_a.tmp.idXML ${TESTS_TEMP_DIR}/ProSE_20_multi_b.tmp.idXML
   -out_merged ${TESTS_TEMP_DIR}/ProSE_20_multi_merged.tmp.idXML)
@@ -7500,22 +7500,38 @@ foreach(_view pg provenance)
   set_tests_properties("TOPP_${_f}_${_view}_out" PROPERTIES DEPENDS "TOPP_${_f}_${_view}")
 endforeach()
 
-# The protein FDR of one input skipped: with five hits per spectrum and no PSM FDR, the decoys of ProSE_14_duplicate_ids
-# are only among the hits after the first, and the inference uses the first hit of each PSM, so no decoy protein is left
-# for the picked-protein FDR. The run logs it, and the provenance view says that the protein FDR was not applied.
-set(_f ProSE_14_protein_fdr_skipped)
-add_test(NAME "TOPP_${_f}_clean" COMMAND ${CMAKE_COMMAND} -E rm -rf ${TESTS_TEMP_DIR}/${_f}_qpx)
-add_test(NAME "TOPP_${_f}" COMMAND ${CMAKE_COMMAND}
-  "-DCOMMAND=${TOPP_BIN_PATH}/ProSE;${_prose14_fdr};-in;${DATA_DIR_TOPP}/ProSE_14_duplicate_ids.mzML;-Search:report:top_hits;5;-Search:FDR:PSM;0;-Search:rescore;false;-out_qpx;${TESTS_TEMP_DIR}/${_f}_qpx;-qpx_extended"
-  -DEXPECTED_CODE=0 "-DEXPECTED_OUTPUT_REGEX=no decoy proteins remain after inference" -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
-set_tests_properties("TOPP_${_f}" PROPERTIES DEPENDS "TOPP_${_f}_clean")
-add_test("TOPP_${_f}_provenance" ${TOPP_BIN_PATH}/ParquetDiff -in1 ${TESTS_TEMP_DIR}/${_f}_qpx/quantms.provenance.parquet
-  -out_tsv ${TESTS_TEMP_DIR}/${_f}_provenance.tmp.tsv)
-set_tests_properties("TOPP_${_f}_provenance" PROPERTIES DEPENDS "TOPP_${_f}")
-add_test("TOPP_${_f}_provenance_out" ${CMAKE_COMMAND} -DINPUT_FILE=${TESTS_TEMP_DIR}/${_f}_provenance.tmp.tsv
-  "-DEXPECTED=key:string = protein_fdr_applied, value:string = false"
-  "-DFORBIDDEN=key:string = protein_fdr_applied, value:string = true" -P ${DATA_DIR_TOPP}/check_file_contains.cmake)
-set_tests_properties("TOPP_${_f}_provenance_out" PROPERTIES DEPENDS "TOPP_${_f}_provenance")
+# The protein FDR of one input without decoy proteins: with five hits per spectrum and no PSM FDR, the decoys of
+# ProSE_14_duplicate_ids are only among the hits after the first, and the inference uses the first hit of each PSM. The
+# protein FDR is applied as (0 + 1) / targets, which the 13 target proteins cannot bring to 5 %: the run says so and ends
+# with exit code 0, without a protein or PSM. In a target-only search the protein FDR is not applied, and nothing is
+# filtered. The provenance view says which.
+set(_regex_no_decoy_protein "No protein can pass FDR:protein 0.05.* takes at least 20 target protein groups, and the inference found 13")
+set(_regex_target_only "FDR:protein is set but the search ran target-only")
+set(_applied_no_decoy_protein true)
+set(_applied_target_only false)
+foreach(_v no_decoy_protein target_only)
+  set(_f ProSE_14_protein_fdr_${_v})
+  set(_opt)
+  if(_v STREQUAL "target_only")
+    set(_opt ";-Search:decoys;ignore")
+  endif()
+  add_test(NAME "TOPP_${_f}_clean" COMMAND ${CMAKE_COMMAND} -E rm -rf ${TESTS_TEMP_DIR}/${_f}_qpx)
+  add_test(NAME "TOPP_${_f}" COMMAND ${CMAKE_COMMAND}
+    "-DCOMMAND=${TOPP_BIN_PATH}/ProSE;${_prose14_fdr};-in;${DATA_DIR_TOPP}/ProSE_14_duplicate_ids.mzML;-Search:report:top_hits;5;-Search:FDR:PSM;0;-Search:rescore;false${_opt};-out_idxml;${TESTS_TEMP_DIR}/${_f}.tmp.idXML;-out_qpx;${TESTS_TEMP_DIR}/${_f}_qpx;-qpx_extended"
+    -DEXPECTED_CODE=0 "-DEXPECTED_OUTPUT_REGEX=${_regex_${_v}}" -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+  set_tests_properties("TOPP_${_f}" PROPERTIES DEPENDS "TOPP_${_f}_clean")
+  add_test("TOPP_${_f}_provenance" ${TOPP_BIN_PATH}/ParquetDiff -in1 ${TESTS_TEMP_DIR}/${_f}_qpx/quantms.provenance.parquet
+    -out_tsv ${TESTS_TEMP_DIR}/${_f}_provenance.tmp.tsv)
+  set_tests_properties("TOPP_${_f}_provenance" PROPERTIES DEPENDS "TOPP_${_f}")
+  add_test("TOPP_${_f}_provenance_out" ${CMAKE_COMMAND} -DINPUT_FILE=${TESTS_TEMP_DIR}/${_f}_provenance.tmp.tsv
+    "-DEXPECTED=key:string = protein_fdr_applied, value:string = ${_applied_${_v}}" -P ${DATA_DIR_TOPP}/check_file_contains.cmake)
+  set_tests_properties("TOPP_${_f}_provenance_out" PROPERTIES DEPENDS "TOPP_${_f}_provenance")
+endforeach()
+add_test("TOPP_ProSE_14_protein_fdr_no_decoy_protein_out" ${CMAKE_COMMAND}
+  -DINPUT_FILE=${TESTS_TEMP_DIR}/ProSE_14_protein_fdr_no_decoy_protein.tmp.idXML
+  "-DEXPECTED=<ProteinIdentification score_type=\"q-value\"" "-DFORBIDDEN=<ProteinHit;<PeptideHit"
+  -P ${DATA_DIR_TOPP}/check_file_contains.cmake)
+set_tests_properties("TOPP_ProSE_14_protein_fdr_no_decoy_protein_out" PROPERTIES DEPENDS "TOPP_ProSE_14_protein_fdr_no_decoy_protein")
 
 # An empty result: no PSM passes the PSM FDR; both psm files are written, with the columns of the QPX psm view and
 # those of -qpx_extended (which ParquetDiff reports as not part of the view and so exits 11: the regular expressions
