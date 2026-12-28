@@ -54,6 +54,12 @@ namespace
 {
   namespace Preparation = OpenMS::OpenDIA::Preparation;
 
+  void compactWindows(std::vector<OpenMS::OpenDIA::RunWindow>& windows)
+  {
+    windows.erase(std::remove_if(windows.begin(), windows.end(), [](const OpenMS::OpenDIA::RunWindow& window)
+    { return !std::isfinite(window.score) || window.score <= OpenMS::OpenDIA::CrossFitScorer::NOT_KEPT; }), windows.end());
+    windows.shrink_to_fit();
+  }
 }
 
 /**
@@ -773,6 +779,7 @@ protected:
     std::vector<double> slot_seconds(run_count, 0.0);
     // Feature matrices of the runs that wait for the cross-run pass (by input index).
     std::vector<OpenDIA::FeatureSpill> feature_spills(run_count);
+    std::vector<OpenDIA::WindowSpill> window_spills(run_count), superseded_spills(run_count);
     const std::string spill_dir = options.spectrum_cache_dir.empty() ? out_dir : options.spectrum_cache_dir;
     const std::string feature_spill_dir = spill_dir + "/opendia_feature_spill";
     const bool peakmaps_out = getFlag_("report:peakmaps_out");
@@ -836,11 +843,13 @@ protected:
           std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - evidence_start).count()));
       say("Run complete: " + name + " windows=" + std::to_string(result.windows.size()) + " seconds=" + std::to_string(seconds) +
           " threads=" + std::to_string(threads));
-      // Candidate diagnostics have been persisted. Retain windows for cross-run reporting. The search RTs and anchors
+      // Candidate diagnostics have been persisted. Retain only windows consumed by reporting. The search RTs and anchors
       // only serve a later pass of this run: free them.
       std::vector<float>().swap(result.features);
       std::vector<double>().swap(result.rt_correction);
       std::vector<std::pair<std::string, double>>().swap(result.anchors);
+      compactWindows(result.windows);
+      compactWindows(result.superseded);
     };
     // One job of a run pool (the first passes, then the cross-run pass): the log block of the job (see above) around
     // @p work(r, threads, say), which returns the job's seconds. @p title(r) heads the block.
@@ -945,6 +954,18 @@ protected:
         // does not hold them.
         else
         {
+          const bool windows_written = window_spills[r].write(spill_dir, name, result.windows, ".windows");
+          const bool superseded_written = windows_written && superseded_spills[r].write(spill_dir, name, result.superseded, ".superseded");
+          if (!superseded_written && windows_written) window_spills[r].read(result.windows);
+          const bool windows_spilled = windows_written && superseded_written;
+          if (windows_spilled)
+          {
+            compactWindows(result.windows);
+            compactWindows(result.superseded);
+            say("Windows: " + std::to_string(window_spills[r].bytes() + superseded_spills[r].bytes()) + " bytes written");
+          }
+          else
+            say("Windows: kept in memory (" + (window_spills[r].reason().empty() ? superseded_spills[r].reason() : window_spills[r].reason()) + ")");
           if (feature_spills[r].write(spill_dir, name, result.features))
           {
             std::ostringstream size;
@@ -1046,6 +1067,8 @@ protected:
           run_options.peakmaps_path = peakmaps_out ? out_dir + "/" + name + ".xipm" : "";
           run_options.peakmaps_run_id = analyzed_index[k];
           OpenDIA::RunAnalysis analysis(library, run_options, say);
+          window_spills[analyzed_index[k]].read(results[k].windows);
+          superseded_spills[analyzed_index[k]].read(results[k].superseded);
           feature_spills[analyzed_index[k]].read(results[k].features);
           if (!analysis.crossRunPass(analyzed[k], results[k], cross))
             say("Cross-run RT pass " + std::to_string(k + 1) + ": skipped, the earlier result is kept");

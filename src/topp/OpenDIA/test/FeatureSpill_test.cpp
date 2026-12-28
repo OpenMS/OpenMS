@@ -4,6 +4,8 @@
 
 #include <workflow/FeatureSpill.h>
 
+#include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -39,6 +41,33 @@ int main()
       require(!std::filesystem::exists(path), "read should remove the spill file");
     }
 
+    {
+      OpenMS::OpenDIA::RunWindow kept;
+      kept.precursor = 3;
+      kept.candidate = 7;
+      kept.score = 0.5F;
+      OpenMS::OpenDIA::RunWindow discarded;
+      discarded.precursor = 4;
+      discarded.candidate = 8;
+      std::vector<OpenMS::OpenDIA::RunWindow> windows{kept, discarded};
+      const auto original = windows;
+      std::vector<OpenMS::OpenDIA::RunWindow> superseded;
+      OpenMS::OpenDIA::WindowSpill windows_spill;
+      OpenMS::OpenDIA::WindowSpill superseded_spill;
+      // The same vector is spilled and then compacted, as in OpenDIA.cpp: the kept row must stay in memory.
+      require(windows_spill.write(root.string(), "windows", windows, ".windows"), "window spill should succeed");
+      require(windows.size() == original.size(), "window spill should keep the caller's rows");
+      require(superseded_spill.write(root.string(), "superseded", superseded, ".superseded"), "empty superseded spill should succeed");
+      windows.erase(std::remove_if(windows.begin(), windows.end(), [](const auto& window)
+      { return window.score <= OpenMS::OpenDIA::CrossFitScorer::NOT_KEPT; }), windows.end());
+      windows.shrink_to_fit();
+      require(windows.size() == 1 && windows.front().precursor == 3, "compaction should retain the kept window");
+      windows_spill.read(windows);
+      superseded_spill.read(superseded);
+      require(windows.size() == original.size(), "window spill should restore every row");
+      require(std::memcmp(windows.data(), original.data(), original.size() * sizeof(original.front())) == 0, "window spill bytes should match");
+      require(superseded.empty(), "empty superseded spill should restore empty");
+    }
     values = expected;
     {
       OpenMS::OpenDIA::FeatureSpill spill;
