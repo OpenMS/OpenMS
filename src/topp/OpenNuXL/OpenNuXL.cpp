@@ -811,6 +811,17 @@ struct ImmoniumIonsInPeptide
     percolator executable (-percolator_executable) through PercolatorAdapter (beside OpenNuXL, else on the PATH)
     instead; '-percolator_backend none' disables score recalibration.
 
+    @note Isobaric quantification (-isobaric:type): with a TMT or iTRAQ method, OpenNuXL reads the reporter ion
+    intensities of each MS2 spectrum (of its MS3 spectrum for SPS-MS3 data) from the input peaks, before any spectrum
+    preprocessing (with 'pcrecalibration' from the original, not the recalibrated peaks), and annotates them to all hits
+    of the spectrum as 'isobaric_intensity_\<channel\>' (isotope corrected unless '-isobaric:isotope_correction false'),
+    with the precursor purity as 'isobaric_purity' (not for Bruker timsTOF .d input) and, for SPS-MS3 data, the native
+    ID of the MS3 spectrum as 'isobaric_quant_spectrum'. The filtered outputs and the reports carry these values. Spectra
+    that could not be quantified (no MS3 spectrum for SPS-MS3 data, or a scan window that does not reach all reporter
+    ions) get none of them, which differs from an intensity of zero. The intensities are not normalized: that is left to
+    the downstream analysis. Intensities below '-isobaric:min_reporter_intensity' (default: 0) are set to zero. The identification still
+    needs the labels as fixed or variable modifications (see '-isobaric:type').
+
     @note QPX mz view (-out_qpx): with '-out_qpx DIR' OpenNuXL writes, once all its other outputs are written, the QPX
     mz view of the MS2 spectra of the PSMs of -out to 'DIR/runs/BASENAME.mz.parquet', so that a viewer can show the
     spectrum of each PSM without the input. BASENAME is the name of -in without its folder and extension, as ProSE
@@ -6008,6 +6019,19 @@ protected:
     fastaFile.load(in_db, fasta_db);
     progresslogger.endProgress();
 
+    // Supplied decoys are recognized as in PeptideIndexing below (e.g. DECOY_, decoy_, rev_, XXX_), generated ones by DECOY_
+    DecoyHelper::Result decoy_affix{true, "DECOY_", true};
+    if (!generate_decoys)
+    {
+      FASTAContainer<TFI_Vector> proteins(fasta_db);
+      const DecoyHelper::Result found = DecoyHelper::findDecoyString(proteins, true);
+      if (found.success) { decoy_affix = found; }
+    }
+    const auto is_decoy_protein = [&decoy_affix](const std::string& identifier)
+    {
+      return decoy_affix.is_prefix ? StringUtils::hasPrefix(identifier, decoy_affix.name) : StringUtils::hasSuffix(identifier, decoy_affix.name);
+    };
+
     // Supplied decoys often don't start with M (a reversed protein ends with it): then clipping the initial
     // methionine adds target peptides without decoy counterparts. Warn if the share of decoys starting with M
     // is below half that of targets (as ProSE does).
@@ -6016,7 +6040,7 @@ protected:
       Size targets = 0, targets_with_met = 0, decoys = 0, decoys_with_met = 0;
       for (const auto& e : fasta_db)
       {
-        const bool is_decoy = StringUtils::hasPrefix(e.identifier, "DECOY_");
+        const bool is_decoy = is_decoy_protein(e.identifier);
         (is_decoy ? decoys : targets) += 1;
         (is_decoy ? decoys_with_met : targets_with_met) += (e.sequence.size() > 1 && e.sequence[0] == 'M') ? 1 : 0;
       }
@@ -6163,7 +6187,7 @@ protected:
 
       auto const & current_fasta_entry = fasta_db[fasta_index];
 
-      bool is_decoy = current_fasta_entry.identifier[5] == '_'; // faster check than current_fasta_entry.StringUtils::hasPrefix(identifier, "DECOY_")
+      const bool is_decoy = is_decoy_protein(current_fasta_entry.identifier);
 
       // digest the protein into peptides (filter out too short or too long peptides), also without its initial methionine
       NuXLSiteLocalization::digestProtein(digestor, current_fasta_entry.sequence, min_peptide_length, max_peptide_length,

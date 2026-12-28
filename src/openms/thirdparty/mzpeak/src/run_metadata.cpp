@@ -83,6 +83,16 @@ std::optional<std::string> value_to_string(const json::value& v)
   }
 }
 
+/// The software reference of an instrument configuration or a processing method.
+/// Draft 6 of the specification renamed `software_reference` to `software_id`
+/// and the run's `default_instrument_id` to `default_instrument_configuration_id`;
+/// both spellings are read, the new one is written (OpenMS local change).
+std::optional<std::string> software_id(const json::object& o)
+{
+  if (auto id = opt_string(o, "software_id")) return id;
+  return opt_string(o, "software_reference");
+}
+
 /// Read an array member as a JSON array (empty if absent or not an array).
 json::array array_member(const json::object& o, const char* key)
 {
@@ -197,7 +207,7 @@ InstrumentConfiguration InstrumentConfiguration::from_json(const json::object& o
 {
   InstrumentConfiguration ic;
   ic.id = opt_int(o, "id");
-  ic.software_reference = opt_string(o, "software_reference");
+  ic.software_reference = software_id(o);
   ic.parameters = cv_params_from_json(array_member(o, "parameters"));
   for (const auto& v : array_member(o, "components")) {
     if (v.is_object()) ic.components.push_back(Component::from_json(v.as_object()));
@@ -210,7 +220,7 @@ json::object InstrumentConfiguration::to_json() const
 {
   json::object o;
   put_opt(o, "id", id);
-  put_opt(o, "software_reference", software_reference);
+  put_opt(o, "software_id", software_reference);
   o["parameters"] = cv_params_to_json(parameters);
   json::array comps;
   comps.reserve(components.size());
@@ -225,7 +235,7 @@ ProcessingMethod ProcessingMethod::from_json(const json::object& o)
 {
   ProcessingMethod m;
   m.order = opt_int(o, "order");
-  m.software_reference = opt_string(o, "software_reference");
+  m.software_reference = software_id(o);
   m.parameters = cv_params_from_json(array_member(o, "parameters"));
   return m;
 }
@@ -235,7 +245,7 @@ json::object ProcessingMethod::to_json() const
 {
   json::object o;
   put_opt(o, "order", order);
-  put_opt(o, "software_reference", software_reference);
+  put_opt(o, "software_id", software_reference);
   o["parameters"] = cv_params_to_json(parameters);
   return o;
 }
@@ -338,7 +348,10 @@ Run Run::from_json(const json::object& o)
   Run r;
   r.id = opt_string(o, "id");
   r.start_time = opt_string(o, "start_time");
-  r.default_instrument_id = opt_int(o, "default_instrument_id");
+  // (the older name: see software_id())
+  r.default_instrument_id = opt_int(o, "default_instrument_configuration_id");
+  if (!r.default_instrument_id)
+    r.default_instrument_id = opt_int(o, "default_instrument_id");
   r.default_data_processing_id = opt_string(o, "default_data_processing_id");
   r.default_source_file_id = opt_string(o, "default_source_file_id");
   return r;
@@ -350,7 +363,7 @@ json::object Run::to_json() const
   json::object o;
   put_opt(o, "id", id);
   put_opt(o, "start_time", start_time);
-  put_opt(o, "default_instrument_id", default_instrument_id);
+  put_opt(o, "default_instrument_configuration_id", default_instrument_id);
   put_opt(o, "default_data_processing_id", default_data_processing_id);
   put_opt(o, "default_source_file_id", default_source_file_id);
   return o;

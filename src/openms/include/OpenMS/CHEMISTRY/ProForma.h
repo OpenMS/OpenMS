@@ -235,6 +235,10 @@ namespace OpenMS
       or a custom formula specification.
 
       Example: Glycan:HexNAc1Hex2 -> [(HexNAc, 1), (Hex, 2)]
+
+      A custom monosaccharide is a formula in braces, with an optional charge, followed by its count
+      (ProForma 2.0). It is parsed and written in this form:
+      Glycan:Hex2{C2H3O2:z-1}1 -> [(Hex, 2), (FormulaTag C2H3O2 with charge -1, 1)]
     */
     struct OPENMS_DLLAPI GlycanComposition
     {

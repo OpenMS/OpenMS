@@ -217,8 +217,8 @@ protected:
     /**
       Extends all mass traces of an isotope pattern in one step
 
-      @param[out] pattern The IsotopePattern that should be extended.
-      @param[in] traces The MassTraces datastructure where the extended mass traces will be stored in.
+      @param[in] pattern The IsotopePattern that should be extended.
+      @param[out] traces The MassTraces datastructure where the extended mass traces will be stored in.
       @param[in] meta_index_overall The index of the data array where the quality scores for the given charge are stored.
     */
     void extendMassTraces_(const IsotopePattern& pattern, MassTraces& traces, Size meta_index_overall) const;
@@ -230,11 +230,11 @@ protected:
         - Add the starting peak to the @p trace
         - Indicate using @c increase_rt whether to extend in downstream or upstream direction
 
-      @param[in] trace The trace that should be extended
+      @param[in,out] trace The trace that should be extended
       @param[in] spectrum_index The index of the spectrum from which on the mass trace should be extended
       @param[in] mz The mz location (center) of the trace
       @param[in] increase_rt Indicator whether the extension is done in forward or backward direction (with respect to the current spectrum)
-      @param[out] meta_index_overall The index of the overall score
+      @param[in] meta_index_overall The index of the overall score
       @param[in] min_rt The rt minimum up to which the trace will be extended.
       @param[in] max_rt The rt maximum up to which the trace will be extended.
 
@@ -251,9 +251,9 @@ protected:
 
       @param[in] pos m/z position of the searched for peak
       @param[in] spectrum_index index of the central spectrum
-      @param[in] pattern IsotopePattern to store found peaks
+      @param[in,out] pattern IsotopePattern to store found peaks
       @param[in] pattern_index index of the isotope in the pattern
-      @param[in] peak_index starting index of the search (to avoid multiple binary searches)
+      @param[in,out] peak_index starting index of the search, set to the nearest peak (to avoid multiple binary searches)
     */
     void findIsotope_(double pos, Size spectrum_index, IsotopePattern& pattern, Size pattern_index, Size& peak_index) const;
 
@@ -320,10 +320,10 @@ protected:
       @param[in] feature_traces Cropped feature mass traces.
       @param[in] seed_mz Mz of the seed
       @param[in] min_feature_score Minimal required feature score
-      @param[in] error_msg Will be filled with the error message, if the feature is invalid
+      @param[out] error_msg Will be filled with the error message, if the feature is invalid
       @param[out] fit_score Will be filled with the fit score
       @param[out] correlation Will be filled with correlation between feature and model
-      @param[in] final_score Will be filled with the final score
+      @param[out] final_score Will be filled with the final score
 
       @return true if the feature is valid
      */
@@ -336,11 +336,11 @@ protected:
       @brief Creates several files containing plots and viewable data of the fitted mass trace
 
       @param[out] fitter The TraceFitter containing the results from the rt profile fitting step.
-      @param[out] traces Original mass traces found in the spectra
+      @param[in] traces Original mass traces found in the spectra
       @param[in] new_traces Cropped feature mass traces
       @param[in] feature_ok Status of the feature
-      @param[out] error_msg If the feature is invalid, @p error_msg contains the reason
-      @param[out] final_score Final score of the feature
+      @param[in] error_msg If the feature is invalid, @p error_msg contains the reason
+      @param[in] final_score Final score of the feature
       @param[in] plot_nr Index of the feature
       @param[in] peak The Seed Peak
       @param[in] path The path where to put the debug files (default is debug/features)

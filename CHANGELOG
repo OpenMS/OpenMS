@@ -18,11 +18,11 @@ PR - Pull Request (on GitHub), i.e. integration of a new feature or bugfix
 
 Major additions:
   - OpenDIA: DIA analysis in one call, from a spectral library (also OpenSWATH TSV), a transition list or a FASTA
-    database (PeptDeep-predicted library), with rescoring, inference, ID transfer between runs and peptidoform
-    inference (IPF); several runs at the same time (#10373, #10383, #11014, #11064, #11076, #11077, #11079)
+    database (PeptDeep-predicted library), with rescoring, inference, ID transfer between runs and IPF; several runs
+    at the same time (#10373, #10383, #11014, #11064, #11076, #11077, #11079, #11291, #11324)
   - EntrapmentEvaluator, with DecoyDatabase -entrapment_ratio: the true false discovery proportion of
     identifications (#10629)
-  - mzPeak input and output (HUPO-PSI mzPeak 0.9.0) (#10771)
+  - mzPeak input and output (HUPO-PSI mzPeak 0.9.0); reading scales with -threads (#10771, #11233, #11308)
   - QPX export of search results from ProSE and OpenNuXL (-out_qpx, -qpx_extended) (#10676, #10705, #10829)
   - Reading XML files from HTTP, HTTPS, FTP and Amazon S3, experimental (#9262, #10727)
   - Thermo .raw: streaming with constant memory, random access (OnDiscThermoRawExperiment, also in pyOpenMS) and
@@ -40,11 +40,13 @@ Major additions:
   - mzIdentML: protein groups (protein inference results) are written and read (#10969)
   - IsobaricWorkflow -quantification:quant_value sn: quantification by reporter signal-to-noise ratios (Thermo
     Orbitrap), and a per-channel reporter table (-out_tsv) (#11222)
+  - FLASHTnT and FLASHAnnotator: identify proteoforms in top-down MS2 spectra from sequence tags and a protein
+    database, and annotate the matches on the raw spectra (#11281, #11295)
 
 Major changes:
-  - ProSE: Percolator rescoring, automatic mass tolerances and m/z recalibration are on by default; chimeric
-    spectra, raw-spectrum candidate retrieval, faster searches. BREAKING: low_memory replaces snes_enabled, and
-    precursor:isotopes is removed (#10399, #10491, #10578, #10638, #10740, #10804, #10805)
+  - ProSE: on by default: Percolator rescoring, automatic mass tolerances, m/z recalibration; chimeric spectra;
+    PSM q-values are (decoys + 1) / targets by default. BREAKING: low_memory replaces snes_enabled, no precursor:isotopes
+    (#10399, #10491, #10578, #10638, #10740, #10804, #10805, #11229, #11256, #11279, #11300)
   - Percolator in OpenMS: exact parallel rescoring, a Newton solver and RESET; PIP-ECHO scores its transfers with it,
     about 100x faster than with libsvm (#10674, #10772, #10931, #10932)
   - OpenNuXL: built-in Percolator by default, self-trained fragment ion likelihoods, RNA-SDA and NHS-ester presets,
@@ -53,8 +55,8 @@ Major changes:
   - MS1LabeledWorkflow quantifies targeted by default and joins separately detected channels
     (#10783, #10802, #10988, #10997)
   - Faster: OpenDIA and OpenSwathWorkflow extraction and scoring about 6x (#10642), Biosaur2 up to 24x (#10793),
-    parsing in the core classes (#10773), mzIdentML and idXML loading, IDMerger (#10986, #10987, #11047);
-    -threads 0 uses the physical cores (#10774)
+    parsing in the core classes (#10773), mzIdentML and idXML loading, IDMerger, feature linking (#10986,
+    #10987, #11047, #11087), mzML writing (#10962); -threads 0 uses the physical cores (#10774)
   - BREAKING: every PeptideIdentification needs the ProteinIdentification run it names; the writers refuse
     identifications without it instead of dropping them (#10475)
   - The installers and the SDK include the PeptDeep models with ONNX Runtime, the licenses of every bundled
@@ -62,13 +64,22 @@ Major changes:
   - pyOpenMS: correct docstrings and API documentation, and bindings that could not be called work; PeptDeep
     predictors and imaging data. BREAKING: matplotlib only comes with the extra pyopenms[plotting]
     (#10600, #10749, #10891, #11023)
-  - The contrib (OPENMS_CONTRIB_LIBS) is gone: the dependencies come from vcpkg or the system (#10327)
+  - The contrib (OPENMS_CONTRIB_LIBS) is gone: the dependencies come from vcpkg or the system (#10327); CRoaring 4.7 or
+    newer is a new dependency (#11295)
   - Bruker timsTOF .d: the latest recalibration of a run (calibration.sqlite) is applied without the Bruker SDK, as
     the SDK does, so m/z and 1/K0 can differ from before; FileConverter -bruker:calibration_state 0 gives the
     acquisition calibration (#11044, #11088)
-  - Corrected results: FalseDiscoveryRate's conservative FDR is (D+1)/T and no FDR exceeds 1 (#10874, #10878);
-    IsobaricNormalizer keeps the reference channel's intensities instead of setting them to 1 (#11224); a reporter
-    ion counts only for its closest channel (#11137); iBAQ counts peptides of 6 to 30 amino acids by default (#10999)
+  - Corrected results: FalseDiscoveryRate's conservative FDR is (D+1)/T, no FDR exceeds 1 and FDRs per charge cover all
+    charges of a run (#10874, #10878, #11282); XFDR gives the best-scoring hits a valid FDR (#11303); iBAQ counts
+    peptides of 6 to 30 amino acids by default (#10999)
+  - Corrected isobaric quantification: TMT correction matrices are read as on the Thermo data sheets, relative to the
+    main peak (#11301); IsobaricNormalizer keeps the reference channel's intensities instead of setting them to 1
+    (#11224); a reporter ion counts only for its closest channel (#11137)
+  - FLASHDeconv: revised deconvolution and scoring, so results differ; timsTOF .d input, MS1 quantification (-quant).
+    BREAKING: FD:merging_method, FD:merging_min_ms_level and FD:merging_max_ms_level are removed (#11281)
+  - Imaging data (library and pyOpenMS): one interface for imzML and Bruker timsTOF data, in memory and on disc.
+    BREAKING: MSImagingExperiment, MSImagingGeometry and IonImage have a new API, and the spectrum meta values
+    imzml:x, imzml:y and imzml:z are now coordinate_x, coordinate_y and coordinate_z (#11268)
   - New defaults: FeatureFinderMetaboIdent -detect:peak_width 20 s instead of 60 s (#10926), FeatureLinkerUnlabeledKD
     selects its LOWESS span by cross-validation (#10996), UniPEFF maps canonical annotations onto isoforms (#10887)
 
@@ -91,6 +102,17 @@ Removed:
     method crawdad, WITH_CRAWDAD) (#10937)
   - setMSData() of FeatureFinderIdentificationAlgorithm and FeatureFinderAlgorithmMetaboIdent, also in pyOpenMS: it is
     setFromMS1Data(), named after what it keeps (#10933)
+  - Epifany and BayesianProteinInferenceAlgorithm, also from pyOpenMS, with FalseDiscoveryRate::applyEstimated() and
+    applyEvaluateProteinIDs(): use ProteinInference. BREAKING: ProteomicsLFQ and MS1LabeledWorkflow -protein_inference
+    and IsobaricWorkflow -inference_method no longer accept bayesian (#11287)
+  - OnDiscImzMLExperiment (use FileHandler::openImagingExperiment()) and ImzMLFile::buildImagingGeometry(), also from
+    pyOpenMS (#11268)
+
+Known issues:
+  - As in 3.6.0, three search engines that the installers bundle from THIRDPARTY contain outdated library code: Comet
+    embeds zlib 1.2.11 and expat 2.2.9, MaRaCluster zlib 1.2.3, and Sage SQLite 3.41.2. Run these engines only on
+    files you trust.
+  - OpenDIA: the calibration fails on some SCIEX TripleTOF SWATH runs, which then give no result (#11212)
 
 
 ------------------------------------------------------------------------------------------

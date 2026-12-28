@@ -415,6 +415,30 @@ START_SECTION((std::string qpxRunFileName(const std::string&)))
 }
 END_SECTION
 
+START_SECTION((std::vector<Int32> qpxScanComponents(const std::string& spectrum_reference)))
+{
+  using Components = std::vector<Int32>;
+  const auto is = [](const std::string& native_id, const Components& expected) { return ArrowIOHelpers::qpxScanComponents(native_id) == expected; };
+  // the examples of the QPX specification
+  TEST_TRUE(is("controllerType=0 controllerNumber=1 scan=43920", {43920}))
+  TEST_TRUE(is("controllerType=5 controllerNumber=1 scan=7", {5, 1, 7}))
+  TEST_TRUE(is("frame=120 scan=475", {120, 475}))
+  TEST_TRUE(is("frame=120 scan=475 precursor=3", {120, 475, 3}))
+  TEST_TRUE(is("frame=120 windowGroup=2 scan=475", {120, 2, 475}))
+  TEST_TRUE(is("merged=0 frame=120 scanStart=4 scanEnd=8", {0, 120, 4, 8}))
+  TEST_TRUE(is("function=10 process=1 scan=345", {10, 1, 345}))
+  TEST_TRUE(is("sample=1 period=1 cycle=2740 experiment=10", {1, 1, 2740, 10}))
+  // one number
+  TEST_TRUE(is("scan=42", {42}))
+  TEST_TRUE(is("index=7", {7}))
+  TEST_TRUE(is("frame=59", {59}))
+  TEST_TRUE(is("4711", {4711}))
+  // no number
+  TEST_TRUE(is("", {}))
+  TEST_TRUE(is("some_opaque_identifier", {}))
+}
+END_SECTION
+
 START_SECTION((std::string qpxScanFormat(const std::string&)))
 {
   TEST_STRING_EQUAL(ArrowIOHelpers::qpxScanFormat("controllerType=0 controllerNumber=1 scan=1234"), "scan")
@@ -422,6 +446,10 @@ START_SECTION((std::string qpxScanFormat(const std::string&)))
   TEST_STRING_EQUAL(ArrowIOHelpers::qpxScanFormat("scanId=42"), "scan")
   TEST_STRING_EQUAL(ArrowIOHelpers::qpxScanFormat("spectrum=7"), "scan")
   TEST_STRING_EQUAL(ArrowIOHelpers::qpxScanFormat("index=7"), "index")
+  TEST_STRING_EQUAL(ArrowIOHelpers::qpxScanFormat("frame=120 scan=475"), "nativeId")
+  TEST_STRING_EQUAL(ArrowIOHelpers::qpxScanFormat("merged=0 frame=120 scanStart=4 scanEnd=8"), "nativeId")
+  TEST_STRING_EQUAL(ArrowIOHelpers::qpxScanFormat("function=10 process=1 scan=345"), "nativeId")
+  TEST_STRING_EQUAL(ArrowIOHelpers::qpxScanFormat("controllerType=5 controllerNumber=1 scan=7"), "nativeId")
   // Not a recognized native ID -> no evidence either way
   TEST_STRING_EQUAL(ArrowIOHelpers::qpxScanFormat("some_opaque_identifier"), "")
   TEST_STRING_EQUAL(ArrowIOHelpers::qpxScanFormat(""), "")

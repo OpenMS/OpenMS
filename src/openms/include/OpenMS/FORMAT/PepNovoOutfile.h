@@ -55,10 +55,10 @@ public:
        @param[in] peptide_identifications the peptide identifications
        @param[in] protein_identification the protein identification
        @param[in] score_threshold cutoff threshold for the PepNovo score (PnvScr)
-       @param[out] id_rt_mz map the spectrum identifiers returned by PepNovo
+       @param[in] id_rt_mz map the spectrum identifiers returned by PepNovo
        to the rt and mz values of the spectrum (used to map the identifications back to the spectra). key= &lt;PepNovo Id&gt;, value= &lt;pair&lt;rt,mz&gt; &gt;.
        For spectra not present in this map identifications cannot be mapped back.
-       @param[out] mod_id_map map the OpenMS id for modifications (FullId) to the ids returned by PepNovo key= &lt;PepNovo_key&gt;, value= &lt;OpenMS FullId&gt;
+       @param[in] mod_id_map map the OpenMS id for modifications (FullId) to the ids returned by PepNovo key= &lt;PepNovo_key&gt;, value= &lt;OpenMS FullId&gt;
    */
     void load(const std::string & result_filename, PeptideIdentificationList & peptide_identifications,
               ProteinIdentification & protein_identification,

@@ -271,6 +271,7 @@ protected:
     setValidStrings_("out_type", output_formats);
     registerFlag_("TIC_DTA2D", "Export the TIC instead of the entire experiment in mzML/mzData/mzXML -> DTA2D conversions.", true);
     registerFlag_("MGF_compact", "Use a more compact format when writing MGF (no zero-intensity peaks, limited number of decimal places)", true);
+    registerFlag_("MGF_possible_charges", "When writing MGF: if the charge of a precursor is unknown but its possible charges are known, write them as a list (e.g. 'CHARGE=2+ and 3+'). By default no charge is written for such a spectrum, because some search engines read only the first charge of a list.", true);
     registerFlag_("force_MaxQuant_compatibility", "[mzXML output only] Make sure that MaxQuant can read the mzXML and set the msManufacturer to 'Thermo Scientific'.", true);
     registerFlag_("force_TPP_compatibility", "[mzML output only] Make sure that TPP parsers can read the mzML and the precursor ion m/z in the file (otherwise it will be set to zero by the TPP).", true);
     registerFlag_("convert_to_chromatograms", "[mzML output only] Assumes that the provided spectra represent data in SRM mode or targeted MS1 mode and converts them to chromatogram data.", true);
@@ -1125,6 +1126,12 @@ protected:
       addDataProcessing_(exp, getProcessingInfo_(DataProcessing::
                                                  FORMAT_CONVERSION));
       MascotGenericFile f;
+      if (getFlag_("MGF_possible_charges"))
+      {
+        Param mgf_param = f.getParameters();
+        mgf_param.setValue("write_possible_charges", "true");
+        f.setParameters(mgf_param);
+      }
       f.setLogType(log_type_);
       f.store(out, exp, getFlag_("MGF_compact"));
     }

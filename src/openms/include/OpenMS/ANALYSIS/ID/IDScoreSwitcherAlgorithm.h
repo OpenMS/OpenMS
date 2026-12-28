@@ -344,7 +344,7 @@ namespace OpenMS
    @param[in] pep_ids The vector of PeptideIdentification objects to inspect.
    @param[out] name Output parameter to store the determined overall score type.
    @param[out] higher_better Output parameter to store whether a higher score is considered better.
-   @param[in] score_type Output parameter to store the determined score type.
+   @param[out] score_type Output parameter to store the determined score type. Unchanged if it cannot be determined, so initialize it.
    @note This method assumes that all PeptideIdentification objects in the input vector have the same score type and orientation.
   */
   void determineScoreNameOrientationAndType(
@@ -379,7 +379,7 @@ namespace OpenMS
    @param[in] cmap The ConsensusMap to inspect.
    @param[out] name Output parameter to store the determined overall score type.
    @param[out] higher_better Output parameter to store whether a higher score is considered better.
-   @param[in] score_type Output parameter to store the determined score type.
+   @param[out] score_type Output parameter to store the determined score type. Unchanged if it cannot be determined, so initialize it.
    @param[in] include_unassigned If true, unassigned peptide identifications are considered if no assigned ones are found. Default is true.
   */
   void determineScoreNameOrientationAndType(const ConsensusMap& cmap,
@@ -589,8 +589,8 @@ namespace OpenMS
    * This function checks if the scores have been switched and, if so, it switches them back to the original score type.
    * It updates the ConsensusMap by switching the scores, optionally including unassigned PSMs.
    *
-   * @param[in] cmap The ConsensusMap object whose scores will be modified.
-   * @param[out] isr The IDSwitchResult containing information about the score switch.
+   * @param[in,out] cmap The ConsensusMap object whose scores will be modified.
+   * @param[in] isr The IDSwitchResult containing information about the score switch.
    * @param[in] include_unassigned A boolean flag indicating whether to include unassigned PSMs in the score switching process. Defaults to true.
    */
   static void switchBackScoreType(ConsensusMap& cmap, IDSwitchResult isr, bool include_unassigned = true)
@@ -618,8 +618,8 @@ namespace OpenMS
    * using the provided IDSwitchResult. It updates the peptide identifications accordingly and logs the number
    * of PSMs (Peptide-Spectrum Matches) that were reverted.
    *
-   * @param[in] pep_ids A vector of PeptideIdentification objects to be updated.
-   * @param[out] isr An IDSwitchResult object containing information about the score switch state and original score details.
+   * @param[in,out] pep_ids A vector of PeptideIdentification objects to be updated.
+   * @param[in] isr An IDSwitchResult object containing information about the score switch state and original score details.
    */
   static void switchBackScoreType(PeptideIdentificationList& pep_ids, IDSwitchResult isr)
   {

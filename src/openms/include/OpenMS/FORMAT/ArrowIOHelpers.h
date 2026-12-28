@@ -447,7 +447,8 @@ namespace ArrowIOHelpers
     @brief Classify a spectrum native ID into a QPX @c scan_format token
 
     @param[in] native_id A spectrum native ID (e.g. <tt>controllerType=0 ... scan=1234</tt>)
-    @return @c "index" for @c index= IDs, @c "scan" for other recognized native IDs,
+    @return @c "index" for @c index= IDs, @c "nativeId" for IDs of several numbers (Bruker timsTOF, Waters, SCIEX; see
+            qpxScanComponents()), @c "scan" for other recognized native IDs,
             or @c "" when the convention cannot be determined.
 
     @see qpxScanFormat(const std::vector<std::string>&)
@@ -483,7 +484,9 @@ namespace ArrowIOHelpers
     @brief The QPX @c scan column value for one spectrum reference
 
     QPX stores @c scan as a list of integer components. OpenMS derives it from the spectrum's
-    native ID, whose format is auto-detected.
+    native ID, whose format is auto-detected: all numbers of an ID made of several <tt>key=number</tt> terms, in their
+    order (<tt>frame=120 scan=475 precursor=3</tt> gives 120, 475, 3), and the scan number or index of the others,
+    including Thermo's <tt>controllerType=0 controllerNumber=1 scan=N</tt>.
 
     Shared by the psm and feature views on purpose. @c scan is part of both views'
     identity composites, so the id linking a PSM to its feature is only reproducible while both
@@ -496,6 +499,10 @@ namespace ArrowIOHelpers
             feature)
   */
   OPENMS_DLLAPI std::vector<Int32> qpxScanComponents(const std::string& spectrum_reference);
+
+  /// The scan number (or index) alone, for columns that hold one number per spectrum: 475 for
+  /// <tt>frame=120 scan=475 precursor=3</tt>. Nothing if @p spectrum_reference has none.
+  OPENMS_DLLAPI std::optional<Int32> scanNumber(const std::string& spectrum_reference);
 
   /**
     @brief MetaInfo indices qpxPsmRunFileName() consults, resolved once

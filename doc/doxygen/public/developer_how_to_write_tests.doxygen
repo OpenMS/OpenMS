@@ -15,7 +15,7 @@
 
   Add commands to <code>src/tests/topp/CMakeLists.txt</code> (where it fits alphabetically). You can add a new (named) test with the <code>add_test()</code> command and set dependencies with the <code>set_test_properites</code> command if several files are needed but get created by different commands.
 
-  View the guidelines for adding your own tool to the TOPP suite <a href="https://openms.readthedocs.io/en/latest/docs/topp/adding-new-tool-to-topp.html#how-do-I-add-a-new-TOPP-test">here</a>.
+  View the guidelines for adding your own tool to the TOPP suite <a href="https://openms.readthedocs.io/en/latest/manual/develop/adding-new-tool-to-topp.html">here</a>.
 
   @section class_or_unit_tests Class or unit tests
 

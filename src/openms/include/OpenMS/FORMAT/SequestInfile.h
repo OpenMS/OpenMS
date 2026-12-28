@@ -41,7 +41,7 @@ public:
     bool operator==(const SequestInfile & sequest_infile) const;
 
     /** stores the experiment data in a Sequest input file that can be used as input for Sequest shell execution
-            @param[out] filename the name of the file in which the infile is stored into
+            @param[in] filename the name of the file in which the infile is stored into
             @throw Exception::UnableToCreateFile is thrown if the file could not be created
     */
     void store(const std::string & filename);

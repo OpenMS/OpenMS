@@ -122,7 +122,7 @@ private:
      
      @param[in] correction_matrix The isotope correction matrix (A)
      @param[in] m_b The vector of observed intensities (b)
-     @param[in] m_x The output vector of corrected intensities (x)
+     @param[out] m_x The output vector of corrected intensities (x)
      
      @throws Exception::FailedAPICall If the NNLS solver fails
      */
@@ -207,7 +207,7 @@ private:
      @param[in] consensus_map_in The input consensus map
      @param[out] consensus_map_out The output consensus map to be updated
      @param[in] current_cf Index of the current consensus feature
-     @param[out] m_x Matrix of corrected intensities
+     @param[in] m_x Matrix of corrected intensities
      @return The sum of corrected intensities
      */
     static float updateOutputMap_(const ConsensusMap& consensus_map_in,

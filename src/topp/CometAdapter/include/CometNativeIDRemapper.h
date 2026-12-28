@@ -44,7 +44,7 @@ namespace CometNativeIDRemapper
     The original native ID of each spectrum is preserved under the @ref ORIGINAL_NATIVE_ID MetaValue
     so it can be restored later by translateReferencesBack().
 
-    @param exp Experiment whose spectra are rewritten in place.
+    @param[in,out] exp Experiment whose spectra are rewritten in place.
     @return the number of spectra rewritten.
   */
   inline Size rewriteToIndex(MSExperiment& exp)
@@ -66,8 +66,8 @@ namespace CometNativeIDRemapper
     rewritten spectrum are left untouched. No-op when @p exp is empty or contains no spectrum with an
     @ref ORIGINAL_NATIVE_ID MetaValue.
 
-    @param exp Experiment previously passed to rewriteToIndex() (read-only here).
-    @param pids PeptideIdentifications whose spectrum references are translated in place.
+    @param[in] exp Experiment previously passed to rewriteToIndex() (read-only here).
+    @param[in,out] pids PeptideIdentifications whose spectrum references are translated in place.
   */
   inline void translateReferencesBack(const MSExperiment& exp, PeptideIdentificationList& pids)
   {

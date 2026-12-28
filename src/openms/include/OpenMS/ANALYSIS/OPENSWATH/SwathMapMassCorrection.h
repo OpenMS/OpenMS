@@ -53,7 +53,7 @@ public:
      *
      * @param[out] transition_group_map A MRMFeatureFinderScoring result map
      * @param[in] targeted_exp The corresponding spectral library (required for extraction coordinates)
-     * @param[in] swath_maps The raw swath maps from the current run, will be modified (replaced with a corrected version)
+     * @param[in,out] swath_maps The raw swath maps from the current run, will be modified (replaced with a corrected version)
      * @param[in] pasef Whether the data is PASEF data with possible overlapping m/z windows (with different ion mobility). In this case, the "best" SWATH window (with precursor cetntered around IM) is chosen.
      */
     void correctMZ(const std::map<std::string, OpenMS::MRMFeatureFinderScoring::MRMTransitionGroupType *>& transition_group_map,
@@ -79,7 +79,7 @@ public:
      * pairs remain. The transformation and estimated windows are left unchanged.
      *
      * @param[out] transition_group_map A MRMFeatureFinderScoring result map
-     * @param[in,out] swath_maps The raw swath maps from the current run
+     * @param[in] swath_maps The raw swath maps from the current run
      * @param[in] targeted_exp The corresponding spectral library (required for extraction coordinates)
      * @param[in] pasef whether the data is PASEF data with possible overlapping m/z windows (with different ion mobility). In this case, the "best" SWATH window (with precursor cetntered around IM) is chosen.
      * @param[out] im_trafo The resulting map containing the transformation
@@ -98,7 +98,7 @@ public:
      * ion mobility is chosen.
      *
      * @param[in] transition_group A MRMTransitionGroup for which the SwathMap is assigned to
-     * @param[out] swath_maps A vector containing the a single entry, the swath map which the MRMFeature is assigned to
+     * @param[in] swath_maps A vector containing the a single entry, the swath map which the MRMFeature is assigned to
      */
     std::vector<OpenSwath::SwathMap> findSwathMapsPasef(const OpenMS::MRMFeatureFinderScoring::MRMTransitionGroupType& transition_group,
                                                          const std::vector< OpenSwath::SwathMap > & swath_maps);
