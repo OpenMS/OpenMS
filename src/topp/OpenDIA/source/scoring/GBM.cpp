@@ -13,11 +13,13 @@
 #include <workflow/RunDataError.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iterator>
 #include <limits>
 #include <numeric>
 #include <stdexcept>
+#include <cassert>
 
 namespace OpenMS::OpenDIA
 {
@@ -49,6 +51,56 @@ namespace OpenMS::OpenDIA
     };
 
     double score(double g, double h, double l2) { return g * g / (h + l2 + EPS); }
+
+    std::uint8_t valueCode(const std::vector<float>& thresholds, float value)
+    {
+      if (std::isnan(value)) return 255;
+      const auto code = std::upper_bound(thresholds.begin(), thresholds.end(), value) - thresholds.begin();
+      assert(code <= 254);
+      return static_cast<std::uint8_t>(code);
+    }
+  }
+
+  void HistGBM::rebuildPredictCache()
+  {
+    predict_nodes_.clear();
+    predict_bases_.clear();
+    predict_depths_.clear();
+    predict_values_.clear();
+    predict_bases_.reserve(trees.size());
+    predict_depths_.reserve(trees.size());
+    // B = 8 trees in lockstep (HistGBM::predict) was faster than 16 in a measurement (2M rows, 300 trees, 51 features).
+    // It is not a model parameter.
+    for (const auto& tree : trees)
+    {
+      predict_bases_.push_back(static_cast<std::uint32_t>(predict_nodes_.size()));
+      std::vector<int> depth(tree.size(), 0);
+      int max_depth = 0;
+      for (std::size_t k = 0; k < tree.size(); ++k)
+      {
+        const auto& node = tree[k];
+        CompactNode compact;
+        if (node.feature >= 0)
+        {
+          compact.feature = static_cast<std::uint8_t>(node.feature);
+          const auto& thresholds = predict_thresholds_[static_cast<std::size_t>(node.feature)];
+          const auto code = std::lower_bound(thresholds.begin(), thresholds.end(), node.threshold) - thresholds.begin();
+          assert(code <= 254);
+          compact.split_code = static_cast<std::uint8_t>(code);
+          compact.left = static_cast<std::uint16_t>(node.left);
+          depth[static_cast<std::size_t>(node.left)] = depth[k] + 1;
+          depth[static_cast<std::size_t>(node.right)] = depth[k] + 1;
+          max_depth = std::max(max_depth, depth[k] + 1);
+        }
+        else
+        {
+          compact.left = static_cast<std::uint16_t>(k);
+        }
+        predict_nodes_.push_back(compact);
+        predict_values_.push_back(node.feature >= 0 ? 0.0 : node.value);
+      }
+      predict_depths_.push_back(static_cast<std::uint8_t>(max_depth));
+    }
   }
 
   void HistGBM::fit(const float* x, std::size_t d, const std::vector<std::uint32_t>& train, const std::vector<std::uint32_t>& valid,
@@ -57,6 +109,8 @@ namespace OpenMS::OpenDIA
     trees.clear();
     const std::size_t nt = train.size();
     if (nt == 0) throw RunDataError("HistGBM::fit: no training rows.");
+    // Feature ids are stored as uint8 values in the compact predictor.
+    if (d > 256) throw std::invalid_argument("HistGBM::fit: feature dimension exceeds uint8 predictor limit.");
     const int max_bins = std::clamp(o.max_bins, 2, 255);
     const int threads = std::max(1, o.threads);
 
@@ -95,6 +149,8 @@ namespace OpenMS::OpenDIA
         }
       }
     }
+    // max_bins is clamped to 255, so each feature has at most 254 thresholds and codes fit in uint8.
+    predict_thresholds_ = thresholds;
     std::vector<std::uint8_t> bins(nt * d);
 #pragma omp parallel for num_threads(threads) schedule(static)
     for (std::ptrdiff_t jj = 0; jj < static_cast<std::ptrdiff_t>(d); ++jj)
@@ -107,13 +163,24 @@ namespace OpenMS::OpenDIA
         bins[j * nt + i] = static_cast<std::uint8_t>(std::isnan(val) ? t.size() : std::upper_bound(t.begin(), t.end(), val) - t.begin());
       }
     }
+    std::vector<std::uint8_t> valid_codes(valid.size() * d);
+#pragma omp parallel for num_threads(threads) schedule(static)
+    for (std::ptrdiff_t jj = 0; jj < static_cast<std::ptrdiff_t>(d); ++jj)
+    {
+      const std::size_t j = static_cast<std::size_t>(jj);
+      const auto& t = thresholds[j];
+      for (std::size_t i = 0; i < valid.size(); ++i)
+        valid_codes[i * d + j] = valueCode(t, x[static_cast<std::size_t>(valid[i]) * d + j]);
+    }
 
     // Init: weighted log-odds.
     double wp = 0.0, wn = 0.0;
     for (std::uint32_t r : train) (label[r] ? wp : wn) += weight[r];
     init = std::log(std::max(wp, EPS) / std::max(wn, EPS));
     std::vector<double> raw(nt, init), g(nt), h(nt), raw_valid(valid.size(), init), loss_valid(valid.size());
+    std::vector<std::vector<std::uint8_t>> validation_split_codes;
     std::vector<std::uint32_t> idx(nt), tmp(nt);
+    std::vector<double> tmp_g(nt), tmp_h(nt);
 
     const auto validLoss = [&, threads]()
     {
@@ -146,8 +213,8 @@ namespace OpenMS::OpenDIA
         {
           const std::uint32_t i = idx[k];
           Bin& b = hb[col[i]];
-          b.g += g[i];
-          b.h += h[i];
+          b.g += g[k];
+          b.h += h[k];
           ++b.n;
         }
       }
@@ -186,16 +253,18 @@ namespace OpenMS::OpenDIA
 
     for (int it = 0; it < o.max_iter; ++it)
     {
+      std::iota(idx.begin(), idx.end(), 0u);
 #pragma omp parallel for num_threads(threads) schedule(static)
-      for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(nt); ++i)
+      for (std::ptrdiff_t ii = 0; ii < static_cast<std::ptrdiff_t>(nt); ++ii)
       {
-        const std::uint32_t r = train[i];
-        const double p = 1.0 / (1.0 + std::exp(-raw[i]));
+        const std::size_t i = static_cast<std::size_t>(ii);
+        const std::uint32_t r = train[idx[i]];
+        const double p = 1.0 / (1.0 + std::exp(-raw[idx[i]]));
         g[i] = weight[r] * (p - (label[r] ? 1.0 : 0.0));
         h[i] = weight[r] * std::max(p * (1.0 - p), 1e-16);
       }
-      std::iota(idx.begin(), idx.end(), 0u);
       std::vector<Node> tree(1);
+      std::vector<std::uint8_t> split_codes(1, 255);
       std::vector<Leaf> leaves(1);
       leaves[0].begin = 0;
       leaves[0].end = nt;
@@ -215,14 +284,106 @@ namespace OpenMS::OpenDIA
         Leaf parent = std::move(leaves[pick]);
         const int j = parent.split.feature, sb = parent.split.bin;
         const std::uint8_t* col = bins.data() + static_cast<std::size_t>(j) * nt;
-        // Stable partition of the segment.
+        const std::size_t count = parent.end - parent.begin;
         std::size_t nl = 0, nr = 0;
-        for (std::size_t k = parent.begin; k < parent.end; ++k)
+        if (threads == 1)
         {
-          if (col[idx[k]] <= sb) idx[parent.begin + nl++] = idx[k];
-          else tmp[nr++] = idx[k];
+          for (std::size_t k = parent.begin; k < parent.end; ++k)
+          {
+            if (col[idx[k]] <= sb) ++nl;
+            else ++nr;
+          }
+          std::size_t left = parent.begin, right = parent.begin + nl;
+          for (std::size_t k = parent.begin; k < parent.end; ++k)
+          {
+            if (col[idx[k]] <= sb)
+            {
+              tmp[left] = idx[k];
+              tmp_g[left] = g[k];
+              tmp_h[left] = h[k];
+              ++left;
+            }
+            else
+            {
+              tmp[right] = idx[k];
+              tmp_g[right] = g[k];
+              tmp_h[right] = h[k];
+              ++right;
+            }
+          }
         }
-        std::copy_n(tmp.begin(), nr, idx.begin() + parent.begin + nl);
+        else
+        {
+          const std::size_t chunks = std::min<std::size_t>(static_cast<std::size_t>(threads), count);
+          std::vector<std::size_t> left_count(chunks), right_count(chunks), left_offset(chunks), right_offset(chunks);
+#pragma omp parallel for num_threads(threads) schedule(static)
+          for (std::ptrdiff_t cc = 0; cc < static_cast<std::ptrdiff_t>(chunks); ++cc)
+          {
+            const std::size_t c = static_cast<std::size_t>(cc);
+            const std::size_t begin = parent.begin + count * c / chunks;
+            const std::size_t end = parent.begin + count * (c + 1) / chunks;
+            for (std::size_t k = begin; k < end; ++k)
+              (col[idx[k]] <= sb ? left_count[c] : right_count[c])++;
+          }
+          for (std::size_t c = 0; c < chunks; ++c)
+          {
+            nl += left_count[c];
+            nr += right_count[c];
+          }
+          std::size_t left_prefix = 0, right_prefix = 0;
+          for (std::size_t c = 0; c < chunks; ++c)
+          {
+            left_offset[c] = parent.begin + left_prefix;
+            right_offset[c] = parent.begin + nl + right_prefix;
+            left_prefix += left_count[c];
+            right_prefix += right_count[c];
+          }
+#pragma omp parallel for num_threads(threads) schedule(static)
+          for (std::ptrdiff_t cc = 0; cc < static_cast<std::ptrdiff_t>(chunks); ++cc)
+          {
+            const std::size_t c = static_cast<std::size_t>(cc);
+            std::size_t left = left_offset[c], right = right_offset[c];
+            const std::size_t begin = parent.begin + count * c / chunks;
+            const std::size_t end = parent.begin + count * (c + 1) / chunks;
+            for (std::size_t k = begin; k < end; ++k)
+            {
+              if (col[idx[k]] <= sb)
+              {
+                tmp[left] = idx[k];
+                tmp_g[left] = g[k];
+                tmp_h[left] = h[k];
+                ++left;
+              }
+              else
+              {
+                tmp[right] = idx[k];
+                tmp_g[right] = g[k];
+                tmp_h[right] = h[k];
+                ++right;
+              }
+            }
+          }
+        }
+        if (threads == 1)
+        {
+          std::copy_n(tmp.begin() + parent.begin, count, idx.begin() + parent.begin);
+          std::copy_n(tmp_g.begin() + parent.begin, count, g.begin() + parent.begin);
+          std::copy_n(tmp_h.begin() + parent.begin, count, h.begin() + parent.begin);
+        }
+        else
+        {
+          const std::size_t chunks = std::min<std::size_t>(static_cast<std::size_t>(threads), count);
+#pragma omp parallel for num_threads(threads) schedule(static)
+          for (std::ptrdiff_t cc = 0; cc < static_cast<std::ptrdiff_t>(chunks); ++cc)
+          {
+            const std::size_t c = static_cast<std::size_t>(cc);
+            const std::size_t begin = parent.begin + count * c / chunks;
+            const std::size_t end = parent.begin + count * (c + 1) / chunks;
+            std::copy(tmp.begin() + begin, tmp.begin() + end, idx.begin() + begin);
+            std::copy(tmp_g.begin() + begin, tmp_g.begin() + end, g.begin() + begin);
+            std::copy(tmp_h.begin() + begin, tmp_h.begin() + end, h.begin() + begin);
+          }
+        }
         Leaf left, right;
         left.begin = parent.begin;
         left.end = right.begin = parent.begin + nl;
@@ -238,8 +399,10 @@ namespace OpenMS::OpenDIA
         Leaf& large = nl <= nr ? right : left;
         buildHist(small);
         large.hist = std::move(parent.hist);
-        for (std::size_t k = 0; k < large.hist.size(); ++k)
+#pragma omp parallel for num_threads(threads) schedule(static)
+        for (std::ptrdiff_t kk = 0; kk < static_cast<std::ptrdiff_t>(large.hist.size()); ++kk)
         {
+          const std::size_t k = static_cast<std::size_t>(kk);
           large.hist[k].g -= small.hist[k].g;
           large.hist[k].h -= small.hist[k].h;
           large.hist[k].n -= small.hist[k].n;
@@ -249,22 +412,27 @@ namespace OpenMS::OpenDIA
         node.threshold = thresholds[j][sb];
         node.left = static_cast<int>(tree.size());
         node.right = node.left + 1;
+        split_codes[parent.node] = static_cast<std::uint8_t>(sb);
         left.node = node.left;
         right.node = node.right;
         tree.emplace_back();
         tree.emplace_back();
+        split_codes.resize(tree.size(), 255);
         findSplit(left);
         findSplit(right);
         leaves[pick] = std::move(left);
         leaves.insert(leaves.begin() + pick + 1, std::move(right));
       }
-      for (auto& leaf : leaves)
+#pragma omp parallel for num_threads(threads) schedule(static)
+      for (std::ptrdiff_t ll = 0; ll < static_cast<std::ptrdiff_t>(leaves.size()); ++ll)
       {
+        auto& leaf = leaves[static_cast<std::size_t>(ll)];
         const double v = -o.learning_rate * leaf.g / (leaf.h + o.l2 + EPS);
         tree[leaf.node].value = v;
         for (std::size_t k = leaf.begin; k < leaf.end; ++k) raw[idx[k]] += v;
       }
       trees.push_back(std::move(tree));
+      validation_split_codes.push_back(std::move(split_codes));
       if (leaves.size() == 1) break;  // nothing left to split
       if (!valid.empty())
       {
@@ -272,9 +440,14 @@ namespace OpenMS::OpenDIA
 #pragma omp parallel for num_threads(threads) schedule(static)
         for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(valid.size()); ++i)
         {
-          const float* row = x + static_cast<std::size_t>(valid[i]) * d;
+          const std::uint8_t* row = valid_codes.data() + static_cast<std::size_t>(i) * d;
           int k = 0;
-          while (t[k].feature >= 0) k = row[t[k].feature] < t[k].threshold ? t[k].left : t[k].right;
+          const auto& split_codes = validation_split_codes.back();
+          while (t[k].feature >= 0)
+          {
+            const std::size_t feature = static_cast<std::size_t>(t[k].feature);
+            k = row[feature] > split_codes[static_cast<std::size_t>(k)] ? t[k].right : t[k].left;
+          }
           raw_valid[i] += t[k].value;
         }
         const double loss = validLoss();
@@ -286,10 +459,47 @@ namespace OpenMS::OpenDIA
         else if (++since_best >= o.patience) break;
       }
     }
+    rebuildPredictCache();
   }
 
   double HistGBM::predict(const float* row) const
   {
+    if (!predict_bases_.empty())
+    {
+      std::array<std::uint8_t, 256> codes{};
+      for (std::size_t j = 0; j < predict_thresholds_.size(); ++j) codes[j] = valueCode(predict_thresholds_[j], row[j]);
+      double z = init;
+      constexpr std::size_t B = 8;
+      const CompactNode* nodes = predict_nodes_.data();
+      const std::uint32_t* bases = predict_bases_.data();
+      const std::uint8_t* depths = predict_depths_.data();
+      const double* values = predict_values_.data();
+      std::size_t t0 = 0;
+      for (; t0 + B <= predict_bases_.size(); t0 += B)
+      {
+        std::uint32_t k[B] = {};
+        int max_depth = 0;
+        for (std::size_t b = 0; b < B; ++b) max_depth = std::max(max_depth, static_cast<int>(depths[t0 + b]));
+        for (int s = 0; s < max_depth; ++s)
+          for (std::size_t b = 0; b < B; ++b)
+          {
+            const auto& node = nodes[bases[t0 + b] + k[b]];
+            k[b] = node.left + (codes[node.feature] > node.split_code);
+          }
+        for (std::size_t b = 0; b < B; ++b) z += values[bases[t0 + b] + k[b]];
+      }
+      for (; t0 < predict_bases_.size(); ++t0)
+      {
+        std::uint32_t k = 0;
+        for (int s = 0; s < depths[t0]; ++s)
+        {
+          const auto& node = nodes[bases[t0] + k];
+          k = node.left + (codes[node.feature] > node.split_code);
+        }
+        z += values[bases[t0] + k];
+      }
+      return z;
+    }
     double z = init;
     for (const auto& t : trees)
     {
