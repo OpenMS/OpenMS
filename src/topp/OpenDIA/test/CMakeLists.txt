@@ -7,7 +7,7 @@
 
 # Tests with a scratch directory. Output contracts are tested through both native readers and direct Parquet inspection.
 foreach(_output_test IN ITEMS Quantification EntityInferenceParity PeakMapExport ReportExport Annotations IPFReport
-                              FastaLibrary PredictionStore)
+                              FastaLibrary PredictionStore StagedFiles)
   add_executable(OpenDIA${_output_test}_test ${_output_test}_test.cpp)
   target_link_libraries(OpenDIA${_output_test}_test PRIVATE OpenDIA_impl)
   add_test(NAME OpenDIA${_output_test}_test COMMAND OpenDIA${_output_test}_test ${CMAKE_CURRENT_BINARY_DIR}/OpenDIA${_output_test}_test_data)
