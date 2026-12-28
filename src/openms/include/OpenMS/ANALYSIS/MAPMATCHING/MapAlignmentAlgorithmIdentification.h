@@ -155,6 +155,16 @@ public:
       endProgress();
     }
 
+    /**
+      @brief Reduce the identification data of @p map to what align() uses of it
+
+      Each identification that a feature links keeps its best match, if its score passes the score cut-off; so does each
+      unassigned one. The other identifications and all other information about them are dropped. The scores are replaced
+      by a common one that passes the cut-off, so that reduced maps can be combined whatever their scores were. align()
+      gives the same result as for the original map.
+    */
+    void reduceIdentifications(FeatureMap& map) const;
+
 protected:
 
     /// Type to store retention times given for individual peptide sequences
@@ -264,6 +274,10 @@ protected:
     /// getRetentionTimes_() of a feature map or consensus map with identification data
     template <typename MapType>
     bool getMapRetentionTimes_(const MapType& features, SeqToList& rt_data);
+
+    /// The best match of @p entry, if its primary score passes the cut-off (in the direction of its run's primary score
+    /// definition), else none
+    const IdentificationData::Match* getPassingMatch_(const IdentificationData::QueryMatches& entry) const;
 
     /// The key of the RT data of @p match: its representation, with its adduct if @p use_adducts is set
     std::string moleculeKey_(const IdentificationData::Match& match) const;

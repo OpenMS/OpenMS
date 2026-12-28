@@ -469,6 +469,84 @@ START_SECTION([EXTRA] align() of feature and consensus maps uses their identific
 }
 END_SECTION
 
+START_SECTION((void reduceIdentifications(FeatureMap& map) const))
+{
+  // Two maps with different scores: features with identifications (two of the first feature), and an unassigned one
+  const std::vector<std::string> sequences = {"PEPTIDEK", "PEPTIDER", "ELVISLIVESK", "DLGEEHFK", "LVNELTEFAK", "YLYEIAR", "AEFVEVTK", "QTALVELLK"};
+  std::vector<FeatureMap> maps(2);
+  for (Size i = 0; i < 2; ++i)
+  {
+    auto& run = maps[i].getIdentificationData().addRun("search");
+    IdentificationData::ScoreDefinition score;
+    score.name = i == 0 ? "hyperscore" : "expect";
+    score.higher_better = i == 0;
+    run.setPrimaryScore(run.addScore(score));
+    const auto source = run.addSource({});
+    const auto add = [&](double rt, const std::string& sequence, double good) {
+      IdentificationData::Observation observation;
+      observation.rt = rt;
+      const auto query = run.addIdentification(source, observation);
+      IdentificationData::MatchData match;
+      match.charge = 2;
+      match.representation = "SECQNDBEST";
+      run.addMatch(query, match, {i == 0 ? good - 1.0 : 11.0 - good});
+      match.representation = sequence;
+      run.addMatch(query, match, {i == 0 ? good : 10.0 - good});
+      return IdentificationData::QueryReference {run.getUuid(), query};
+    };
+    for (Size j = 0; j < sequences.size(); ++j)
+    {
+      Feature feature;
+      feature.setUniqueId();
+      feature.setRT(100.0 * double(j + 1) + 7.0 * double(i * j));
+      const auto link = [&](const IdentificationData::QueryReference& query) {
+        feature.addIDQuery(query);
+        for (const auto& match : run.getIdentification(query.query).getMatches()) feature.addIDMatch({run.getUuid(), match.getId()});
+      };
+      link(add(feature.getRT() + 2.0, sequences[j], j == 3 ? 4.0 : 9.0)); // one fails the cut-off in both maps
+      if (j == 0) link(add(feature.getRT() + 1.0, "OTHERPEPTIDEK", 9.0));
+      maps[i].push_back(feature);
+    }
+    add(950.0 + 60.0 * double(i), "HLVDEPQNLIK", 9.0);
+  }
+  auto combined = maps[0];
+  TEST_EXCEPTION(Exception::IncompatibleScores, combined += maps[1])
+
+  const auto points = [](const std::vector<TransformationDescription>& transforms) {
+    std::vector<std::string> result;
+    for (const auto& transform : transforms)
+      for (const auto& point : transform.getDataPoints())
+        result.push_back(point.note + ":" + StringUtils::toStr(point.first) + "->" + StringUtils::toStr(point.second));
+    return ListUtils::concatenate(result, ",");
+  };
+  // in both score directions, a score of 5 is the cut-off
+  for (const auto& [use_feature_rt, score_cutoff] : std::vector<std::pair<std::string, std::string>> {{"false", "false"}, {"false", "true"}, {"true", "false"}, {"true", "true"}})
+  {
+    MapAlignmentAlgorithmIdentification algorithm;
+    Param p = algorithm.getParameters();
+    p.setValue("use_feature_rt", use_feature_rt);
+    p.setValue("score_cutoff", score_cutoff);
+    p.setValue("min_score", 5.0);
+    algorithm.setParameters(p);
+    std::vector<TransformationDescription> expected, reduced;
+    algorithm.align(maps, expected, 0);
+    auto copies = maps;
+    for (auto& map : copies) algorithm.reduceIdentifications(map);
+    algorithm.align(copies, reduced, 0);
+    ABORT_IF(expected.size() != 2)
+    // the sequences of the features (of the first one, "OTHERPEPTIDEK" is closer in RT), those that pass
+    const Size n_sequences = sequences.size() - (score_cutoff == "true" ? 1 : 0) + (use_feature_rt == "false" ? 2 : 0);
+    TEST_EQUAL(expected[1].getDataPoints().size(), n_sequences)
+    TEST_EQUAL(points(reduced), points(expected))
+    // one match per identification, and the maps can be combined
+    const auto& run = copies[0].getIdentificationData().getRuns()[0];
+    TEST_EQUAL(run.getNumberOfMatches(), run.getNumberOfIdentifications())
+    copies[0] += copies[1];
+    TEST_EQUAL(copies[0].size(), 2 * sequences.size())
+  }
+}
+END_SECTION
+
 
 START_SECTION(([EXTRA] 'score_cutoff' filters identifications in their score direction))
 {

@@ -196,6 +196,38 @@ START_SECTION((void computeTrafosByOriginalRT(std::vector<FeatureMap>& feature_m
 }
 END_SECTION
 
+START_SECTION(([EXTRA] align() of maps with different scores))
+{
+  // the same alignment as without the other score name of the second map
+  auto expected_maps = maps_orig;
+  vector<TransformationDescription> expected;
+  aligner.align(expected_maps, expected);
+  auto renamed = maps_orig;
+  auto ids = IdentificationDataConverter::exportMapIdentifications(renamed[1]);
+  for (auto& [path, peptides] : ids.features)
+    for (auto& peptide : peptides) peptide.setScoreType("another score");
+  for (auto& peptide : ids.unassigned) peptide.setScoreType("another score");
+  IdentificationDataConverter::importMapIdentifications(renamed[1], ids);
+  vector<TransformationDescription> transformations;
+  aligner.align(renamed, transformations);
+  ABORT_IF(transformations.size() != 3 || expected.size() != 3)
+  for (Size i = 0; i < 3; ++i)
+  {
+    const auto& points = transformations[i].getDataPoints();
+    const auto& expected_points = expected[i].getDataPoints();
+    TEST_EQUAL(points.empty(), false)
+    ABORT_IF(points.size() != expected_points.size())
+    for (Size j = 0; j < points.size(); ++j)
+    {
+      TEST_EQUAL(points[j].note, expected_points[j].note)
+      TEST_REAL_SIMILAR(points[j].first, expected_points[j].first)
+      TEST_REAL_SIMILAR(points[j].second, expected_points[j].second)
+    }
+    TEST_EQUAL(renamed[i].size(), maps_orig[i].size())
+  }
+}
+END_SECTION
+
 START_SECTION((static void computeTransformedFeatureMaps(std::vector<FeatureMap>& feature_maps, const std::vector<TransformationDescription>& transformations)))
 {
   OpenMS::MapAlignmentAlgorithmTreeGuided::computeTransformedFeatureMaps(maps_orig, trafos);

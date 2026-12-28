@@ -582,6 +582,59 @@ namespace OpenMS
     return molecule;
   }
 
+  const IdentificationData::Match* MapAlignmentAlgorithmIdentification::getPassingMatch_(const IdentificationData::QueryMatches& entry) const
+  {
+    const auto* best = entry.getBestMatch();
+    if (!best || !score_cutoff_) return best;
+    const auto primary = *entry.run->getPrimaryScore();
+    const double score = *entry.run->getScore(best->getId(), primary);
+    return (entry.run->getScoreDefinition(primary).higher_better ? score >= min_score_ : score <= min_score_) ? best : nullptr;
+  }
+
+  void MapAlignmentAlgorithmIdentification::reduceIdentifications(FeatureMap& map) const
+  {
+    using ID = IdentificationData;
+    ID::ScoreDefinition common_score;
+    common_score.name = "alignment";
+    const auto& data = map.getIdentificationData();
+    ID reduced;
+    std::map<const ID::Run*, ID::Run*> runs;
+    for (const auto& original : data.getRuns())
+    {
+      auto& run = reduced.addRun(original.getIdentifier(), original.getMoleculeKind());
+      run.addSource(ID::SourceFile());
+      run.setPrimaryScore(run.addScore(common_score));
+      runs.emplace(&original, &run);
+    }
+    UInt64 next_query = 1; // IDs over all runs keep the order of the identifications of a feature
+    const auto keep = [&](const std::vector<ID::QueryMatches>& entries, Feature* feature) {
+      for (const auto& entry : entries)
+      {
+        const auto* best = getPassingMatch_(entry);
+        if (best == nullptr || !entry.query->rt) continue;
+        auto& run = *runs.at(entry.run);
+        ID::Observation observation;
+        observation.rt = entry.query->rt;
+        ID::MatchData match = *best;
+        match.sequence_evidence.clear();
+        match.clearMetaInfo();
+        const auto query = run.importIdentification(run.getSourceId(0), ID::QueryId {next_query++}, std::move(observation));
+        const auto id = run.addMatch(query, match, {min_score_});
+        if (feature != nullptr) feature->addIDMatch({run.getUuid(), id});
+      }
+    };
+    keep(map.getUnassignedIdentifications(), nullptr);
+    const auto reduce = [&](const auto& self, Feature& feature, bool top_level) -> void {
+      const auto entries = feature.getLinkedIdentifications(data);
+      feature.getIDQueries().clear();
+      feature.getIDMatches().clear();
+      if (top_level) keep(entries, &feature);
+      for (auto& subordinate : feature.getSubordinates()) self(self, subordinate, false);
+    };
+    for (auto& feature : map) reduce(reduce, feature, true);
+    map.getIdentificationData() = std::move(reduced);
+  }
+
   bool MapAlignmentAlgorithmIdentification::getRetentionTimes_(const FeatureMap& features, SeqToList& rt_data)
   {
     return getMapRetentionTimes_(features, rt_data);
@@ -597,20 +650,11 @@ namespace OpenMS
   {
     const auto& data = features.getIdentificationData();
 
-    // the best match of an identification, if its primary score passes the cut-off (in the direction of the run's
-    // primary score definition)
-    const auto passing = [&](const IdentificationData::QueryMatches& entry) -> const IdentificationData::Match* {
-      const auto* best = entry.getBestMatch();
-      if (!best || !score_cutoff_) return best;
-      const auto primary = *entry.run->getPrimaryScore();
-      const double score = *entry.run->getScore(best->getId(), primary);
-      return (entry.run->getScoreDefinition(primary).higher_better ? score >= min_score_ : score <= min_score_) ? best : nullptr;
-    };
     const auto collect = [&](const std::vector<IdentificationData::QueryMatches>& entries) {
       for (const auto& entry : entries)
       {
         if (!entry.query->rt) continue;
-        if (const auto* best = passing(entry)) rt_data[moleculeKey_(*best)].push_back(*entry.query->rt);
+        if (const auto* best = getPassingMatch_(entry)) rt_data[moleculeKey_(*best)].push_back(*entry.query->rt);
       }
     };
 
@@ -629,7 +673,7 @@ namespace OpenMS
           double current_distance = fabs(*entry.query->rt - feature.getRT());
           if (current_distance < rt_distance)
           {
-            if (const auto* best = passing(entry))
+            if (const auto* best = getPassingMatch_(entry))
             {
               sequence = moleculeKey_(*best);
               rt_distance = current_distance;

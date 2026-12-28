@@ -2413,7 +2413,10 @@ add_test("TOPP_IDFilter_25_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_25_outp
 set_tests_properties("TOPP_IDFilter_25_out1" PROPERTIES DEPENDS "TOPP_IDFilter_25;TOPP_IDFilter_25_reference")
 # runs of several search engines (score schemas) are rejected: their scores cannot be filtered together
 add_test("TOPP_IDFilter_26" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/ConsensusID_1_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_26_output.tmp.idXML -score:psm 0.95)
-set_tests_properties("TOPP_IDFilter_26" PROPERTIES WILL_FAIL 1)
+set_tests_properties("TOPP_IDFilter_26" PROPERTIES PASS_REGULAR_EXPRESSION "ConsensusID_1_input[.]idXML' cannot be filtered together.*PSM score definitions differ")
+# as a list of peptides, the same file can be read: only its sequences matter (it has all peptides of the input)
+add_test("TOPP_IDFilter_28" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_25_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_28_output.tmp.idXML -blacklist:peptides ${DATA_DIR_TOPP}/ConsensusID_1_input.idXML)
+set_tests_properties("TOPP_IDFilter_28" PROPERTIES PASS_REGULAR_EXPRESSION "identified with 10 spectrum matches.*After filtering:.* identified with 0 spectrum matches")
 add_test("TOPP_IDFilter_best_n_peptides" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_subset_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_best_n_peptides_output.tmp.idXML -best:spectrum_per_peptide sequence -best:n_spectra 10)
 add_test("TOPP_IDFilter_best_n_peptides_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_best_n_peptides_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFilter_best_n_peptides_output.idXML )
 set_tests_properties("TOPP_IDFilter_best_n_peptides_out" PROPERTIES DEPENDS "TOPP_IDFilter_best_n_peptides")

@@ -22,10 +22,8 @@
 
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/ANALYSIS/MAPMATCHING/TransformationModelDefaults.h>
-#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 
 #include <optional>
-#include <set>
 
 using namespace std;
 
@@ -175,19 +173,18 @@ namespace OpenMS
     Size ref;
     Size to_transform;
 
-    // the maps are combined during the alignment: their identifications as identification data, each run in one map only
-    std::set<std::string> taken_runs;
-    for (auto& map : feature_maps_transformed)
-    {
-      IdentificationDataConverter::makeRunsDistinct(map, taken_runs);
-    }
-
     // check RT ranges of IDs
     for (size_t i = 0; i < maps_ranges.size(); ++i)
     {
       StringList p;
       feature_maps_transformed[i].getPrimaryMSRunPath(p);
       if (maps_ranges[i].empty()) throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "FeatureMap originating from '" + ListUtils::concatenate(p, "', '") + "' contains no Peptide Identifications. Cannot align!");
+    }
+
+    // the maps are combined during the alignment: only with what it uses of their identifications, whose scores can differ
+    for (auto& map : feature_maps_transformed)
+    {
+      align_algorithm_.reduceIdentifications(map);
     }
 
     for (const auto& node : tree)

@@ -269,10 +269,12 @@ protected:
   /// The peptide sequences of an identification file
   std::set<std::string> loadSequences_(const std::string& filename, bool ignore_mods) const
   {
-    IdentificationData data;
-    FileHandler().loadIdentifications(filename, data, {FileTypes::IDXML, FileTypes::IDPARQUET});
+    // only the sequences matter: as peptide identifications, the runs of the list may have different scores
+    std::vector<ProteinIdentification> proteins;
+    PeptideIdentificationList peptides;
+    FileHandler().loadIdentifications(filename, proteins, peptides, {FileTypes::IDXML, FileTypes::IDPARQUET});
     std::set<std::string> sequences;
-    IDFilter::extractPeptideSequences(data, sequences, ignore_mods);
+    IDFilter::extractPeptideSequences(peptides, sequences, ignore_mods);
     return sequences;
   }
 

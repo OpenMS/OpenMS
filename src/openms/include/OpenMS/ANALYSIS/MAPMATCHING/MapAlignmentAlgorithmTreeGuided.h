@@ -67,10 +67,11 @@ public:
      *
      * @param[in] tree Vector of BinaryTreeNodes that contains order for alignment.
      * @param[in,out] feature_maps_transformed Vector with input maps for transformation process. Because the transformed maps are stored within this vector it's not const.
-     *   Their identification runs are made distinct first (see IdentificationDataConverter::makeRunsDistinct()), so that the
-     *   combined maps keep them apart.
+     *   They keep only what the alignment uses of their identifications (see MapAlignmentAlgorithmIdentification::reduceIdentifications()),
+     *   so that maps with different scores can be combined.
      * @param[in] maps_ranges Vector that contains all sorted RTs of extracted identifications for each map; needed to determine the 10/90 percentiles.
-     * @param[out] map_transformed FeatureMap to store all features of combined maps with original and transformed RTs in order of alignment.
+     * @param[out] map_transformed FeatureMap to store all features of combined maps with original and transformed RTs in order of alignment
+     *   (with the reduced identifications).
      * @param[out] trafo_order Vector to store indices of maps in order of alignment.
     */
     void treeGuidedAlignment(const std::vector<BinaryTreeNode>& tree, std::vector<FeatureMap>& feature_maps_transformed,
