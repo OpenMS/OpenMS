@@ -88,9 +88,10 @@ namespace OpenMS::OpenDIA
 
       /// Gauss-Jordan elimination with partial pivoting of the system [A | b] in @p a: afterwards x[i] = a[i][N] / a[i][i].
       /// False if A is singular.
-      template <std::size_t N>
-      bool eliminate(double (&a)[N][N + 1])
+      template <std::size_t N, std::size_t M>
+      bool eliminate(double (&a)[N][M])
       {
+        static_assert(M == N + 1, "one right-hand side"); // MSVC cannot deduce N from [N][N + 1]
         for (std::size_t col = 0; col < N; ++col)
         {
           std::size_t pivot = col;
