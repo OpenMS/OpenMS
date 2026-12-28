@@ -57,7 +57,7 @@ public:
      * @brief Extract RTs given for individual features of each map, calculate distances for each pair of maps and cluster hierarchical using average linkage.
      *
      * @param[in] feature_maps Vector of input maps (FeatureMap) whose distance is to be calculated.
-     * @param[in] tree Vector of BinaryTreeNodes that will be computed
+     * @param[out] tree Vector of BinaryTreeNodes that will be computed
      * @param[out] maps_ranges Vector to store all sorted RTs of extracted identifications for each map in @p feature_maps; needed to determine the 10/90 percentiles
     */
     static void buildTree(std::vector<FeatureMap>& feature_maps, std::vector<BinaryTreeNode>& tree, std::vector<std::vector<double>>& maps_ranges);
@@ -66,10 +66,10 @@ public:
      * @brief Align feature maps tree guided using align() of @ref OpenMS::MapAlignmentAlgorithmIdentification and use TreeNode with larger 10/90 percentile range as reference.
      *
      * @param[in] tree Vector of BinaryTreeNodes that contains order for alignment.
-     * @param[out] feature_maps_transformed Vector with input maps for transformation process. Because the transformed maps are stored within this vector it's not const.
+     * @param[in,out] feature_maps_transformed Vector with input maps for transformation process. Because the transformed maps are stored within this vector it's not const.
      * @param[in] maps_ranges Vector that contains all sorted RTs of extracted identifications for each map; needed to determine the 10/90 percentiles.
-     * @param[in] map_transformed FeatureMap to store all features of combined maps with original and transformed RTs in order of alignment.
-     * @param[in] trafo_order Vector to store indices of maps in order of alignment.
+     * @param[out] map_transformed FeatureMap to store all features of combined maps with original and transformed RTs in order of alignment.
+     * @param[out] trafo_order Vector to store indices of maps in order of alignment.
     */
     void treeGuidedAlignment(const std::vector<BinaryTreeNode>& tree, std::vector<FeatureMap>& feature_maps_transformed,
                              std::vector<std::vector<double>>& maps_ranges, FeatureMap& map_transformed,
@@ -89,7 +89,7 @@ public:
      *
      * @param[in] feature_maps Vector of original input maps.
      * @param[in] map_transformed FeatureMap that contains all features of the final aligned map; used as reference.
-     * @param[in] transformations Vector to store transformation descriptions for each map. (output)
+     * @param[out] transformations Vector to store transformation descriptions for each map. (output)
      * @param[in] trafo_order Vector that contains the indices of aligned maps in order of alignment.
      *   This parameter is kept for API compatibility but is not used anymore.
      */
@@ -99,8 +99,8 @@ public:
     /**
      * @brief Apply transformations on input maps.
      *
-     * @param[in] feature_maps Vector of maps to be transformed (output)
-     * @param[out] transformations Vector that contains TransformationDescriptions that are applied to input maps
+     * @param[in,out] feature_maps Vector of maps to be transformed (output)
+     * @param[in] transformations Vector that contains TransformationDescriptions that are applied to input maps
     */
     static void computeTransformedFeatureMaps(std::vector<FeatureMap>& feature_maps, const std::vector<TransformationDescription>& transformations);
 

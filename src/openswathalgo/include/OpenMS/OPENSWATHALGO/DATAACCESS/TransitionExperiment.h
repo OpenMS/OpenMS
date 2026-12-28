@@ -42,7 +42,7 @@ namespace OpenSwath
   };
 
   /// @brief Convert fragment ion type string to enum
-  /// @param s Fragment type string (e.g. "y", "b", "prec")
+  /// @param[in] s Fragment type string (e.g. "y", "b", "prec")
   /// @return Corresponding FragmentIonType enum value
   inline FragmentIonType stringToFragmentIonType(const std::string& s)
   {
@@ -64,7 +64,7 @@ namespace OpenSwath
   }
 
   /// @brief Convert fragment ion type enum to string
-  /// @param t FragmentIonType enum value
+  /// @param[in] t FragmentIonType enum value
   /// @return Fragment type string (e.g. "y", "b", "prec")
   inline std::string fragmentIonTypeToString(FragmentIonType t)
   {

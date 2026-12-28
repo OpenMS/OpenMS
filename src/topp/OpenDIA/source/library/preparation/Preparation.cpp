@@ -264,6 +264,7 @@ namespace OpenMS::OpenDIA::Preparation
       if (map_im && !im_line)
         OPENMS_LOG_WARN << "Decoy prediction: too few targets with ion mobility to map predicted 1/K0; decoys keep their target's." << std::endl;
 
+      const auto library_fragment_charge = libraryFragmentChargeCaps(targets);
       std::map<std::string, Compound*> decoy_of;
       for (auto& compound : decoys.compounds) decoy_of[compound.id] = &compound;
       std::vector<Transition> transitions;
@@ -293,12 +294,15 @@ namespace OpenMS::OpenDIA::Preparation
           const auto target_it = by_compound.find(compound.id.substr(6)); // DECOY_
           if (target_it == by_compound.end()) continue;
           const Size k = target_it->second.size();
+          // Match the library's target fragment-charge cap for this precursor charge before top-k selection;
+          // fall back to OpenDIA's FASTA rule (max(1, min(2, z - 1))) when target charges are unannotated.
+          const int max_fragment_charge = decoyFragmentChargeCap(library_fragment_charge, decoy->charge);
           std::vector<Transition*> candidates;
           for (auto* transition : fragments[compound.id])
           {
             if (transition->library_intensity > 0.0 &&
                 (transition->fragment_type == "b" || transition->fragment_type == "y") &&
-                transition->fragment_charge >= 1 && transition->fragment_charge <= 4 &&
+                transition->fragment_charge >= 1 && transition->fragment_charge <= max_fragment_charge &&
                 transition->product_mz >= product_lo && transition->product_mz <= product_hi)
               candidates.push_back(transition);
           }
@@ -348,6 +352,56 @@ namespace OpenMS::OpenDIA::Preparation
     }
   }
 #endif
+
+  std::map<int, int> libraryFragmentChargeCaps(const Assays& targets)
+  {
+    // Derive the fragment-charge cap per precursor charge from annotated detecting target b/y
+    // transitions with a supported fragment charge (1 for z=1, 1..2 for z>=2). Non-b/y ions (such as
+    // a^2 or immonium) and unsupported charges are ignored. Allow charge c when at least 1% of that
+    // precursor charge's counted transitions have charge >= c.
+    std::map<std::string, int> charge_of;
+    for (const auto& compound : targets.compounds)
+    {
+      if (compound.isPeptide() && compound.charge > 0) charge_of[compound.id] = compound.charge;
+    }
+    std::map<int, std::map<int, Size>> counts_by_z;
+    for (const auto& transition : targets.transitions)
+    {
+      if (transition.decoy || !transition.detecting) continue;
+      if (transition.fragment_type != "b" && transition.fragment_type != "y") continue;
+      const auto it = charge_of.find(transition.peptide_ref);
+      if (it == charge_of.end()) continue;
+      const int z = it->second;
+      const int max_supported = z >= 2 ? 2 : 1;
+      if (transition.fragment_charge < 1 || transition.fragment_charge > max_supported) continue;
+      ++counts_by_z[z][transition.fragment_charge];
+    }
+    std::map<int, int> caps;
+    for (const auto& [z, counts] : counts_by_z)
+    {
+      Size total = 0;
+      for (const auto& [fc, n] : counts) total += n;
+      if (total == 0) continue;
+      Size at_least = 0;
+      for (auto it = counts.rbegin(); it != counts.rend(); ++it)
+      {
+        at_least += it->second;
+        if (at_least * 100 >= total)
+        {
+          caps[z] = it->first;
+          break;
+        }
+      }
+    }
+    return caps;
+  }
+
+  int decoyFragmentChargeCap(const std::map<int, int>& caps, int precursor_charge)
+  {
+    const auto it = caps.find(precursor_charge);
+    if (it != caps.end() && it->second > 0) return it->second;
+    return std::max(1, std::min(2, precursor_charge - 1));
+  }
 
   Assays predictDecoys(Assays targets, const PredictionOptions& options)
   {

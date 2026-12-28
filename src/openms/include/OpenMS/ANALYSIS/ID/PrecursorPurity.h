@@ -53,7 +53,7 @@ namespace OpenMS
        Note: Spectra annotated with charge 0 will be treated as charge 1.       
 
      * @param[in] spectra A PeakMap containing MS1 and MS2 spectra in order of acquisition or measurement. The first spectrum must be an MS1.
-     * @param[out] precursor_mass_tolerance The precursor tolerance. Is used for determining the targeted peak and deisotoping.
+     * @param[in] precursor_mass_tolerance The precursor tolerance. Is used for determining the targeted peak and deisotoping.
      * @param[in] precursor_mass_tolerance_unit_ppm The unit of the precursor tolerance
      * @param[in] ignore_missing_precursor_spectra Allow MS2 spectra without a MS1 precursor spectrum (PurityScores for these spectra will be 0).
     */
@@ -66,7 +66,7 @@ namespace OpenMS
 
       @param[in] ms1 The Spectrum containing the isolation window
       @param[in] pre The precursor containing the definition the isolation window
-      @param[out] precursor_mass_tolerance The precursor tolerance. Is used for determining the targeted peak and deisotoping.
+      @param[in] precursor_mass_tolerance The precursor tolerance. Is used for determining the targeted peak and deisotoping.
       @param[in] precursor_mass_tolerance_unit_ppm The unit of the precursor tolerance
     */
     static PurityScores computePrecursorPurity(const PeakSpectrum& ms1, const Precursor& pre, const double precursor_mass_tolerance, const bool precursor_mass_tolerance_unit_ppm);

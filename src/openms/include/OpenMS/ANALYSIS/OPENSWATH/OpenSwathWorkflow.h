@@ -126,7 +126,7 @@ protected:
      *
      * @param[in] ms1_map Spectrum Access to the MS1 map
      * @param[in] swath_maps The raw data (swath maps)
-     * @param[in] ms1_chromatograms Output vector for MS1 chromatograms
+     * @param[out] ms1_chromatograms Output vector for MS1 chromatograms
      * @param[in] cp Parameter set for the chromatogram extraction
      * @param[in] transition_exp The set of assays to be extracted and scored
      * @param[in] trafo_inverse Inverse transformation function
@@ -154,7 +154,7 @@ protected:
      *
      * @param[out] chrom_list Output of chromatograms (will be filled with empty chromatogram ptrs)
      * @param[out] coordinates Output of extraction coordinates (will be filled with matching extraction coordinates)
-     * @param[out] transition_exp_used The transition experiment used to create the coordinates
+     * @param[in] transition_exp_used The transition experiment used to create the coordinates
      * @param[in] trafo_inverse Inverse transformation function
      * @param[in] cp Parameter set for the chromatogram extraction
      * @param[in] ms1 Whether to perform MS1 (precursor ion) or MS2 (fragment ion) extraction
@@ -278,7 +278,7 @@ protected:
      *
      *  @param[in] use_ms1_traces Whether to use MS1 data
      *  @param[in] use_ms1_ion_mobility Whether to use ion mobility extraction on MS1 traces
-     *  @param[out] prm Whether data is acquired in targeted DIA (e.g. PRM mode) with potentially overlapping windows
+     *  @param[in] prm Whether data is acquired in targeted DIA (e.g. PRM mode) with potentially overlapping windows
      *  @param[in] pasef Is this diaPASEF data?
      *  @param[in] mrm Is this SRM/MRM data?
      *  @param[in] threads_outer_loop How many threads should be used for the outer
@@ -410,7 +410,7 @@ protected:
      *    - Add the identified peak groups to the SQL-based output format (osw_writer)
      *
      * @param[in] ms2_chromatograms Input chromatograms (MS2 level)
-     * @param[out] ms1_chromatograms Input chromatograms (MS1-level)
+     * @param[in] ms1_chromatograms Input chromatograms (MS1-level)
      * @param[in] swath_maps Set of swath map(s) for the current swath window 
      * @param[in] transition_exp The transition experiment (assay library)
      * @param[in] feature_finder_param Parameters for the MRMFeatureFinderScoring
@@ -450,7 +450,7 @@ protected:
      * "batch_size" compounds or peptides.
      *
      * @param[in] transition_exp_used_all The full set of transitions (this will be used to select transitions from)
-     * @param[in] transition_exp_used The selected set of transitions (will contain only transitions for the next batch)
+     * @param[out] transition_exp_used The selected set of transitions (will contain only transitions for the next batch)
      * @param[in] batch_size How many compounds or peptides should be used per batch
      * @param[in] batch_idx Current batch index (only compounds or peptides from batch_idx*batch_size to batch_idx*batch_size+batch_size will be copied)
      *

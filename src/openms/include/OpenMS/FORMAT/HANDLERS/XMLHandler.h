@@ -170,7 +170,7 @@ public:
       *  Thus, if the @p value contains a large UInt64, conversion will fail.
       *  Value ranges are currently also not checked, only for XSD types which happen to match the internal representation.
       * 
-      *  @param[out] type An XSD type. If the type is not supported, the returned type will be a string
+      *  @param[in] type An XSD type. If the type is not supported, the returned type will be a string
       *  @param[in] value The value in sting format, e.g. "123.34"
       *  @return The Datavalue with the respective type (double, int or string)
       *  @throws Exception::ConversionError if the value does not fit into the internal representation or (for few types) exceeds the XSD specs.

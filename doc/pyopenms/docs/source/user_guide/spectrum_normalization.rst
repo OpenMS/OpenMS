@@ -58,7 +58,7 @@ query the valid values of its `method` parameter:
 
   normalizer = oms.Normalizer()
   param = normalizer.getParameters()
-  print(param.getValidStrings("method"))  # [b'to_one', b'to_TIC']
+  print(param.getValidStrings("method"))  # ['to_one', 'to_TIC']
 
 
 TIC Normalization

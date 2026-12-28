@@ -165,7 +165,7 @@ namespace OpenMS::OpenDIA::SurveyModel
 
   std::vector<double> learnedSurvey(const AnalysisLibrary& lib, const std::vector<std::size_t>& pair_of, std::size_t pairs,
                                     const std::vector<std::uint32_t>& precursor, const std::vector<float>& x, const std::vector<float>& s1,
-                                    const std::function<void(const std::string&)>& say)
+                                    const std::function<void(const std::string&)>& say, std::vector<double>* row_score)
   {
     const std::size_t d = STAGE2_FEATURES;
     const std::size_t np = lib.precursors.size(), n = precursor.size();
@@ -182,6 +182,7 @@ namespace OpenMS::OpenDIA::SurveyModel
       }
     };
     std::vector<double> score(s1.begin(), s1.end());
+    if (row_score) *row_score = score;
     reduce(score);
     std::vector<double> coef;
     for (int round = 0; round < 2; ++round)
@@ -212,7 +213,7 @@ namespace OpenMS::OpenDIA::SurveyModel
       // A fold without training rows has no model: keep the statistic of the previous round (stage 1 before the
       // first round) for every pair, so that all pairs stay on one scale.
       bool trainable = true;
-      for (std::size_t fold = 0; fold < 3; ++fold) trainable = trainable && !(fold_pos[fold].empty() && fold_neg[fold].empty());
+      for (std::size_t fold = 0; fold < 3; ++fold) trainable = trainable && !fold_pos[fold].empty() && !fold_neg[fold].empty();
       if (!trainable)
       {
         say("FASTA survey: learned round " + std::to_string(round + 1) + " skipped, a fold has no training rows");
@@ -256,6 +257,7 @@ namespace OpenMS::OpenDIA::SurveyModel
         }
       }
       reduce(next);
+      if (row_score) *row_score = next;
       say("FASTA survey: learned round " + std::to_string(round + 1) + " rows=" + std::to_string(n) + " positives=" + std::to_string(positives_total));
     }
     std::string text;

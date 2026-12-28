@@ -92,7 +92,7 @@ public:
     /**
       @brief Restrict and filter transitions in a TargetedExperiment
 
-      @param[in] exp the input, unfiltered transitions
+      @param[in,out] exp the input, unfiltered transitions
       @param[in] lower_mz_limit the lower product m/z limit in Th
       @param[in] upper_mz_limit the upper product m/z limit in Th
       @param[in] swathes the swath window settings (to exclude fragment ions falling
@@ -106,8 +106,8 @@ public:
     /**
       @brief Select detecting fragment ions
 
-      @param[in] exp the input, unfiltered transitions
-      @param[out] min_transitions the minimum number of transitions required per assay
+      @param[in,out] exp the input, unfiltered transitions
+      @param[in] min_transitions the minimum number of transitions required per assay
       @param[in] max_transitions the maximum number of transitions required per assay
 
     */
@@ -133,7 +133,7 @@ public:
       non-detecting and non-quantifying and are annotated with the set of
       peptidoforms to which they map.
 
-      @param[in] exp the input, unfiltered transitions
+      @param[in,out] exp the input, unfiltered transitions
       @param[in] fragment_types the fragment types to consider for annotation
       @param[in] fragment_charges the fragment charges to consider for annotation
       @param[in] enable_specific_losses whether specific neutral losses should be considered
@@ -162,7 +162,7 @@ public:
     /**
     @brief Filters target and decoy transitions by intensity, only keeping the top N transitions
 
-    @param[in] exp the transition list which will be filtered
+    @param[in,out] exp the transition list which will be filtered
     @param[in] min_transitions the minimum number of transitions required per assay (targets only)
     @param[in] max_transitions the maximum number of transitions allowed per assay
 
@@ -179,7 +179,7 @@ public:
            target: 84_CompoundName_[M+H]+_88_22
            decoy: 84_CompoundName_decoy_[M+H]+_88_22
 
-    @param[in] exp the transition list which will be filtered
+    @param[in,out] exp the transition list which will be filtered
 
     */
     void filterUnreferencedDecoysCompound(OpenMS::TargetedExperiment &exp);
@@ -217,7 +217,7 @@ public:
 
       Light version of restrictTransitions() for memory-efficient processing.
 
-      @param[in] exp the input, unfiltered transitions
+      @param[in,out] exp the input, unfiltered transitions
       @param[in] lower_mz_limit the lower product m/z limit in Th
       @param[in] upper_mz_limit the upper product m/z limit in Th
       @param[in] swathes the swath window settings
@@ -233,8 +233,8 @@ public:
 
       Light version of detectingTransitions() for memory-efficient processing.
 
-      @param[in] exp the input, unfiltered transitions
-      @param[out] min_transitions the minimum number of transitions required per assay
+      @param[in,out] exp the input, unfiltered transitions
+      @param[in] min_transitions the minimum number of transitions required per assay
       @param[in] max_transitions the maximum number of transitions required per assay
 
     */

@@ -149,15 +149,15 @@ public:
 
   /**
     @brief build the database side of the searches
-    @param protein_seqs the protein sequences (the candidates refer to them by index)
-    @param ion_types the run's ion types (a, b, c prefix; x, y, z, zp1, zp2 suffix)
-    @param terminal_ladders build the index of searchTerminalLadders
-    @param precursor_ladders build the segments of searchPrecursorLadders
-    @param db the database the sequences are the entries of (their fixed modifications are added to the residue sums, and the searches
+    @param[in] protein_seqs the protein sequences (the candidates refer to them by index)
+    @param[in] ion_types the run's ion types (a, b, c prefix; x, y, z, zp1, zp2 suffix)
+    @param[in] terminal_ladders build the index of searchTerminalLadders
+    @param[in] precursor_ladders build the segments of searchPrecursorLadders
+    @param[in] db the database the sequences are the entries of (their fixed modifications are added to the residue sums, and the searches
     rank one entry per protein); nullptr or an identity database: every sequence is a protein of its own
-    @param terminal_mods the terminal variable modifications of the search (none: the termini are read unmodified, and the N-terminus
+    @param[in] terminal_mods the terminal variable modifications of the search (none: the termini are read unmodified, and the N-terminus
     also without the initiator Met)
-    @param max_var_mod_count the search's maximum number of variable modifications per proteoform: with 2 or more, a precursor-ladder
+    @param[in] max_var_mod_count the search's maximum number of variable modifications per proteoform: with 2 or more, a precursor-ladder
     window can carry an N- and a C-terminal one at once; 0 uses none of @p terminal_mods
   */
   void buildIndex(const std::vector<std::string>& protein_seqs, const std::vector<std::string>& ion_types, bool terminal_ladders,
@@ -166,11 +166,11 @@ public:
 
   /**
     @brief the terminal-ladder candidates of a spectrum. Thread safe once the index is built.
-    @param masses the deconvolved masses of the spectrum, ascending
-    @param tol_ppm mass tolerance of a deconvolved mass in ppm
-    @param top_n at most this many proteins (the best by score; ties by protein index). With a PEFF database, each entry of these proteins with evidence is a candidate, so there can be more candidates than this
-    @param excluded proteins (indices) that are not proposed
-    @param candidates output, best protein first; the other entries of a protein follow its best one
+    @param[in] masses the deconvolved masses of the spectrum, ascending
+    @param[in] tol_ppm mass tolerance of a deconvolved mass in ppm
+    @param[in] top_n at most this many proteins (the best by score; ties by protein index). With a PEFF database, each entry of these proteins with evidence is a candidate, so there can be more candidates than this
+    @param[in] excluded proteins (indices) that are not proposed
+    @param[out] candidates output, best protein first; the other entries of a protein follow its best one
   */
   void searchTerminalLadders(const std::vector<double>& masses, double tol_ppm, Size top_n, const std::set<Size>& excluded,
                              std::vector<Candidate>& candidates) const;
@@ -178,12 +178,12 @@ public:
   /**
     @brief the precursor-ladder candidates of a spectrum for each of @p precursor_masses (e.g. its precursor mass and its decoy precursor
     mass; the masses are prepared once). Thread safe once the index is built.
-    @param masses the deconvolved masses of the spectrum, ascending
-    @param precursor_masses the precursor masses; one result per mass, in this order
-    @param fragment_tol_ppm mass tolerance of a deconvolved mass in ppm
-    @param precursor_tol_ppm mass tolerance of a window mass against a precursor mass in ppm
-    @param top_n at most this many candidates per precursor mass
-    @param results output
+    @param[in] masses the deconvolved masses of the spectrum, ascending
+    @param[in] precursor_masses the precursor masses; one result per mass, in this order
+    @param[in] fragment_tol_ppm mass tolerance of a deconvolved mass in ppm
+    @param[in] precursor_tol_ppm mass tolerance of a window mass against a precursor mass in ppm
+    @param[in] top_n at most this many candidates per precursor mass
+    @param[out] results output
   */
   void searchPrecursorLadders(const std::vector<double>& masses, const std::vector<double>& precursor_masses, double fragment_tol_ppm,
                               double precursor_tol_ppm, Size top_n, std::vector<PrecursorLadderResult>& results) const;
@@ -193,8 +193,8 @@ public:
     the database. searchPrecursorLadders then reads the windows of a prepared mass instead of sweeping the database for it, with the same
     results; other masses (or another precursor tolerance) are swept as before, and so are all with fewer than 256 distinct masses. Not
     thread safe: call it before the searches. Needs the segments (buildIndex with @p precursor_ladders).
-    @param precursor_masses the precursor masses (any order; repeats and masses <= 0 are ignored)
-    @param precursor_tol_ppm mass tolerance of a window mass against a precursor mass in ppm, as given to searchPrecursorLadders
+    @param[in] precursor_masses the precursor masses (any order; repeats and masses <= 0 are ignored)
+    @param[in] precursor_tol_ppm mass tolerance of a window mass against a precursor mass in ppm, as given to searchPrecursorLadders
   */
   void preparePrecursorWindows(const std::vector<double>& precursor_masses, double precursor_tol_ppm);
 
@@ -205,11 +205,11 @@ public:
     @brief the sliding-ladder candidates of a spectrum: masses read as residue sums from any start of a protein (prefix ion types) or to
     any end (suffix ion types), so that proteoforms truncated at either end are proposed without a sequence tag or a precursor mass.
     Needs the segments (buildIndex with @p precursor_ladders). Thread safe once the index is built.
-    @param masses the deconvolved masses of the spectrum, ascending
-    @param tol_ppm mass tolerance of a deconvolved mass in ppm
-    @param top_n at most this many proteins (the best by score; ties by protein index). With a PEFF database, each entry of these proteins with evidence is a candidate, so there can be more candidates than this
-    @param excluded proteins (indices) that are not proposed
-    @param candidates output, best protein first; the other entries of a protein follow its best one
+    @param[in] masses the deconvolved masses of the spectrum, ascending
+    @param[in] tol_ppm mass tolerance of a deconvolved mass in ppm
+    @param[in] top_n at most this many proteins (the best by score; ties by protein index). With a PEFF database, each entry of these proteins with evidence is a candidate, so there can be more candidates than this
+    @param[in] excluded proteins (indices) that are not proposed
+    @param[out] candidates output, best protein first; the other entries of a protein follow its best one
   */
   void searchSlidingLadders(const std::vector<double>& masses, double tol_ppm, Size top_n, const std::set<Size>& excluded,
                             std::vector<Candidate>& candidates) const;

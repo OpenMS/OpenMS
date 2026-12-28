@@ -27,7 +27,7 @@ namespace OpenMS::OpenDIA
     @brief Analyses the runs of one call, several at the same time if the cores and the memory of the job permit.
 
     Each run gets an equal share of @p threads. Its OpenMP regions without a num_threads clause use the share too
-    (the worker thread sets its OpenMP threads). The results do not depend on the number of runs at the same time:
+    (the worker thread sets its OpenMP threads). Once no run waits, a run can take more threads (threadBudget()). The results do not depend on the number of runs at the same time:
     each run has its own data, and the caller keeps one result slot per run index.
 
     Automatic number of runs at the same time (parallel_runs = 0):
@@ -96,5 +96,9 @@ namespace OpenMS::OpenDIA
 
     /// The size of a run input in bytes: a file, or the sum of the files in a directory (a Bruker .d). 0 if unknown.
     static std::uint64_t inputSize(const std::string& path);
+
+    /// The threads the run on the calling pool worker may use from now on, at least @p current: more than its share
+    /// once no run waits and fewer runs are running (a lone last run gets every thread). @p current outside a pool.
+    static int threadBudget(int current);
   };
 }

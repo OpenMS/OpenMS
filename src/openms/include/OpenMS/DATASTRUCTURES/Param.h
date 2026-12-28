@@ -665,11 +665,11 @@ protected:
 
       @param[in] argc argc variable from command line
       @param[in] argv argv variable from command line
-      @param[out] options_with_one_argument a map of options that are followed by one argument (with key where they are stored)
-      @param[out] options_without_argument a map of options that are not followed by an argument (with key where they are stored). Options specified on the command line are set to the string 'true'.
-      @param[out] options_with_multiple_argument a map of options that are followed by several arguments (with key where they are stored)
-      @param[out] misc key where a StringList of all non-option arguments are stored
-      @param[out] unknown key where a StringList of all unknown options are stored
+      @param[in] options_with_one_argument a map of options that are followed by one argument (with key where they are stored)
+      @param[in] options_without_argument a map of options that are not followed by an argument (with key where they are stored). Options specified on the command line are set to the string 'true'.
+      @param[in] options_with_multiple_argument a map of options that are followed by several arguments (with key where they are stored)
+      @param[in] misc key where a StringList of all non-option arguments are stored
+      @param[in] unknown key where a StringList of all unknown options are stored
     */
     void parseCommandLine(const int argc, const char** argv, const std::map<std::string, std::string>& options_with_one_argument, const std::map<std::string, std::string>& options_without_argument, const std::map<std::string, std::string>& options_with_multiple_argument, const std::string& misc = "misc", const std::string& unknown = "unknown");
 

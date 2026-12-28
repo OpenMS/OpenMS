@@ -607,9 +607,53 @@ START_SECTION([EXTRA] QPX scan_format is derived from the spectrum native IDs)
   TEST_STRING_EQUAL(scan_format_for("controllerType=0 controllerNumber=1 scan=1234"), "scan")
   TEST_STRING_EQUAL(scan_format_for("scan=42"), "scan")
   TEST_STRING_EQUAL(scan_format_for("index=7"), "index")
+  TEST_STRING_EQUAL(scan_format_for("frame=59 scan=691 precursor=21"), "nativeId")
   // Unrecognized and absent native IDs cannot populate the numeric QPX scan key.
   TEST_STRING_EQUAL(scan_format_for("some_opaque_identifier"), "<write failed>")
   TEST_STRING_EQUAL(scan_format_for(""), "<write failed>")
+}
+END_SECTION
+
+START_SECTION([EXTRA] PSMs of timsTOF spectra with the same scan number in different frames)
+{
+  // same peptide, charge and scan number: only the frame tells the two PSMs apart
+  ProteinIdentification protein_id;
+  protein_id.setIdentifier("search");
+  protein_id.setPrimaryMSRunPath({"timstof.d"});
+  PeptideIdentificationList peptide_ids;
+  for (const char* reference : {"frame=59 scan=691 precursor=21", "frame=71 scan=691 precursor=38"})
+  {
+    PeptideIdentification peptide_id;
+    peptide_id.setIdentifier("search");
+    peptide_id.setRT(100.0);
+    peptide_id.setMZ(500.0);
+    peptide_id.setScoreType("score");
+    peptide_id.setSpectrumReference(reference);
+    PeptideHit hit;
+    hit.setSequence(AASequence::fromString("PEPTIDER"));
+    hit.setScore(0.9);
+    hit.setCharge(2);
+    peptide_id.setHits(vector<PeptideHit>{hit});
+    peptide_ids.push_back(peptide_id);
+  }
+  std::string file;
+  NEW_TMP_FILE(file)
+  TEST_TRUE(QPXFile::exportToParquet({protein_id}, peptide_ids, file))
+  auto table = QPXFile::exportPSMsToQPXArrow({protein_id}, peptide_ids);
+  ABORT_IF(table == nullptr)
+  auto scan = std::static_pointer_cast<arrow::ListArray>(table->GetColumnByName("scan")->chunk(0));
+  TEST_EQUAL(scan->length(), 2)
+  TEST_EQUAL(scan->value_length(0), 3)
+  auto id = table->GetColumnByName("psm_id")->chunk(0);
+  TEST_FALSE(id->RangeEquals(*id, 0, 1, 1))
+
+  // the internal format has one number per spectrum: the scan number, not the frame
+  std::vector<ProteinIdentification> proteins_read;
+  PeptideIdentificationList peptides_read;
+  TEST_TRUE(QPXFile::importFromArrow(QPXFile::exportToArrow({protein_id}, peptide_ids), proteins_read, peptides_read))
+  TEST_EQUAL(peptides_read.size(), 2)
+  ABORT_IF(peptides_read.empty())
+  TEST_EQUAL(static_cast<int>(peptides_read[0].getHits()[0].getMetaValue("scan")), 691)
 }
 END_SECTION
 
