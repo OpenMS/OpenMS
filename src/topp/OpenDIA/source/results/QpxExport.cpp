@@ -818,23 +818,8 @@ void writeQpxDataset(const std::string& directory,
     if (error) std::rethrow_exception(error);
   }
   std::vector<std::vector<std::string>> group_accessions(quant.protein_groups.size());
-  {
-    std::exception_ptr error;
-#pragma omp parallel for schedule(dynamic, 256)
-    for (std::ptrdiff_t g = 0; g < static_cast<std::ptrdiff_t>(quant.protein_groups.size()); ++g)
-    {
-      try
-      {
-        group_accessions[g] = groupAccessions(quant.protein_groups[g], decoy_prefix, target_accessions);
-      }
-      catch (...)
-      {
-#pragma omp critical(OpenDIA_QpxGroup_error)
-        if (! error) error = std::current_exception();
-      }
-    }
-    if (error) std::rethrow_exception(error);
-  }
+  for (std::size_t g = 0; g < quant.protein_groups.size(); ++g)
+    group_accessions[g] = groupAccessions(quant.protein_groups[g], decoy_prefix, target_accessions);
   // Protein groups with evidence per run (sparse, from the groups' run evidence), so a run visits only its own groups.
   std::vector<std::vector<std::uint32_t>> run_groups(runs.size());
   for (std::size_t g = 0; g < quant.protein_groups.size(); ++g)
