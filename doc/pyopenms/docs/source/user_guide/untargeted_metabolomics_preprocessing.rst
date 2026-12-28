@@ -119,7 +119,7 @@ Align :term:`mzML` files aligment based on :py:class:`~.FeatureMap` alignment (o
         oms.MzMLFile().store(file[:-5] + "_aligned.mzML", exp)
     mzML_files = [file[:-5] + "_aligned.mzML" for file in mzML_files]
 
-Map :term:`MS2` spectra to features as :py:class:`~.PeptideIdentification` objects (optional, only for GNPS).
+Map :term:`MS2` spectra to features as identifications without matches (optional, only for GNPS).
 
 .. code-block:: python
     :linenos:
@@ -131,7 +131,7 @@ Map :term:`MS2` spectra to features as :py:class:`~.PeptideIdentification` objec
     for file in mzML_files:
         exp = oms.MSExperiment()
         oms.MzMLFile().load(file, exp)
-        for i, feature_map in enumerate(feature_maps):
+        for feature_map in feature_maps:
             if feature_map.getMetaValue("spectra_data")[
                 0
             ] == exp.getMetaValue("mzML_path"):
@@ -145,23 +145,7 @@ Map :term:`MS2` spectra to features as :py:class:`~.PeptideIdentification` objec
                     use_centroid_mz,
                     exp,
                 )
-                fm_new = oms.FeatureMap(feature_map)
-                fm_new.clear(False)
-                # set unique identifiers to protein and peptide identifications
-                prot_ids = []
-                if len(feature_map.getProteinIdentifications()) > 0:
-                    prot_id = feature_map.getProteinIdentifications()[0]
-                    prot_id.setIdentifier(f"Identifier_{i}")
-                    prot_ids.append(prot_id)
-                fm_new.setProteinIdentifications(prot_ids)
-                for feature in feature_map:
-                    pep_ids = oms.PeptideIdentificationList()
-                    for pep_id in feature.getPeptideIdentifications():
-                        pep_id.setIdentifier(f"Identifier_{i}")
-                        pep_ids.push_back(pep_id)
-                    feature.setPeptideIdentifications(pep_ids)
-                    fm_new.push_back(feature)
-                feature_maps_mapped.append(fm_new)
+                feature_maps_mapped.append(feature_map)
     feature_maps = feature_maps_mapped
 
 Detect adducts (optional, only for SIRIUS and GNPS Ion Identity Molecular Networking).
