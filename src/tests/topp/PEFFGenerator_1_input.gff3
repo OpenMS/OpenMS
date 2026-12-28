@@ -1,0 +1,8 @@
+##gff-version 3
+chr1	test	gene	1	30	.	+	.	ID=gene:GENE1;Name=GENE1
+chr1	test	mRNA	1	30	.	+	.	ID=TX1;Parent=gene:GENE1
+chr1	test	CDS	1	30	.	+	0	Parent=TX1
+chr1	test	gene	31	66	.	-	.	ID=gene:GENE2;Name=GENE2
+chr1	test	mRNA	31	66	.	-	.	ID=TX2;Parent=gene:GENE2
+chr1	test	CDS	31	42	.	-	0	Parent=TX2
+chr1	test	CDS	55	66	.	-	0	Parent=TX2

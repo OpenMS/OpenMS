@@ -9886,3 +9886,10 @@ add_test("TOPP_MassTraceExtractor_3_json" ${TOPP_BIN_PATH}/MassTraceExtractor -t
 #add_test("TOPP_MassTraceExtractor_3_json_out" ${CMAKE_COMMAND} -E compare_files --ignore-eol ${DATA_DIR_TOPP}/MassTraceExtractor_3_expected.ini)
 add_test("TOPP_MassTraceExtractor_3_json_out" ${DIFF} -whitelist "Version of the tool that generated this parameters file." "supported_formats" -in1 ${TESTS_TEMP_DIR}/MassTraceExtractor_3.ini -in2 ${DATA_DIR_TOPP}/MassTraceExtractor_3_expected.ini )
 set_tests_properties("TOPP_MassTraceExtractor_3_json_out" PROPERTIES DEPENDS "TOPP_MassTraceExtractor_3_json")
+
+#------------------------------------------------------------------------------
+# PEFFGenerator test: reference genome + GFF3 + VCF -> PEFF, byte-exact diff
+# against golden output
+add_test("TOPP_PEFFGenerator_1" ${TOPP_BIN_PATH}/PEFFGenerator -test -in_genome ${DATA_DIR_TOPP}/PEFFGenerator_1_input.fa -in_annotation ${DATA_DIR_TOPP}/PEFFGenerator_1_input.gff3 -in_variants ${DATA_DIR_TOPP}/PEFFGenerator_1_input.vcf -out ${TESTS_TEMP_DIR}/PEFFGenerator_1_output.tmp.peff)
+add_test("TOPP_PEFFGenerator_1_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/PEFFGenerator_1_output.tmp.peff -in2 ${DATA_DIR_TOPP}/PEFFGenerator_1_output.peff)
+set_tests_properties("TOPP_PEFFGenerator_1_out" PROPERTIES DEPENDS "TOPP_PEFFGenerator_1")

@@ -1,0 +1,15 @@
+# PEFF 1.0
+# //
+# DbName=PEFFGen
+# Prefix=PG
+# DbDescription=Proteogenomic database generated from reference genome + VCF/ClinVar variants
+# Decoy=false
+# DbSource=reference genome FASTA
+# DbSource=VCF variants (ClinVar-compatible)
+# NumberOfEntries=2
+# SequenceType=AA
+# //
+>PG:GENE1_TX1 \PName=(GENE1) \GName=GENE1 \Length=10 \VariantSimple=(2|E|Pathogenic) \VariantComplex=(2|3|KF|Likely_pathogenic)(3|10|GFPNLGP|Pathogenic)
+MKGFPKFGP*
+>PG:GENE2_TX2 \PName=(GENE2) \GName=GENE2 \Length=8 \VariantSimple=(1|V|Likely_pathogenic)
+MK*KKKKK

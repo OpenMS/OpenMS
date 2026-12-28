@@ -109,6 +109,7 @@ openms_topp_tool(OpenSwathExport                  "Targeted Experiments and Open
 openms_topp_tool(OpenSwathInfer                   "Targeted Experiments and OpenSWATH")
 openms_topp_tool(OpenSwathPercolatorScoring       "Targeted Experiments and OpenSWATH")
 openms_topp_tool(OpenSwathRTNormalizer            "Targeted Experiments and OpenSWATH")
+openms_topp_tool(PEFFGenerator                    "File Converter")
 openms_topp_tool(PeakPickerHiRes                  "Spectrum processing: Centroiding")
 openms_topp_tool(PeakPickerIterative              "Spectrum processing: Centroiding")
 openms_topp_tool(PeakPickerIM                     "Spectrum processing: Centroiding")

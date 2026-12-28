@@ -1,0 +1,9 @@
+##fileformat=VCFv4.2
+##contig=<ID=chr1,length=66>
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO
+chr1	4	rs1	A	G	.	PASS	CLNSIG=Pathogenic;GENEINFO=GENE1:TX1
+chr1	6	rs2	A	G	.	PASS	CLNSIG=Benign;GENEINFO=GENE1:TX1
+chr1	6	rs3	AGGG	A	.	PASS	CLNSIG=Likely_pathogenic;GENEINFO=GENE1:TX1
+chr1	7	rs4	GG	G	.	PASS	CLNSIG=Pathogenic;GENEINFO=GENE1:TX1
+chr1	45	rs5	A	G	.	PASS	CLNSIG=Uncertain_significance
+chr1	66	rs6	T	C	.	PASS	CLNSIG=Likely_pathogenic;GENEINFO=GENE2:TX2
