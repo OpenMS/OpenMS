@@ -314,6 +314,12 @@ class ReadPool
 public:
   struct Entry
   {
+    Entry() = default;
+    Entry(const Entry&) = delete;
+    Entry& operator=(const Entry&) = delete;
+    /// Closes the file: Arrow reads on its own threads, whose finished tasks can hold the file a moment longer than
+    /// the reader, and Windows refuses to remove or replace open files.
+    ~Entry();
     std::shared_ptr<arrow::io::ReadableFile> source;
     std::shared_ptr<parquet::arrow::FileReader> reader;
     std::shared_ptr<arrow::Schema> schema;

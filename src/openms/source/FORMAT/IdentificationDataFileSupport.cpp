@@ -1042,6 +1042,11 @@ void WritePool::close()
 {
   for (auto& [key, writer] : writers_) writer->close();
 }
+ReadPool::Entry::~Entry()
+{
+  reader.reset();
+  if (source) (void) source->Close(); // nothing was written, so there is nothing to report
+}
 std::shared_ptr<ReadPool::Entry> ReadPool::open(const std::filesystem::path& path)
 {
   // Bound cached decoded groups and open files.
