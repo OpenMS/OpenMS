@@ -279,21 +279,24 @@ namespace OpenMS
 
   namespace
   {
-    /// The run of the transition list in @p data (identifier run_identifier), added (without proteins) if there is none
+    /// The run of the transition list in @p data for assays of @p kind (peptides or compounds), added (without proteins) if
+    /// there is none. A run has one kind only, so peptides and compounds have different runs. The kind alone decides the
+    /// identifier: the features of a part of the transition list (e.g. of one SWATH window) are appended to those of others.
     IdentificationData::Run& transitionListRun(IdentificationData& data, IdentificationData::MoleculeKind kind)
     {
+      const std::string identifier = kind == IdentificationData::MoleculeKind::COMPOUND ? run_identifier ":compounds" : run_identifier;
       for (const auto& run : data.getRuns())
       {
-        if (run.getIdentifier() == run_identifier) return data.getRun(run_identifier);
+        if (run.getIdentifier() == identifier) return data.getRun(identifier);
       }
-      IdentificationData::Run& run = data.addRun(run_identifier, kind);
+      IdentificationData::Run& run = data.addRun(identifier, kind);
       // the run has no protein scores; its legacy protein run has no score type
       IdentificationDataAdapter::setLegacyProteinScoreType(run, "", true);
       run.addSource(IdentificationData::SourceFile()); // the spectra are not known
       return run;
     }
 
-    /// The molecule kind of the run of @p transition_exp: compounds if it has only compounds
+    /// The molecule kind of the run that gets the proteins of @p transition_exp: compounds if it has only compounds
     IdentificationData::MoleculeKind transitionListKind(const OpenSwath::LightTargetedExperiment& transition_exp)
     {
       const auto& compounds = transition_exp.getCompounds();
@@ -307,7 +310,7 @@ namespace OpenMS
   {
     IdentificationData& data = output.getIdentificationData();
     IdentificationData::Run& run = transitionListRun(data, transitionListKind(transition_exp));
-    const std::string inference_identifier = std::string("legacy:") + run_identifier;
+    const std::string inference_identifier = "legacy:" + run.getIdentifier();
     // the proteins of the run (accession, sequence): those it has, and those of the transition list it does not have yet,
     // in the order of the transition list
     std::vector<std::pair<std::string, std::string>> proteins;
@@ -349,7 +352,7 @@ namespace OpenMS
     // an inference result over it keeps the protein list (as the import of such a legacy protein run keeps it).
     IdentificationData::InferenceResult result;
     result.identifier = inference_identifier;
-    result.proteins.setIdentifier(run_identifier);
+    result.proteins.setIdentifier(run.getIdentifier());
     for (const auto& [accession, sequence] : proteins)
     {
       ProteinHit hit;
@@ -365,7 +368,8 @@ namespace OpenMS
 
   void MRMFeatureFinderScoring::addAssayIdentification_(FeatureMap& output, Feature& feature, const AssayIdentification_& assay) const
   {
-    IdentificationData::Run& run = transitionListRun(output.getIdentificationData(), run_kind_);
+    IdentificationData::Run& run = transitionListRun(output.getIdentificationData(),
+      assay.compound ? IdentificationData::MoleculeKind::COMPOUND : IdentificationData::MoleculeKind::PEPTIDE);
     // the preliminary score of the features is the score of the run
     if (!run.getPrimaryScore())
     {
@@ -386,11 +390,6 @@ namespace OpenMS
       return; // a peptide without sequence: an identification without match
     }
     IdentificationData::MatchData match = assay.match;
-    if (assay.compound && run.getMoleculeKind() != IdentificationData::MoleculeKind::COMPOUND)
-    {
-      // a compound in the run of a transition list with peptides: by its identifier
-      match.encoding = IdentificationData::Encoding::DATABASE_ID;
-    }
     if (!assay.accessions.empty())
     {
       const IdentificationData::DatabaseId database = run.addDatabase(IdentificationData::Database());
@@ -409,7 +408,6 @@ namespace OpenMS
 
   void MRMFeatureFinderScoring::prepareProteinPeptideMaps_(const OpenSwath::LightTargetedExperiment& transition_exp)
   {
-    run_kind_ = transitionListKind(transition_exp);
     PeptideRefMap_.reserve(transition_exp.getCompounds().size());
     for (Size i = 0; i < transition_exp.getCompounds().size(); i++)
     {
