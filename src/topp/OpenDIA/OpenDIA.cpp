@@ -1031,7 +1031,7 @@ protected:
       const auto cross_failures = OpenDIA::RunPool::run(cross_sizes, pool, pooled(
         [&](std::size_t k)
         { return "Cross-run RT pass " + std::to_string(k + 1) + "/" + std::to_string(results.size()) + ": " +
-                 std::filesystem::path(analyzed[k]).filename().string(); },
+                 from_path(to_path(analyzed[k]).filename()); },
         [&](std::size_t k, int threads, const Say& say)
         {
           const std::string name = stem_(analyzed[k]);
@@ -1046,7 +1046,7 @@ protected:
                     (bin.pooled ? "p" : "");
           }
           say("Cross-run RT pass " + std::to_string(k + 1) + "/" + std::to_string(results.size()) + ": " +
-              std::filesystem::path(analyzed[k]).filename().string() + " sources=" + std::to_string(cross.sources) +
+              from_path(to_path(analyzed[k]).filename()) + " sources=" + std::to_string(cross.sources) +
               " rejected=" + std::to_string(cross.rejected) + " min_rho=" + std::to_string(cross.min_correlation) +
               " targets=" + std::to_string(cross.targets) + " decoys=" + std::to_string(cross.decoys) + " partners=" +
               std::to_string(cross.partners) + " map_mad_s=" + std::to_string(cross.map_mad_s) + " residual_points=" +
@@ -1072,7 +1072,7 @@ protected:
       {
         // crossRunPass keeps the earlier result when its data fail (RunDataError), so a run cannot get here with an
         // incomplete result. Stop rather than report one.
-        writeLogError_("Cross-run RT pass failed for " + std::filesystem::path(analyzed[cross_failures.front().run]).filename().string() +
+        writeLogError_("Cross-run RT pass failed for " + from_path(to_path(analyzed[cross_failures.front().run]).filename()) +
                        ": " + cross_failures.front().reason);
         return UNKNOWN_ERROR;
       }
