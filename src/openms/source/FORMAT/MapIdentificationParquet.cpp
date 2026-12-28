@@ -163,13 +163,12 @@ void load(const fs::path& directory, IdentificationData& data, const std::vector
   std::map<UInt64, Links> by_feature;
   if (has_links)
   {
-    auto input = value(arrow::io::ReadableFile::Open(from_path(links_file)));
-    auto reader = value(parquet::arrow::OpenFile(input, arrow::default_memory_pool()));
+    const auto file = IO::ReadPool().open(links_file); // closes the file at the end of this block
     std::shared_ptr<arrow::Table> table;
 #if ARROW_VERSION_MAJOR >= 24
-    table = value(reader->ReadTable());
+    table = value(file->reader->ReadTable());
 #else
-    check(reader->ReadTable(&table));
+    check(file->reader->ReadTable(&table));
 #endif
     check(table->ValidateFull());
     // run_uuid may be a plain string or a dictionary of strings with any index width (e.g. from pandas).
