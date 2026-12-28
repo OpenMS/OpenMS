@@ -440,6 +440,9 @@ namespace OpenMS
       }
     }
 
+    // Copies of identifications that a merged feature linked, while the feature it was merged into links another copy
+    std::set<IdentificationData::QueryReference> duplicates;
+
     // Only merge the FAIMS features if we have more than one
     if (faims_features.size() > 1)
     {
@@ -452,7 +455,7 @@ namespace OpenMS
       // Custom callback that only merges features with DIFFERENT FAIMS CV values
       // the features link the identification data of the map, which stays there
       const IdentificationData& data = feature_map.getIdentificationData();
-      auto merge_callback = [&data](Feature& best_in_cluster, Feature& f) -> bool
+      auto merge_callback = [&data, &duplicates](Feature& best_in_cluster, Feature& f) -> bool
       {
         // f must be an unmerged feature (merged features carry merged_centroid_IMs instead of FAIMS_CV)
         if (!f.metaValueExists(Constants::UserParam::FAIMS_CV))
@@ -509,8 +512,12 @@ namespace OpenMS
             return other.query->data_id == id.query->data_id && other.run->getIdentifier() == id.run->getIdentifier()
                    && other.query->rt == id.query->rt && other.query->mz == id.query->mz;
           });
-          if (known) continue;
           const IdentificationData::QueryReference query {id.run->getUuid(), id.query->getId()};
+          if (known)
+          {
+            if (!best_in_cluster.getIDQueries().contains(query)) duplicates.insert(query);
+            continue;
+          }
           if (f.getIDQueries().contains(query)) best_in_cluster.addIDQuery(query);
           for (const auto* match : id.matches)
           {
@@ -583,6 +590,17 @@ namespace OpenMS
     {
       feature_map.push_back(std::move(f));
     }
+
+    // The copies go with the merged features, unless another feature links them
+    if (duplicates.empty()) return;
+    const auto keep_linked = [&](const auto& self, const Feature& feature) -> void {
+      for (const auto& query : feature.getLinkedIDQueries(feature_map.getIdentificationData())) duplicates.erase(query);
+      for (const auto& subordinate : feature.getSubordinates()) self(self, subordinate);
+    };
+    for (const auto& feature : feature_map) keep_linked(keep_linked, feature);
+    feature_map.eraseIdentifications([&](const IdentificationData::Run& run, const IdentificationData::Identification& query) {
+      return duplicates.contains({run.getUuid(), query.getId()});
+    });
   }
 
   Size FeatureOverlapFilter::mergeCoincidentFeatures(FeatureMap& feature_map)

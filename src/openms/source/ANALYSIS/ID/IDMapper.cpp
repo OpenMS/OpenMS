@@ -901,7 +901,9 @@ namespace OpenMS
 
       if (!own_assignments.empty())
       {
-        // Copies of the assigned identifications (with their matches and scores) replace them, in the order of assignment.
+        // Copies of the assigned identifications (with their matches and scores) replace them. Those of a consensus feature
+        // follow the order of its maps: of equally good ones, e.g. IDConflictResolver keeps the first.
+        std::stable_sort(own_assignments.begin(), own_assignments.end(), [](const auto& a, const auto& b) { return a.map_index < b.map_index; });
         struct Copy
         {
           std::string run;

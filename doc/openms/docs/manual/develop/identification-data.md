@@ -370,7 +370,8 @@ export would write differently (another spelling or value type) is kept as metad
 An inference result becomes one protein run. Inference over several runs is exported as the
 legacy model represents it: one merged protein run (as IDMerger creates it) that lists the files of
 all input runs, with `id_merge_index` on each PSM. A run joins only if its search engine and
-settings are mergeable by the legacy rules (`SearchParameters::mergeable`); settings that are
+settings are mergeable by the legacy rules (`SearchParameters::mergeable`, in a `labeled_MS1` consensus
+map whatever the modifications, as the labels differ); settings that are
 mergeable but not identical are reported as a loss, and a run that cannot join is exported as its
 own protein run without the inference result, never under another run's settings. The score
 definitions of the inference result (protein, group and input score) are stored as

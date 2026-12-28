@@ -708,6 +708,23 @@ START_SECTION(mergeFAIMSFeatures - identifications)
   FeatureOverlapFilter::mergeFAIMSFeatures(shared, 5.0, 0.05);
   TEST_EQUAL(shared.size(), 1)
   TEST_EQUAL(linked(shared, 0), 4) // the one of each CV, and the shared one once
+  // its copies are gone, and not unassigned
+  TEST_EQUAL(shared.getUnassignedIdentifications().size(), 0)
+  TEST_EQUAL(shared.getIdentificationData().getRuns()[0].getNumberOfIdentifications(), 4)
+
+  // a copy that another feature links stays
+  FeatureMap linked_elsewhere;
+  for (double cv : {-45.0, -55.0}) linked_elsewhere.push_back(feature(1100.0 + 10.0 * cv, cv));
+  Feature other = createTestFeature(500.0, 800.0, 1.0, 2);
+  other.ensureUniqueId();
+  linked_elsewhere.push_back(other);
+  identify(linked_elsewhere, {{without_cv}, {without_cv}, {}});
+  linked_elsewhere[2].getIDQueries() = linked_elsewhere[1].getLinkedIDQueries(linked_elsewhere.getIdentificationData());
+  FeatureOverlapFilter::mergeFAIMSFeatures(linked_elsewhere, 5.0, 0.05);
+  TEST_EQUAL(linked_elsewhere.size(), 2)
+  TEST_EQUAL(linked(linked_elsewhere, 0), 1)
+  TEST_EQUAL(linked(linked_elsewhere, 1), 1)
+  TEST_EQUAL(linked_elsewhere.getIdentificationData().getRuns()[0].getNumberOfIdentifications(), 2)
 }
 END_SECTION
 

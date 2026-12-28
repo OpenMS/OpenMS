@@ -176,8 +176,8 @@ public:
       As the overload for peptide identifications, with identifications linked as by annotate(FeatureMap&, const IdentificationData&, bool, bool, const PeakMap&).
       With @p annotate_ids_with_subelements, every assignment of an identification to a consensus feature is an
       identification of its own, with the map index of the matching subelement as meta value "map_index" (and the
-      identification it copies is removed). For TMT/iTRAQ data (mapped by spectrum reference), identifications that map
-      to no consensus feature are removed.
+      identification it copies is removed); those of a consensus feature are ordered by the map index. For TMT/iTRAQ
+      data (mapped by spectrum reference), identifications that map to no consensus feature are removed.
 
       @exception Exception::MissingInformation is thrown if an identification of @p ids has no RT or m/z
     */

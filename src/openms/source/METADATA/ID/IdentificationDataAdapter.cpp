@@ -310,7 +310,7 @@ namespace
         const auto reference_search = Adapter::settingsToLegacy(*joined.front()).getSearchParameters();
         const auto search = Adapter::settingsToLegacy(*run).getSearchParameters();
         if (settings.software != reference.software || settings.software_version != reference.software_version
-            || ! search.mergeable(reference_search, "label-free"))
+            || ! search.mergeable(reference_search, options.experiment_type))
         {
           loss(result, options,
                "Pooled inference input run " + run->getIdentifier() + " cannot share a legacy protein run with " + joined.front()->getIdentifier()

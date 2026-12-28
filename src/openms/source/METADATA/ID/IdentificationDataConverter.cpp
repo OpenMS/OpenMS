@@ -37,6 +37,15 @@ namespace
     options.loss_policy = Adapter::LossPolicy::ALLOW;
     return options;
   }
+  /// The options to export the identifications of @p map
+  Adapter::ExportOptions legacyOptions(const FeatureMap&)
+  { return legacyOptions(); }
+  Adapter::ExportOptions legacyOptions(const ConsensusMap& map)
+  {
+    auto options = legacyOptions();
+    options.experiment_type = map.getExperimentType();
+    return options;
+  }
   void reportLegacyLosses(const std::vector<std::string>& losses)
   {
     for (const auto& message : losses)
@@ -389,13 +398,14 @@ namespace
   /// The peptide identifications of the associations of a map's identification data (@p converted), in their order;
   /// compound and RNA runs as exportIDs() exports them
   std::vector<std::pair<Adapter::FeatureAssociation, PeptideIdentification>> exportLocations(const Adapter::FeatureImportResult& converted,
-                                                                                              std::vector<ProteinIdentification>& proteins)
+                                                                                              std::vector<ProteinIdentification>& proteins,
+                                                                                              const Adapter::ExportOptions& options)
   {
     const bool generic = std::any_of(converted.data.getRuns().begin(), converted.data.getRuns().end(),
                                      [](const auto& run) { return run.getMoleculeKind() != ID::MoleculeKind::PEPTIDE; });
     if (! generic)
     {
-      auto exported = Adapter::toLegacyMap(converted.data, converted.associations, legacyOptions(), Adapter::MissingLinkPolicy::REJECT);
+      auto exported = Adapter::toLegacyMap(converted.data, converted.associations, options, Adapter::MissingLinkPolicy::REJECT);
       reportLegacyLosses(exported.losses);
       proteins = std::move(exported.proteins);
       return std::move(exported.peptides);
@@ -704,7 +714,7 @@ namespace
       else
         return Adapter::fromConsensusMap(map);
     }();
-    for (auto& [association, peptide] : exportLocations(converted, result.proteins))
+    for (auto& [association, peptide] : exportLocations(converted, result.proteins, legacyOptions(map)))
     {
       if (association.unassigned) result.unassigned.push_back(std::move(peptide));
       else
@@ -775,22 +785,23 @@ void IdentificationDataConverter::importMapIdentifications(ConsensusMap& map, co
 
 namespace
 {
-  /// The protein runs of @p data as export writes them, without exporting its peptide identifications
-  std::vector<ProteinIdentification> proteinRuns(const IdentificationData& data)
+  /// The protein runs of @p map as export writes them, without exporting its peptide identifications
+  template<class Map>
+  std::vector<ProteinIdentification> proteinRuns(const Map& map)
   {
-    if (data.empty()) return {};
-    auto options = legacyOptions();
+    if (map.getIdentificationData().empty()) return {};
+    auto options = legacyOptions(map);
     options.include_peptides = false;
-    return Adapter::toLegacy(data, options).proteins;
+    return Adapter::toLegacy(map.getIdentificationData(), options).proteins;
   }
 }
 std::vector<ProteinIdentification> IdentificationDataConverter::proteinIdentifications(const FeatureMap& map)
 {
-  return proteinRuns(map.getIdentificationData());
+  return proteinRuns(map);
 }
 std::vector<ProteinIdentification> IdentificationDataConverter::proteinIdentifications(const ConsensusMap& map)
 {
-  return proteinRuns(map.getIdentificationData());
+  return proteinRuns(map);
 }
 namespace
 {

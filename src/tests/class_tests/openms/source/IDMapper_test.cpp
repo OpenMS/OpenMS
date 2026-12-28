@@ -22,6 +22,7 @@
 #include <OpenMS/FORMAT/FeatureXMLFile.h>
 #include <OpenMS/FORMAT/ConsensusXMLFile.h>
 #include <OpenMS/METADATA/AnnotatedMSRun.h>
+#include <OpenMS/ANALYSIS/ID/IDConflictResolverAlgorithm.h>
 #include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 
 ///////////////////////////
@@ -1085,6 +1086,47 @@ START_SECTION((void annotate(ConsensusMap& map, const IdentificationData& ids, b
     TEST_REAL_SIMILAR(*linked[0].run->getScore(linked[0].matches[0]->getId(), *linked[0].run->getPrimaryScore()), 1.0)
   }
   TEST_EQUAL(map.getUnassignedIdentifications().size(), 1)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] annotate_ids_with_subelements: the identifications of a consensus feature follow the order of its maps))
+{
+  // the consensus feature has a light (map 0) and a heavy (map 1) subelement; the heavy one is identified first
+  ConsensusFeature feature;
+  feature.setRT(100.0);
+  feature.setMZ(500.0);
+  feature.insert(0, Peak2D({100.0, 500.0}, 1.0), 0);
+  feature.insert(1, Peak2D({100.0, 504.0}, 1.0), 1);
+  ConsensusMap map;
+  map.push_back(feature);
+  IdentificationData ids;
+  auto& run = ids.addRun("search");
+  IdentificationData::ScoreDefinition score;
+  score.name = "q-value";
+  score.higher_better = false;
+  run.setPrimaryScore(run.addScore(score));
+  const auto source = run.addSource({});
+  for (const auto& [mz, sequence] : std::vector<std::pair<double, std::string>> {{504.0, "PEPTIDEK(Label:13C(6)15N(2))"}, {500.0, "PEPTIDEK"}})
+  {
+    IdentificationData::Observation observation;
+    observation.rt = 100.0;
+    observation.mz = mz;
+    IdentificationData::MatchData match;
+    match.representation = sequence;
+    match.charge = 2;
+    run.addMatch(run.addIdentification(source, observation), match, {0.01});
+  }
+  centroidMapper().annotate(map, ids, true, true);
+  const auto linked = map[0].getLinkedIdentifications(map.getIdentificationData());
+  ABORT_IF(linked.size() != 2)
+  TEST_EQUAL(linked[0].query->getMetaValue("map_index"), 0)
+  TEST_EQUAL(linked[0].matches[0]->representation, "PEPTIDEK")
+  TEST_EQUAL(linked[1].query->getMetaValue("map_index"), 1)
+  // of the equally good ones, the light one stays
+  IDConflictResolverAlgorithm::resolve(map);
+  const auto resolved = map[0].getLinkedIdentifications(map.getIdentificationData());
+  ABORT_IF(resolved.size() != 1)
+  TEST_EQUAL(resolved[0].matches[0]->representation, "PEPTIDEK")
 }
 END_SECTION
 

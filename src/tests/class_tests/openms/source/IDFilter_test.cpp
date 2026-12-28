@@ -1521,6 +1521,38 @@ START_SECTION((static void keepBestPerPeptidePerRun(FeatureMap& map, bool ignore
 }
 END_SECTION
 
+START_SECTION(([EXTRA] keepBestPerPeptidePerRun(), keepNBestSpectra() and keepNRandomSpectra() with an identification that a subordinate feature links))
+{
+  // PEPTIDEA and PEPTIDEB at a feature, the others at its subordinate or unassigned
+  FeatureMap map;
+  map.getIdentificationData() = nativeMap().getIdentificationData();
+  const auto& run = map.getIdentificationData().getRuns()[0];
+  const auto& queries = run.getSources()[0].identifications;
+  Feature feature, subordinate;
+  feature.addIDMatch({run.getUuid(), queries[0].getMatches()[0].getId()});
+  feature.addIDMatch({run.getUuid(), queries[0].getMatches()[1].getId()});
+  const IdentificationData::MatchReference peptide_c {run.getUuid(), queries[2].getMatches()[0].getId()};
+  subordinate.addIDMatch(peptide_c);
+  feature.getSubordinates().push_back(subordinate);
+  map.push_back(feature);
+  const auto linked = [&](const FeatureMap& filtered) {
+    return filtered[0].getSubordinates()[0].getIDMatches().contains(peptide_c)
+           && filtered[0].getSubordinates()[0].getLinkedIdentifications(filtered.getIdentificationData()).size() == 1;
+  };
+
+  auto filtered = map;
+  IDFilter::keepBestPerPeptidePerRun(filtered, false, false, 1);
+  TEST_TRUE(linked(filtered)) // the best (and only) match of PEPTIDEC
+  filtered = map;
+  IDFilter::keepNBestSpectra(filtered, 1000);
+  TEST_TRUE(linked(filtered))
+  TEST_EQUAL(filtered.getIdentificationData().getRuns()[0].getNumberOfIdentifications(), 5)
+  filtered = map;
+  IDFilter::keepNRandomSpectra(filtered, 1000, 1);
+  TEST_TRUE(linked(filtered))
+}
+END_SECTION
+
 START_SECTION((static void filterObservationMatchesByScore(IdentificationData& data, const IdentificationData::ScoreDefinition& score, double cutoff)))
 {
   using ID = IdentificationData;

@@ -369,17 +369,22 @@ namespace OpenMS
       map.eraseIdentifications([](const ID::Run&, const ID::Identification& query) { return query.getMatches().empty(); });
     }
 
-    /// The legacy peptide identifications of @p map: the matches that each feature links, then the unassigned ones
+    /// The legacy peptide identifications of @p map: the matches that each feature links (then those of its subordinates),
+    /// then the unassigned ones
     template<class MapType>
     vector<ID::QueryMatches> legacyEntries(const MapType& map)
     {
       const auto& data = map.getIdentificationData();
       vector<ID::QueryMatches> entries;
-      for (const auto& feature : map)
-      {
+      const auto collect = [&](const auto& self, const auto& feature) -> void {
         auto linked = feature.getLinkedIdentifications(data);
         entries.insert(entries.end(), std::make_move_iterator(linked.begin()), std::make_move_iterator(linked.end()));
-      }
+        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(feature)>, Feature>)
+        {
+          for (const auto& subordinate : feature.getSubordinates()) self(self, subordinate);
+        }
+      };
+      for (const auto& feature : map) collect(collect, feature);
       auto unassigned = map.getUnassignedIdentifications();
       entries.insert(entries.end(), std::make_move_iterator(unassigned.begin()), std::make_move_iterator(unassigned.end()));
       return entries;

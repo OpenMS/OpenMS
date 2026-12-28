@@ -45,6 +45,9 @@ public:
     std::optional<std::string> inference_result;
     /// false: only the protein runs, e.g. for protein-level steps (the losses of the peptide identifications are not reported)
     bool include_peptides = true;
+    /// Of a consensus map with the identifications (ConsensusMap::getExperimentType()): in "labeled_MS1" experiments, runs
+    /// that differ only in their modifications (the labels) share the protein run of a pooled inference result
+    std::string experiment_type = "label-free";
   };
   using QueryReference = IdentificationData::QueryReference;
   struct OPENMS_DLLAPI ImportResult
