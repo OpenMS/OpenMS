@@ -784,6 +784,8 @@ namespace OpenMS
       {
         IDFilter::keepNBestHits(merged_peptides, 1); // as the protein FDR keeps them
         inferProteins(merged_protein_ids, merged_peptides);
+        // the decoys that only 'target+decoy' PSMs referenced, which the inference removed
+        IDFilter::removeDanglingProteinReferences(merged_peptides, merged_protein_ids);
       }
     }
     catch (...)

@@ -1022,6 +1022,8 @@ namespace OpenMS
                       << "(marker '" << decoy_string << "'); skipping picked-protein FDR to avoid "
                       << "target-only q-values." << std::endl;
       removeUnreportedProteins(protein_ids, peptide_ids); // the proteins only inference-only PSMs support
+      // the decoys that only 'target+decoy' PSMs referenced, which the inference removed
+      IDFilter::removeDanglingProteinReferences(peptide_ids, protein_ids);
       return false;
     }
 

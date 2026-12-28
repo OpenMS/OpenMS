@@ -9720,7 +9720,8 @@ const auto accessions_of = [](const ProteinIdentification& run)
 
 START_SECTION((static std::string inferProteins(std::vector<ProteinIdentification>& protein_ids, const PeptideIdentificationList& peptide_ids, const PeptideIdentificationList& inference_only_psms = PeptideIdentificationList())))
 {
-  // the best score of each protein over the best hits of the PSMs that reference it
+  // the best score of each protein over the best hits of the PSMs that reference it ('target+decoy' PSMs are evidence for
+  // the target proteins only)
   const auto best_scores = [](const PeptideIdentificationList& peptides, const std::function<double(const PeptideHit&)>& score)
   {
     std::map<std::string, double> best;
@@ -9728,8 +9729,10 @@ START_SECTION((static std::string inferProteins(std::vector<ProteinIdentificatio
     {
       if (id.getHits().empty()) { continue; }
       const PeptideHit& hit = id.getHits()[0];
+      const bool target_and_decoy = hit.getMetaValue("target_decoy").toString() == "target+decoy";
       for (const std::string& accession : hit.extractProteinAccessionsSet())
       {
+        if (target_and_decoy && accession.starts_with("DECOY_")) { continue; }
         auto [it, inserted] = best.emplace(accession, score(hit));
         if (!inserted) { it->second = std::max(it->second, score(hit)); }
       }
@@ -9860,6 +9863,21 @@ START_SECTION(([EXTRA] applyCompleteSetProteinFDR infers the proteins on the rep
     TEST_TRUE(ProSEAlgorithm::applyCompleteSetProteinFDR(run.proteins, run.reported, "DECOY_", true, 0.4, false, run.inference_only))
     TEST_STRING_EQUAL(accessions_of(run.proteins[0]), "T1,T3")
   }
+
+  // A 'target+decoy' PSM is no evidence for its decoy protein (OpenMS/OpenMS#11327): if no other PSM supports a decoy, the
+  // protein FDR is skipped. The decoy protein is removed, and so is the reference of the PSM to it (idXML could not be
+  // stored otherwise). The PSM stays.
+  InferenceRun run = make_inference_run(true);
+  run.reported[0].getHits()[0].setMetaValue("target_decoy", "target+decoy");
+  run.reported[0].getHits()[0].addPeptideEvidence(PeptideEvidence("DECOY_T6"));
+  TEST_FALSE(ProSEAlgorithm::applyCompleteSetProteinFDR(run.proteins, run.reported, "DECOY_", true, 0.4, true, {}))
+  TEST_STRING_EQUAL(accessions_of(run.proteins[0]), "T1,T2,T3")
+  TEST_EQUAL(run.reported.size(), 3)
+  ABORT_IF(run.reported[0].getHits().size() != 1)
+  TEST_TRUE(run.reported[0].getHits()[0].extractProteinAccessionsSet() == std::set<std::string>{"T1"})
+  std::string out_file;
+  NEW_TMP_FILE_EXT(out_file, ".idXML")
+  FileHandler().storeIdentifications(out_file, run.proteins, run.reported, {FileTypes::IDXML});
 }
 END_SECTION
 

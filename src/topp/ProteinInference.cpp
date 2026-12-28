@@ -64,6 +64,9 @@ This tool counts and aggregates the scores of peptide sequences that match a pro
 By default it also annotates the number of peptides used for the calculation (metavalue "nr_found_peptides") and
 can be used for further filtering. 0 probability peptides are counted but ignored in aggregation method "multiplication".
 
+Peptides that match both target and decoy proteins (annotated as 'target+decoy' by @ref TOPP_PeptideIndexer) are used for the
+target proteins only. Their references to decoy proteins are removed.
+
 @note Currently mzIdentML (mzid) is not directly supported as an input/output format of this tool. Convert mzid files to/from idXML using @ref TOPP_IDFileConverter if necessary.
 
 <B>The command line parameters of this tool are:</B>

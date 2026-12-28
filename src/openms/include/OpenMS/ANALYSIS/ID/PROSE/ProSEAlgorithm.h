@@ -495,7 +495,10 @@ class OPENMS_DLLAPI ProSEAlgorithm :
      * carry, or the main score if they carry none.
      *
      * @param[in,out] protein_ids Protein identifications; protein_ids[0] gets the scores and the indistinguishable
-     *                            groups, and loses the proteins without PSMs.
+     *                            groups, and loses the proteins without PSMs and the decoy proteins that only
+     *                            'target+decoy' PSMs support (evidence for the targets only). As the PSMs stay
+     *                            unchanged, they can still reference such a decoy: remove these references before the
+     *                            result is stored (IDFilter::removeDanglingProteinReferences()).
      * @param[in] peptide_ids PSMs of the run.
      * @param[in] inference_only_psms Further PSMs of the run (their identifiers are ignored).
      * @return The 'score_type' used: "PEP", "RAW" or "" (the main score).
