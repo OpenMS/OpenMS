@@ -339,6 +339,18 @@ START_SECTION((void applyPickedProteinFDR(ProteinIdentification& id, std::string
     TEST_REAL_SIMILAR(run.getHits().back().getScore(), 0.6)
   }
 
+  // (2c) Accessions with a decoy string of their own, 'rev_P1_REV' of 'P1_REV': the decoys have as many prefixes as
+  // suffixes, so they do not tell which of them marks the decoys. All proteins do (one prefix of three proteins).
+  {
+    ProteinIdentification run = picked_run(true, {{"P1_REV", 0.9}, {"P2_REV", 0.8}, {"rev_P1_REV", 0.5}},
+      {{0.9, {"P1_REV"}}, {0.8, {"P2_REV"}}, {0.5, {"rev_P1_REV"}}});
+    run.getHits()[2].setMetaValue("target_decoy", "decoy");
+    fdr.applyPickedProteinFDR(run);
+    TEST_REAL_SIMILAR(group_qvalues(run)[0], 0.5)
+    TEST_REAL_SIMILAR(group_qvalues(run)[1], 0.5)
+    TEST_EQUAL(run.getHits().size(), 2)
+  }
+
   // (3) No group votes (the only group lost its pair): nothing to calibrate group q-values on.
   {
     ProteinIdentification run = picked_run(true, {{"A", 0.9}, {"DECOY_A", 0.95}}, {{0.9, {"A"}}});

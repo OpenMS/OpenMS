@@ -9658,6 +9658,20 @@ START_SECTION((static bool applyCompleteSetProteinFDR(std::vector<ProteinIdentif
   PeptideIdentificationList unmarked_peptides = peptides;
   std::vector<ProteinIdentification> strict_proteins = proteins, no_proteins = proteins;
   PeptideIdentificationList strict_peptides = peptides, no_peptides;
+  // Decoys only, kept: without a target the q-value is 1. The warning that nothing can pass comes at 5 %, not at 100 %.
+  for (const double protein_fdr : {0.05, 1.0})
+  {
+    std::vector<ProteinIdentification> decoy_proteins = proteins;
+    PeptideIdentificationList decoy_peptides = peptides;
+    decoy_peptides[0].setHits({peptides[0].getHits()[1]});
+    std::ostringstream captured;
+    OPENMS_LOG_WARN.insert(captured);
+    TEST_TRUE(ProSEAlgorithm::applyCompleteSetProteinFDR(decoy_proteins, decoy_peptides, "DECOY_", true, protein_fdr, false, {}))
+    OPENMS_LOG_WARN.remove(captured);
+    TEST_EQUAL(decoy_proteins[0].getHits().size(), protein_fdr == 1.0 ? 1 : 0)
+    TEST_EQUAL(decoy_peptides.size(), protein_fdr == 1.0 ? 1 : 0)
+    TEST_EQUAL(captured.str().find("No protein can pass FDR:protein") == std::string::npos, protein_fdr == 1.0)
+  }
   TEST_EQUAL(ProSEAlgorithm::applyCompleteSetProteinFDR(proteins, peptides, "DECOY_", true, 1.0, true, {}), true)
   TEST_EQUAL(proteins[0].getHits().size(), 1)
   TEST_STRING_EQUAL(proteins[0].getHits()[0].getAccession(), "P1")

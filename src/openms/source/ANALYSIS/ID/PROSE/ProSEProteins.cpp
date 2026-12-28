@@ -1029,13 +1029,13 @@ namespace OpenMS
       OPENMS_LOG_WARN << "[ProSE] No decoy proteins remain after inference (marker '" << decoy_string
                       << "'): the protein FDR is estimated as (0 + 1) / targets." << std::endl;
     }
-    // No q-value is below 1 / T, whatever the decoys: say so if that is above the threshold, as nothing can pass then. A
-    // protein has to pass with its group, and the FDR of the groups counts a group once.
+    // No q-value is below 1 / T (1 without a target), whatever the decoys: say so if that is above the threshold, as
+    // nothing can pass then. A protein has to pass with its group, and the FDR of the groups counts a group once.
     const auto& inferred_groups = protein_ids[0].getIndistinguishableProteins();
     const Size targets = inferred_groups.empty() ? inferred.size() - decoy_proteins
       : static_cast<Size>(std::count_if(inferred_groups.begin(), inferred_groups.end(),
           [&](const ProteinIdentification::ProteinGroup& group) { return !std::all_of(group.accessions.begin(), group.accessions.end(), is_decoy); }));
-    if (targets == 0 || 1.0 / static_cast<double>(targets) > protein_fdr)
+    if (1.0 / static_cast<double>(std::max(targets, Size(1))) > protein_fdr)
     {
       OPENMS_LOG_WARN << "[ProSE] No protein can pass FDR:protein " << protein_fdr << ", so no protein and no PSM is reported: "
                       << "the FDR is estimated as (decoys + 1) / targets, which takes at least " << std::ceil(1.0 / protein_fdr)

@@ -1280,14 +1280,17 @@ namespace OpenMS
 
     if (decoy_string.empty())
     {
-      // Look at the proteins annotated as decoys only (if there are any): the detection needs a minimum share of proteins
-      // with a decoy string, but few of the proteins that a PSM filter and the inference left may be decoys.
+      // Look at the proteins annotated as decoys only: the detection needs a minimum share of proteins with a decoy string,
+      // but few of the proteins that a PSM filter and the inference left may be decoys. Look at all proteins if this fails,
+      // e.g. if the accessions have a prefix and a suffix that look like decoy strings.
       ProteinIdentification decoys;
       for (const ProteinHit& hit : id.getHits())
       {
         if (hit.isDecoy()) { decoys.insertHit(hit); }
       }
-      auto r = FalseDiscoveryRate::DecoyStringHelper::findDecoyString(decoys.getHits().empty() ? id : decoys);
+      FalseDiscoveryRate::DecoyStringHelper::Result r{false, "?", true};
+      if (!decoys.getHits().empty()) { r = FalseDiscoveryRate::DecoyStringHelper::findDecoyString(decoys); }
+      if (!r.success) { r = FalseDiscoveryRate::DecoyStringHelper::findDecoyString(id); }
       if (!r.success)
       {
         r.is_prefix = true;
