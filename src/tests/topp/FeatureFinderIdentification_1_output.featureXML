@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="ISO-8859-1"?>
-<featureMap version="1.9" id="fm_8984402899352117479" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/OpenMS/OpenMS/develop/share/OpenMS/SCHEMAS/FeatureXML_1_9.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<featureMap version="1.9" id="fm_7444998229116103684" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/OpenMS/OpenMS/develop/share/OpenMS/SCHEMAS/FeatureXML_1_9.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 	<UserParam type="stringList" name="spectra_data" value="[/home/user/OpenMS/src/tests/topp/FeatureFinderIdentification_1_input.mzML]"/>
 	<dataProcessing completion_time="1999-12-31T23:59:59">
 		<software name="FeatureFinderIdentification" version="version_string" />
@@ -824,10 +824,10 @@
 			<UserParam type="float" name="sn_ratio" value="61.885160871748894"/>
 			<UserParam type="float" name="var_log_sn_score" value="4.125280423515938"/>
 			<UserParam type="float" name="var_elution_model_fit_score" value="0.978593796491623"/>
-			<UserParam type="float" name="xx_lda_prelim_score" value="7.228373282630526"/>
+			<UserParam type="float" name="xx_lda_prelim_score" value="7.228373282630528"/>
 			<UserParam type="float" name="var_massdev_score" value="0.592963683327525"/>
 			<UserParam type="float" name="var_massdev_score_weighted" value="0.763207730534284"/>
-			<UserParam type="float" name="main_var_xx_swath_prelim_score" value="3.846019147327805"/>
+			<UserParam type="float" name="main_var_xx_swath_prelim_score" value="3.846019147327806"/>
 			<UserParam type="int" name="missedCleavages" value="0"/>
 			<UserParam type="float" name="PrecursorMZ" value="325.490781803337711"/>
 			<UserParam type="float" name="ms1_area_intensity" value="0.0"/>
@@ -964,7 +964,7 @@
 				<pt x="1744.559326171875" y="646.856361551170949" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_7276556891837796968_11115414975438642789">
+				<feature id="f_7276556891837796968_14509930621887606273">
 					<position dim="0">1766.28153443885185</position>
 					<position dim="1">646.30468413227095</position>
 					<intensity>7.4011644e05</intensity>
@@ -982,7 +982,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.602938294410706"/>
 				</feature>
-				<feature id="f_7276556891837796968_14509930621887606273">
+				<feature id="f_7276556891837796968_13424404046998308790">
 					<position dim="0">1766.28153443885185</position>
 					<position dim="1">646.806361551170994</position>
 					<intensity>4.1340778e05</intensity>
@@ -1039,7 +1039,7 @@
 			<UserParam type="float" name="xx_lda_prelim_score" value="6.956242861399018"/>
 			<UserParam type="float" name="var_massdev_score" value="0.552052115383353"/>
 			<UserParam type="float" name="var_massdev_score_weighted" value="0.543039773211125"/>
-			<UserParam type="float" name="main_var_xx_swath_prelim_score" value="3.636399962031883"/>
+			<UserParam type="float" name="main_var_xx_swath_prelim_score" value="3.636399962031882"/>
 			<UserParam type="int" name="missedCleavages" value="0"/>
 			<UserParam type="float" name="PrecursorMZ" value="646.30468413227095"/>
 			<UserParam type="float" name="ms1_area_intensity" value="0.0"/>
@@ -1049,7 +1049,7 @@
 			<UserParam type="int" name="n_matching_ids" value="2"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
 		</feature>
-		<feature id="f_17092894204355333314">
+		<feature id="f_10052793688680741109">
 			<position dim="0">1766.55652353480491</position>
 			<position dim="1">431.20554824377092</position>
 			<intensity>1.4152445e07</intensity>
@@ -1070,7 +1070,7 @@
 				<pt x="1746.171142578125" y="431.589999856370923" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_17092894204355333314_3491056946625602141">
+				<feature id="f_10052793688680741109_15166508592180818156">
 					<position dim="0">1766.55652353480491</position>
 					<position dim="1">431.20554824377092</position>
 					<intensity>8.635963e06</intensity>
@@ -1088,7 +1088,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.602938294410706"/>
 				</feature>
-				<feature id="f_17092894204355333314_10627069796380146481">
+				<feature id="f_10052793688680741109_14768204679546465715">
 					<position dim="0">1766.55652353480491</position>
 					<position dim="1">431.539999856370912</position>
 					<intensity>5.516482e06</intensity>
@@ -1148,7 +1148,7 @@
 			<UserParam type="int" name="n_matching_ids" value="1"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
 		</feature>
-		<feature id="f_10052793688680741109">
+		<feature id="f_12156709473159629610">
 			<position dim="0">2007.511618445365457</position>
 			<position dim="1">379.715100772820961</position>
 			<intensity>3.1769484e07</intensity>
@@ -1169,7 +1169,7 @@
 				<pt x="1974.81298828125" y="380.26677819172096" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_10052793688680741109_15166508592180818156">
+				<feature id="f_12156709473159629610_15885522598119108466">
 					<position dim="0">2007.511618445365457</position>
 					<position dim="1">379.715100772820961</position>
 					<intensity>2.2779482e07</intensity>
@@ -1187,7 +1187,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.710034966468811"/>
 				</feature>
-				<feature id="f_10052793688680741109_14768204679546465715">
+				<feature id="f_12156709473159629610_3823858840059792698">
 					<position dim="0">2007.511618445365457</position>
 					<position dim="1">380.216778191720948</position>
 					<intensity>8.990002e06</intensity>
@@ -1261,7 +1261,7 @@
 			<UserParam type="int" name="n_matching_ids" value="3"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
 		</feature>
-		<feature id="f_893904610286969204">
+		<feature id="f_1003624456647096845">
 			<position dim="0">1658.359575518126803</position>
 			<position dim="1">532.248746583270986</position>
 			<intensity>1.2740037e05</intensity>
@@ -1282,7 +1282,7 @@
 				<pt x="1634.86328125" y="532.800424002170985" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_893904610286969204_14851350658635457156">
+				<feature id="f_1003624456647096845_15120290131060441429">
 					<position dim="0">1658.359575518126803</position>
 					<position dim="1">532.248746583270986</position>
 					<intensity>8.647782e04</intensity>
@@ -1300,7 +1300,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.660391569137573"/>
 				</feature>
-				<feature id="f_893904610286969204_17447818880105247092">
+				<feature id="f_1003624456647096845_11275867043381640475">
 					<position dim="0">1658.359575518126803</position>
 					<position dim="1">532.75042400217103</position>
 					<intensity>4.0922547e04</intensity>
@@ -1360,7 +1360,7 @@
 			<UserParam type="int" name="n_matching_ids" value="1"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
 		</feature>
-		<feature id="f_1003624456647096845">
+		<feature id="f_3713543811689521337">
 			<position dim="0">2005.797034508842216</position>
 			<position dim="1">404.203412328071011</position>
 			<intensity>4.1930253e05</intensity>
@@ -1381,7 +1381,7 @@
 				<pt x="1961.465576171875" y="404.755089746971009" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_1003624456647096845_11275867043381640475">
+				<feature id="f_3713543811689521337_3246735940528705071">
 					<position dim="0">2005.797034508842216</position>
 					<position dim="1">404.203412328071011</position>
 					<intensity>3.8770372e05</intensity>
@@ -1399,7 +1399,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.701130390167236"/>
 				</feature>
-				<feature id="f_1003624456647096845_3713543811689521337">
+				<feature id="f_3713543811689521337_4584897071539917580">
 					<position dim="0">2005.797034508842216</position>
 					<position dim="1">404.705089746970998</position>
 					<intensity>3.1598812e04</intensity>
@@ -1446,7 +1446,7 @@
 			<UserParam type="float" name="sn_ratio" value="33.313300738306239"/>
 			<UserParam type="float" name="var_log_sn_score" value="3.505956738809595"/>
 			<UserParam type="float" name="var_elution_model_fit_score" value="0.921455144882202"/>
-			<UserParam type="float" name="xx_lda_prelim_score" value="5.58184917582158"/>
+			<UserParam type="float" name="xx_lda_prelim_score" value="5.581849175821581"/>
 			<UserParam type="float" name="var_massdev_score" value="0.175924713032881"/>
 			<UserParam type="float" name="var_massdev_score_weighted" value="0.202573015871767"/>
 			<UserParam type="float" name="main_var_xx_swath_prelim_score" value="2.600720771094652"/>
@@ -1459,7 +1459,7 @@
 			<UserParam type="int" name="n_matching_ids" value="1"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
 		</feature>
-		<feature id="f_4584897071539917580">
+		<feature id="f_14317784148091680644">
 			<position dim="0">1782.511507859088397</position>
 			<position dim="1">300.195528597604323</position>
 			<intensity>1.1705556e07</intensity>
@@ -1480,7 +1480,7 @@
 				<pt x="1763.343505859375" y="300.579980210204326" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_4584897071539917580_260132145239717571">
+				<feature id="f_14317784148091680644_17671779025680303814">
 					<position dim="0">1782.511507859088397</position>
 					<position dim="1">300.195528597604323</position>
 					<intensity>8.2165215e06</intensity>
@@ -1498,7 +1498,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.668051540851593"/>
 				</feature>
-				<feature id="f_4584897071539917580_17569764383250687096">
+				<feature id="f_14317784148091680644_1196373166564353753">
 					<position dim="0">1782.511507859088397</position>
 					<position dim="1">300.529980210204315</position>
 					<intensity>3.4890342e06</intensity>
@@ -1545,7 +1545,7 @@
 			<UserParam type="float" name="sn_ratio" value="25.53232006993418"/>
 			<UserParam type="float" name="var_log_sn_score" value="3.239945103345871"/>
 			<UserParam type="float" name="var_elution_model_fit_score" value="0.980456709861755"/>
-			<UserParam type="float" name="xx_lda_prelim_score" value="6.476429306294801"/>
+			<UserParam type="float" name="xx_lda_prelim_score" value="6.476429306294802"/>
 			<UserParam type="float" name="var_massdev_score" value="19.087206731866619"/>
 			<UserParam type="float" name="var_massdev_score_weighted" value="12.751237867776394"/>
 			<UserParam type="float" name="main_var_xx_swath_prelim_score" value="1.587258553441974"/>
@@ -1558,7 +1558,7 @@
 			<UserParam type="int" name="n_matching_ids" value="1"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
 		</feature>
-		<feature id="f_14317784148091680644">
+		<feature id="f_7539502987715517688">
 			<position dim="0">1617.148337821676705</position>
 			<position dim="1">368.862109904737679</position>
 			<intensity>9.252778e06</intensity>
@@ -1579,7 +1579,7 @@
 				<pt x="1596.7958984375" y="369.246561517337682" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_14317784148091680644_17671779025680303814">
+				<feature id="f_7539502987715517688_9126387050458671424">
 					<position dim="0">1617.148337821676705</position>
 					<position dim="1">368.862109904737679</position>
 					<intensity>5.7931085e06</intensity>
@@ -1597,7 +1597,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.637366056442261"/>
 				</feature>
-				<feature id="f_14317784148091680644_1196373166564353753">
+				<feature id="f_7539502987715517688_13113514917555180171">
 					<position dim="0">1617.148337821676705</position>
 					<position dim="1">369.19656151733767</position>
 					<intensity>3.459669e06</intensity>
@@ -1664,7 +1664,7 @@
 			<UserParam type="int" name="n_matching_ids" value="2"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
 		</feature>
-		<feature id="f_7539502987715517688">
+		<feature id="f_7316644956366259183">
 			<position dim="0">1782.34333592500343</position>
 			<position dim="1">449.74438990042097</position>
 			<intensity>1.7436955e06</intensity>
@@ -1685,7 +1685,7 @@
 				<pt x="1763.343505859375" y="450.296067319320969" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_7539502987715517688_6182960951962378739">
+				<feature id="f_7316644956366259183_12758854762884412659">
 					<position dim="0">1782.34333592500343</position>
 					<position dim="1">449.74438990042097</position>
 					<intensity>1.2781944e06</intensity>
@@ -1703,7 +1703,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.67460685968399"/>
 				</feature>
-				<feature id="f_7539502987715517688_14891455924036538147">
+				<feature id="f_7316644956366259183_17287849381738438716">
 					<position dim="0">1782.34333592500343</position>
 					<position dim="1">450.246067319320957</position>
 					<intensity>4.655012e05</intensity>
@@ -1763,7 +1763,7 @@
 			<UserParam type="int" name="n_matching_ids" value="1"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
 		</feature>
-		<feature id="f_11399299100673837381">
+		<feature id="f_12561328592123678330">
 			<position dim="0">1978.659039608654894</position>
 			<position dim="1">300.165352089204305</position>
 			<intensity>2.9295365e06</intensity>
@@ -1784,7 +1784,7 @@
 				<pt x="1939.3406982421875" y="300.549803701804308" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_11399299100673837381_6878260161865568505">
+				<feature id="f_12561328592123678330_13574947772324278593">
 					<position dim="0">1978.659039608654894</position>
 					<position dim="1">300.165352089204305</position>
 					<intensity>2.2218638e06</intensity>
@@ -1802,7 +1802,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.67460685968399"/>
 				</feature>
-				<feature id="f_11399299100673837381_4021463513649428920">
+				<feature id="f_12561328592123678330_3689406389503231823">
 					<position dim="0">1978.659039608654894</position>
 					<position dim="1">300.499803701804296</position>
 					<intensity>7.076726e05</intensity>
@@ -1869,7 +1869,7 @@
 			<UserParam type="int" name="n_matching_ids" value="2"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
 		</feature>
-		<feature id="f_3386388678910226661">
+		<feature id="f_11106716189850669289">
 			<position dim="0">1943.300399047336214</position>
 			<position dim="1">395.239463487570902</position>
 			<intensity>8.945456e07</intensity>
@@ -1890,7 +1890,7 @@
 				<pt x="1918.9876708984375" y="395.791140906470901" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_3386388678910226661_13574947772324278593">
+				<feature id="f_11106716189850669289_11221884879889731173">
 					<position dim="0">1943.300399047336214</position>
 					<position dim="1">395.239463487570902</position>
 					<intensity>6.3118892e07</intensity>
@@ -1908,7 +1908,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.704209864139557"/>
 				</feature>
-				<feature id="f_3386388678910226661_3689406389503231823">
+				<feature id="f_11106716189850669289_575144564576995072">
 					<position dim="0">1943.300399047336214</position>
 					<position dim="1">395.741140906470889</position>
 					<intensity>2.6335672e07</intensity>
@@ -1942,7 +1942,7 @@
 			<UserParam type="floatList" name="masserror_ppm" value="[-0.574298838853912, -2.123222979425631]"/>
 			<UserParam type="float" name="var_xcorr_coelution" value="0.0"/>
 			<UserParam type="float" name="var_xcorr_coelution_weighted" value="0.0"/>
-			<UserParam type="float" name="var_xcorr_shape" value="0.999854849866926"/>
+			<UserParam type="float" name="var_xcorr_shape" value="0.999854849866927"/>
 			<UserParam type="float" name="var_xcorr_shape_weighted" value="0.999818592824345"/>
 			<UserParam type="float" name="var_library_corr" value="1.0"/>
 			<UserParam type="float" name="var_library_rmsd" value="1.3873385097010194e-03"/>
@@ -1955,10 +1955,10 @@
 			<UserParam type="float" name="sn_ratio" value="87.490743901185056"/>
 			<UserParam type="float" name="var_log_sn_score" value="4.471533003781592"/>
 			<UserParam type="float" name="var_elution_model_fit_score" value="0.997835606336594"/>
-			<UserParam type="float" name="xx_lda_prelim_score" value="7.443307108085241"/>
+			<UserParam type="float" name="xx_lda_prelim_score" value="7.443307108085245"/>
 			<UserParam type="float" name="var_massdev_score" value="1.348760909139771"/>
 			<UserParam type="float" name="var_massdev_score_weighted" value="1.03245528832373"/>
-			<UserParam type="float" name="main_var_xx_swath_prelim_score" value="3.991863038195171"/>
+			<UserParam type="float" name="main_var_xx_swath_prelim_score" value="3.991863038195172"/>
 			<UserParam type="int" name="missedCleavages" value="0"/>
 			<UserParam type="float" name="PrecursorMZ" value="395.239463487570902"/>
 			<UserParam type="float" name="ms1_area_intensity" value="0.0"/>
@@ -1968,7 +1968,7 @@
 			<UserParam type="int" name="n_matching_ids" value="1"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
 		</feature>
-		<feature id="f_11106716189850669289">
+		<feature id="f_5805590394902791448">
 			<position dim="0">2391.850923986045018</position>
 			<position dim="1">501.795134726820947</position>
 			<intensity>3.6869844e07</intensity>
@@ -1989,7 +1989,7 @@
 				<pt x="2369.20751953125" y="502.346812145720946" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_11106716189850669289_11221884879889731173">
+				<feature id="f_5805590394902791448_11586291247413769442">
 					<position dim="0">2391.850923986045018</position>
 					<position dim="1">501.795134726820947</position>
 					<intensity>2.4193226e07</intensity>
@@ -2007,7 +2007,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.653030693531036"/>
 				</feature>
-				<feature id="f_11106716189850669289_575144564576995072">
+				<feature id="f_5805590394902791448_7061025990090747374">
 					<position dim="0">2391.850923986045018</position>
 					<position dim="1">502.296812145720935</position>
 					<intensity>1.2676618e07</intensity>
@@ -2067,7 +2067,7 @@
 			<UserParam type="int" name="n_matching_ids" value="1"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
 		</feature>
-		<feature id="f_5805590394902791448">
+		<feature id="f_8195437834883133454">
 			<position dim="0">1558.93256273283373</position>
 			<position dim="1">358.174576486337685</position>
 			<intensity>1.2720252e06</intensity>
@@ -2088,7 +2088,7 @@
 				<pt x="1539.383544921875" y="358.559028098937688" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_5805590394902791448_11586291247413769442">
+				<feature id="f_8195437834883133454_3395379003172100421">
 					<position dim="0">1558.93256273283373</position>
 					<position dim="1">358.174576486337685</position>
 					<intensity>8.999089e05</intensity>
@@ -2106,7 +2106,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.646660983562469"/>
 				</feature>
-				<feature id="f_5805590394902791448_7061025990090747374">
+				<feature id="f_8195437834883133454_11630589982317102322">
 					<position dim="0">1558.93256273283373</position>
 					<position dim="1">358.509028098937677</position>
 					<intensity>3.721164e05</intensity>
@@ -2166,7 +2166,7 @@
 			<UserParam type="int" name="n_matching_ids" value="1"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
 		</feature>
-		<feature id="f_8195437834883133454">
+		<feature id="f_1339341489815824759">
 			<position dim="0">2090.165895294910115</position>
 			<position dim="1">421.758354535420949</position>
 			<intensity>1.1562803e07</intensity>
@@ -2187,7 +2187,7 @@
 				<pt x="2053.314453125" y="422.310031954320948" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_8195437834883133454_3395379003172100421">
+				<feature id="f_1339341489815824759_17325731682080510033">
 					<position dim="0">2090.165895294910115</position>
 					<position dim="1">421.758354535420949</position>
 					<intensity>8.218516e06</intensity>
@@ -2205,7 +2205,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.688369810581207"/>
 				</feature>
-				<feature id="f_8195437834883133454_11630589982317102322">
+				<feature id="f_1339341489815824759_13641829453453140763">
 					<position dim="0">2090.165895294910115</position>
 					<position dim="1">422.260031954320937</position>
 					<intensity>3.3442868e06</intensity>
@@ -2265,7 +2265,7 @@
 			<UserParam type="int" name="n_matching_ids" value="1"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
 		</feature>
-		<feature id="f_1339341489815824759">
+		<feature id="f_12388384985798314387">
 			<position dim="0">1696.521615404302793</position>
 			<position dim="1">613.30659575872096</position>
 			<intensity>3.443297e05</intensity>
@@ -2286,7 +2286,7 @@
 				<pt x="1675.191650390625" y="613.858273177620958" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_1339341489815824759_17078574238716611972">
+				<feature id="f_12388384985798314387_15721057298497490036">
 					<position dim="0">1696.521615404302793</position>
 					<position dim="1">613.30659575872096</position>
 					<intensity>3.0936394e05</intensity>
@@ -2304,7 +2304,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.588535189628601"/>
 				</feature>
-				<feature id="f_1339341489815824759_5106727040801878879">
+				<feature id="f_12388384985798314387_2608380305220684729">
 					<position dim="0">1696.521615404302793</position>
 					<position dim="1">613.808273177621004</position>
 					<intensity>3.4965734e04</intensity>
@@ -2338,7 +2338,7 @@
 			<UserParam type="floatList" name="masserror_ppm" value="[-1.0, -1.0]"/>
 			<UserParam type="float" name="var_xcorr_coelution" value="0.0"/>
 			<UserParam type="float" name="var_xcorr_coelution_weighted" value="0.0"/>
-			<UserParam type="float" name="var_xcorr_shape" value="0.926508064873514"/>
+			<UserParam type="float" name="var_xcorr_shape" value="0.926508064873513"/>
 			<UserParam type="float" name="var_xcorr_shape_weighted" value="0.893218486235624"/>
 			<UserParam type="float" name="var_library_corr" value="1.0"/>
 			<UserParam type="float" name="var_library_rmsd" value="0.309917568900298"/>
@@ -2351,7 +2351,7 @@
 			<UserParam type="float" name="sn_ratio" value="57.588270503245631"/>
 			<UserParam type="float" name="var_log_sn_score" value="4.053318909868567"/>
 			<UserParam type="float" name="var_elution_model_fit_score" value="0.884280055761337"/>
-			<UserParam type="float" name="xx_lda_prelim_score" value="6.011045668207526"/>
+			<UserParam type="float" name="xx_lda_prelim_score" value="6.011045668207524"/>
 			<UserParam type="float" name="var_massdev_score" value="0.0"/>
 			<UserParam type="float" name="var_massdev_score_weighted" value="0.0"/>
 			<UserParam type="float" name="main_var_xx_swath_prelim_score" value="3.00423175730867"/>
@@ -2364,7 +2364,7 @@
 			<UserParam type="int" name="n_matching_ids" value="1"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
 		</feature>
-		<feature id="f_12049315334424432437">
+		<feature id="f_8984402899352117479">
 			<position dim="0">2336.464356981365199</position>
 			<position dim="1">464.250362519471025</position>
 			<intensity>1.2670592e08</intensity>
@@ -2385,7 +2385,7 @@
 				<pt x="2308.751708984375" y="464.802039938371024" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_12049315334424432437_9868242461570157420">
+				<feature id="f_8984402899352117479_1621338151966755474">
 					<position dim="0">2336.464356981365199</position>
 					<position dim="1">464.250362519471025</position>
 					<intensity>8.2940824e07</intensity>
@@ -2403,7 +2403,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.655742049217224"/>
 				</feature>
-				<feature id="f_12049315334424432437_16616557306000669869">
+				<feature id="f_8984402899352117479_25974125700937907">
 					<position dim="0">2336.464356981365199</position>
 					<position dim="1">464.752039938371013</position>
 					<intensity>4.37651e07</intensity>
@@ -2464,7 +2464,7 @@
 			<UserParam type="float" name="sn_ratio" value="47.816151822943425"/>
 			<UserParam type="float" name="var_log_sn_score" value="3.867363486666306"/>
 			<UserParam type="float" name="var_elution_model_fit_score" value="0.985544711351395"/>
-			<UserParam type="float" name="xx_lda_prelim_score" value="7.02638959394987"/>
+			<UserParam type="float" name="xx_lda_prelim_score" value="7.026389593949868"/>
 			<UserParam type="float" name="var_massdev_score" value="1.19333451679781"/>
 			<UserParam type="float" name="var_massdev_score_weighted" value="1.036255774194518"/>
 			<UserParam type="float" name="main_var_xx_swath_prelim_score" value="3.63334515655848"/>
