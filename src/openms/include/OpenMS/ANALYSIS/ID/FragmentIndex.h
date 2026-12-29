@@ -1111,6 +1111,11 @@ protected:
     bool precursor_mass_tolerance_unit_ppm_{true};
     float fragment_mz_tolerance_;
     bool fragment_mz_tolerance_unit_ppm_{true};    
+
+    /// The bucket size build() uses for @p num_fragments fragments, a power of two. It changes the speed
+    /// of the search, not its results.
+    size_t computeBucketSize_(size_t num_fragments) const;
+
 private:
 
 

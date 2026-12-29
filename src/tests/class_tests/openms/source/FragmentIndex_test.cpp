@@ -71,6 +71,7 @@ public:
   using FragmentIndex::partition;
   using FragmentIndex::routes;
   using FragmentIndex::buildBin;
+  using FragmentIndex::computeBucketSize_;
 
   Size modificationSlotCount(const std::string& sequence, bool protein_nterm, bool protein_cterm) const
   {
@@ -5401,6 +5402,126 @@ START_SECTION(([EXTRA] fragments on bucket boundaries are matched by query() and
   TEST_EQUAL(boundaries >= 8, true)
   TEST_EQUAL(on_upper_bound >= boundaries, true) // the peak upper_center ends its window on every boundary
   TEST_EQUAL(on_lower_bound > 0, true)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] the bucket size follows the number of fragments and the fragment tolerance in closed searches))
+{
+  FragmentIndex_test fi;
+  Param p = fi.getParameters();
+  p.setValue("fragment:mass_tolerance", 20.0);
+  p.setValue("fragment:mass_tolerance_unit", "ppm");
+  fi.setParameters(p);
+  TEST_EQUAL(fi.computeBucketSize_(0), 4096)
+  TEST_EQUAL(fi.computeBucketSize_(37'000'000), 4096)
+  TEST_EQUAL(fi.computeBucketSize_(119'000'000), 8192)
+  TEST_EQUAL(fi.computeBucketSize_(160'000'000), 8192)
+  TEST_EQUAL(fi.computeBucketSize_(205'000'000), 16384)
+  TEST_EQUAL(fi.computeBucketSize_(2'900'000'000), 131072)
+  TEST_EQUAL(fi.computeBucketSize_(17'200'000'000), 1048576)
+
+  p.setValue("fragment:mass_tolerance", 0.0);
+  fi.setParameters(p);
+  TEST_EQUAL(fi.computeBucketSize_(17'200'000'000), 4096)
+
+  p.setValue("fragment:mass_tolerance", 0.5);
+  p.setValue("fragment:mass_tolerance_unit", "Da");
+  fi.setParameters(p);
+  TEST_EQUAL(fi.computeBucketSize_(155'000'000), 65536)
+  TEST_EQUAL(fi.computeBucketSize_(191'000'000), 65536)
+
+  // peptide-mass mode and open search
+  Param low_memory = p;
+  low_memory.setValue("low_memory", "true");
+  low_memory.setValue("peptide:enzyme_specificity", "none");
+  fi.setParameters(low_memory);
+  TEST_TRUE(fi.isPeptideMassMode())
+  TEST_EQUAL(fi.computeBucketSize_(191'000'000), 4096)
+  p.setValue("precursor:mass_tolerance_upper", 500.0);
+  p.setValue("precursor:mass_tolerance_unit", "Da");
+  fi.setParameters(p);
+  TEST_EQUAL(fi.computeBucketSize_(191'000'000), 4096)
+}
+END_SECTION
+
+// The hits of querySpectrum() are those of a plain loop over all fragments, for every bucket size.
+START_SECTION(([EXTRA] querySpectrum() finds the same hits with small and with large buckets))
+{
+  std::mt19937 rng(1);
+  std::string protein;
+  for (int i = 0; i < 600; ++i) protein += "ACDEFGHIKLMNPQRSTVWY"[rng() % 20];
+  const std::vector<FASTAFile::FASTAEntry> entries {{"P1", "", protein}};
+
+  FragmentIndex_test fi;
+  Param p = fi.getParameters();
+  p.setValue("precursor:min_charge", 1);
+  p.setValue("peptide:enzyme_specificity", "none");
+  p.setValue("peptide:min_size", 7);
+  p.setValue("peptide:max_size", 40);
+  p.setValue("peptide:min_mass", 0);
+  p.setValue("peptide:max_mass", 50000);
+  p.setValue("precursor:mass_tolerance_lower", 0.01);
+  p.setValue("precursor:mass_tolerance_upper", 0.01);
+  p.setValue("precursor:mass_tolerance_unit", "Da");
+  p.setValue("precursor:isotope_error_min", 0);
+  p.setValue("precursor:isotope_error_max", 0);
+  p.setValue("fragment:mass_tolerance_unit", "Da");
+  p.setValue("fragment:min_matched_ions", 1);
+  p.setValue("scoring:max_candidates_per_spectrum", 1000000); // no candidate cap
+  p.setValue("modifications:variable", std::vector<std::string> {});
+  p.setValue("modifications:fixed", std::vector<std::string> {});
+
+  // Tolerances no search uses at build() give a small index large buckets; the spectra are searched with 0.5 Da.
+  const float tol = 0.5f;
+  for (const auto& [build_tolerance, bucketsize] : std::vector<std::pair<double, size_t>> {{tol, 4096}, {4e3, 16384}, {2e5, 131072}})
+  {
+    p.setValue("fragment:mass_tolerance", build_tolerance);
+    fi.setParameters(p);
+    fi.build(entries);
+    TEST_EQUAL(fi.getBucketSize(), bucketsize)
+    TEST_EQUAL(fi.getBucketMinMz().size() > 1, true)
+    TEST_TRUE(fi.fragmentsSorted())
+    p.setValue("fragment:mass_tolerance", tol);
+    fi.setParameters(p);
+
+    bool hits_ok = true;
+    const size_t num_peptides = fi.getPeptides().size();
+    for (size_t i = 1; i <= num_peptides; i += 1 + i / 4)
+    {
+      // the fragments of a peptide as spectrum, from the heaviest peptide down: the heaviest ones are the last
+      // entries of their buckets, and many buckets hold only lighter ones
+      const size_t peptide = num_peptides - i;
+      const float precursor_mz = fi.getPeptides()[peptide].precursor_mz_;
+      MSSpectrum spectrum;
+      spectrum.setMSLevel(2);
+      Precursor precursor;
+      precursor.setCharge(1);
+      precursor.setMZ(precursor_mz);
+      spectrum.setPrecursors({precursor});
+      for (const auto& f : fi.getFragments())
+      {
+        if (f.peptide_idx_ == peptide) spectrum.emplace_back(f.fragment_mz_, 1.0f);
+      }
+      spectrum.sortByPosition();
+
+      const auto [first, last] = fi.getPeptidesInMassWindow(precursor_mz, {-0.01f, 0.01f});
+      std::map<size_t, size_t> expected, got;
+      for (const auto& f : fi.getFragments())
+      {
+        if (f.peptide_idx_ < first || f.peptide_idx_ >= last) continue;
+        for (const Peak1D& peak : spectrum)
+        {
+          const float mz = peak.getMZ();
+          if (f.fragment_mz_ >= mz - tol && f.fragment_mz_ <= mz + tol) ++expected[f.peptide_idx_];
+        }
+      }
+      FragmentIndex::SpectrumMatchesTopN sms;
+      fi.querySpectrum(spectrum, sms);
+      for (const auto& hit : sms.hits_) got[hit.peptide_idx_] += hit.num_matched_;
+      hits_ok &= (got == expected && got.count(peptide) == 1);
+    }
+    TEST_TRUE(hits_ok)
+  }
 }
 END_SECTION
 
