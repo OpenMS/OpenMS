@@ -19,8 +19,6 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
-#include <numeric>
-#include <random>
 #include <unordered_map>
 #include <chrono>
 #include <filesystem>
@@ -28,10 +26,6 @@
 #include <iterator>
 #include <optional>
 #include <sstream>
-
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 namespace OpenMS::OpenDIA
 {
@@ -63,6 +57,10 @@ namespace OpenMS::OpenDIA
       std::vector<AnalysisLibrary::Fragment> fragments;
       std::vector<std::uint32_t> annotations;
       std::vector<std::uint64_t> offset(lib.precursors.size() + 1, 0);
+      std::size_t total = lib.fragments.size();
+      for (const auto& e : extra) total += e.size();
+      fragments.reserve(total);
+      annotations.reserve(total);
       for (std::uint32_t i = 0; i < lib.precursors.size(); ++i)
       {
         fragments.insert(fragments.end(), lib.fragments.begin() + lib.fragment_offset[i], lib.fragments.begin() + lib.fragment_offset[i + 1]);
@@ -261,8 +259,7 @@ namespace OpenMS::OpenDIA
       throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "FASTA library fragments must be at least 5 (calibration)",
                                     std::to_string(f.count));
     fs::create_directories(to_path(options.cache_dir));
-    std::error_code cache_error;
-    const fs::path cache_dir = fs::weakly_canonical(to_path(options.cache_dir), cache_error);
+    const fs::path cache_dir = canonicalCache(options);
     for (const auto& run : runs)
     {
       // The cache files would change the run key on every build, so a run directory cannot hold the cache itself.
@@ -403,9 +400,7 @@ namespace OpenMS::OpenDIA
         // Per pair the largest stage-1 score of target and decoy over the runs that calibrated (retry panel).
         std::vector<double> stage1_best(pairs, 0.0);
         // Learned survey: one row per run and precursor with a stage-2 peak.
-        std::vector<double> pair_mass(pairs, 0.0);
-        for (std::size_t i = 0; i < lib.precursors.size(); ++i)
-          if (!lib.precursors[i].decoy) pair_mass[pair_of[i]] = (lib.precursors[i].mz - 1.007276) * lib.precursors[i].charge;
+        const std::vector<double> pair_mass = SurveyModel::pairMasses(lib, pair_of, pairs);
         std::vector<std::uint32_t> learn_precursor;
         std::vector<float> learn_x, learn_s1;
         std::ofstream features;

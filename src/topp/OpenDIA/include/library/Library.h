@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -289,7 +290,7 @@ namespace OpenMS::OpenDIA
     void reset() override;
 
   private:
-    std::unordered_map<std::string, std::uint32_t> seen_;
+    std::unordered_set<std::string> seen_;  ///< Precursors that have their compound.
   };
 
   /// Stream @p library into @p visitor in its fragment order (each fragment with the compound of its precursor).

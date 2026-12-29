@@ -6,6 +6,8 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 
+#include "TestHelpers.h"
+
 #include <ipf/CrossRun.h>
 #include <ipf/RunInference.h>
 
@@ -20,15 +22,8 @@ using namespace OpenMS::OpenDIA::IPF;
 
 namespace
 {
-  void require(bool condition, const std::string& message)
-  {
-    if (!condition) throw std::runtime_error(message);
-  }
-  double normal(std::mt19937& rng)
-  {
-    const double u = (rng() + 0.5) / 4294967296.0, v = (rng() + 0.5) / 4294967296.0;
-    return std::sqrt(-2.0 * std::log(u)) * std::cos(6.283185307179586 * v);
-  }
+  using OpenMS::OpenDIA::Test::normal;
+  using OpenMS::OpenDIA::Test::require;
 }
 
 int main()

@@ -46,6 +46,7 @@ add_library(OpenDIA_impl STATIC
   source/results/Quantification.cpp
   source/results/QpxExport.cpp
   source/results/ReportExport.cpp
+  source/results/StagedFiles.cpp
   source/ipf/Inference.cpp
   source/ipf/Peptidoforms.cpp
   source/ipf/RunInference.cpp
@@ -53,11 +54,19 @@ add_library(OpenDIA_impl STATIC
   source/ipf/Report.cpp
   source/extraction/IonGrid.cpp
   source/io/PeakMapExport.cpp
+  include/common/CompetitionQ.h
+  include/common/IonMobility.h
+  include/common/Median.h
+  include/common/ParallelError.h
+  include/common/PyProphet.h
+  include/common/Random.h
+  include/common/ResidueLetters.h
   include/results/Annotations.h
   include/results/EntityInference.h
   include/results/Quantification.h
   include/results/QpxExport.h
   include/results/ReportExport.h
+  include/results/StagedFiles.h
   include/io/PeakMapExport.h
   include/ipf/Inference.h
   include/ipf/Peptidoforms.h

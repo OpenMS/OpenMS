@@ -8,6 +8,7 @@
 
 #include <ipf/RunInference.h>
 
+#include <common/Median.h>
 #include <extraction/IonGrid.h>
 #include <ipf/CrossRun.h>
 #include <ipf/Inference.h>
@@ -18,7 +19,6 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
-#include <numeric>
 #include <unordered_map>
 
 namespace OpenMS::OpenDIA::IPF
@@ -40,16 +40,6 @@ namespace OpenMS::OpenDIA::IPF
       return h;
     }
 
-    double median(std::vector<double> v)
-    {
-      if (v.empty()) return 0.0;
-      const std::size_t m = v.size() / 2;
-      std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(m), v.end());
-      if (v.size() % 2) return v[m];
-      const double hi = v[m];
-      return 0.5 * (*std::max_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(m)) + hi);
-    }
-
     /// Role of an extracted ion of one window.
     enum class Role : std::uint8_t { DETECTION, SITE, NULL_ION };
 
@@ -60,6 +50,20 @@ namespace OpenMS::OpenDIA::IPF
       IsomerClass cls;
       std::vector<double> null_mz;
     };
+
+    /// Best scored window per precursor (ties: the first); UINT32_MAX without one.
+    std::vector<std::uint32_t> bestWindows(std::size_t precursors, const RunResult& result)
+    {
+      std::vector<std::uint32_t> best(precursors, UINT32_MAX);
+      for (std::uint32_t i = 0; i < result.windows.size(); ++i)
+      {
+        const RunWindow& w = result.windows[i];
+        if (w.score == CrossFitScorer::NOT_KEPT || !std::isfinite(w.score)) continue;
+        auto& b = best[w.precursor];
+        if (b == UINT32_MAX || w.score > result.windows[b].score) b = i;
+      }
+      return best;
+    }
   }
 
   double libraryRT(const RTMap& map, double run_rt, double lo, double hi)
@@ -76,14 +80,7 @@ namespace OpenMS::OpenDIA::IPF
   std::vector<double> peakGroupPEPs(const AnalysisLibrary& library, const RunResult& result, std::size_t* rejected_transfers)
   {
     const std::size_t np = library.precursors.size();
-    std::vector<std::uint32_t> best(np, UINT32_MAX);
-    for (std::uint32_t i = 0; i < result.windows.size(); ++i)
-    {
-      const RunWindow& w = result.windows[i];
-      if (w.score == CrossFitScorer::NOT_KEPT || !std::isfinite(w.score)) continue;
-      auto& b = best[w.precursor];
-      if (b == UINT32_MAX || w.score > result.windows[b].score) b = i;
-    }
+    const std::vector<std::uint32_t> best = bestWindows(np, result);
     // Targets of the cross-run RT pass (transfers) and their decoy partners were scored in that pass: a fit of their own.
     std::vector<std::uint8_t> group(np, 0);  // 1: a transfer or its decoy partner
     for (std::uint32_t t = 0; t < np && t < result.transferred.size(); ++t)
@@ -130,14 +127,7 @@ namespace OpenMS::OpenDIA::IPF
     // not inferred, so they cannot give a peptidoform or donate ion evidence to other runs).
     std::size_t rejected_transfers = 0;
     const std::vector<double> pg_pep_of = peakGroupPEPs(library, result, &rejected_transfers);
-    std::vector<std::uint32_t> best(np, UINT32_MAX);
-    for (std::uint32_t i = 0; i < result.windows.size(); ++i)
-    {
-      const RunWindow& w = result.windows[i];
-      if (w.score == CrossFitScorer::NOT_KEPT || !std::isfinite(w.score)) continue;
-      auto& b = best[w.precursor];
-      if (b == UINT32_MAX || w.score > result.windows[b].score) b = i;
-    }
+    const std::vector<std::uint32_t> best = bestWindows(np, result);
 
     // 2. Gate and isomer classes.
     std::unordered_map<std::string, std::uint32_t> class_index;
@@ -311,9 +301,8 @@ namespace OpenMS::OpenDIA::IPF
         row_ion.push_back(ion_role[i].second);
       }
     }
-    const std::vector<bool> train(labels.size(), true);
     const std::vector<double> scores = labels.empty() ? std::vector<double>{} :
-      crossFitIonScores(features, labels, train, folds, options.folds, options.l2);
+      crossFitIonScores(features, labels, folds, options.folds, options.l2);
     std::vector<double> site_scores, null_scores;
     std::vector<std::size_t> site_rows;
     for (std::size_t r = 0; r < labels.size(); ++r)

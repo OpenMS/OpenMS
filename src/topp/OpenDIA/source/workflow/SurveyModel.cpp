@@ -145,6 +145,14 @@ namespace OpenMS::OpenDIA::SurveyModel
     return b;
   }
 
+  std::vector<double> pairMasses(const AnalysisLibrary& lib, const std::vector<std::size_t>& pair_of, std::size_t pairs)
+  {
+    std::vector<double> mass(pairs, 0.0);
+    for (std::size_t i = 0; i < lib.precursors.size(); ++i)
+      if (!lib.precursors[i].decoy) mass[pair_of[i]] = (lib.precursors[i].mz - 1.007276) * lib.precursors[i].charge;
+    return mass;
+  }
+
   std::vector<double> pairQ(const std::vector<double>& target, const std::vector<double>& decoy)
   {
     const std::size_t n = target.size();

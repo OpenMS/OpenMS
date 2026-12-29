@@ -43,8 +43,6 @@ namespace OpenMS::OpenDIA::Preparation
       bool predict_ccs = true;
     };
 
-    /// Construct using default models and inference settings.
-    AssayPredictor();
     /** @brief Construct a predictor.
         @param[in] config Model paths and inference settings.
         @throws Exception::Precondition if ONNX support is unavailable.
