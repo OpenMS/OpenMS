@@ -154,209 +154,79 @@ protected:
     bool use_ppm_tolerance_;
     double ppm_tolerance_;
 
-    /// Computes the convolution of the raw data at position x and the gaussian kernel
+    /// Computes the convolution over complete observed segments inside the Gaussian cutoff.
     template <typename InputPeakIterator>
-    double integrate_(InputPeakIterator x /* mz */, InputPeakIterator y /* int */, InputPeakIterator first, InputPeakIterator last)
+    double integrate_(InputPeakIterator x, InputPeakIterator y, InputPeakIterator first, InputPeakIterator last)
     {
-      double v = 0.;
-      // norm the gaussian kernel area to one
-      double norm = 0.;
-      Size middle = coeffs_.size();
+      double weighted_signal = 0.0;
+      double normalization = 0.0;
+      const Size count = coeffs_.size();
+      const double radius = count * spacing_;
+      const double start_pos = *x - radius;
+      const double end_pos = *x + radius;
 
-      double start_pos = (( (*x) - (middle * spacing_)) > (*first)) ? ((*x) - (middle * spacing_)) : (*first);
-      double end_pos = (( (*x) + (middle * spacing_)) < (*(last - 1))) ? ((*x) + (middle * spacing_)) : (*(last - 1));
-
-      InputPeakIterator help_x = x;
-      InputPeakIterator help_y = y;
-#ifdef DEBUG_FILTERING
-
-      std::cout << "integrate from middle to start_pos " << *help_x << " until " << start_pos << std::endl;
-#endif
-
-      //integrate from middle to start_pos
-      while ((help_x != first) && (*(help_x - 1) > start_pos))
+      const auto kernel_weight = [&](double distance, double table_position)
       {
-        // search for the corresponding datapoint of help in the gaussian (take the left most adjacent point)
-        double distance_in_gaussian = fabs(*x - *help_x);
-        Size left_position = (Size)floor(distance_in_gaussian / spacing_);
-
-        // search for the true left adjacent data point (because of rounding errors)
-        for (int j = 0; ((j < 3) &&  (distance(first, help_x - j) >= 0)); ++j)
+        Size left = static_cast<Size>(table_position);
+        // Division can round onto a knot whose stored position is above distance.
+        if (left > 0 && left * spacing_ > distance)
         {
-          if (((left_position - j) * spacing_ <= distance_in_gaussian) && ((left_position - j + 1) * spacing_ >= distance_in_gaussian))
-          {
-            left_position -= j;
-            break;
-          }
-
-          if (((left_position + j) * spacing_ < distance_in_gaussian) && ((left_position + j + 1) * spacing_ < distance_in_gaussian))
-          {
-            left_position += j;
-            break;
-          }
+          --left;
         }
 
-        // interpolate between the left and right data points in the gaussian to get the true value at position distance_in_gaussian
-        Size right_position = left_position + 1;
-        double d = fabs((left_position * spacing_) - distance_in_gaussian) / spacing_;
-        // check if the right data point in the gaussian exists
-        double coeffs_right = (right_position < middle) ? (1 - d) * coeffs_[left_position] + d * coeffs_[right_position]
-                                  : coeffs_[left_position];
-#ifdef DEBUG_FILTERING
-
-        std::cout << "distance_in_gaussian " << distance_in_gaussian << std::endl;
-        std::cout << " right_position " << right_position << std::endl;
-        std::cout << " left_position " << left_position << std::endl;
-        std::cout << "coeffs_ at left_position "  <<  coeffs_[left_position] << std::endl;
-        std::cout << "coeffs_ at right_position "  <<  coeffs_[right_position] << std::endl;
-        std::cout << "interpolated value left " << coeffs_right << std::endl;
-#endif
-
-
-        // search for the corresponding datapoint for (help-1) in the gaussian (take the left most adjacent point)
-        distance_in_gaussian = fabs((*x) - (*(help_x - 1)));
-        left_position = (Size)floor(distance_in_gaussian / spacing_);
-
-        // search for the true left adjacent data point (because of rounding errors)
-        for (UInt j = 0; ((j < 3) && (distance(first, help_x - j) >= 0)); ++j)
+        if (left + 1 == count)
         {
-          if (((left_position - j) * spacing_ <= distance_in_gaussian) && ((left_position - j + 1) * spacing_ >= distance_in_gaussian))
-          {
-            left_position -= j;
-            break;
-          }
-
-          if (((left_position + j) * spacing_ < distance_in_gaussian) && ((left_position + j + 1) * spacing_ < distance_in_gaussian))
-          {
-            left_position += j;
-            break;
-          }
+          return coeffs_[left];
         }
+        const double fraction = std::fabs(left * spacing_ - distance) / spacing_;
+        return (1 - fraction) * coeffs_[left] + fraction * coeffs_[left + 1];
+      };
 
-        // start the interpolation for the true value in the gaussian
-        right_position = left_position + 1;
-        d = fabs((left_position * spacing_) - distance_in_gaussian) / spacing_;
-        double coeffs_left = (right_position < middle) ? (1 - d) * coeffs_[left_position] + d * coeffs_[right_position]
-                                 : coeffs_[left_position];
-#ifdef DEBUG_FILTERING
-
-        std::cout << " help_x-1 " << *(help_x - 1) << " distance_in_gaussian " << distance_in_gaussian << std::endl;
-        std::cout << " right_position " << right_position << std::endl;
-        std::cout << " left_position " << left_position << std::endl;
-        std::cout << "coeffs_ at left_position " <<  coeffs_[left_position] << std::endl;
-        std::cout << "coeffs_ at right_position " <<   coeffs_[right_position] << std::endl;
-        std::cout << "interpolated value right " << coeffs_left << std::endl;
-
-        std::cout << " intensity " << fabs(*(help_x - 1) - (*help_x)) / 2. << " * " << *(help_y - 1) << " * " << coeffs_left << " + " << *help_y << "* " << coeffs_right
-                  << std::endl;
-#endif
-
-
-        norm += fabs((*(help_x - 1)) - (*help_x)) / 2. * (coeffs_left + coeffs_right);
-
-        v += fabs((*(help_x - 1)) - (*help_x)) / 2. * (*(help_y - 1) * coeffs_left + (*help_y) * coeffs_right);
-        --help_x;
-        --help_y;
-      }
-
-
-      //integrate from middle to end_pos
-      help_x = x;
-      help_y = y;
-#ifdef DEBUG_FILTERING
-
-      std::cout << "integrate from middle to endpos " << *help_x << " until " << end_pos << std::endl;
-#endif
-
-      while ((help_x != (last - 1)) && (*(help_x + 1) < end_pos))
+      auto add_interval = [&](InputPeakIterator inner_x, InputPeakIterator inner_y,
+                              InputPeakIterator outer_x, InputPeakIterator outer_y)
       {
-        // search for the corresponding datapoint for help in the gaussian (take the left most adjacent point)
-        double distance_in_gaussian = fabs((*x) - (*help_x));
-        int left_position = (UInt)floor(distance_in_gaussian / spacing_);
-
-        // search for the true left adjacent data point (because of rounding errors)
-        for (int j = 0; ((j < 3) && (distance(help_x + j, last - 1) >= 0)); ++j)
+        const double outer_distance = std::fabs(*x - *outer_x);
+        const double table_position = outer_distance / spacing_;
+        if (!(outer_distance < radius && table_position < count))
         {
-          if (((left_position - j) * spacing_ <= distance_in_gaussian) && ((left_position - j + 1) * spacing_ >= distance_in_gaussian))
-          {
-            left_position -= j;
-            break;
-          }
-
-          if (((left_position + j) * spacing_ < distance_in_gaussian) && ((left_position + j + 1) * spacing_ < distance_in_gaussian))
-          {
-            left_position += j;
-            break;
-          }
+          return false;
         }
-        // start the interpolation for the true value in the gaussian
-        Size right_position = left_position + 1;
-        double d = fabs((left_position * spacing_) - distance_in_gaussian) / spacing_;
-        double coeffs_left = (right_position < middle) ? (1 - d) * coeffs_[left_position] + d * coeffs_[right_position]
-                                 : coeffs_[left_position];
+        const double outer_weight = kernel_weight(outer_distance, table_position);
+        const double inner_distance = std::fabs(*x - *inner_x);
+        const double inner_weight = kernel_weight(inner_distance, inner_distance / spacing_);
+        const double half_width = std::fabs(*inner_x - *outer_x) / 2.0;
+        normalization += half_width * (inner_weight + outer_weight);
+        weighted_signal += half_width * (*inner_y * inner_weight + *outer_y * outer_weight);
+        return true;
+      };
 
-#ifdef DEBUG_FILTERING
-
-        std::cout << " help " << *help_x << " distance_in_gaussian " << distance_in_gaussian << std::endl;
-        std::cout << " left_position " << left_position << std::endl;
-        std::cout << "coeffs_ at right_position " <<  coeffs_[left_position] << std::endl;
-        std::cout << "coeffs_ at left_position " <<  coeffs_[right_position] << std::endl;
-        std::cout << "interpolated value left " << coeffs_left << std::endl;
-#endif
-
-        // search for the corresponding datapoint for (help+1) in the gaussian (take the left most adjacent point)
-        distance_in_gaussian = fabs((*x) - (*(help_x + 1)));
-        left_position = (UInt)floor(distance_in_gaussian / spacing_);
-
-        // search for the true left adjacent data point (because of rounding errors)
-        for (int j = 0; ((j < 3) && (distance(help_x + j, last - 1) >= 0)); ++j)
+      // The iterator bounds include measured acquisition endpoints. The separate
+      // coordinate checks keep the Gaussian cutoff strict.
+      auto sample = x;
+      auto intensity = y;
+      while (sample != first && *(sample - 1) > start_pos)
+      {
+        if (!add_interval(sample, intensity, sample - 1, intensity - 1))
         {
-          if (((left_position - j) * spacing_ <= distance_in_gaussian) && ((left_position - j + 1) * spacing_ >= distance_in_gaussian))
-          {
-            left_position -= j;
-            break;
-          }
-
-          if (((left_position + j) * spacing_ < distance_in_gaussian) && ((left_position + j + 1) * spacing_ < distance_in_gaussian))
-          {
-            left_position += j;
-            break;
-          }
+          break;
         }
-
-        // start the interpolation for the true value in the gaussian
-        right_position = left_position + 1;
-        d = fabs((left_position * spacing_) - distance_in_gaussian) / spacing_;
-        double coeffs_right = (right_position < middle) ? (1 - d) * coeffs_[left_position] + d * coeffs_[right_position]
-                                  : coeffs_[left_position];
-#ifdef DEBUG_FILTERING
-
-        std::cout << " (help + 1) " << *(help_x + 1) << " distance_in_gaussian " << distance_in_gaussian << std::endl;
-        std::cout << " left_position " << left_position << std::endl;
-        std::cout << "coeffs_ at right_position " <<   coeffs_[left_position] << std::endl;
-        std::cout << "coeffs_ at left_position " <<  coeffs_[right_position] << std::endl;
-        std::cout << "interpolated value right " << coeffs_right << std::endl;
-
-        std::cout << " intensity " <<  fabs(*help_x - *(help_x + 1)) / 2.
-                  << " * " << *help_y << " * " << coeffs_left << " + " << *(help_y + 1)
-                  << "* " << coeffs_right
-                  << std::endl;
-#endif
-        norm += fabs((*help_x) - (*(help_x + 1)) ) / 2. * (coeffs_left + coeffs_right);
-
-        v += fabs((*help_x) - (*(help_x + 1)) ) / 2. * ((*help_y) * coeffs_left + (*(help_y + 1)) * coeffs_right);
-        ++help_x;
-        ++help_y;
+        --sample;
+        --intensity;
       }
 
-      if (v > 0)
+      sample = x;
+      intensity = y;
+      while (sample != last - 1 && *(sample + 1) < end_pos)
       {
-        return v / norm;
+        if (!add_interval(sample, intensity, sample + 1, intensity + 1))
+        {
+          break;
+        }
+        ++sample;
+        ++intensity;
       }
-      else
-      {
-        return 0;
-      }
+
+      return weighted_signal > 0.0 ? weighted_signal / normalization : 0.0;
     }
 
   };
