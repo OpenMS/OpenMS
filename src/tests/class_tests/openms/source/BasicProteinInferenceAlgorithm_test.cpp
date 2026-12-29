@@ -9,14 +9,19 @@
 #include <OpenMS/CONCEPT/ClassTest.h>
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/ANALYSIS/ID/BasicProteinInferenceAlgorithm.h>
+#include <OpenMS/ANALYSIS/ID/FalseDiscoveryRate.h>
 #include <OpenMS/FORMAT/IdXMLFile.h>
 #include <OpenMS/test_config.h>
 #include <OpenMS/FORMAT/ConsensusXMLFile.h>
+#include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/METADATA/PeptideEvidence.h>
 
 #include <algorithm>
+#include <limits>
+#include <map>
+#include <set>
 
 using namespace OpenMS;
 using namespace std;
@@ -319,6 +324,215 @@ START_TEST(BasicProteinInferenceAlgorithm, "$Id$")
         TEST_NOT_EQUAL(run.getScoreType(), "q-value") // the proteins have new scores
         TEST_EQUAL(run.getMetaValue(Constants::UserParam::PROTEIN_GROUP_SCORE_THRESHOLD_TYPE, "").toString(), "q-value")
       }
+    }
+    END_SECTION
+
+    START_SECTION([EXTRA] peptides of target and decoy proteins are evidence for the target proteins only)
+    {
+      // T1 and the unrelated decoy DECOY_T2 share a short peptide. DECOY_T3 shares one with T3 and has a peptide of its own.
+      // The PSM of T6 and DECOY_T6 has no usable target/decoy annotation: it is evidence for both.
+      const std::vector<std::string> accessions = {"T1", "DECOY_T2", "T3", "DECOY_T3", "T4", "T5", "T6", "DECOY_T6"};
+      vector<ProteinIdentification> prots(1);
+      prots[0].setIdentifier("run");
+      for (const std::string& accession : accessions)
+      {
+        ProteinHit protein(0.0, 0, accession, "");
+        protein.setTargetDecoyType(accession.starts_with("DECOY_") ? ProteinHit::TargetDecoyType::DECOY : ProteinHit::TargetDecoyType::TARGET);
+        prots[0].insertHit(protein);
+      }
+      PeptideIdentificationList peps;
+      auto add_psm = [&peps](const std::string& sequence, double pep, const std::string& target_decoy, const std::vector<std::string>& accessions)
+      {
+        PeptideHit hit(pep, 1, 2, AASequence::fromString(sequence));
+        hit.setMetaValue("target_decoy", target_decoy);
+        for (const auto& accession : accessions) hit.addPeptideEvidence(PeptideEvidence(accession));
+        PeptideIdentification id;
+        id.setIdentifier("run");
+        id.setScoreType("Posterior Error Probability");
+        id.setHigherScoreBetter(false);
+        id.setHits({hit});
+        peps.push_back(id);
+      };
+      add_psm("PEPTLK", 0.1, "target+decoy", {"T1", "DECOY_T2"});
+      add_psm("PEPTVK", 0.2, "target+decoy", {"T3", "DECOY_T3"});
+      add_psm("PEPTIDEDECK", 0.4, "decoy", {"DECOY_T3"});
+      add_psm("PEPTIDESHAREDK", 0.3, "target", {"T4", "T5"});
+      add_psm("PEPTIDEK", 0.5, "", {"T6", "DECOY_T6"});
+
+      const double inf = std::numeric_limits<double>::infinity();
+      auto check = [&](const ProteinIdentification& run, const PeptideIdentificationList& ids, bool keep_unmatched)
+      {
+        std::map<std::string, std::pair<double, int>> result; // score and number of peptides
+        for (const ProteinHit& hit : run.getHits())
+        {
+          result[hit.getAccession()] = {hit.getScore(), int(hit.getMetaValue("nr_found_peptides"))};
+        }
+        TEST_EQUAL(result.size(), keep_unmatched ? 8 : 7)
+        TEST_REAL_SIMILAR(result["T1"].first, 0.9)
+        TEST_REAL_SIMILAR(result["T3"].first, 0.8)
+        TEST_REAL_SIMILAR(result["DECOY_T3"].first, 0.6)
+        TEST_REAL_SIMILAR(result["T4"].first, 0.7)
+        TEST_REAL_SIMILAR(result["T5"].first, 0.7)
+        TEST_REAL_SIMILAR(result["T6"].first, 0.5)
+        TEST_REAL_SIMILAR(result["DECOY_T6"].first, 0.5)
+        TEST_EQUAL(result["DECOY_T3"].second, 1)
+        TEST_EQUAL(result.contains("DECOY_T2"), keep_unmatched)
+        if (keep_unmatched) // the worst score, whatever the aggregation method starts from
+        {
+          TEST_EQUAL(result["DECOY_T2"].first, -inf)
+          TEST_EQUAL(result["DECOY_T2"].second, 0)
+        }
+
+        // the groups agree with the scores: no decoy is in the group of the target it shares a peptide with
+        std::map<std::string, double> groups;
+        for (const auto& group : run.getIndistinguishableProteins())
+        {
+          groups[ListUtils::concatenate(group.accessions, ",")] = group.probability;
+        }
+        TEST_TRUE(groups.contains("T1"))
+        TEST_REAL_SIMILAR(groups["T1"], 0.9)
+        TEST_TRUE(groups.contains("T3"))
+        TEST_REAL_SIMILAR(groups["T3"], 0.8)
+
+        const bool all_psms_kept = ids.size() == 5 && std::all_of(ids.begin(), ids.end(), [](const PeptideIdentification& id) { return id.getHits().size() == 1; });
+        TEST_TRUE(all_psms_kept)
+        if (!all_psms_kept) return;
+        TEST_TRUE(ids[0].getHits()[0].extractProteinAccessionsSet() == std::set<std::string>{"T1"})
+        TEST_TRUE(ids[1].getHits()[0].extractProteinAccessionsSet() == std::set<std::string>{"T3"})
+        TEST_TRUE(ids[2].getHits()[0].extractProteinAccessionsSet() == std::set<std::string>{"DECOY_T3"})
+        TEST_EQUAL(ids[3].getHits()[0].extractProteinAccessionsSet().size(), 2)
+        TEST_EQUAL(ids[4].getHits()[0].extractProteinAccessionsSet().size(), 2)
+        // it stays what it is: a peptide of both databases
+        TEST_EQUAL(ids[0].getHits()[0].getMetaValue("target_decoy"), "target+decoy")
+      };
+
+      for (const std::string method : {"best", "product", "sum"})
+      {
+        for (int min_peptides : {0, 1})
+        {
+          BasicProteinInferenceAlgorithm bpia;
+          Param p = bpia.getParameters();
+          p.setValue("score_aggregation_method", method);
+          p.setValue("min_peptides_per_protein", min_peptides);
+          bpia.setParameters(p);
+
+          vector<ProteinIdentification> runs = prots;
+          PeptideIdentificationList ids = peps;
+          bpia.run(ids, runs);
+          check(runs[0], ids, min_peptides == 0);
+
+          runs = prots;
+          ids = peps;
+          bpia.run(ids, runs[0]);
+          check(runs[0], ids, min_peptides == 0);
+
+          ConsensusMap cmap;
+          cmap.setProteinIdentifications(prots);
+          cmap.setUnassignedPeptideIdentifications(peps);
+          bpia.run(cmap, cmap.getProteinIdentifications()[0], true);
+          check(cmap.getProteinIdentifications()[0], cmap.getUnassignedPeptideIdentifications(), min_peptides == 0);
+        }
+      }
+
+      // The run of a ConsensusMap keeps its previous groups. They must not refer to the decoy protein that was removed
+      // (consensusXML could not be stored otherwise).
+      for (const std::string regroup : {"false", "true"})
+      {
+        BasicProteinInferenceAlgorithm bpia;
+        Param p = bpia.getParameters();
+        p.setValue("annotate_indistinguishable_groups", regroup);
+        bpia.setParameters(p);
+        ConsensusMap cmap;
+        cmap.setProteinIdentifications(prots);
+        cmap.setUnassignedPeptideIdentifications(peps);
+        ProteinIdentification& run = cmap.getProteinIdentifications()[0];
+        ProteinIdentification::ProteinGroup mixed, decoy_only;
+        mixed.accessions = {"DECOY_T2", "T1"};
+        decoy_only.accessions = {"DECOY_T2"};
+        run.getIndistinguishableProteins() = {mixed, decoy_only};
+        run.getProteinGroups() = {mixed, decoy_only};
+        bpia.run(cmap, run, true);
+        for (const auto* groups : {&run.getIndistinguishableProteins(), &run.getProteinGroups()})
+        {
+          TEST_FALSE(groups->empty())
+          TEST_TRUE(std::none_of(groups->begin(), groups->end(), [](const auto& group) {
+            return group.accessions.empty() || std::find(group.accessions.begin(), group.accessions.end(), "DECOY_T2") != group.accessions.end(); }))
+          TEST_TRUE(std::any_of(groups->begin(), groups->end(), [](const auto& group) { return group.accessions == std::vector<std::string>{"T1"}; }))
+        }
+        std::string out_file;
+        NEW_TMP_FILE_EXT(out_file, ".consensusXML")
+        FileHandler().storeConsensusFeatures(out_file, cmap, {FileTypes::CONSENSUSXML});
+      }
+
+      // the peptide of T3 stays with T3 also if DECOY_T3 has a better peptide of its own
+      peps[2].getHits()[0].setScore(0.01);
+      BasicProteinInferenceAlgorithm bpia;
+      Param p = bpia.getParameters();
+      p.setValue("greedy_group_resolution", "true");
+      bpia.setParameters(p);
+      bpia.run(peps, prots);
+      TEST_TRUE(peps[1].getHits()[0].extractProteinAccessionsSet() == std::set<std::string>{"T3"})
+      TEST_TRUE(std::any_of(prots[0].getHits().begin(), prots[0].getHits().end(), [](const ProteinHit& hit) { return hit.getAccession() == "T3"; }))
+    }
+    END_SECTION
+
+    START_SECTION([EXTRA] protein FDR of a large study with target+decoy peptides)
+    {
+      // OpenMS/OpenMS#11327: over many runs, the best PSM of most target proteins has a PEP of (almost) 0. Some of these PSMs
+      // are short peptides that also occur in unrelated decoy proteins. When they scored the decoys, more than 1 % of the
+      // proteins with the best score were decoys, and no protein passed a protein FDR of 1 %.
+      ProteinIdentification run;
+      run.setIdentifier("run");
+      ConsensusMap cmap;
+      auto add_protein = [&run](const std::string& accession, bool decoy)
+      {
+        ProteinHit protein(0.0, 0, accession, "");
+        protein.setTargetDecoyType(decoy ? ProteinHit::TargetDecoyType::DECOY : ProteinHit::TargetDecoyType::TARGET);
+        run.insertHit(protein);
+      };
+      auto add_psm = [&cmap](Size index, double pep, PeptideHit::TargetDecoyType type, const std::vector<std::string>& accessions)
+      {
+        std::string sequence = "K"; // one per PSM
+        for (int i = 0; i < 6; ++i, index /= 5) sequence.insert(sequence.begin(), "AGSTV"[index % 5]);
+        PeptideHit hit(pep, 1, 2, AASequence::fromString(sequence));
+        hit.setTargetDecoyType(type);
+        for (const auto& accession : accessions) hit.addPeptideEvidence(PeptideEvidence(accession));
+        PeptideIdentification id;
+        id.setIdentifier("run");
+        id.setScoreType("Posterior Error Probability");
+        id.setHigherScoreBetter(false);
+        id.setHits({hit});
+        cmap.getUnassignedPeptideIdentifications().push_back(id);
+      };
+      const Size n_targets = 300, n_shared = 10, n_decoys = 5;
+      for (Size i = 0; i < n_targets; ++i)
+      {
+        const std::string target = "T" + std::to_string(i);
+        add_protein(target, false);
+        if (i < n_shared) // also a peptide of the decoy of another protein, which was not identified itself
+        {
+          const std::string decoy = "DECOY_X" + std::to_string(i);
+          add_protein(decoy, true);
+          add_psm(i, 0.0, PeptideHit::TargetDecoyType::TARGET_DECOY, {target, decoy});
+        }
+        else
+        {
+          add_psm(i, 0.0, PeptideHit::TargetDecoyType::TARGET, {target});
+        }
+      }
+      for (Size i = 0; i < n_decoys; ++i)
+      {
+        const std::string decoy = "DECOY_Y" + std::to_string(i);
+        add_protein(decoy, true);
+        add_psm(n_targets + i, 0.2, PeptideHit::TargetDecoyType::DECOY, {decoy});
+      }
+      cmap.setProteinIdentifications({run});
+
+      ProteinIdentification& result = cmap.getProteinIdentifications()[0];
+      BasicProteinInferenceAlgorithm().run(cmap, result, true);
+      TEST_EQUAL(result.getHits().size(), n_targets + n_decoys)
+      FalseDiscoveryRate().applyPickedProteinFDR(result, "DECOY_", true);
+      TEST_EQUAL(std::count_if(result.getHits().begin(), result.getHits().end(), [](const ProteinHit& hit) { return hit.getScore() <= 0.01; }), n_targets)
     }
     END_SECTION
 

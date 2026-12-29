@@ -172,13 +172,6 @@ namespace OpenMS::OpenDIA
   /// b/y ion column names, in ByIonFeature order.
   const std::array<std::string, BYION_FEATURES>& byIonFeatureNames();
   /**
-    @brief b/y ion count features of one window; zero if no isolating MS2 spectrum fell inside the core window.
-    @param[in] evidence Window evidence collected with TraceCollector::enableByIonCounts().
-    @return Features in ByIonFeature order.
-  */
-  std::array<double, BYION_FEATURES> byIonFeatures(const TraceEvidence& evidence);
-
-  /**
     @brief Peak-group evidence of one search candidate.
 
     These come from the candidate search, not from the trace tensor, and are computed identically for targets and decoys.
@@ -209,6 +202,8 @@ namespace OpenMS::OpenDIA
 {
   /// Number of charge-state sibling features: s_n, s_co, s_best, s_best_d.
   constexpr std::size_t SIBLING_FEATURES = 4;
+  /// Column names of siblingFeatures().
+  const std::array<std::string, SIBLING_FEATURES>& siblingFeatureNames();
 
   /**
     @brief Charge-state sibling features per window.

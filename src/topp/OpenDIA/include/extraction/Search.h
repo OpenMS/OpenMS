@@ -172,7 +172,6 @@ namespace OpenMS::OpenDIA
     /// Wall seconds of the search steps so far, as " points_s=.. match_s=.. merge_s=.. pick_s=..": copying the peaks,
     /// sorting each scan by m/z, matching the fragments, storing the matches, picking the peaks.
     std::string timing() const;
-    std::size_t precursorCount() const { return candidates_.size(); }
     /// SearchPrecursor::key of precursor @p p (SearchCandidate::precursor). From TransitionQuery input: @p p.
     std::uint32_t precursorKey(std::size_t p) const { return candidates_[p].key; }
     /// Precursor id of @p p; only for a search built from TransitionQuery (empty otherwise).

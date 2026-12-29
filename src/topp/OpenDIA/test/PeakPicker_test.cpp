@@ -6,6 +6,8 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 
+#include "TestHelpers.h"
+
 #include <extraction/PeakPicker.h>
 
 #include <array>
@@ -21,13 +23,7 @@ using namespace OpenMS::OpenDIA;
 
 namespace
 {
-  void require(bool condition, const char* message)
-  {
-    if (!condition)
-    {
-      throw std::runtime_error(message);
-    }
-  }
+  using OpenMS::OpenDIA::Test::require;
 
   constexpr std::size_t F = 6;
 

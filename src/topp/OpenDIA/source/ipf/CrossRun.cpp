@@ -8,6 +8,7 @@
 
 #include <ipf/CrossRun.h>
 
+#include <common/Median.h>
 #include <ipf/Inference.h>
 
 #include <algorithm>
@@ -69,9 +70,8 @@ namespace OpenMS::OpenDIA::IPF
         if (best_rt.size() < 2) continue;
         std::vector<double> rts;
         for (const auto& [r, rt] : best_rt) rts.push_back(rt);
-        std::sort(rts.begin(), rts.end());
-        const double median = rts.size() % 2 ? rts[rts.size() / 2] : 0.5 * (rts[rts.size() / 2 - 1] + rts[rts.size() / 2]);
-        for (double rt : rts) deviations.push_back(std::abs(rt - median));
+        const double centre = median(rts);
+        for (double rt : rts) deviations.push_back(std::abs(rt - centre));
       }
       summary.tolerance_pairs = deviations.size();
       if (deviations.size() < 20)

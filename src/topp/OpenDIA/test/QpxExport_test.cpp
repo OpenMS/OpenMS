@@ -5,6 +5,8 @@
 // $Maintainer: Justin Sing $
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
+#include "TestHelpers.h"
+
 #include <OpenMS/FORMAT/QPXIdentity.h>
 #include <arrow/api.h>
 #include <arrow/io/api.h>
@@ -29,10 +31,7 @@ using namespace OpenMS::OpenDIA;
 namespace fs = std::filesystem;
 namespace
 {
-void require(bool condition, const std::string& message)
-{
-  if (! condition) throw std::runtime_error(message);
-}
+using OpenMS::OpenDIA::Test::require;
 template<typename T>
 T take(arrow::Result<T> result)
 {

@@ -150,50 +150,71 @@ namespace OpenMS::OpenDIA
     return v;
   }
 
+  namespace
+  {
+    /// The normal equations of a ridge fit on standardised features: all of the fit that does not depend on the penalty.
+    struct NormalEquations
+    {
+      RidgeFit base;          ///< Feature means and SDs and the intercept; all weights are 0.
+      std::vector<double> a;  ///< Row-major, lower triangle only.
+      std::vector<double> b;
+    };
+
+    NormalEquations normalEquations(const std::vector<double>& x, std::size_t d, const std::vector<std::size_t>& rows, const std::vector<double>& y)
+    {
+      NormalEquations eq{{}, std::vector<double>(d * d, 0.0), std::vector<double>(d, 0.0)};
+      RidgeFit& fit = eq.base;
+      fit.mean.assign(d, 0.0);
+      fit.sd.assign(d, 0.0);
+      fit.weights.assign(d, 0.0);
+      const std::size_t m = rows.size();
+      if (m == 0) return eq;
+      double ymean = 0.0;
+      for (std::size_t r = 0; r < m; ++r)
+      {
+        ymean += y[r];
+        for (std::size_t k = 0; k < d; ++k) fit.mean[k] += x[rows[r] * d + k];
+      }
+      ymean /= static_cast<double>(m);
+      for (auto& v : fit.mean) v /= static_cast<double>(m);
+      for (std::size_t r = 0; r < m; ++r)
+        for (std::size_t k = 0; k < d; ++k)
+        {
+          const double c = x[rows[r] * d + k] - fit.mean[k];
+          fit.sd[k] += c * c;
+        }
+      for (auto& v : fit.sd) v = std::sqrt(v / static_cast<double>(m));  // population SD, as StandardScaler
+      fit.intercept = ymean;
+      // A zero-SD feature stays 0 (its row and column only carry the penalty).
+      std::vector<double> z(d);
+      for (std::size_t r = 0; r < m; ++r)
+      {
+        for (std::size_t k = 0; k < d; ++k) z[k] = fit.sd[k] > 0.0 ? (x[rows[r] * d + k] - fit.mean[k]) / fit.sd[k] : 0.0;
+        const double yc = y[r] - ymean;
+        for (std::size_t i = 0; i < d; ++i)
+        {
+          if (z[i] == 0.0) continue;
+          eq.b[i] += z[i] * yc;
+          for (std::size_t j = 0; j <= i; ++j) eq.a[i * d + j] += z[i] * z[j];
+        }
+      }
+      return eq;
+    }
+
+    RidgeFit solveRidge(const NormalEquations& eq, double alpha)
+    {
+      RidgeFit fit = eq.base;
+      const std::size_t d = eq.b.size();
+      std::vector<double> a = eq.a;
+      for (std::size_t i = 0; i < d; ++i) a[i * d + i] += alpha;
+      if (!choleskySolve(std::move(a), eq.b, d, fit.weights)) fit.weights.assign(d, 0.0);
+      return fit;
+    }
+  }
+
   RidgeFit fitRidge(const std::vector<double>& x, std::size_t d, const std::vector<std::size_t>& rows, const std::vector<double>& y, double alpha)
   {
-    RidgeFit fit;
-    fit.mean.assign(d, 0.0);
-    fit.sd.assign(d, 0.0);
-    fit.weights.assign(d, 0.0);
-    const std::size_t m = rows.size();
-    if (m == 0) return fit;
-    double ymean = 0.0;
-    for (std::size_t r = 0; r < m; ++r)
-    {
-      ymean += y[r];
-      for (std::size_t k = 0; k < d; ++k) fit.mean[k] += x[rows[r] * d + k];
-    }
-    ymean /= static_cast<double>(m);
-    for (auto& v : fit.mean) v /= static_cast<double>(m);
-    for (std::size_t r = 0; r < m; ++r)
-      for (std::size_t k = 0; k < d; ++k)
-      {
-        const double c = x[rows[r] * d + k] - fit.mean[k];
-        fit.sd[k] += c * c;
-      }
-    for (auto& v : fit.sd) v = std::sqrt(v / static_cast<double>(m));  // population SD, as StandardScaler
-    fit.intercept = ymean;
-    // Normal equations on standardised features; a zero-SD feature stays 0 (its row and column only carry alpha).
-    std::vector<double> a(d * d, 0.0), b(d, 0.0), z(d);
-    for (std::size_t r = 0; r < m; ++r)
-    {
-      for (std::size_t k = 0; k < d; ++k) z[k] = fit.sd[k] > 0.0 ? (x[rows[r] * d + k] - fit.mean[k]) / fit.sd[k] : 0.0;
-      const double yc = y[r] - ymean;
-      for (std::size_t i = 0; i < d; ++i)
-      {
-        if (z[i] == 0.0) continue;
-        b[i] += z[i] * yc;
-        for (std::size_t j = 0; j <= i; ++j) a[i * d + j] += z[i] * z[j];
-      }
-    }
-    for (std::size_t i = 0; i < d; ++i)
-    {
-      a[i * d + i] += alpha;
-      for (std::size_t j = 0; j < i; ++j) a[j * d + i] = a[i * d + j];
-    }
-    if (!choleskySolve(std::move(a), std::move(b), d, fit.weights)) fit.weights.assign(d, 0.0);
-    return fit;
+    return solveRidge(normalEquations(x, d, rows, y), alpha);
   }
 
   RTRefineResult fitRTRefine(const std::vector<double>& x, std::size_t d, const std::vector<std::size_t>& train, const std::vector<double>& y,
@@ -202,17 +223,23 @@ namespace OpenMS::OpenDIA
     constexpr std::uint32_t K = 5;
     RTRefineResult result;
     result.training = train.size();
+    // Per fold, the equations without its training rows. Only the solution depends on alpha.
+    std::vector<NormalEquations> held_out;
+    for (std::uint32_t f = 0; f < K; ++f)
+    {
+      std::vector<std::size_t> rows;
+      std::vector<double> ys;
+      for (std::size_t r = 0; r < train.size(); ++r)
+        if (folds[r] != f) { rows.push_back(train[r]); ys.push_back(y[r]); }
+      held_out.push_back(normalEquations(x, d, rows, ys));
+    }
     // Out-of-fold predictions for one alpha.
     const auto cross_fit = [&](double alpha)
     {
       std::vector<double> pred(train.size(), 0.0);
       for (std::uint32_t f = 0; f < K; ++f)
       {
-        std::vector<std::size_t> rows;
-        std::vector<double> ys;
-        for (std::size_t r = 0; r < train.size(); ++r)
-          if (folds[r] != f) { rows.push_back(train[r]); ys.push_back(y[r]); }
-        const auto fit = fitRidge(x, d, rows, ys, alpha);
+        const auto fit = solveRidge(held_out[f], alpha);
         for (std::size_t r = 0; r < train.size(); ++r)
           if (folds[r] == f) pred[r] = fit.predict(x.data() + train[r] * d);
       }
@@ -234,14 +261,7 @@ namespace OpenMS::OpenDIA
     }
     result.fit = fitRidge(x, d, train, y, result.alpha);
     // The held-out models at the chosen alpha: fold_fits[f] never saw a training row of fold f.
-    for (std::uint32_t f = 0; f < K; ++f)
-    {
-      std::vector<std::size_t> rows;
-      std::vector<double> ys;
-      for (std::size_t r = 0; r < train.size(); ++r)
-        if (folds[r] != f) { rows.push_back(train[r]); ys.push_back(y[r]); }
-      result.fold_fits.push_back(fitRidge(x, d, rows, ys, result.alpha));
-    }
+    for (const auto& equations : held_out) result.fold_fits.push_back(solveRidge(equations, result.alpha));
     const std::size_t n = d == 0 ? 0 : x.size() / d;
     result.correction.resize(n);
     for (std::size_t i = 0; i < n; ++i) result.correction[i] = result.fit.predict(x.data() + i * d);

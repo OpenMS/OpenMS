@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -112,7 +113,8 @@ namespace OpenMS::OpenDIA
 
     Precursors get consecutive precursor_index values in call order. The file appears under its name only after close();
     until then it is written to a temporary name, which the destructor removes if close() was not reached. add() after
-    close() throws Exception::Precondition.
+    close() throws Exception::Precondition. If close() fails to rename the complete file, a second close() renames it
+    again. After a successful close(), close() has no effect.
   */
   class ParquetLibraryWriter
   {
@@ -164,7 +166,7 @@ namespace OpenMS::OpenDIA
 
     Rows are kept in add() order. The file appears under its name only after close(); the destructor removes an
     unfinished file. add() after close() throws Exception::Precondition. If close() fails to rename the complete file,
-    a second close() renames it again.
+    a second close() renames it again. After a successful close(), close() has no effect.
   */
   class FragmentStoreWriter
   {
@@ -289,7 +291,7 @@ namespace OpenMS::OpenDIA
     void reset() override;
 
   private:
-    std::unordered_map<std::string, std::uint32_t> seen_;
+    std::unordered_set<std::string> seen_;  ///< Precursors that have their compound.
   };
 
   /// Stream @p library into @p visitor in its fragment order (each fragment with the compound of its precursor).

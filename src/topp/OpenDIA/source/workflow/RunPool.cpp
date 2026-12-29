@@ -43,36 +43,6 @@ namespace OpenMS::OpenDIA
       return text.str();
     }
 
-    /// Sets the OpenMP threads of the calling thread (regions without a num_threads clause use them) and restores
-    /// the previous number at the end of its scope.
-    class ThreadsOfThisThread
-    {
-    public:
-      explicit ThreadsOfThisThread(int threads)
-      {
-        SysInfo::setOmpThreadsOfThisThread(threads);
-#ifdef _OPENMP
-        if (!SysInfo::ompThreadCountIsGlobal())
-        {
-          previous_ = omp_get_max_threads();
-          omp_set_num_threads(threads);
-        }
-#endif
-      }
-      ~ThreadsOfThisThread()
-      {
-        SysInfo::setOmpThreadsOfThisThread(0);
-#ifdef _OPENMP
-        if (previous_ > 0) omp_set_num_threads(previous_);
-#endif
-      }
-      ThreadsOfThisThread(const ThreadsOfThisThread&) = delete;
-      ThreadsOfThisThread& operator=(const ThreadsOfThisThread&) = delete;
-
-    private:
-      int previous_ = 0;
-    };
-
     /// Gives freed heap memory back to the system (glibc keeps it in its arenas otherwise), so that the process
     /// memory shows what the runs keep.
     void releaseFreedMemory()
@@ -119,6 +89,26 @@ namespace OpenMS::OpenDIA
       if (it->is_regular_file(size_error)) total += it->file_size(size_error);
     }
     return total;
+  }
+
+  ThreadsOfThisThread::ThreadsOfThisThread(int threads)
+  {
+    SysInfo::setOmpThreadsOfThisThread(threads);
+#ifdef _OPENMP
+    if (!SysInfo::ompThreadCountIsGlobal())
+    {
+      previous_ = omp_get_max_threads();
+      omp_set_num_threads(threads);
+    }
+#endif
+  }
+
+  ThreadsOfThisThread::~ThreadsOfThisThread()
+  {
+    SysInfo::setOmpThreadsOfThisThread(0);
+#ifdef _OPENMP
+    if (previous_ > 0) omp_set_num_threads(previous_);
+#endif
   }
 
   std::vector<RunFailure> RunPool::run(const std::vector<std::uint64_t>& sizes, const Options& options, const Analyze& analyze,
@@ -168,10 +158,11 @@ namespace OpenMS::OpenDIA
 #endif
       return static_cast<int>(SysInfo::getAvailablePhysicalCores(cpus));
     };
-    const int sizing_cores = std::max(1, std::min(threads, available_cores()));
-    const bool automatic_one = options.parallel_runs == 0 && sizing_cores / RunPool::THREADS_PER_RUN <= 1;
-    const int explicit_parallel = options.parallel_runs > 0 ? std::min<int>(options.parallel_runs, threads) : 0;
-    if (options.openmp_synchronization && explicit_parallel != 1 && !automatic_one)
+    // The cores of the job (at most -threads) and the automatic number of runs that they allow.
+    const int cores = std::max(1, std::min(threads, available_cores()));
+    const int by_cores = std::max(1, cores / RunPool::THREADS_PER_RUN);
+    int parallel = options.parallel_runs > 0 ? std::min<int>(options.parallel_runs, threads) : 0; // 0: automatic
+    if (options.openmp_synchronization && parallel != 1 && !(options.parallel_runs == 0 && by_cores == 1))
       std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return sizes[a] > sizes[b]; });
 
     std::mutex mutex;
@@ -202,7 +193,6 @@ namespace OpenMS::OpenDIA
       }
     };
 
-    int parallel = options.parallel_runs > 0 ? std::min<int>(options.parallel_runs, threads) : 0;
     if (!options.openmp_synchronization)
     {
       parallel = 1;
@@ -210,9 +200,7 @@ namespace OpenMS::OpenDIA
     }
     if (parallel == 0)
     {
-      // Automatic. Cores first: the cores of the job, at most -threads.
-      const int cores = std::max(1, std::min(threads, available_cores()));
-      const int by_cores = std::max(1, cores / RunPool::THREADS_PER_RUN);
+      // Automatic. Cores first.
       const int share = std::max(1, threads / by_cores);
       if (by_cores == 1 || runs == 1)
       {

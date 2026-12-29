@@ -6,6 +6,8 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 
+#include "TestHelpers.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -21,15 +23,8 @@ using namespace OpenMS::OpenDIA;
 
 namespace
 {
-int failures = 0;
-void check(bool condition, const std::string& message)
-{
-  if (! condition)
-  {
-    ++failures;
-    std::cerr << "FAIL: " << message << '\n';
-  }
-}
+using OpenMS::OpenDIA::Test::check;
+using OpenMS::OpenDIA::Test::failures;
 void near(double actual, double expected, const std::string& message)
 {
   check(std::isfinite(actual) && std::isfinite(expected) && std::abs(actual - expected) < 1e-12, message);
@@ -85,10 +80,6 @@ const QuantifiedEntity& protein(const Quantification& result, std::size_t p)
   const auto group = result.precursor_protein_group.at(p);
   if (group == UINT32_MAX) throw std::runtime_error("missing protein group for precursor " + std::to_string(p));
   return result.protein_groups.at(group);
-}
-bool hasRun(const QuantifiedEntity& entity, std::size_t run)
-{
-  return std::any_of(entity.runs.begin(), entity.runs.end(), [run](const auto& row) { return row.run == run; });
 }
 std::string sequence(std::size_t i)
 {
