@@ -151,38 +151,95 @@ namespace OpenMS
       return result;
     }
 
+    /// Combines the identifications of the maps whose features @p grouped groups (see groupIdentifications()), map by map:
+    /// only the identifications of one map are held besides the combined ones.
+    class IdentificationGrouping
+    {
+      using ID = IdentificationData;
+
+    public:
+      explicit IdentificationGrouping(const ConsensusMap& grouped)
+      {
+        for (const ConsensusFeature& feature : grouped)
+        {
+          grouped_queries_.insert(feature.getIDQueries().begin(), feature.getIDQueries().end());
+          grouped_matches_.insert(feature.getIDMatches().begin(), feature.getIDMatches().end());
+        }
+      }
+
+      /// Add the identifications of the next map
+      void add(FeatureGroupingAlgorithm::MapIdentifications map)
+      {
+        ID& data = map.data;
+        // Like the peptide identifications of features that grouping leaves out: what only such features link goes.
+        const auto dropped = [&](const ID::MatchReference& match) {
+          return map.matches.contains(match) && !grouped_matches_.contains(match);
+        };
+        std::set<ID::QueryReference> drop;
+        for (const auto& run : data.getRuns())
+        {
+          for (const auto& source : run.getSources())
+          {
+            for (const auto& query : source.identifications)
+            {
+              const ID::QueryReference reference {run.getUuid(), query.getId()};
+              bool linked = map.queries.contains(reference), kept = grouped_queries_.contains(reference), left = false;
+              for (const auto& match : query.getMatches())
+              {
+                const ID::MatchReference match_reference {run.getUuid(), match.getId()};
+                linked = linked || map.matches.contains(match_reference);
+                kept = kept || grouped_matches_.contains(match_reference);
+                left = left || !dropped(match_reference);
+              }
+              if (linked && !kept && !left) drop.insert(reference);
+            }
+          }
+        }
+        data.eraseMatches([&](const ID::Run& run, const ID::Identification&, const ID::Match& match) {
+          return dropped({run.getUuid(), match.getId()});
+        });
+        data.eraseIdentifications([&](const ID::Run& run, const ID::Identification& query) {
+          return drop.contains({run.getUuid(), query.getId()});
+        });
+        for (const auto& current : data.getRuns())
+        {
+          auto& run = data.getRun(current.getIdentifier());
+          for (const auto& source : run.getSources())
+          {
+            for (const auto& query : source.identifications)
+            {
+              ID::Observation observation = query;
+              observation.setMetaValue("map_index", map_index_);
+              run.replaceObservation(query.getId(), observation);
+            }
+          }
+        }
+        result_.merge(data);
+        ++map_index_;
+      }
+
+      /// The combined identifications
+      ID take()
+      {
+        return std::move(result_);
+      }
+
+    private:
+      std::set<ID::QueryReference> grouped_queries_;
+      std::set<ID::MatchReference> grouped_matches_;
+      ID result_;
+      Size map_index_ = 0;
+    };
+
     template <class MapType>
     void groupMaps(const std::vector<MapType>& maps, ConsensusMap& grouped)
     {
-      std::vector<FeatureGroupingAlgorithm::MapIdentifications> identifications;
-      identifications.reserve(maps.size());
+      IdentificationGrouping grouping(grouped);
       for (const auto& map : maps)
       {
-        identifications.push_back(FeatureGroupingAlgorithm::getMapIdentifications(map));
+        grouping.add(FeatureGroupingAlgorithm::getMapIdentifications(map));
       }
-      FeatureGroupingAlgorithm::groupIdentifications(std::move(identifications), grouped);
-    }
-
-    template <class MapType>
-    void postprocessMaps(const std::vector<MapType>& maps, ConsensusMap& out)
-    {
-      FeatureGroupingAlgorithm::groupIdentifications(maps, out);
-
-      // Position first, so the order is independent of the features' (random) unique ids;
-      // size/maps/quality only break exact-position ties.
-      std::stable_sort(out.begin(), out.end(),
-        [](const ConsensusFeature& a, const ConsensusFeature& b)
-        {
-          if (ConsensusFeature::PositionLess()(a, b)) { return true; }   // asc
-          if (ConsensusFeature::PositionLess()(b, a)) { return false; }
-          if (ConsensusFeature::SizeLess()(b, a)) { return true; }       // desc
-          if (ConsensusFeature::SizeLess()(a, b)) { return false; }
-          if (ConsensusFeature::MapsLess()(a, b)) { return true; }       // asc
-          if (ConsensusFeature::MapsLess()(b, a)) { return false; }
-          if (ConsensusFeature::QualityLess()(a, b)) { return true; }    // asc
-          if (ConsensusFeature::QualityLess()(b, a)) { return false; }
-          return false;
-        });
+      grouped.getIdentificationData() = grouping.take();
     }
 
     template <class MapType>
@@ -205,66 +262,12 @@ namespace OpenMS
 
   void FeatureGroupingAlgorithm::groupIdentifications(std::vector<MapIdentifications> maps, ConsensusMap& grouped)
   {
-    using ID = IdentificationData;
-    std::set<ID::QueryReference> grouped_queries;
-    std::set<ID::MatchReference> grouped_matches;
-    for (const ConsensusFeature& feature : grouped)
+    IdentificationGrouping grouping(grouped);
+    for (auto& map : maps)
     {
-      grouped_queries.insert(feature.getIDQueries().begin(), feature.getIDQueries().end());
-      grouped_matches.insert(feature.getIDMatches().begin(), feature.getIDMatches().end());
+      grouping.add(std::move(map));
     }
-    ID result;
-    for (Size map_index = 0; map_index < maps.size(); ++map_index)
-    {
-      ID& data = maps[map_index].data;
-      const auto& queries = maps[map_index].queries;
-      const auto& matches = maps[map_index].matches;
-      // Like the peptide identifications of features that grouping leaves out: what only such features link goes.
-      const auto dropped = [&](const ID::MatchReference& match) {
-        return matches.contains(match) && !grouped_matches.contains(match);
-      };
-      std::set<ID::QueryReference> drop;
-      for (const auto& run : data.getRuns())
-      {
-        for (const auto& source : run.getSources())
-        {
-          for (const auto& query : source.identifications)
-          {
-            const ID::QueryReference reference {run.getUuid(), query.getId()};
-            bool linked = queries.contains(reference), kept = grouped_queries.contains(reference), left = false;
-            for (const auto& match : query.getMatches())
-            {
-              const ID::MatchReference match_reference {run.getUuid(), match.getId()};
-              linked = linked || matches.contains(match_reference);
-              kept = kept || grouped_matches.contains(match_reference);
-              left = left || !dropped(match_reference);
-            }
-            if (linked && !kept && !left) drop.insert(reference);
-          }
-        }
-      }
-      data.eraseMatches([&](const ID::Run& run, const ID::Identification&, const ID::Match& match) {
-        return dropped({run.getUuid(), match.getId()});
-      });
-      data.eraseIdentifications([&](const ID::Run& run, const ID::Identification& query) {
-        return drop.contains({run.getUuid(), query.getId()});
-      });
-      for (const auto& current : data.getRuns())
-      {
-        auto& run = data.getRun(current.getIdentifier());
-        for (const auto& source : run.getSources())
-        {
-          for (const auto& query : source.identifications)
-          {
-            ID::Observation observation = query;
-            observation.setMetaValue("map_index", map_index);
-            run.replaceObservation(query.getId(), observation);
-          }
-        }
-      }
-      result.merge(data);
-    }
-    grouped.getIdentificationData() = std::move(result);
+    grouped.getIdentificationData() = grouping.take();
   }
 
   void FeatureGroupingAlgorithm::groupIdentifications(const std::vector<FeatureMap>& maps, ConsensusMap& grouped)
@@ -279,12 +282,33 @@ namespace OpenMS
 
   void FeatureGroupingAlgorithm::postprocess_(const std::vector<FeatureMap>& maps, ConsensusMap& out) const
   {
-    postprocessMaps(maps, out);
+    groupIdentifications(maps, out);
+    sortFeatures_(out);
   }
 
   void FeatureGroupingAlgorithm::postprocess_(const std::vector<ConsensusMap>& maps, ConsensusMap& out) const
   {
-    postprocessMaps(maps, out);
+    groupIdentifications(maps, out);
+    sortFeatures_(out);
+  }
+
+  void FeatureGroupingAlgorithm::sortFeatures_(ConsensusMap& out)
+  {
+    // Position first, so the order is independent of the features' (random) unique ids;
+    // size/maps/quality only break exact-position ties.
+    std::stable_sort(out.begin(), out.end(),
+      [](const ConsensusFeature& a, const ConsensusFeature& b)
+      {
+        if (ConsensusFeature::PositionLess()(a, b)) { return true; }   // asc
+        if (ConsensusFeature::PositionLess()(b, a)) { return false; }
+        if (ConsensusFeature::SizeLess()(b, a)) { return true; }       // desc
+        if (ConsensusFeature::SizeLess()(a, b)) { return false; }
+        if (ConsensusFeature::MapsLess()(a, b)) { return true; }       // asc
+        if (ConsensusFeature::MapsLess()(b, a)) { return false; }
+        if (ConsensusFeature::QualityLess()(a, b)) { return true; }    // asc
+        if (ConsensusFeature::QualityLess()(b, a)) { return false; }
+        return false;
+      });
   }
 
   void FeatureGroupingAlgorithm::groupWithDistinctRuns_(const std::vector<FeatureMap>& maps,

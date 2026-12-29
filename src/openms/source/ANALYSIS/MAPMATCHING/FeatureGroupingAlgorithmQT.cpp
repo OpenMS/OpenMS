@@ -41,9 +41,10 @@ namespace OpenMS
     QTClusterFinder cluster_finder;
     cluster_finder.setParameters(param_.copy("", true));
 
+    // gives the result the identifications of the maps, too
     cluster_finder.run(maps, out);
-    
-    postprocess_(maps, out);
+
+    sortFeatures_(out);
   }
 
   void FeatureGroupingAlgorithmQT::group(const std::vector<FeatureMap>& maps,

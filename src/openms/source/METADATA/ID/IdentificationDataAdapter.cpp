@@ -22,6 +22,7 @@
 #include <set>
 #include <tuple>
 #include <type_traits>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace OpenMS
@@ -371,6 +372,108 @@ namespace
   };
 
   /**
+    The queries of a dataset, numbered run by run, to find them by reference. Maps with references as keys compare
+    the UUIDs of runs in every step, and findRunByUuid() tries one run after the other: too slow for each query of a
+    dataset with many runs, e.g. the identifications of many linked maps.
+  */
+  class QueryIndex
+  {
+  public:
+    struct Entry
+    {
+      Size run; ///< Index of the run in the dataset
+      const ID::Identification* query;
+    };
+
+    explicit QueryIndex(const ID& data)
+    {
+      for (const auto& run : data.getRuns())
+      {
+        runs_.emplace(run.getUuid(), numbers_.size());
+        auto& numbers = numbers_.emplace_back();
+        for (const auto& source : run.getSources())
+          for (const auto& query : source.identifications)
+          {
+            numbers.emplace(query.getId().value, entries_.size());
+            entries_.push_back({numbers_.size() - 1, &query});
+          }
+      }
+    }
+    std::optional<Size> findRun(const std::string& uuid) const
+    {
+      const auto run = runs_.find(uuid);
+      return run == runs_.end() ? std::nullopt : std::optional<Size>(run->second);
+    }
+    std::optional<Size> find(const ID::QueryReference& reference) const
+    {
+      const auto run = findRun(reference.run_uuid);
+      if (! run) return std::nullopt;
+      const auto number = numbers_[*run].find(reference.query.value);
+      return number == numbers_[*run].end() ? std::nullopt : std::optional<Size>(number->second);
+    }
+    /// The number of a query of the dataset, given the index of its run
+    Size number(Size run, ID::QueryId query) const
+    {
+      return numbers_[run].at(query.value);
+    }
+    const Entry& operator[](Size number) const
+    {
+      return entries_[number];
+    }
+    Size size() const
+    {
+      return entries_.size();
+    }
+
+  private:
+    std::unordered_map<std::string, Size> runs_;
+    std::vector<std::unordered_map<UInt64, Size>> numbers_; ///< Query ID to number, for each run
+    std::vector<Entry> entries_;
+  };
+
+  struct ReconciledAssociations
+  {
+    std::vector<Adapter::FeatureAssociation> associations;
+    std::vector<Size> queries; ///< Number of the query of each association
+    Size removed = 0;          ///< Links removed
+  };
+
+  /// The associations that the queries of @p index have (see reconcileAssociations())
+  ReconciledAssociations
+  reconcile(const QueryIndex& index, const std::vector<Adapter::FeatureAssociation>& associations, Adapter::MissingLinkPolicy policy)
+  {
+    ReconciledAssociations result;
+    result.associations.reserve(associations.size());
+    result.queries.reserve(associations.size());
+    for (const auto& association : associations)
+    {
+      const auto number = index.find(association.query);
+      if (! number)
+      {
+        if (policy == Adapter::MissingLinkPolicy::REJECT) invalid("Feature association references a removed query");
+        result.removed += std::max<Size>(1, association.matches.size());
+        continue;
+      }
+      const auto& matches = index[*number].query->getMatches();
+      auto retained = association;
+      retained.matches.clear();
+      for (const auto match : association.matches)
+      {
+        const bool live = std::any_of(matches.begin(), matches.end(), [&](const auto& item) { return item.getId() == match; });
+        if (live) retained.matches.push_back(match);
+        else
+        {
+          if (policy == Adapter::MissingLinkPolicy::REJECT) invalid("Feature association references a removed or foreign candidate");
+          ++result.removed;
+        }
+      }
+      result.associations.push_back(std::move(retained));
+      result.queries.push_back(*number);
+    }
+    return result;
+  }
+
+  /**
     The queries of @p data in the order in which export writes them: by query ID across all runs if no ID occurs in
     two runs, as after an import, which numbers the queries in their legacy order; otherwise run by run (runs that
     were created independently, e.g. merged), the queries of each run by ID. Either way the queries of a run follow
@@ -437,21 +540,20 @@ namespace
     return false;
   }
 
-  PeptideIdentification
-  linkedPeptide(const ID& data, const Adapter::LegacyResult& converted, Size index, const Adapter::FeatureAssociation& association)
+  /// @p item, exported from the @p query of @p association, with the hits of the matches of the association only
+  PeptideIdentification linkedPeptide(const ID::Identification& query, PeptideIdentification item, const Adapter::FeatureAssociation& association)
   {
-    auto result = converted.peptides[index];
-    const auto* run = data.findRunByUuid(association.query.run_uuid);
-    const auto& query = run->getIdentification(association.query.query);
-    if (result.getHits().size() != query.getMatches().size()) invalid("Lossy candidate export cannot be used for feature associations");
+    auto& hits = item.getHits();
+    if (hits.size() != query.getMatches().size()) invalid("Lossy candidate export cannot be used for feature associations");
     std::set<ID::MatchId> retained(association.matches.begin(), association.matches.end());
-    std::vector<PeptideHit> hits;
+    std::vector<PeptideHit> linked;
+    linked.reserve(retained.size());
     for (Size i = 0; i < query.getMatches().size(); ++i)
     {
-      if (retained.contains(query.getMatches()[i].getId())) hits.push_back(result.getHits().at(i));
+      if (retained.contains(query.getMatches()[i].getId())) linked.push_back(std::move(hits[i]));
     }
-    result.setHits(std::move(hits));
-    return result;
+    item.setHits(std::move(linked));
+    return item;
   }
 } // namespace
 
@@ -1336,65 +1438,69 @@ IdentificationDataAdapter::LegacyResult IdentificationDataAdapter::toLegacy(cons
 namespace
 {
   template<class Map>
-  IdentificationDataAdapter::FeatureImportResult nativeMap(const Map& map)
+  std::vector<IdentificationDataAdapter::FeatureAssociation> mapAssociations(const Map& map)
   {
     using ID = IdentificationData;
     using Adapter = IdentificationDataAdapter;
     const auto& data = map.getIdentificationData();
     data.validate();
-    std::map<ID::MatchReference, ID::QueryReference> owners;
-    for (const auto& run : data.getRuns())
-      for (const auto& source : run.getSources())
-        for (const auto& query : source.identifications)
-          for (const auto& match : query.getMatches())
-            owners.emplace(ID::MatchReference {run.getUuid(), match.getId()}, ID::QueryReference {run.getUuid(), query.getId()});
-    std::vector<Adapter::FeatureAssociation> associations;
-    std::map<ID::QueryReference, std::set<ID::MatchId>> assigned;
-    std::set<ID::QueryReference> assigned_queries;
-    std::map<std::string, Size> run_positions;
-    for (const auto& run : data.getRuns())
-      run_positions.emplace(run.getUuid(), run_positions.size());
+    const QueryIndex index(data);
+    // The matches are numbered in the order of the queries: a match by its run and ID, and the first match of each query.
+    struct MatchPosition
+    {
+      Size query, number;
+    };
+    std::vector<std::unordered_map<UInt64, MatchPosition>> matches(data.getRuns().size());
+    std::vector<Size> first_match;
+    first_match.reserve(index.size());
+    Size match_count = 0;
     // Runs that share identification IDs (combined data, e.g. linked maps) order like the unassigned ones (see queryOrder()).
     bool shared_ids = false;
     {
       std::unordered_set<UInt64> ids;
-      for (const auto& run : data.getRuns())
-        for (const auto& source : run.getSources())
-          for (const auto& query : source.identifications)
-            shared_ids = ! ids.insert(query.getId().value).second || shared_ids;
+      for (Size number = 0; number < index.size(); ++number)
+      {
+        const auto& [run, query] = index[number];
+        shared_ids = ! ids.insert(query->getId().value).second || shared_ids;
+        first_match.push_back(match_count);
+        for (const auto& match : query->getMatches())
+          matches[run].emplace(match.getId().value, MatchPosition {number, match_count++});
+      }
     }
+    std::vector<bool> assigned_queries(index.size()), assigned_matches(match_count);
+    std::vector<Adapter::FeatureAssociation> associations;
     const auto collect = [&](const auto& self, const auto& feature, std::vector<Size> path) -> void {
-      std::map<ID::QueryReference, std::set<ID::MatchId>> linked;
+      std::map<Size, std::vector<ID::MatchId>> linked;
       for (const auto& query : feature.getIDQueries())
-        linked[query];
+      {
+        const auto number = index.find(query);
+        if (! number) invalid("Feature association refers to a missing query");
+        linked[*number];
+      }
       for (const auto& match : feature.getIDMatches())
       {
-        auto owner = owners.find(match);
-        if (owner == owners.end()) invalid("Feature association refers to a missing match");
-        linked[owner->second].insert(match.match);
+        const auto run = index.findRun(match.run_uuid);
+        if (! run || ! matches[*run].contains(match.match.value)) invalid("Feature association refers to a missing match");
+        const auto& position = matches[*run].at(match.match.value);
+        linked[position.query].push_back(match.match);
+        assigned_matches[position.number] = true;
       }
       // The identifications of a feature in the order of their IDs, then of their runs: the legacy order of an import;
       // by run, then ID, if runs share IDs.
-      std::vector<std::pair<ID::QueryReference, std::set<ID::MatchId>>> ordered(linked.begin(), linked.end());
-      const auto position = [&](const auto& item) {
-        const auto run = run_positions.find(item.first.run_uuid);
-        return run == run_positions.end() ? run_positions.size() : run->second;
-      };
-      std::stable_sort(ordered.begin(), ordered.end(), [&](const auto& a, const auto& b) {
-        if (shared_ids) return std::make_pair(position(a), a.first.query) < std::make_pair(position(b), b.first.query);
-        return std::make_pair(a.first.query, position(a)) < std::make_pair(b.first.query, position(b));
+      std::vector<std::pair<Size, std::vector<ID::MatchId>>> ordered(linked.begin(), linked.end());
+      std::sort(ordered.begin(), ordered.end(), [&](const auto& a, const auto& b) {
+        const auto &left = index[a.first], &right = index[b.first];
+        if (shared_ids) return std::make_pair(left.run, left.query->getId()) < std::make_pair(right.run, right.query->getId());
+        return std::make_pair(left.query->getId(), left.run) < std::make_pair(right.query->getId(), right.run);
       });
-      for (const auto& [query, matches] : ordered)
+      for (auto& [number, linked_matches] : ordered)
       {
-        const auto* run = data.findRunByUuid(query.run_uuid);
-        if (! run || ! run->findIdentification(query.query)) invalid("Feature association refers to a missing query");
         Adapter::FeatureAssociation association;
         association.feature_path = path;
-        association.query = query;
-        association.matches.assign(matches.begin(), matches.end());
+        association.query = {data.getRuns()[index[number].run].getUuid(), index[number].query->getId()};
+        association.matches = std::move(linked_matches);
         associations.push_back(std::move(association));
-        assigned[query].insert(matches.begin(), matches.end());
-        assigned_queries.insert(query);
+        assigned_queries[number] = true;
       }
       if constexpr (std::is_same_v<std::remove_cvref_t<decltype(feature)>, Feature>)
         for (Size i = 0; i < feature.getSubordinates().size(); ++i)
@@ -1409,16 +1515,16 @@ namespace
     for (const auto& position : queryOrder(data))
     {
       const auto& query = *position.query;
-      ID::QueryReference reference {data.getRuns()[position.run].getUuid(), query.getId()};
+      const Size number = index.number(position.run, query.getId());
       Adapter::FeatureAssociation unassigned;
       unassigned.unassigned = true;
-      unassigned.query = reference;
-      for (const auto& match : query.getMatches())
-        if (! assigned[reference].contains(match.getId())) unassigned.matches.push_back(match.getId());
-      if (! unassigned.matches.empty() || (! assigned_queries.contains(reference) && query.getMatches().empty()))
+      unassigned.query = {data.getRuns()[position.run].getUuid(), query.getId()};
+      for (Size i = 0; i < query.getMatches().size(); ++i)
+        if (! assigned_matches[first_match[number] + i]) unassigned.matches.push_back(query.getMatches()[i].getId());
+      if (! unassigned.matches.empty() || (! assigned_queries[number] && query.getMatches().empty()))
         associations.push_back(std::move(unassigned));
     }
-    return {data, std::move(associations)};
+    return associations;
   }
 } // namespace
 
@@ -1432,46 +1538,31 @@ IdentificationDataAdapter::FeatureImportResult IdentificationDataAdapter::import
   return {std::move(imported.data), std::move(associations)};
 }
 
+std::vector<IdentificationDataAdapter::FeatureAssociation> IdentificationDataAdapter::getAssociations(const FeatureMap& map)
+{
+  return mapAssociations(map);
+}
+
+std::vector<IdentificationDataAdapter::FeatureAssociation> IdentificationDataAdapter::getAssociations(const ConsensusMap& map)
+{
+  return mapAssociations(map);
+}
+
 IdentificationDataAdapter::FeatureImportResult IdentificationDataAdapter::fromFeatureMap(const FeatureMap& map)
 {
-  return nativeMap(map);
+  return {map.getIdentificationData(), getAssociations(map)};
 }
 
 IdentificationDataAdapter::FeatureImportResult IdentificationDataAdapter::fromConsensusMap(const ConsensusMap& map)
 {
-  return nativeMap(map);
+  return {map.getIdentificationData(), getAssociations(map)};
 }
 
 Size IdentificationDataAdapter::reconcileAssociations(const ID& data, std::vector<FeatureAssociation>& associations, MissingLinkPolicy policy)
 {
-  std::vector<FeatureAssociation> reconciled;
-  Size removed = 0;
-  for (const auto& association : associations)
-  {
-    const auto* run = data.findRunByUuid(association.query.run_uuid);
-    const auto* query = run ? run->findIdentification(association.query.query) : nullptr;
-    if (! query)
-    {
-      if (policy == MissingLinkPolicy::REJECT) invalid("Feature association references a removed query");
-      removed += std::max<Size>(1, association.matches.size());
-      continue;
-    }
-    auto retained = association;
-    retained.matches.clear();
-    for (const auto match : association.matches)
-    {
-      const bool live = std::any_of(query->getMatches().begin(), query->getMatches().end(), [&](const auto& item) { return item.getId() == match; });
-      if (live) retained.matches.push_back(match);
-      else
-      {
-        if (policy == MissingLinkPolicy::REJECT) invalid("Feature association references a removed or foreign candidate");
-        ++removed;
-      }
-    }
-    reconciled.push_back(std::move(retained));
-  }
-  associations.swap(reconciled);
-  return removed;
+  auto reconciled = reconcile(QueryIndex(data), associations, policy);
+  associations.swap(reconciled.associations);
+  return reconciled.removed;
 }
 
 IdentificationDataAdapter::LegacyMapResult IdentificationDataAdapter::toLegacyMap(const ID& data,
@@ -1479,19 +1570,28 @@ IdentificationDataAdapter::LegacyMapResult IdentificationDataAdapter::toLegacyMa
                                                                                   const ExportOptions& options,
                                                                                   MissingLinkPolicy policy)
 {
-  auto links = associations;
-  reconcileAssociations(data, links, policy);
+  const QueryIndex index(data);
+  auto links = reconcile(index, associations, policy);
   auto converted = toLegacy(data, options);
-  std::map<QueryReference, Size> query_indices;
+  std::vector<std::optional<Size>> exported(index.size()); // peptide identification of each query
   for (Size i = 0; i < converted.queries.size(); ++i)
-    query_indices[converted.queries[i]] = i;
-  LegacyMapResult result;
-  result.peptides.reserve(links.size());
-  for (auto& association : links)
+    exported[index.find(converted.queries[i]).value()] = i;
+  std::vector<Size> uses(converted.peptides.size(), 0);
+  for (const Size query : links.queries)
   {
-    const auto index = query_indices.find(association.query);
-    if (index == query_indices.end()) invalid("Associated query is not representable as a legacy peptide identification");
-    auto item = linkedPeptide(data, converted, index->second, association);
+    if (! exported[query]) invalid("Associated query is not representable as a legacy peptide identification");
+    ++uses[*exported[query]];
+  }
+  LegacyMapResult result;
+  result.peptides.reserve(links.associations.size());
+  for (Size i = 0; i < links.associations.size(); ++i)
+  {
+    auto& association = links.associations[i];
+    const auto& query = *index[links.queries[i]].query;
+    const Size position = *exported[links.queries[i]];
+    // The last association of a query takes the peptide identification, the others copy it.
+    auto& peptide = converted.peptides[position];
+    auto item = --uses[position] == 0 ? linkedPeptide(query, std::move(peptide), association) : linkedPeptide(query, peptide, association);
     result.peptides.emplace_back(std::move(association), std::move(item));
   }
   result.proteins = std::move(converted.proteins);

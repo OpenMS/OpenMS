@@ -89,6 +89,9 @@ protected:
     void postprocess_(const std::vector<FeatureMap>& maps, ConsensusMap& out) const;
     void postprocess_(const std::vector<ConsensusMap>& maps, ConsensusMap& out) const;
 
+    /// Sort the features of a result in a consistent way: postprocess_() for a result that has its identifications already
+    static void sortFeatures_(ConsensusMap& out);
+
     /**
         @brief Group the @p maps with distinct identification runs
 

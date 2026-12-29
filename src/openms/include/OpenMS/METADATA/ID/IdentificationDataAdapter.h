@@ -119,7 +119,14 @@ public:
   */
   static FeatureImportResult importLegacyMap(const std::vector<ProteinIdentification>& proteins, const PeptideIdentificationList& peptides,
                                              std::vector<FeatureAssociation> locations);
-  /// The identification data of @p map and the links of its features (and subordinates) as associations
+  /**
+    @brief The links of the features of @p map (and their subordinates) to its identification data as associations
+
+    The identifications that no feature links follow as unassigned associations.
+  */
+  static std::vector<FeatureAssociation> getAssociations(const FeatureMap& map);
+  static std::vector<FeatureAssociation> getAssociations(const ConsensusMap& map);
+  /// A copy of the identification data of @p map with the associations of its features (see getAssociations())
   static FeatureImportResult fromFeatureMap(const FeatureMap& map);
   static FeatureImportResult fromConsensusMap(const ConsensusMap& map);
   /// Prune deleted candidate links, or throw without changing any associations.
