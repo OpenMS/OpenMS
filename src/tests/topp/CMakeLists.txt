@@ -823,6 +823,10 @@ set_tests_properties("TOPP_FileConverter_40_out1" PROPERTIES DEPENDS "TOPP_FileC
 add_test("TOPP_FileConverter_41" ${TOPP_BIN_PATH}/FileConverter -test -in ${DATA_DIR_TOPP}/FileConverter_40_input.mgf -MGF_possible_charges -out ${TESTS_TEMP_DIR}/FileConverter_41.tmp.mgf)
 add_test("TOPP_FileConverter_41_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/FileConverter_41.tmp.mgf -in2 ${DATA_DIR_TOPP}/FileConverter_41_output.mgf -whitelist "TITLE")
 set_tests_properties("TOPP_FileConverter_41_out1" PROPERTIES DEPENDS "TOPP_FileConverter_41")
+# TOPP_FileConverter_42: consensusXML -> consensusXML; unassigned identifications of several maps keep the index of their map.
+add_test("TOPP_FileConverter_42" ${TOPP_BIN_PATH}/FileConverter -test -in ${DATA_DIR_TOPP}/FeatureLinkerUnlabeledQT_1_output.consensusXML -no_progress -out ${TESTS_TEMP_DIR}/FileConverter_42.tmp.consensusXML -out_type consensusXML)
+add_test("TOPP_FileConverter_42_out1" ${DIFF} -whitelist "id=" "href=" -in1 ${TESTS_TEMP_DIR}/FileConverter_42.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/FileConverter_42_output.consensusXML)
+set_tests_properties("TOPP_FileConverter_42_out1" PROPERTIES DEPENDS "TOPP_FileConverter_42")
 # Compressed Thermo .raw input that neither reader can read is rejected before a reader starts (#10645): gzip (by
 # TOPPBase, as FileTypes::supportsCompressedReading() allows ZIP only), and a ZIP archive with more than one .raw file
 # (by FileConverter). No RAW data or .NET runtime needed.

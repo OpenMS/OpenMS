@@ -1211,12 +1211,13 @@ protected:
           fm.applyMemberFunction(&UniqueIdInterface::setUniqueId);
         }
         MapConversion::convert(0, fm, cm);
+        for (auto& pepID : cm.getUnassignedPeptideIdentifications())
+        {
+          pepID.setMetaValue("map_index", 0);
+        }
       }
-      // nothing to do for consensus input (OMS input cannot be loaded here yet; loadExperiment() rejects it above)
-      for (auto& pepID : cm.getUnassignedPeptideIdentifications())
-      {
-        pepID.setMetaValue("map_index", 0);
-      }
+      // nothing to do for consensus input: its unassigned identifications keep the index of their map
+      // (OMS input cannot be loaded here yet; loadExperiment() rejects it above)
 
       addDataProcessing_(cm, getProcessingInfo_(DataProcessing::
                                                 FORMAT_CONVERSION));
