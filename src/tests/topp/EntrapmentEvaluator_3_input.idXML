@@ -40,17 +40,17 @@
 			</PeptideHit>
 		</PeptideIdentification>
 		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0" RT="1004.4" MZ="502.2" >
-			<PeptideHit score="0.004" sequence="FATHYLASFDTQK" charge="2" protein_refs="PH_1" >
+			<PeptideHit score="0.004" sequence="TSQDFALATHYFK" charge="2" protein_refs="PH_1" >
 				<UserParam type="string" name="target_decoy" value="target"/>
 			</PeptideHit>
 		</PeptideIdentification>
 		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0" RT="1006.6" MZ="503.3" >
-			<PeptideHit score="0.003" sequence="IESTFDK" charge="2" protein_refs="PH_1" >
+			<PeptideHit score="0.003" sequence="IFTEDSK" charge="2" protein_refs="PH_1" >
 				<UserParam type="string" name="target_decoy" value="target"/>
 			</PeptideHit>
 		</PeptideIdentification>
 		<PeptideIdentification score_type="q-value" higher_score_better="false" significance_threshold="0" RT="1008.8" MZ="504.4" >
-			<PeptideHit score="0.001" sequence="ATENIPR" charge="2" protein_refs="PH_1" >
+			<PeptideHit score="0.001" sequence="TNEIAPR" charge="2" protein_refs="PH_1" >
 				<UserParam type="string" name="target_decoy" value="target"/>
 			</PeptideHit>
 		</PeptideIdentification>

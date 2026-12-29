@@ -123,11 +123,12 @@ protected:
                        "Number of entrapment proteins written per target protein (0: none). An entrapment protein is the target with every "
                        "peptide (as defined by 'enzyme', no missed cleavages) shuffled as in Wen et al., Nat. Methods 2025: the C-terminal residue and "
                        "K, R and P stay in place and the residues between them are permuted, never replaced, so every entrapment peptide has the mass "
-                       "of its target peptide. A shuffle is repeated (up to 'shuffle_max_attempts' times) until the entrapment peptide is no target "
+                       "of its target peptide. The first residue of the protein stays too, so that entrapment proteins have as many Met-clipped "
+                       "N-terminal peptides as targets. A shuffle is repeated (up to 'shuffle_max_attempts' times) until the entrapment peptide is no target "
                        "peptide (I = L) and at most the fraction 'shuffle_sequence_identity_threshold' of its residues, and of its b/y fragment "
                        "masses, is that of the target peptide. If that fails, P that does not decide about a cleavage site is shuffled too, and "
                        "then the least similar shuffle is used. Short peptides (e.g. 'AK') cannot be changed. "
-                       "Identical target peptides get the same entrapment peptide. "
+                       "Identical target peptides get the same entrapment peptide (at a protein start one of its own). "
                        "Entrapment proteins receive decoys like "
                        "targets do and are searched as targets; PSMs that only match entrapment proteins are false by construction, which lets "
                        "EntrapmentEvaluator measure the false discovery proportion at a nominal FDR.", false);
@@ -236,9 +237,12 @@ protected:
   /// If there is none, P moves as well in up to @p max_attempts further shuffles, except where it decides about a cleavage
   /// site (first residue, or after K, R or X): in peptides like 'FPLPHR' no other residue can move. If that fails too, the
   /// least similar shuffle that is no target peptide is taken (otherwise the least similar one).
+  /// At a @p protein_start the first residue stays as well, as in FDRBench. It is almost always M, and without it the entrapment
+  /// proteins would have hardly any Met-clipped N-terminal peptides: false matches of that class would then only hit targets, and
+  /// a rescoring with a feature for the protein N-terminus could learn that.
   /// Entrapment peptides close to their target attract that target's spectra and inflate the FDP estimate; decoys have no
   /// such twins.
-  static std::string shuffleEntrapmentPeptide_(const std::string& peptide, double similarity_threshold, int max_attempts,
+  static std::string shuffleEntrapmentPeptide_(const std::string& peptide, bool protein_start, double similarity_threshold, int max_attempts,
                                                Math::RandomShuffler& shuffler, const std::unordered_set<std::string>& targets)
   {
     std::string best = peptide;
@@ -249,7 +253,7 @@ protected:
       auto decidesCleavage = [&](Size k) { return k == 0 || isSite(k - 1); };
       auto fixed = [&](Size k)
       {
-        return k + 1 == peptide.size() || isSite(k) || (peptide[k] == 'P' && (!move_proline || decidesCleavage(k)));
+        return (protein_start && k == 0) || k + 1 == peptide.size() || isSite(k) || (peptide[k] == 'P' && (!move_proline || decidesCleavage(k)));
       };
       std::vector<std::pair<Size, Size>> stretches; // [begin, end) of residues that may move
       bool has_proline = false;
@@ -287,7 +291,8 @@ protected:
 
   /// Shuffle every peptide of a protein sequence (see shuffleEntrapmentPeptide_), or the whole sequence for 'no cleavage'.
   /// @p swapped maps each target peptide to its entrapment peptide, so a peptide that occurs in several proteins, or several
-  /// times in one, is replaced by the same entrapment peptide everywhere.
+  /// times in one, is replaced by the same entrapment peptide everywhere (at a protein start by one of its own: the first
+  /// residue of the protein stays).
   static std::string shuffleProteinPeptides_(const std::string& sequence, ProteaseDigestion& digestion, int seed,
                                              double identity_threshold, int max_attempts, const std::string& enzyme,
                                              Math::RandomShuffler& shuffler, const std::unordered_set<std::string>& targets,
@@ -297,7 +302,7 @@ protected:
     {
       std::string shuffled = sequence;
       shuffler.seed(seed);
-      shuffler.portable_random_shuffle(shuffled.begin(), shuffled.end());
+      if (shuffled.size() > 2) shuffler.portable_random_shuffle(shuffled.begin() + 1, shuffled.end()); // the first residue stays, see above
       return shuffled;
     }
     std::vector<AASequence> peptides;
@@ -306,8 +311,10 @@ protected:
     new_sequence.reserve(sequence.size());
     for (const auto& peptide : peptides)
     {
-      auto [it, inserted] = swapped.try_emplace(peptide.toString());
-      if (inserted) it->second = shuffleEntrapmentPeptide_(it->first, identity_threshold, max_attempts, shuffler, targets);
+      const std::string target = peptide.toString();
+      const bool protein_start = new_sequence.empty();
+      auto [it, inserted] = swapped.try_emplace(protein_start ? "[" + target : target);
+      if (inserted) it->second = shuffleEntrapmentPeptide_(target, protein_start, identity_threshold, max_attempts, shuffler, targets);
       new_sequence += it->second;
     }
     return new_sequence;
