@@ -7,6 +7,8 @@
 // --------------------------------------------------------------------------
 // FASTA library: candidate enumeration, the shared decoy rule, fragment rules, the calibration panel,
 // pair selection and, with WITH_ONNX, the survey and final library round trip.
+#include "TestHelpers.h"
+
 #include <library/Library.h>
 #include <library/preparation/DecoySequences.h>
 #include <library/preparation/FastaLibrary.h>
@@ -39,10 +41,7 @@ namespace fs = std::filesystem;
 
 namespace
 {
-  void require(bool condition, const std::string& message)
-  {
-    if (!condition) throw std::runtime_error(message);
-  }
+  using OpenMS::OpenDIA::Test::require;
 
   bool near(double a, double b, double tolerance = 1e-6) { return std::fabs(a - b) <= tolerance; }
 

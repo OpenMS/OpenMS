@@ -6,6 +6,8 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 
+#include "TestHelpers.h"
+
 #include <scoring/Scorer.h>
 
 #include <algorithm>
@@ -19,15 +21,8 @@ using namespace OpenMS::OpenDIA;
 
 namespace
 {
-  int failures = 0;
-  void check(bool ok, const std::string& what)
-  {
-    if (!ok)
-    {
-      ++failures;
-      std::cerr << "FAIL: " << what << '\n';
-    }
-  }
+  using OpenMS::OpenDIA::Test::check;
+  using OpenMS::OpenDIA::Test::failures;
 
   /// Synthetic population: `pairs` target-decoy pairs, `windows` windows per precursor, 3 folds. Targets have one true
   /// window (feature mean shift `effect` in the first two columns) if `present`; all other windows are noise.

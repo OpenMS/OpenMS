@@ -359,12 +359,10 @@ namespace OpenMS::OpenDIA
       // ms1_rt_[ms1_first + k]): summed precursor intensity and the error of the strongest centroid.
       std::size_t ms1_first = 0;
       std::vector<float> ms1_intensity, ms1_ppm;
-      bool closed = false; ///< Past window_high: traces complete and trimmed.
     };
 
     struct Candidate
     {
-      std::size_t member = 0;
       std::size_t apex = 0; ///< Index into the member's spectra.
       double rt = 0.0;
       double correlation = 0.0;
@@ -384,8 +382,8 @@ namespace OpenMS::OpenDIA
     /// [support_low, support_high].
     void stage3Range_(std::size_t m, double centre, double half_window_s, double support_low, double support_high, double& low,
                       double& high) const;
-    /// Stage-3 best candidate of member @p m (strongest score, first on ties); false if it has none.
-    bool stage3Best_(std::size_t m, double low, double high, std::size_t half_window, Candidate& best) const;
+    /// Best candidate of member @p m with its apex in [low, high] (strongest score, first on ties); false if it has none.
+    bool bestCandidate_(std::size_t m, double low, double high, std::size_t half_window, Candidate& best) const;
     /// Windowed pass: stage 3 of the members that closed since the last call, in parallel. Their best candidate is
     /// kept and their traces are cut to what stage 4 reads (the +-64 spectrum anchor slice around the best apex),
     /// so trace memory follows the members still open. Stage 4 sees the same values as without the cut.
@@ -394,8 +392,7 @@ namespace OpenMS::OpenDIA
     /// Stages 3 and 4 around @p centre (library RT to run RT); throws if too few anchors. Targets whose library RT
     /// is below @p support_low (above @p support_high) and their decoys are searched from the run start (to the run end).
     void finish_(CalibrationResult& result, const std::function<double(double)>& centre, std::size_t half_window,
-                 double support_low = -std::numeric_limits<double>::infinity(),
-                 double support_high = std::numeric_limits<double>::infinity()) const;
+                 double support_low, double support_high) const;
 
     CalibrationOptions options_;
     std::optional<CalibrationWindow> window_;

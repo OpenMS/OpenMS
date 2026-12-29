@@ -21,7 +21,7 @@
 #include <chrono>
 #include <filesystem>
 #include <numeric>
-#include <unordered_set>
+#include <optional>
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -263,13 +263,6 @@ namespace OpenMS::OpenDIA
       return path + "." + std::to_string(SysInfo::getProcessId()) + "." +
              std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp";
     }
-
-    /// PQP size and modification time (ns), the key of its Parquet copy.
-    std::pair<std::string, std::string> sourceKey(const std::string& pqp)
-    {
-      return {std::to_string(static_cast<unsigned long long>(std::filesystem::file_size(to_path(pqp)))),
-              std::to_string(static_cast<unsigned long long>(std::filesystem::last_write_time(to_path(pqp)).time_since_epoch().count()))};
-    }
   }
 
   bool isParquetLibrary(const std::string& path)
@@ -287,7 +280,8 @@ namespace OpenMS::OpenDIA
 
   LibrarySourceKey librarySourceKey(const std::string& source)
   {
-    return sourceKey(source);
+    return {std::to_string(static_cast<unsigned long long>(std::filesystem::file_size(to_path(source)))),
+            std::to_string(static_cast<unsigned long long>(std::filesystem::last_write_time(to_path(source)).time_since_epoch().count()))};
   }
 
   bool isCurrentParquetCopy(const std::string& copy, const LibrarySourceKey& source_key, const std::string& reader_version)
@@ -323,6 +317,7 @@ namespace OpenMS::OpenDIA
     const auto& transitions = library.transitions;
     std::vector<std::int32_t> rank(transitions.size(), 0);
     std::vector<std::uint32_t> compound_of(transitions.size());
+    std::vector<std::int32_t> precursor_of(transitions.size());
     std::vector<bool> covered(library.traml_ids.size(), false);
     {
       std::vector<std::vector<std::uint32_t>> members(library.compounds.size());
@@ -334,6 +329,7 @@ namespace OpenMS::OpenDIA
           throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Fragment of a precursor without compound or TRAML_ID",
                                         transitions[i].peptide_ref);
         compound_of[i] = c->second;
+        precursor_of[i] = p->second;
         covered[p->second] = true;
         members[c->second].push_back(static_cast<std::uint32_t>(i));
       }
@@ -354,7 +350,7 @@ namespace OpenMS::OpenDIA
       {
         const auto& t = transitions[i];
         const auto& c = library.compounds[compound_of[i]];
-        const std::int32_t p = precursor_index.at(t.peptide_ref);
+        const std::int32_t p = precursor_of[i];
         batch.precursor(p, t.peptide_ref, library.traml_ids[p].second);
         batch.fragment(t.decoy, t.precursor_mz, c.charge, c.rt, t.precursor_im, c.sequence, c.protein_refs, t.transition_name,
                        t.product_mz, t.library_intensity, t.fragment_type, t.fragment_nr, t.fragment_charge, rank[i]);
@@ -362,7 +358,7 @@ namespace OpenMS::OpenDIA
       // Precursors without fragments (and repeated PRECURSOR IDs) keep their TRAML_ID, after all fragments.
       for (std::size_t p = 0; p < library.traml_ids.size(); ++p)
       {
-        if (covered[p] && precursor_index.at(library.traml_ids[p].first) == static_cast<std::int32_t>(p)) continue;
+        if (covered[p]) continue;
         batch.precursor(static_cast<std::int32_t>(p), library.traml_ids[p].first, library.traml_ids[p].second);
         batch.noFragment();
       }
@@ -714,6 +710,32 @@ namespace OpenMS::OpenDIA
     return std::move(builder.library);
   }
 
+  namespace
+  {
+    /// Reads the PQP @p path and, if it has at least @p min_transitions transitions, writes its Parquet copy @p cache with
+    /// key @p key. A copy that cannot be written is only logged.
+    Library readPQPWithCopy(const std::string& path, const std::string& cache, const LibrarySourceKey& key,
+                            const std::function<void(const std::string&)>& log, std::size_t min_transitions)
+    {
+      Library lib = readLibrary(path);
+      if (lib.transitions.size() < min_transitions) return lib;
+      const auto say = [&](const std::string& line) { if (log) log(line); };
+      const auto start = std::chrono::steady_clock::now();
+      try
+      {
+        writeParquetCopy(lib, cache, path, key, READER_VALUE);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        say("Library: wrote Parquet copy " + cache + " (" + std::to_string(std::filesystem::file_size(to_path(cache)) >> 20) + " MiB in " +
+            std::to_string(static_cast<long>(seconds + 0.5)) + " s); later runs read it instead of the PQP");
+      }
+      catch (const std::exception& e)
+      {
+        say(std::string("Library: no Parquet copy written (") + e.what() + "); reading the PQP each run");
+      }
+      return lib;
+    }
+  }
+
   std::vector<std::pair<std::string, std::string>> visitAnyLibrary(const std::string& path, LibraryVisitor& visitor,
                                                                    const std::function<void(const std::string&)>& log,
                                                                    std::size_t cache_min_transitions)
@@ -722,7 +744,7 @@ namespace OpenMS::OpenDIA
     if (isParquetLibrary(path)) return visitParquetLibrary(path, visitor);
 
     const std::string cache = parquetCachePath(path);
-    const auto key = sourceKey(path);
+    const auto key = librarySourceKey(path);
     if (isCurrentParquetCopy(cache, key, READER_VALUE))
     {
       try
@@ -738,22 +760,7 @@ namespace OpenMS::OpenDIA
       }
     }
 
-    Library lib = readLibrary(path);
-    if (lib.transitions.size() >= cache_min_transitions)
-    {
-      const auto start = std::chrono::steady_clock::now();
-      try
-      {
-        writeParquetCopy(lib, cache, path, key, READER_VALUE);
-        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-        say("Library: wrote Parquet copy " + cache + " (" + std::to_string(std::filesystem::file_size(to_path(cache)) >> 20) + " MiB in " +
-            std::to_string(static_cast<long>(seconds + 0.5)) + " s); later runs read it instead of the PQP");
-      }
-      catch (const std::exception& e)
-      {
-        say(std::string("Library: no Parquet copy written (") + e.what() + "); reading the PQP each run");
-      }
-    }
+    Library lib = readPQPWithCopy(path, cache, key, log, cache_min_transitions);
     visitLibrary(lib, visitor);
     return std::move(lib.traml_ids);
   }
@@ -764,26 +771,8 @@ namespace OpenMS::OpenDIA
     {
       // Without a usable Parquet copy the PQP is read into a Library anyway: return it instead of rebuilding it.
       const std::string cache = parquetCachePath(path);
-      const auto key = sourceKey(path);
-      if (!isCurrentParquetCopy(cache, key, READER_VALUE))
-      {
-        const auto say = [&](const std::string& line) { if (log) log(line); };
-        Library lib = readLibrary(path);
-        if (lib.transitions.size() < cache_min_transitions) return lib;
-        const auto start = std::chrono::steady_clock::now();
-        try
-        {
-          writeParquetCopy(lib, cache, path, key, READER_VALUE);
-          const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-          say("Library: wrote Parquet copy " + cache + " (" + std::to_string(std::filesystem::file_size(to_path(cache)) >> 20) + " MiB in " +
-              std::to_string(static_cast<long>(seconds + 0.5)) + " s); later runs read it instead of the PQP");
-        }
-        catch (const std::exception& e)
-        {
-          say(std::string("Library: no Parquet copy written (") + e.what() + "); reading the PQP each run");
-        }
-        return lib;
-      }
+      const auto key = librarySourceKey(path);
+      if (!isCurrentParquetCopy(cache, key, READER_VALUE)) return readPQPWithCopy(path, cache, key, log, cache_min_transitions);
     }
     LibraryBuilder builder;
     auto traml_ids = visitAnyLibrary(path, builder, log, cache_min_transitions);

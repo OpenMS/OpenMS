@@ -7,10 +7,12 @@
 // --------------------------------------------------------------------------
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 #include <workflow/Workflow.h>
 
@@ -46,9 +48,17 @@ struct QuantifiedEntity
   std::vector<std::string> proteins;
   bool decoy {false};
   double global_q_value {1.0};
-  std::vector<EntityRun> runs;
+  std::vector<EntityRun> runs; ///< By increasing EntityRun::run, one entry per run with evidence.
   double global_p_value {std::numeric_limits<double>::quiet_NaN()};
   double global_pep {std::numeric_limits<double>::quiet_NaN()};
+
+  /// The evidence in run @p run, nullptr if there is none.
+  const EntityRun* findRun(std::size_t run) const
+  {
+    const auto it = std::lower_bound(runs.begin(), runs.end(), run, [](const EntityRun& x, std::size_t r) { return x.run < r; });
+    return it == runs.end() || it->run != run ? nullptr : &*it;
+  }
+  EntityRun* findRun(std::size_t run) { return const_cast<EntityRun*>(std::as_const(*this).findRun(run)); }
 };
 
 struct Quantification
@@ -70,6 +80,17 @@ struct Quantification
   /// Shared mappings receive their assigned group index. UINT32_MAX is reserved for peptides with no mapping.
   std::vector<std::uint32_t> precursor_protein_group;
   std::vector<std::string> inference_warnings;
+
+  /// Peptide of precursor @p precursor, nullptr if it has none.
+  const QuantifiedEntity* peptide(std::size_t precursor) const { return entity_(peptides, precursor_peptide, precursor); }
+  /// Protein group of precursor @p precursor, nullptr if it has none.
+  const QuantifiedEntity* proteinGroup(std::size_t precursor) const { return entity_(protein_groups, precursor_protein_group, precursor); }
+
+private:
+  static const QuantifiedEntity* entity_(const std::vector<QuantifiedEntity>& entities, const std::vector<std::uint32_t>& mapping, std::size_t precursor)
+  {
+    return precursor < mapping.size() && mapping[precursor] < entities.size() ? &entities[mapping[precursor]] : nullptr;
+  }
 };
 
 /// PyProphet level/context inference (OpenDIA EntityInference), before report filtering.

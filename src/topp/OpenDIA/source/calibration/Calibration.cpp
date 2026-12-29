@@ -7,9 +7,11 @@
 // --------------------------------------------------------------------------
 
 #include <calibration/Calibration.h>
+#include <common/IonMobility.h>
+#include <common/Median.h>
+#include <common/ParallelError.h>
 #include <workflow/RunDataError.h>
 
-#include <OpenMS/IONMOBILITY/IMTypes.h>
 #include <OpenMS/FORMAT/ArrowIOHelpers.h>
 #include <OpenMS/CONCEPT/VersionInfo.h>
 #include <OpenMS/SYSTEM/PathUtils.h>
@@ -18,18 +20,15 @@
 
 #include <algorithm>
 #include <cmath>
-#include <exception>
 #include <numbers>
 #include <iomanip>
 #include <limits>
-#include <map>
 #include <numeric>
 #include <optional>
 #include <ostream>
 #include <stdexcept>
 #include <unordered_map>
 #include <filesystem>
-#include <cstdio>
 
 namespace OpenMS::OpenDIA
 {
@@ -58,22 +57,6 @@ namespace OpenMS::OpenDIA
       return values[static_cast<std::size_t>(std::clamp(q, 0.0, 1.0) * static_cast<double>(values.size() - 1))];
     }
 
-    double median_(std::vector<double> values)
-    {
-      if (values.empty())
-      {
-        return 0.0;
-      }
-      const std::size_t mid = values.size() / 2;
-      std::nth_element(values.begin(), values.begin() + mid, values.end());
-      const double upper = values[mid];
-      if (values.size() % 2 == 1)
-      {
-        return upper;
-      }
-      return (*std::max_element(values.begin(), values.begin() + mid) + upper) / 2.0;
-    }
-
     /// 1.4826 x median absolute deviation about @p centre.
     double robustSigma_(const std::vector<double>& values, double centre)
     {
@@ -83,7 +66,7 @@ namespace OpenMS::OpenDIA
       {
         deviations.push_back(std::fabs(value - centre));
       }
-      return 1.4826 * median_(std::move(deviations));
+      return 1.4826 * median(std::move(deviations));
     }
 
     /// Gaussian part of a residual distribution: share, offset and width (seconds).
@@ -123,6 +106,10 @@ namespace OpenMS::OpenDIA
       }
       const double bin_width = 2.0 * hw / static_cast<double>(bins);
       for (auto& b : background) b = (b + 1.0) / ((static_cast<double>(decoy_residual.size()) + static_cast<double>(bins)) * bin_width);
+      std::vector<double> background_at;  // the background density of each target residual
+      background_at.reserve(target_residual.size());
+      for (const double x : target_residual) background_at.push_back(background[bin_of(x)]);
+      std::vector<double> peak(target_residual.size());  // responsibility of the peak for each target residual
       // The likelihood can have a broad optimum (large-scale target-decoy difference) beside the peak one: EM from
       // widths hw / 4, hw / 16, hw / 64 and hw / 256, the valid fit of largest log-likelihood is kept. Up to 2000
       // iterations: with a small peak share (low load, short gradient) EM needs several hundred.
@@ -139,19 +126,18 @@ namespace OpenMS::OpenDIA
         for (int iteration = 0; iteration < 2000; ++iteration)
         {
           double sum_r = 0.0, sum_rx = 0.0, sum_rxx = 0.0;
-          for (const double x : target_residual)
+          for (std::size_t i = 0; i < target_residual.size(); ++i)
           {
-            const double g = density(x);
-            const double r = g / (g + (1.0 - fit.share) * background[bin_of(x)]);
-            sum_r += r;
-            sum_rx += r * x;
+            const double g = density(target_residual[i]);
+            peak[i] = g / (g + (1.0 - fit.share) * background_at[i]);
+            sum_r += peak[i];
+            sum_rx += peak[i] * target_residual[i];
           }
           if (sum_r <= 0.0) break;
           const double next_offset = sum_rx / sum_r;
-          for (const double x : target_residual)
+          for (std::size_t i = 0; i < target_residual.size(); ++i)
           {
-            const double g = density(x);
-            sum_rxx += g / (g + (1.0 - fit.share) * background[bin_of(x)]) * (x - next_offset) * (x - next_offset);
+            sum_rxx += peak[i] * (target_residual[i] - next_offset) * (target_residual[i] - next_offset);
           }
           const double next_width = std::max(std::sqrt(sum_rxx / sum_r), min_width);
           const double next_share = sum_r / static_cast<double>(target_residual.size());
@@ -161,7 +147,7 @@ namespace OpenMS::OpenDIA
         }
         if (!(fit.width > 0.0 && fit.width < hw && fit.share * static_cast<double>(target_residual.size()) >= 20.0)) continue;
         double ll = 0.0;
-        for (const double x : target_residual) ll += std::log(density(x) + (1.0 - fit.share) * background[bin_of(x)]);
+        for (std::size_t i = 0; i < target_residual.size(); ++i) ll += std::log(density(target_residual[i]) + (1.0 - fit.share) * background_at[i]);
         if (ll > chosen_ll)
         {
           chosen_ll = ll;
@@ -189,7 +175,7 @@ namespace OpenMS::OpenDIA
           {
             const double x = target_residual[i];
             const double g0 = w0 * gauss(x, offset, s0), g1 = w1 * gauss(x, offset, s1);
-            const double total = g0 + g1 + std::max(1.0 - w0 - w1, 0.0) * background[bin_of(x)];
+            const double total = g0 + g1 + std::max(1.0 - w0 - w1, 0.0) * background_at[i];
             r[i] = {g0 / total, g1 / total};
             n0 += r[i].first;
             n1 += r[i].second;
@@ -215,9 +201,10 @@ namespace OpenMS::OpenDIA
         }
         if (!(s0 < hw && s1 < hw && (w0 + w1) * n >= 20.0 && w0 + w1 <= 1.0)) continue;
         double ll = 0.0;
-        for (const double x : target_residual)
+        for (std::size_t i = 0; i < target_residual.size(); ++i)
         {
-          ll += std::log(w0 * gauss(x, offset, s0) + w1 * gauss(x, offset, s1) + std::max(1.0 - w0 - w1, 0.0) * background[bin_of(x)]);
+          const double x = target_residual[i];
+          ll += std::log(w0 * gauss(x, offset, s0) + w1 * gauss(x, offset, s1) + std::max(1.0 - w0 - w1, 0.0) * background_at[i]);
         }
         if (ll > chosen_ll)
         {
@@ -244,24 +231,23 @@ namespace OpenMS::OpenDIA
       double w0 = 0.6, w1 = 0.3;
       double s0 = std::max(0.7 * sigma, 0.05), s1 = std::max(2.0 * sigma, 0.1);
       const double norm = 1.0 / std::sqrt(2.0 * PI);
-      std::vector<double> r0(ppm.size()), r1(ppm.size());
       for (int iteration = 0; iteration < 500; ++iteration)
       {
         const double background = std::max(1.0 - w0 - w1, 0.0) / window;
         double sum0 = 0.0, sum1 = 0.0, var0 = 0.0, var1 = 0.0, centre_num = 0.0;
-        for (std::size_t i = 0; i < ppm.size(); ++i)
+        for (const double value : ppm)
         {
-          const double d = ppm[i] - fit.centre;
+          const double d = value - fit.centre;
           const double g0 = w0 * norm / s0 * std::exp(-0.5 * d * d / (s0 * s0));
           const double g1 = w1 * norm / s1 * std::exp(-0.5 * d * d / (s1 * s1));
           const double total = g0 + g1 + background;
-          r0[i] = total > 0.0 ? g0 / total : 0.0;
-          r1[i] = total > 0.0 ? g1 / total : 0.0;
-          sum0 += r0[i];
-          sum1 += r1[i];
-          var0 += r0[i] * d * d;
-          var1 += r1[i] * d * d;
-          centre_num += (r0[i] + r1[i]) * ppm[i];
+          const double r0 = total > 0.0 ? g0 / total : 0.0;
+          const double r1 = total > 0.0 ? g1 / total : 0.0;
+          sum0 += r0;
+          sum1 += r1;
+          var0 += r0 * d * d;
+          var1 += r1 * d * d;
+          centre_num += (r0 + r1) * value;
         }
         const double n = static_cast<double>(ppm.size());
         const double new_centre = sum0 + sum1 > 0.0 ? centre_num / (sum0 + sum1) : fit.centre;
@@ -417,6 +403,24 @@ namespace OpenMS::OpenDIA
       }
       return q;
     }
+
+    /// Number of decoys that won their pair with at least the evidence of the weakest target accepted at q <= @p fdr.
+    std::size_t wonDecoys_(const std::vector<double>& evidence, const std::vector<double>& q, double fdr, const std::vector<bool>& is_decoy,
+                           const std::vector<std::size_t>& partner, const std::vector<bool>& present)
+    {
+      double weakest = std::numeric_limits<double>::infinity();
+      for (std::size_t m = 0; m < evidence.size(); ++m)
+      {
+        if (!is_decoy[m] && present[m] && q[m] <= fdr) weakest = std::min(weakest, evidence[m]);
+      }
+      std::size_t won = 0;
+      for (std::size_t m = 0; m < evidence.size(); ++m)
+      {
+        const std::size_t t = partner[m];
+        won += is_decoy[m] && present[m] && (!present[t] || evidence[m] >= evidence[t]) && evidence[m] >= weakest;
+      }
+      return won;
+    }
   }
 
   void CalibrationCollector::validate_() const
@@ -504,13 +508,16 @@ namespace OpenMS::OpenDIA
   void CalibrationCollector::select_(const std::vector<std::pair<std::uint32_t, std::uint32_t>>& pairs,
                                      const std::function<bool(std::uint32_t, CalibrationPrecursor&)>& describe)
   {
-    const auto make = [&](std::uint32_t index, Member& member)
+    const auto usable = [&](std::uint32_t index, CalibrationPrecursor& p)
+    {
+      return describe(index, p) && std::isfinite(p.library_rt) && p.fragments >= options_.strict_min_fragments;
+    };
+    const auto add = [&](std::uint32_t index, std::size_t partner)
     {
       CalibrationPrecursor p;
-      if (!describe(index, p) || !std::isfinite(p.library_rt) || p.fragments < options_.strict_min_fragments)
-      {
-        return false;
-      }
+      describe(index, p);
+      Member& member = panel_.emplace_back();
+      member.partner = partner;
       member.id = std::string(p.id);
       member.precursor_mz = p.precursor_mz;
       member.library_rt = p.library_rt;
@@ -522,37 +529,37 @@ namespace OpenMS::OpenDIA
         member.fragment_mz[f] = p.fragment_mz[f];
         member.library_intensity[f] = p.library_intensity[f];
       }
-      return true;
     };
-    // Eligible pairs, sorted by target library RT (ties: target ID).
-    std::vector<std::pair<Member, Member>> eligible;
+    // Eligible pairs, sorted by target library RT (ties: target ID). Members are made only for the chosen ones: a whole
+    // library can be eligible.
+    struct Eligible
+    {
+      double library_rt;
+      std::string_view id;
+      std::uint32_t target, decoy;
+    };
+    std::vector<Eligible> eligible;
     for (const auto& [t, d] : pairs)
     {
-      Member target, decoy_member;
-      if (!make(t, target) || target.is_decoy || !make(d, decoy_member) || !decoy_member.is_decoy)
-      {
-        continue;
-      }
-      eligible.emplace_back(std::move(target), std::move(decoy_member));
+      CalibrationPrecursor target, decoy;
+      if (usable(t, target) && !target.is_decoy && usable(d, decoy) && decoy.is_decoy) eligible.push_back({target.library_rt, target.id, t, d});
     }
     if (eligible.size() < MIN_PAIRS)
     {
       throw std::invalid_argument("Calibration needs at least " + std::to_string(MIN_PAIRS) + " target-decoy pairs with library RT and five fragments");
     }
-    std::sort(eligible.begin(), eligible.end(), [](const auto& a, const auto& b)
+    std::sort(eligible.begin(), eligible.end(), [](const Eligible& a, const Eligible& b)
     {
-      return a.first.library_rt != b.first.library_rt ? a.first.library_rt < b.first.library_rt : a.first.id < b.first.id;
+      return a.library_rt != b.library_rt ? a.library_rt < b.library_rt : a.id < b.id;
     });
     // Even stride over library RT.
     const std::size_t count = std::min(options_.panel_targets, eligible.size());
+    panel_.reserve(2 * count);
     for (std::size_t i = 0; i < count; ++i)
     {
-      auto& pair = eligible[i * eligible.size() / count];
-      const std::size_t t = panel_.size();
-      pair.first.partner = t + 1;
-      pair.second.partner = t;
-      panel_.push_back(std::move(pair.first));
-      panel_.push_back(std::move(pair.second));
+      const auto& pair = eligible[i * eligible.size() / count];
+      add(pair.target, 2 * i + 1);
+      add(pair.decoy, 2 * i);
     }
     by_mz_.resize(panel_.size());
     std::iota(by_mz_.begin(), by_mz_.end(), 0);
@@ -592,18 +599,14 @@ namespace OpenMS::OpenDIA
     for (std::size_t s = 0; s < by_mz_.size(); ++s)
     {
       const Member& member = panel_[by_mz_[s]];
-      slots_[s] = {member.precursor_mz, member.window_low, member.window_high, member.closed};
+      slots_[s] = {member.precursor_mz, member.window_low, member.window_high, false};
     }
     for (std::size_t m = 0; m < panel_.size(); ++m)
     {
       const Member& member = panel_[m];
       if (!member.is_decoy) ms1_slots_.push_back({member.precursor_mz, member.library_im, member.window_low, member.window_high, m});
     }
-    member_last_rt_.resize(panel_.size());
-    for (std::size_t m = 0; m < panel_.size(); ++m)
-    {
-      member_last_rt_[m] = panel_[m].rt.empty() ? std::numeric_limits<double>::quiet_NaN() : panel_[m].rt.back();
-    }
+    member_last_rt_.assign(panel_.size(), std::numeric_limits<double>::quiet_NaN());
     if (window_)
     {
       settled_.assign(panel_.size(), 0);
@@ -620,7 +623,7 @@ namespace OpenMS::OpenDIA
     high = library_rt > support_high ? std::numeric_limits<double>::infinity() : centre + half_window_s;
   }
 
-  bool CalibrationCollector::stage3Best_(std::size_t m, double low, double high, std::size_t half_window, Candidate& best) const
+  bool CalibrationCollector::bestCandidate_(std::size_t m, double low, double high, std::size_t half_window, Candidate& best) const
   {
     bool present = false;
     double score = -1.0;
@@ -640,7 +643,7 @@ namespace OpenMS::OpenDIA
   {
     if (closing_.empty()) return;
     const CalibrationWindow& w = *window_;
-    std::exception_ptr error = nullptr;
+    ParallelError error;
 #pragma omp parallel for schedule(dynamic, 16) num_threads(threads_) if (threads_ > 1 && closing_.size() >= 64)
     for (std::ptrdiff_t c = 0; c < static_cast<std::ptrdiff_t>(closing_.size()); ++c)
     {
@@ -652,7 +655,7 @@ namespace OpenMS::OpenDIA
       double low = 0.0, high = 0.0;
       stage3Range_(m, w.map(library_rt), w.half_window_s, w.support_low, w.support_high, low, high);
       Candidate best;
-      const bool present = stage3Best_(m, low, high, w.half_window_spectra, best);
+      const bool present = bestCandidate_(m, low, high, w.half_window_spectra, best);
       // Stage 4 reads the +-64 spectrum slice around the best apex (anchor trace, apex 1/K0, mass errors at apex +-1).
       // Keep only that slice and re-index the apex; members without a candidate need no trace.
       std::size_t first = 0, last = 0;
@@ -678,14 +681,11 @@ namespace OpenMS::OpenDIA
     }
     catch (...)
     {
-#pragma omp critical (OpenDIA_CalibrationCollector_settle)
-      {
-        if (!error) error = std::current_exception();
-      }
+      error.capture();
     }
     }
     closing_.clear();
-    if (error) std::rethrow_exception(error);
+    error.rethrow();
   }
 
   void CalibrationCollector::consumeSpectrum(MSSpectrum& spectrum)
@@ -694,22 +694,16 @@ namespace OpenMS::OpenDIA
     const double rt = spectrum.getRT();
     if (!spectrum.isSorted()) spectrum.sortByPosition();
     mz_index_.build(spectrum);
+    const DataArrays::FloatDataArray* mobilities = mobilityArray(spectrum, ion_mobility_array_as_vssc_);
+    const double scalar_im = scalarMobility(spectrum);
+    const bool scalar_valid = scalar_im > 0.0;
     if (spectrum.getMSLevel() == 1)
     {
-      const DataArrays::FloatDataArray* mobilities = nullptr;
-      if (spectrum.containsIMData())
-      {
-        const auto [index, unit] = spectrum.getIMData();
-        if (spectrum.getFloatDataArrays()[index].size() == spectrum.size() &&
-            (unit == DriftTimeUnit::VSSC || (ion_mobility_array_as_vssc_ && unit != DriftTimeUnit::CCS))) mobilities = &spectrum.getFloatDataArrays()[index];
-      }
-      const double scalar_im = spectrum.getDriftTime();
-      const bool scalar_valid = spectrum.getDriftTimeUnit() == DriftTimeUnit::VSSC && std::isfinite(scalar_im) && scalar_im > 0.0;
       if (!ms1_rt_.empty() && rt < ms1_rt_.back()) throw std::runtime_error("Calibration requires MS1 spectra in nondecreasing RT order");
       if (ms1_rt_.empty() || ms1_rt_.back() != rt) ms1_rt_.push_back(rt);
       const std::size_t current = ms1_rt_.size() - 1;
       const double search_ppm = options_.search_ppm;
-      std::exception_ptr error = nullptr;
+      ParallelError error;
 #pragma omp parallel for schedule(dynamic, 32) num_threads(threads_) if (threads_ > 1 && ms1_slots_.size() >= 256)
       for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(ms1_slots_.size()); ++i)
       {
@@ -755,11 +749,10 @@ namespace OpenMS::OpenDIA
         }
         catch (...)
         {
-#pragma omp critical(OpenDIA_CalibrationCollector_error)
-          { if (!error) error = std::current_exception(); }
+          error.capture();
         }
       }
-      if (error) std::rethrow_exception(error);
+      error.rethrow();
       return;
     }
     if (spectrum.getPrecursors().empty()) return;
@@ -770,18 +763,6 @@ namespace OpenMS::OpenDIA
     }
     first_rt_ = std::min(first_rt_, rt);
     last_rt_ = std::max(last_rt_, rt);
-    const DataArrays::FloatDataArray* mobilities = nullptr;
-    if (spectrum.containsIMData())
-    {
-      const auto [index, unit] = spectrum.getIMData();
-      if (spectrum.getFloatDataArrays()[index].size() == spectrum.size() &&
-          (unit == DriftTimeUnit::VSSC || (ion_mobility_array_as_vssc_ && unit != DriftTimeUnit::CCS)))
-      {
-        mobilities = &spectrum.getFloatDataArrays()[index];
-      }
-    }
-    const double scalar_im = spectrum.getDriftTime();
-    const bool scalar_valid = spectrum.getDriftTimeUnit() == DriftTimeUnit::VSSC && std::isfinite(scalar_im) && scalar_im > 0.0;
     const bool has_im = mobilities != nullptr || scalar_valid;
     saw_im_ = saw_im_ || has_im;
 
@@ -804,18 +785,14 @@ namespace OpenMS::OpenDIA
         }
         if (rt > slot->high)
         {
-          // Spectra arrive in RT order, so this member is complete: release the growth reserve of its traces.
+          // Spectra arrive in RT order, so this member is complete: release the growth reserve of its MS1 traces
+          // (settleClosed_() cuts the MS2 traces).
           if (!slot->closed)
           {
             const std::size_t m = by_mz_[slot - slots_.begin()];
             Member& member = panel_[m];
-            member.rt.shrink_to_fit();
-            member.intensity.shrink_to_fit();
-            member.ppm.shrink_to_fit();
-            member.im.shrink_to_fit();
             member.ms1_intensity.shrink_to_fit();
             member.ms1_ppm.shrink_to_fit();
-            member.closed = true;
             slot->closed = true;
             // Windowed pass: the member's traces are final; its stage 3 runs in the next settle batch.
             if (window_) closing_.push_back(m);
@@ -827,7 +804,7 @@ namespace OpenMS::OpenDIA
       // Members of one isolation window are distinct and each touches only its own traces, so they are processed in
       // parallel; isolation windows stay sequential (a member covered by two merges in the same order as before).
       const auto count = static_cast<std::ptrdiff_t>(active_.size());
-      std::exception_ptr error = nullptr;
+      ParallelError error;
 #pragma omp parallel for schedule(dynamic, 32) num_threads(threads_) if (threads_ > 1 && count >= 256)
       for (std::ptrdiff_t m = 0; m < count; ++m)
       {
@@ -914,13 +891,10 @@ namespace OpenMS::OpenDIA
       }
       catch (...)
       {
-#pragma omp critical (OpenDIA_CalibrationCollector_error)
-        {
-          if (!error) error = std::current_exception();
-        }
+        error.capture();
       }
       }
-      if (error) std::rethrow_exception(error);
+      error.rethrow();
     }
     if (closing_.size() >= 4096) settleClosed_();
   }
@@ -1028,7 +1002,6 @@ namespace OpenMS::OpenDIA
         norm_y += y * y;
       }
       Candidate candidate;
-      candidate.member = index;
       candidate.apex = apex;
       candidate.rt = member.rt[apex];
       candidate.correlation = correlation;
@@ -1046,15 +1019,15 @@ namespace OpenMS::OpenDIA
     {
       throw RunDataError("Calibration saw no MS2 spectra spanning a positive RT range");
     }
+    CalibrationResult result;
+    for (const auto& member : panel_)
+    {
+      (member.is_decoy ? result.panel_decoys : result.panel_targets) += 1;
+    }
+    result.pairs = panel_.size() / 2;
     if (window_)
     {
       // Windowed second pass: stages 1 and 2 come from the first pass; stage 3 is centred on its stage-1 map.
-      CalibrationResult result;
-      for (const auto& member : panel_)
-      {
-        (member.is_decoy ? result.panel_decoys : result.panel_targets) += 1;
-      }
-      result.pairs = panel_.size() / 2;
       result.windowed = true;
       result.stage1_kept = window_->stage1_kept;
       result.stage1_sigma_s = window_->stage1_sigma_s;
@@ -1079,12 +1052,6 @@ namespace OpenMS::OpenDIA
               window_->support_low, window_->support_high);
       return result;
     }
-    CalibrationResult result;
-    for (const auto& member : panel_)
-    {
-      (member.is_decoy ? result.panel_decoys : result.panel_targets) += 1;
-    }
-    result.pairs = panel_.size() / 2;
     const double run_span = last_rt_ - first_rt_;
 
     // Typical spectrum spacing per precursor (cycle time).
@@ -1096,7 +1063,7 @@ namespace OpenMS::OpenDIA
         spacing.push_back(member.rt[s] - member.rt[s - 1]);
       }
     }
-    const double cycle_s = std::max(1e-3, median_(spacing));
+    const double cycle_s = std::max(1e-3, median(spacing));
     result.cycle_s = cycle_s;
 
     // ---- Stage 1a: the RT map from the pooled excess of target over decoy candidates (no RT information).
@@ -1236,16 +1203,8 @@ namespace OpenMS::OpenDIA
     for (std::size_t m = 0; m < panel_.size(); ++m)
     {
       const double centre = path_rt(target_library_rt(m)) + result.stage1_excess_offset_s;
-      for (const auto& candidate : candidates_(m, options_.seed_half_window, centre - window, centre + window, options_.candidates,
-                                               options_.min_fragments))
-      {
-        if (!stage1_present[m] || candidate.score > stage1_score[m])
-        {
-          stage1_present[m] = true;
-          stage1_score[m] = candidate.score;
-          stage1_best[m] = candidate;
-        }
-      }
+      stage1_present[m] = bestCandidate_(m, centre - window, centre + window, options_.seed_half_window, stage1_best[m]);
+      if (stage1_present[m]) stage1_score[m] = stage1_best[m].score;
     }
     std::vector<double> decoy_scores;
     for (std::size_t m = 0; m < panel_.size(); ++m)
@@ -1292,23 +1251,7 @@ namespace OpenMS::OpenDIA
       }
       stage1_fwhm.push_back(static_cast<double>(right - left + 1));
     }
-    {
-      // Decoys that won their pair at or above the weakest accepted stage-1 target.
-      double weakest = std::numeric_limits<double>::infinity();
-      for (std::size_t m = 0; m < panel_.size(); ++m)
-      {
-        if (!panel_decoy[m] && stage1_present[m] && stage1_q[m] <= options_.stage1_fdr)
-        {
-          weakest = std::min(weakest, stage1_evidence[m]);
-        }
-      }
-      for (std::size_t m = 0; m < panel_.size(); ++m)
-      {
-        const std::size_t t = panel_partner[m];
-        result.stage1_decoys += panel_decoy[m] && stage1_present[m] && (!stage1_present[t] || stage1_evidence[m] >= stage1_evidence[t]) &&
-                                stage1_evidence[m] >= weakest;
-      }
-    }
+    result.stage1_decoys = wonDecoys_(stage1_evidence, stage1_q, options_.stage1_fdr, panel_decoy, panel_partner, stage1_present);
     if (stage1.size() < 30)
     {
       throw RunDataError("Calibration found only " + std::to_string(stage1.size()) + " stage-1 anchors at q <= " +
@@ -1337,9 +1280,9 @@ namespace OpenMS::OpenDIA
       const auto fit = spread_about([&map1](double library_rt) { return map1(library_rt); });
       result.stage1_sigma_s = fit ? fit->width : result.stage1_excess_sigma_s;
     }
-    const std::size_t half_window = std::clamp<std::size_t>(static_cast<std::size_t>(std::lround(median_(stage1_fwhm))), 3, 64);
+    const std::size_t half_window = std::clamp<std::size_t>(static_cast<std::size_t>(std::lround(median(stage1_fwhm))), 3, 64);
     result.half_window_spectra = half_window;
-    result.peak_fwhm_s = median_(stage1_fwhm) * cycle_s;
+    result.peak_fwhm_s = median(stage1_fwhm) * cycle_s;
 
     // ---- Stage 2: identification-free latent peak/no-peak mixture over all target candidates.
     // Library RT normalized over the panel's target span; run RT over the measured run interval.
@@ -1384,7 +1327,7 @@ namespace OpenMS::OpenDIA
         h.y.push_back((candidate.rt - first_rt_) / run_span);
         scores.push_back(candidate.score);
       }
-      const double centre = median_(scores);
+      const double centre = median(scores);
       for (double& score : scores)
       {
         score -= centre;
@@ -1398,7 +1341,7 @@ namespace OpenMS::OpenDIA
       throw RunDataError("Calibration stage 2 has too few candidate-bearing targets");
     }
     // One panel-wide robust scale for the contrast, floored at 0.05; contrast clipped to [-3, 5].
-    const double scale = std::max(0.05, 1.4826 * median_(deviations));
+    const double scale = std::max(0.05, 1.4826 * median(deviations));
     for (std::size_t i = 0; i < hypotheses.size(); ++i)
     {
       for (double score : raw_scores[i])
@@ -1613,26 +1556,23 @@ namespace OpenMS::OpenDIA
       const double centre = centre_of(target_library_rt(m));
       // Outside the support of the map that sets the centre, search to the run edge on that side (the decoy too).
       const double library_rt = target_library_rt(m);
-      const double low = library_rt < support_low ? -std::numeric_limits<double>::infinity() : centre - result.stage3_half_window_s;
-      const double high = library_rt > support_high ? std::numeric_limits<double>::infinity() : centre + result.stage3_half_window_s;
       result.stage3_extended_targets += !is_decoy[m] && (library_rt < support_low || library_rt > support_high);
       rt_informative[m] = library_rt >= support_low && library_rt <= support_high;
       // Windowed pass: members closed during collection were searched then (same range, same traces).
       if (!settled_.empty() && settled_[m])
       {
         present[m] = settled_present_[m] != 0;
-        if (present[m])
-        {
-          best[m] = settled_best_[m];
-          score[m] = best[m].score;
-        }
+        if (present[m]) best[m] = settled_best_[m];
       }
       else
       {
-        present[m] = stage3Best_(m, low, high, half_window, best[m]);
-        if (present[m]) score[m] = best[m].score;
+        double low = 0.0, high = 0.0;
+        stage3Range_(m, centre, result.stage3_half_window_s, support_low, support_high, low, high);
+        present[m] = bestCandidate_(m, low, high, half_window, best[m]);
       }
-      if (present[m]) residual[m] = best[m].rt - centre;
+      if (!present[m]) continue;
+      score[m] = best[m].score;
+      residual[m] = best[m].rt - centre;
     }
     // Pair competition on the evidence of the co-elution score and the apex RT together. The score alone does not
     // separate a decoy's chance co-elution from a target peak when the decoy set matches background like the targets
@@ -1691,22 +1631,15 @@ namespace OpenMS::OpenDIA
             ims.push_back(member.im[best[m].apex][f]);
           }
         }
-        record.candidate_im = median_(ims);
+        record.candidate_im = median(ims);
       }
       result.members.push_back(std::move(record));
     }
     std::vector<std::pair<double, double>> anchor_points;
+    std::vector<std::size_t> anchor_member;  // the panel member of each anchor
     for (std::size_t m = 0; m < panel_.size(); ++m)
     {
-      if (!present[m])
-      {
-        continue;
-      }
-      if (is_decoy[m])
-      {
-        continue;
-      }
-      if (q[m] > options_.anchor_fdr)
+      if (!present[m] || is_decoy[m] || q[m] > options_.anchor_fdr)
       {
         continue;
       }
@@ -1730,25 +1663,13 @@ namespace OpenMS::OpenDIA
         anchor.trace_rt.assign(member.rt.begin() + first, member.rt.begin() + last + 1);
         anchor.trace.assign(member.intensity.begin() + first, member.intensity.begin() + last + 1);
       }
-      result.anchors.push_back(anchor);
       result.members[m].is_anchor = true;
       anchor_points.emplace_back(anchor.library_rt, anchor.run_rt);
+      anchor_member.push_back(m);
+      result.anchors.push_back(std::move(anchor));
     }
     result.anchor_targets = result.anchors.size();
-    // Decoys that won their pair at or above the weakest accepted anchor evidence.
-    double weakest = std::numeric_limits<double>::infinity();
-    for (std::size_t m = 0; m < panel_.size(); ++m)
-    {
-      if (!is_decoy[m] && present[m] && q[m] <= options_.anchor_fdr)
-      {
-        weakest = std::min(weakest, evidence[m]);
-      }
-    }
-    for (std::size_t m = 0; m < panel_.size(); ++m)
-    {
-      const std::size_t t = partner[m];
-      result.anchor_decoys += is_decoy[m] && present[m] && (!present[t] || evidence[m] >= evidence[t]) && evidence[m] >= weakest;
-    }
+    result.anchor_decoys = wonDecoys_(evidence, q, options_.anchor_fdr, is_decoy, partner, present);
     if (anchor_points.size() < 20)
     {
       std::vector<std::pair<double, bool>> ranked;
@@ -1779,27 +1700,23 @@ namespace OpenMS::OpenDIA
     result.rt_map = fitMonotoneRTMap(anchor_points);
     const double cut = std::max(3.0 * result.rt_map.sigma, 3.0);
     std::vector<double> rt_residuals;
-    std::unordered_map<std::string, std::size_t> member_of;
-    for (std::size_t m = 0; m < panel_.size(); ++m)
-    {
-      member_of.emplace(panel_[m].id, m);
-    }
     std::vector<double> ppm_values, ms1_values;
     std::vector<std::pair<double, double>> im_pairs;
-    for (auto& anchor : result.anchors)
+    for (std::size_t a = 0; a < result.anchors.size(); ++a)
     {
+      auto& anchor = result.anchors[a];
       const double residual = anchor.run_rt - result.rt_map(anchor.library_rt);
       anchor.used = std::fabs(residual) <= cut;
-      const auto member_index = member_of.at(anchor.precursor_id);
-      result.members[member_index].anchor_used = anchor.used;
-      result.members[member_index].rt_residual_s = residual;
+      auto& record = result.members[anchor_member[a]];
+      record.anchor_used = anchor.used;
+      record.rt_residual_s = residual;
       if (!anchor.used)
       {
         continue;
       }
       rt_residuals.push_back(std::fabs(residual));
-      const auto& member = panel_[member_index];
-      const auto& candidate = best[member_index];
+      const auto& member = panel_[anchor_member[a]];
+      const auto& candidate = best[anchor_member[a]];
       // Mass errors at the apex spectrum and its two neighbours: the peak core, where most points are signal.
       const std::size_t first_scan = candidate.apex > 0 ? candidate.apex - 1 : 0;
       const std::size_t last_scan = std::min(member.rt.size() - 1, candidate.apex + 1);
@@ -1810,10 +1727,10 @@ namespace OpenMS::OpenDIA
           if (member.intensity[scan][f] > 0.0f)
           {
             ppm_values.push_back(member.ppm[scan][f]);
-            result.members[member_index].ms2_ppm.push_back(member.ppm[scan][f]);
-            result.members[member_index].ms2_intensity.push_back(member.intensity[scan][f]);
-            result.members[member_index].ms2_fragment.push_back(static_cast<std::int32_t>(f));
-            result.members[member_index].ms2_scan_offset.push_back(static_cast<std::int32_t>(scan) - static_cast<std::int32_t>(candidate.apex));
+            record.ms2_ppm.push_back(member.ppm[scan][f]);
+            record.ms2_intensity.push_back(member.intensity[scan][f]);
+            record.ms2_fragment.push_back(static_cast<std::int32_t>(f));
+            record.ms2_scan_offset.push_back(static_cast<std::int32_t>(scan) - static_cast<std::int32_t>(candidate.apex));
           }
         }
       }
@@ -1832,9 +1749,9 @@ namespace OpenMS::OpenDIA
           if (member.ms1_intensity[scan] > 0.0f)
           {
             ms1_values.push_back(member.ms1_ppm[scan]);
-            result.members[member_index].ms1_ppm.push_back(member.ms1_ppm[scan]);
-            result.members[member_index].ms1_intensity.push_back(member.ms1_intensity[scan]);
-            result.members[member_index].ms1_scan_offset.push_back(static_cast<std::int32_t>(scan) - static_cast<std::int32_t>(apex));
+            record.ms1_ppm.push_back(member.ms1_ppm[scan]);
+            record.ms1_intensity.push_back(member.ms1_intensity[scan]);
+            record.ms1_scan_offset.push_back(static_cast<std::int32_t>(scan) - static_cast<std::int32_t>(apex));
           }
         }
       }
@@ -1867,14 +1784,9 @@ namespace OpenMS::OpenDIA
       const double cut = quantile_(std::move(decoy_scores_informative), SPREAD_DECOY_QUANTILE);
       // The isotonic map interpolates its anchors: an anchor's residual to it is near 0 (a spike that EM can fit
       // with a vanishing width). An anchor's residual is taken to the map of the other folds instead.
-      std::unordered_map<std::size_t, double> held_out;
-      {
-        const auto predicted = heldOutMonotoneRT(anchor_points);
-        for (std::size_t i = 0; i < result.anchors.size(); ++i)
-        {
-          if (std::isfinite(predicted[i])) held_out.emplace(member_of.at(result.anchors[i].precursor_id), predicted[i]);
-        }
-      }
+      std::vector<double> held_out(panel_.size(), std::numeric_limits<double>::quiet_NaN());
+      const auto predicted = heldOutMonotoneRT(anchor_points);
+      for (std::size_t a = 0; a < anchor_member.size(); ++a) held_out[anchor_member[a]] = predicted[a];
       std::vector<double> target_residual, decoy_residual;
       for (std::size_t m = 0; m < panel_.size(); ++m)
       {
@@ -1884,8 +1796,7 @@ namespace OpenMS::OpenDIA
           decoy_residual.push_back(residual[m]);
           continue;
         }
-        const auto held = held_out.find(m);
-        const double r = best[m].rt - (held != held_out.end() ? held->second : result.rt_map(panel_[m].library_rt));
+        const double r = best[m].rt - (std::isfinite(held_out[m]) ? held_out[m] : result.rt_map(panel_[m].library_rt));
         if (score[m] >= cut && std::fabs(r) <= hw) target_residual.push_back(r);
       }
       result.rt_spread_s = result.rt_map.sigma;
@@ -1907,7 +1818,7 @@ namespace OpenMS::OpenDIA
       // on the median (PLAN_MS1_REVIEW) widened the half width on every timsTOF run and lost IDs at low load: the
       // background near the precursor is not uniform, so the fitted width depends on the window. A large offset
       // instead marks the window as limited.
-      result.ms1_offset_ppm = median_(ms1_values);
+      result.ms1_offset_ppm = median(ms1_values);
       result.ms1_sigma_ppm = robustSigma_(ms1_values, result.ms1_offset_ppm);
       result.ms1_fit = fitMassTolerance_(ms1_values, options_.search_ppm, result.ms1_offset_ppm, result.ms1_sigma_ppm);
       result.ms1_offset_ppm = result.ms1_fit.centre;
@@ -1919,7 +1830,7 @@ namespace OpenMS::OpenDIA
     result.ms2_points = ppm_values.size();
     if (ppm_values.size() >= 50)
     {
-      result.ms2_offset_ppm = median_(ppm_values);
+      result.ms2_offset_ppm = median(ppm_values);
       result.ms2_sigma_ppm = robustSigma_(ppm_values, result.ms2_offset_ppm);
       // Half width where a centroid becomes more likely background than signal (fitted, no sigma multiple).
       result.ms2_fit = fitMassTolerance_(ppm_values, options_.search_ppm, result.ms2_offset_ppm, result.ms2_sigma_ppm);
@@ -1930,14 +1841,15 @@ namespace OpenMS::OpenDIA
       // Peak boundary cap: on the used anchors' native-scan traces, how many half widths a peak side extends
       // before its scans look more like background than like the apex fragment pattern.
       std::vector<BoundaryTrace> traces;
-      for (const auto& anchor : result.anchors)
+      for (std::size_t a = 0; a < result.anchors.size(); ++a)
       {
+        const auto& anchor = result.anchors[a];
         if (!anchor.used || anchor.trace.empty())
         {
           continue;
         }
         BoundaryTrace trace;
-        trace.fragments = panel_[member_of.at(anchor.precursor_id)].fragment_count;
+        trace.fragments = panel_[anchor_member[a]].fragment_count;
         trace.rts = anchor.trace_rt;
         trace.hint = anchor.anchor_scan;
         trace.data.reserve(anchor.trace.size() * trace.fragments);
@@ -1958,7 +1870,7 @@ namespace OpenMS::OpenDIA
       {
         offsets.push_back(observed_im - library_im);
       }
-      double intercept = median_(offsets), slope = 1.0;
+      double intercept = median(offsets), slope = 1.0;
       double im_sigma = std::max(robustSigma_(offsets, intercept), 1e-4);
       for (int pass = 0; pass < 2; ++pass)
       {

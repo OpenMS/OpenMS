@@ -5,6 +5,8 @@
 // $Maintainer: Justin Sing $
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
+#include "TestHelpers.h"
+
 #include <workflow/Workflow.h>
 #include <workflow/CrossRunRT.h>
 #include <workflow/RunPool.h>
@@ -42,15 +44,8 @@ namespace fs = std::filesystem;
 
 namespace
 {
-void require(bool condition, const std::string& message)
-{
-  if (! condition) throw std::runtime_error(message);
-}
-
-bool same(double a, double b)
-{
-  return a == b || (std::isnan(a) && std::isnan(b));
-}
+using OpenMS::OpenDIA::Test::require;
+using OpenMS::OpenDIA::Test::same;
 
 // Independent, materialized oracle: group by precursor in first-fragment order, then sort the complete
 // scoring list by numeric transition ID before truncation. This is deliberately not a bounded insertion list.

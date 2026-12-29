@@ -6,6 +6,8 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 
+#include "TestHelpers.h"
+
 #include <features/Interference.h>
 
 #include <algorithm>
@@ -21,10 +23,7 @@ using namespace OpenMS::OpenDIA;
 
 namespace
 {
-  void require(bool condition, const char* message)
-  {
-    if (!condition) throw std::runtime_error(message);
-  }
+  using OpenMS::OpenDIA::Test::require;
   bool near(double a, double b, double tol = 1e-5) { return std::abs(a - b) <= tol * std::max(1.0, std::abs(b)); }
 
   constexpr std::size_t K = InterferenceResolver::FRAGMENTS;

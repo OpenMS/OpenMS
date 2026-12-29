@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 #include <library/preparation/FastaLibrary.h>
 #include <library/preparation/PredictionStore.h>
+#include <common/ParallelError.h>
 
 #include <library/Library.h>
 #include <library/preparation/DecoySequences.h>
@@ -76,7 +77,7 @@ namespace OpenMS::OpenDIA::Preparation
     template <typename Body>
     void parallelFor(std::size_t n, int threads, const Body& body)
     {
-      std::exception_ptr failure;
+      ParallelError failure;
 #pragma omp parallel for schedule(dynamic, 256) num_threads(std::max(1, threads)) if (n > 1024 && threads > 1)
       for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(n); ++i)
       {
@@ -86,11 +87,10 @@ namespace OpenMS::OpenDIA::Preparation
         }
         catch (...)
         {
-#pragma omp critical(OpenDIA_FastaLibrary_parallelFor)
-          if (!failure) failure = std::current_exception();
+          failure.capture();
         }
       }
-      if (failure) std::rethrow_exception(failure);
+      failure.rethrow();
     }
 
     [[noreturn]] void invalid(const std::string& message, const std::string& value)
@@ -385,22 +385,17 @@ namespace OpenMS::OpenDIA::Preparation
       dp.proteins = protein_set(peptide_proteins[t.peptide], true);
       dp.decoy = true;
       const IonLadder decoy_ladder(AASequence::fromString(dp.sequence));
-      bool added = false;
+      const auto tpi = static_cast<std::uint32_t>(set.peptidoforms.size());
+      set.peptidoforms.push_back(std::move(tp));
+      set.peptidoforms.push_back(std::move(dp));
+      peptide_used[t.peptide] = true;
       for (int z = options.min_charge; z <= options.max_charge; ++z)
       {
         const double mz = ladder.precursor(z);
         if (mz < options.min_mz || mz > options.max_mz) continue;
-        if (!added)
-        {
-          set.peptidoforms.push_back(tp);
-          set.peptidoforms.push_back(dp);
-          added = true;
-        }
-        const auto tpi = static_cast<std::uint32_t>(set.peptidoforms.size() - 2);
         set.precursors.push_back({tpi, mz, -1.0f, static_cast<std::int8_t>(z)});
         set.precursors.push_back({tpi + 1, decoy_ladder.precursor(z), -1.0f, static_cast<std::int8_t>(z)});
       }
-      if (added) peptide_used[t.peptide] = true;
     }
     set.target_peptides = static_cast<std::size_t>(std::count(peptide_used.begin(), peptide_used.end(), true));
     say(log, "FASTA candidates: target_peptidoforms=" + std::to_string(targets.size()) + " pairs=" + std::to_string(set.pairs()) +
@@ -525,6 +520,28 @@ namespace OpenMS::OpenDIA::Preparation
     return accepted;
   }
 
+  namespace
+  {
+    /// The at most @p keep best of @p pairs, by index: larger statistic first, ties by smaller tie value, then smaller index.
+    std::vector<std::uint32_t> keepBest(std::vector<std::uint32_t> pairs, const std::vector<double>& statistic,
+                                        const std::vector<std::uint64_t>& tie, std::size_t keep)
+    {
+      const auto better = [&](std::uint32_t a, std::uint32_t b)
+      {
+        if (statistic[a] != statistic[b]) return statistic[a] > statistic[b];
+        if (tie[a] != tie[b]) return tie[a] < tie[b];
+        return a < b;
+      };
+      if (pairs.size() > keep)
+      {
+        std::nth_element(pairs.begin(), pairs.begin() + static_cast<std::ptrdiff_t>(keep), pairs.end(), better);
+        pairs.resize(keep);
+      }
+      std::sort(pairs.begin(), pairs.end());
+      return pairs;
+    }
+  }
+
   std::vector<std::uint32_t> selectPairs(const std::vector<double>& statistic, const std::vector<std::uint64_t>& tie, std::size_t keep)
   {
     std::vector<std::uint32_t> pairs;
@@ -536,19 +553,7 @@ namespace OpenMS::OpenDIA::Preparation
     }
     for (std::uint32_t k = 0; k < statistic.size(); ++k)
       if (statistic[k] > 0.0) pairs.push_back(k);
-    const auto better = [&](std::uint32_t a, std::uint32_t b)
-    {
-      if (statistic[a] != statistic[b]) return statistic[a] > statistic[b];
-      if (tie[a] != tie[b]) return tie[a] < tie[b];
-      return a < b;
-    };
-    if (pairs.size() > keep)
-    {
-      std::nth_element(pairs.begin(), pairs.begin() + static_cast<std::ptrdiff_t>(keep), pairs.end(), better);
-      pairs.resize(keep);
-    }
-    std::sort(pairs.begin(), pairs.end());
-    return pairs;
+    return keepBest(std::move(pairs), statistic, tie, keep);
   }
 
   std::vector<std::uint32_t> selectPanelPairs(const std::vector<double>& statistic, const std::vector<std::uint64_t>& tie,
@@ -559,19 +564,7 @@ namespace OpenMS::OpenDIA::Preparation
     std::vector<std::uint32_t> pairs;
     for (std::uint32_t k = 0; k < statistic.size(); ++k)
       if (eligible[k]) pairs.push_back(k);
-    const auto better = [&](std::uint32_t a, std::uint32_t b)
-    {
-      if (statistic[a] != statistic[b]) return statistic[a] > statistic[b];
-      if (tie[a] != tie[b]) return tie[a] < tie[b];
-      return a < b;
-    };
-    if (pairs.size() > keep)
-    {
-      std::nth_element(pairs.begin(), pairs.begin() + static_cast<std::ptrdiff_t>(keep), pairs.end(), better);
-      pairs.resize(keep);
-    }
-    std::sort(pairs.begin(), pairs.end());
-    return pairs;
+    return keepBest(std::move(pairs), statistic, tie, keep);
   }
 
   std::vector<double> pooledStatistic(const std::vector<double>& statistic, const std::vector<std::string>& sequence,
@@ -682,8 +675,10 @@ namespace OpenMS::OpenDIA::Preparation
 
     std::vector<ParquetLibraryWriter::Fragment> rows(std::size_t precursor, const std::vector<FragmentIon>& ions, std::size_t count)
     {
+      const std::size_t n = std::min(count, ions.size());
       std::vector<ParquetLibraryWriter::Fragment> out;
-      for (std::size_t s = 0; s < std::min(count, ions.size()); ++s) out.push_back(row(precursor, s, ions[s]));
+      out.reserve(n);
+      for (std::size_t s = 0; s < n; ++s) out.push_back(row(precursor, s, ions[s]));
       return out;
     }
 
@@ -970,8 +965,6 @@ namespace OpenMS::OpenDIA::Preparation
                         panelFragmentsOk(collector.records[record_of[partner]].ions.size(), fragments);
         if (!ok) rec.panel = false;
       }
-      for (auto& rec : collector.records)
-        if (rec.panel && !collector.records[record_of[rec.id ^ 1u]].panel) rec.panel = false;
     }
     return writeFinal(collector.records, false, settings, fragments, path, search_path, metadata, log, start);
 #endif
@@ -1113,8 +1106,10 @@ namespace OpenMS::OpenDIA::Preparation
           out.charge = r.charge;
           out.decoy = m == 1;
           out.proteins = &r.proteins;
-          scoring.add(out, rows(r.id, ions[m], fragments.count));
-          search.add(out, rows(r.id, ions[m], SEARCH_FRAGMENTS));
+          auto fragment_rows = rows(r.id, ions[m], fragments.count);
+          scoring.add(out, fragment_rows);
+          if (fragment_rows.size() > SEARCH_FRAGMENTS) fragment_rows.resize(SEARCH_FRAGMENTS);
+          search.add(out, fragment_rows);
         }
         ++stats.pairs_out;
       }

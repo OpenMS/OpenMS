@@ -9,6 +9,7 @@
 #include <scoring/GBM.h>
 
 #include <OpenMS/CONCEPT/LogStream.h>
+#include <common/Random.h>
 #include <workflow/RunDataError.h>
 
 #include <algorithm>
@@ -48,14 +49,6 @@ namespace OpenMS::OpenDIA
     };
 
     double score(double g, double h, double l2) { return g * g / (h + l2 + EPS); }
-
-    std::uint64_t splitmix(std::uint64_t& state)
-    {
-      std::uint64_t z = (state += 0x9e3779b97f4a7c15ULL);
-      z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
-      z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
-      return z ^ (z >> 31);
-    }
   }
 
   void HistGBM::fit(const float* x, std::size_t d, const std::vector<std::uint32_t>& train, const std::vector<std::uint32_t>& valid,
@@ -193,7 +186,8 @@ namespace OpenMS::OpenDIA
 
     for (int it = 0; it < o.max_iter; ++it)
     {
-      for (std::size_t i = 0; i < nt; ++i)
+#pragma omp parallel for num_threads(threads) schedule(static)
+      for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(nt); ++i)
       {
         const std::uint32_t r = train[i];
         const double p = 1.0 / (1.0 + std::exp(-raw[i]));
@@ -360,8 +354,6 @@ namespace OpenMS::OpenDIA
     constexpr std::size_t MAX_NEG = 1500000;
     std::uint8_t n_folds = 0;
     for (std::uint8_t f : in.fold) n_folds = std::max<std::uint8_t>(n_folds, f + 1);
-    std::uint32_t n_precursors = 0;
-    for (std::uint32_t p : in.precursor) n_precursors = std::max(n_precursors, p + 1);
 
     std::vector<float> s = score, next(n);
     std::vector<std::uint8_t> label(n, 0);
@@ -417,7 +409,7 @@ namespace OpenMS::OpenDIA
         if (fn.size() > MAX_NEG)
         {
           std::uint64_t state = seed + 1000 * round + f;
-          for (std::size_t k = 0; k < MAX_NEG; ++k) std::swap(fn[k], fn[k + splitmix(state) % (fn.size() - k)]);
+          for (std::size_t k = 0; k < MAX_NEG; ++k) std::swap(fn[k], fn[k + splitmix64(state) % (fn.size() - k)]);
           fn.resize(MAX_NEG);
           std::sort(fn.begin(), fn.end());
         }
@@ -435,18 +427,18 @@ namespace OpenMS::OpenDIA
         HistGBM model;
         const bool trained = !fp.empty() && !fn.empty() && !tr.empty();
         if (trained) model.fit(in.features.data(), d, tr, va, label, weight, go);
-        else model.init = 0.0;
+        const bool splits = std::any_of(model.trees.begin(), model.trees.end(), [](const auto& t)
+                                        { return std::any_of(t.begin(), t.end(), [](const auto& node) { return node.feature >= 0; }); });
         if (!trained)
           constant += " fold " + std::to_string(f) + " (no training rows: pos " + std::to_string(fp.size()) + " neg " + std::to_string(fn.size()) + ")";
-        else if (std::none_of(model.trees.begin(), model.trees.end(), [](const auto& t)
-                              { return std::any_of(t.begin(), t.end(), [](const auto& node) { return node.feature >= 0; }); }))
+        else if (!splits)
           constant += " fold " + std::to_string(f) + " (no split)";
         line += (f ? "/" : "") + std::to_string(model.trees.size());
 #pragma omp parallel for num_threads(threads) schedule(static)
         for (std::ptrdiff_t r = 0; r < static_cast<std::ptrdiff_t>(n); ++r)
           if (in.fold[r] == f) next[r] = static_cast<float>(model.predict(in.features.data() + static_cast<std::size_t>(r) * d));
         // Also a model with splits can give every held-out row of the fold one score (degenerate features).
-        if (constant.find(" fold " + std::to_string(f) + " ") == std::string::npos)
+        if (splits)
         {
           float lo = std::numeric_limits<float>::infinity(), hi = -lo;
           bool rows_in_fold = false;
@@ -493,25 +485,13 @@ namespace OpenMS::OpenDIA
     }
     if (log) log("GBM rescore: score of round " + std::to_string(done) + " of " + std::to_string(rounds));
 
-    // Per precursor the best window (ties: lower row) keeps its score.
-    constexpr std::uint32_t NONE = std::numeric_limits<std::uint32_t>::max();
-    std::vector<std::uint32_t> keep(n_precursors, NONE);
-    for (std::uint32_t r = 0; r < n; ++r)
-    {
-      auto& b = keep[in.precursor[r]];
-      if (b == NONE || s[r] > s[b]) b = r;
-    }
-    std::vector<float> kept(n, CrossFitScorer::NOT_KEPT);
-    for (std::uint32_t b : keep)
-      if (b != NONE) kept[b] = s[b];
     CrossFitScorer::Result res;
     res.q_value.assign(n, 1.0);
-    // The score is on the per-fold decoy tail scale (comparable across folds, for later steps). The q-value comes from
-    // the competition inside each fold.
-    CrossFitScorer::tailCompetition(in, kept, &res.score);
-    const auto final_comp = CrossFitScorer::perFoldCompetition(in, kept);
-    for (std::size_t i = 0; i < final_comp.ranked.size(); ++i) res.q_value[final_comp.ranked[i]] = final_comp.q[i];
-    for (const auto& f : foldsWithoutPassingTargets(in, final_comp, 0.01))
+    // Only the best window of each precursor (ties: lower row) gets a score. It is on the per-fold decoy tail scale
+    // (comparable across folds, for later steps). The q-value comes from the competition inside each fold.
+    CrossFitScorer::tailCompetition(in, s, &res.score);
+    for (std::size_t i = 0; i < comp.ranked.size(); ++i) res.q_value[comp.ranked[i]] = comp.q[i];
+    for (const auto& f : foldsWithoutPassingTargets(in, comp, 0.01))
     {
       const std::string fold = "Warning: GBM fold " + std::to_string(f.fold);
       if (!f.competed)

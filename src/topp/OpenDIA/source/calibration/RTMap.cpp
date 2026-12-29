@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <calibration/RTMap.h>
+#include <common/Median.h>
 #include <workflow/RunDataError.h>
 
 #include <algorithm>
@@ -19,19 +20,6 @@ namespace OpenMS::OpenDIA
 {
   namespace
   {
-    /// Median of a nonempty range; even sizes average the two middle values.
-    double median_(std::vector<double> values)
-    {
-      const std::size_t mid = values.size() / 2;
-      std::nth_element(values.begin(), values.begin() + mid, values.end());
-      const double upper = values[mid];
-      if (values.size() % 2 == 1)
-      {
-        return upper;
-      }
-      return (*std::max_element(values.begin(), values.begin() + mid) + upper) / 2.0;
-    }
-
     /// Knots from @p bins equal-count bins of anchors sorted by (library RT, run RT).
     RTMap binnedKnots_(const std::vector<std::pair<double, double>>& points, std::size_t bins)
     {
@@ -51,8 +39,8 @@ namespace OpenMS::OpenDIA
           x.push_back(points[i].first);
           y.push_back(points[i].second);
         }
-        map.library_rt.push_back(median_(std::move(x)));
-        map.run_rt.push_back(median_(std::move(y)));
+        map.library_rt.push_back(median(std::move(x)));
+        map.run_rt.push_back(median(std::move(y)));
       }
       return map;
     }
@@ -125,7 +113,7 @@ namespace OpenMS::OpenDIA
       {
         residuals.push_back(std::fabs(anchor.second - map(anchor.first)));
       }
-      map.sigma = 1.4826 * median_(residuals);
+      map.sigma = 1.4826 * median(residuals);
       map.anchors = anchors.size();
       const double cut = std::max(3.0 * map.sigma, 3.0);
       std::vector<std::pair<double, double>> kept;
@@ -167,7 +155,7 @@ namespace OpenMS::OpenDIA
           }
         }
       }
-      return slopes.empty() ? 0.0 : median_(std::move(slopes));
+      return slopes.empty() ? 0.0 : median(std::move(slopes));
     }
 
     /// L1 isotonic fit of anchors sorted by (library RT, run RT): one knot per block (median x, block median y).
@@ -190,13 +178,13 @@ namespace OpenMS::OpenDIA
           Block& previous = blocks.back();
           previous.x.insert(previous.x.end(), last.x.begin(), last.x.end());
           previous.y.insert(previous.y.end(), last.y.begin(), last.y.end());
-          previous.level = median_(previous.y);
+          previous.level = median(previous.y);
         }
       }
       RTMap map;
       for (const auto& block : blocks)
       {
-        const double x = median_(block.x);
+        const double x = median(block.x);
         if (!map.library_rt.empty() && x <= map.library_rt.back())
         {
           // Ties in library RT across blocks: keep one knot, at the higher level (still nondecreasing).
@@ -252,30 +240,15 @@ namespace OpenMS::OpenDIA
       }
     }
     std::sort(anchors.begin(), anchors.end());
-    constexpr std::size_t FOLDS = 10;
     RTMap map;
     for (int round = 0; round < 4; ++round)
     {
-      // Cross-validated residuals: fold f holds out every FOLDS-th anchor of the sorted list.
+      // Cross-validated residuals.
+      const std::vector<double> predicted = heldOutMonotoneRT(anchors);
       std::vector<double> residuals(anchors.size());
-      for (std::size_t fold = 0; fold < FOLDS; ++fold)
-      {
-        std::vector<std::pair<double, double>> train;
-        for (std::size_t i = 0; i < anchors.size(); ++i)
-        {
-          if (i % FOLDS != fold)
-          {
-            train.push_back(anchors[i]);
-          }
-        }
-        const RTMap fold_map = isotonicKnots_(train);
-        for (std::size_t i = fold; i < anchors.size(); i += FOLDS)
-        {
-          residuals[i] = std::fabs(anchors[i].second - fold_map(anchors[i].first));
-        }
-      }
+      for (std::size_t i = 0; i < anchors.size(); ++i) residuals[i] = std::fabs(anchors[i].second - predicted[i]);
       map = isotonicKnots_(anchors);
-      map.sigma = 1.4826 * median_(residuals);
+      map.sigma = 1.4826 * median(residuals);
       map.anchors = anchors.size();
       // Reject on the held-out residual: an isotonic fit interpolates a lone anchor (in-sample residual 0), so
       // only its neighbours can contradict it. A group of mutually consistent anchors at a real slope change

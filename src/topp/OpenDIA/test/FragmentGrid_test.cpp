@@ -6,6 +6,8 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 
+#include "TestHelpers.h"
+
 #include <extraction/FragmentGrid.h>
 
 #include <OpenMS/IONMOBILITY/IMDataConverter.h>
@@ -22,15 +24,8 @@ using namespace OpenMS::OpenDIA;
 
 namespace
 {
-  int failures = 0;
-  void check(bool ok, const std::string& what)
-  {
-    if (!ok)
-    {
-      ++failures;
-      std::cerr << "FAIL: " << what << '\n';
-    }
-  }
+  using OpenMS::OpenDIA::Test::check;
+  using OpenMS::OpenDIA::Test::failures;
 
   constexpr std::size_t K = FragmentGrid::FRAGMENTS;
   constexpr std::size_t B = FragmentGrid::BINS;

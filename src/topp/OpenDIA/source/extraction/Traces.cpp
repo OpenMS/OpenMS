@@ -7,6 +7,9 @@
 // --------------------------------------------------------------------------
 #include <extraction/Traces.h>
 
+#include <common/IonMobility.h>
+#include <common/ParallelError.h>
+
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/IONMOBILITY/IMTypes.h>
@@ -15,7 +18,6 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
-#include <exception>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -108,7 +110,7 @@ namespace OpenMS::OpenDIA
       samples_.push_back(std::move(sample));
     }
     windows_ = std::move(windows);
-    setup_(max_samples, max_tensor_bytes);
+    setup_(max_tensor_bytes);
   }
 
   TraceCollector::TraceCollector(const std::vector<double>& apex_rt, const std::vector<std::uint32_t>& precursor_of,
@@ -136,10 +138,10 @@ namespace OpenMS::OpenDIA
       sample.library_intensity = p.library_intensity;
       samples_.push_back(sample);
     }
-    setup_(max_samples, max_tensor_bytes);
+    setup_(max_tensor_bytes);
   }
 
-  void TraceCollector::setup_(std::size_t, std::size_t max_tensor_bytes)
+  void TraceCollector::setup_(std::size_t max_tensor_bytes)
   {
     // Without any library mobility every point lands in the central mobility bin (compatible_im is never true in
     // consumeSpectrum), so storing only that bin gives the same tensor at 1/8 of the memory.
@@ -292,9 +294,8 @@ namespace OpenMS::OpenDIA
     }
   }
 
-  void TraceCollector::countByIons_(const MSSpectrum& spectrum, std::size_t index, double dt)
+  void TraceCollector::countByIons_(const MSSpectrum& spectrum, std::size_t index, double dt, TraceEvidence& evidence) const
   {
-    TraceEvidence& evidence = evidence_at_(index);
     // Spectra arrive in RT order, so the nearest isolating spectrum to the apex replaces any earlier one.
     if (!(dt < evidence.byion_apex_dt)) { return; }
     const auto& range = byion_range_[index];
@@ -350,22 +351,18 @@ namespace OpenMS::OpenDIA
       }
       return total;
     };
-    ms1_hits_.clear();
-    ms1_evidence_.clear();
-    std::vector<std::size_t>& ms1_hits = ms1_hits_;
-    std::vector<TraceEvidence*>& ms1_evidence = ms1_evidence_;
+    hits_.clear();
     for (std::size_t k = first; k < by_rt_.size() && by_rt_apex_[k] <= rt + rt_half_width_; ++k)
     {
-      ms1_hits.push_back(by_rt_[k]);
-      ms1_evidence.push_back(openEvidence_(by_rt_[k]));
+      hits_.push_back({by_rt_[k], nullptr, openEvidence_(by_rt_[k])});
     }
     // Each sample writes only its own evidence, so the samples are independent (thread-count invariant).
-#pragma omp parallel for schedule(dynamic, 256) num_threads(threads_) if (threads_ > 1 && ms1_hits.size() >= 1024)
-    for (std::ptrdiff_t h = 0; h < static_cast<std::ptrdiff_t>(ms1_hits.size()); ++h)
+#pragma omp parallel for schedule(dynamic, 256) num_threads(threads_) if (threads_ > 1 && hits_.size() >= 1024)
+    for (std::ptrdiff_t h = 0; h < static_cast<std::ptrdiff_t>(hits_.size()); ++h)
     {
-      const std::size_t index = ms1_hits[static_cast<std::size_t>(h)];
-      const Sample& sample = samples_[index];
-      TraceEvidence& evidence = *ms1_evidence[static_cast<std::size_t>(h)];
+      const Hit& hit = hits_[static_cast<std::size_t>(h)];
+      const Sample& sample = samples_[hit.sample];
+      TraceEvidence& evidence = *hit.evidence;
       const std::size_t bin = rtBin_(rt, sample.apex_rt);
       evidence.ms1_mask |= std::uint32_t{1} << bin;
       const bool core = std::abs(rt - sample.apex_rt) <= core_half_width_;
@@ -413,19 +410,9 @@ namespace OpenMS::OpenDIA
     }
     mz_index_.build(spectrum);
 
-    const DataArrays::FloatDataArray* mobilities = nullptr;
-    if (spectrum.containsIMData())
-    {
-      const auto [index, unit] = spectrum.getIMData();
-      if (spectrum.getFloatDataArrays()[index].size() == spectrum.size() &&
-          (unit == DriftTimeUnit::VSSC || (ion_mobility_array_as_vssc_ && unit != DriftTimeUnit::CCS)))
-      {
-        mobilities = &spectrum.getFloatDataArrays()[index];
-      }
-    }
-    const double scalar_im = spectrum.getDriftTime();
-    const bool scalar_valid = spectrum.getDriftTimeUnit() == DriftTimeUnit::VSSC &&
-                               std::isfinite(scalar_im) && scalar_im > 0.0;
+    const DataArrays::FloatDataArray* mobilities = mobilityArray(spectrum, ion_mobility_array_as_vssc_);
+    const double scalar_im = scalarMobility(spectrum);
+    const bool scalar_valid = scalar_im > 0.0;
     // Isolation windows of this spectrum (same tests as per sample before; a NaN bound never isolates).
     std::vector<std::pair<double, double>>& isolation = isolation_;
     isolation.clear();
@@ -466,34 +453,30 @@ namespace OpenMS::OpenDIA
         {
           if (from <= precursor_mz && to >= precursor_mz)
           {
-            hits_.push_back(active);
-            hit_tensor_.resize(hits_.size());
-            hit_tensor_.back() = tensor_(active);
-            if (evidence_on_) openEvidence_(active);
+            hits_.push_back({active, tensor_(active), evidence_on_ ? openEvidence_(active) : nullptr});
             break;
           }
         }
       }
     }
-    std::exception_ptr error = nullptr;
+    ParallelError error;
     if (!byion_range_.empty() && !hits_.empty())
     {
       // b/y ion floor: the median peak intensity of this spectrum (upper median for an even count).
       byion_intensities_.clear();
       for (const auto& point : spectrum) byion_intensities_.push_back(point.getIntensity());
       const auto mid = byion_intensities_.begin() + static_cast<std::ptrdiff_t>(byion_intensities_.size() / 2);
-      if (byion_intensities_.empty()) byion_floor_ = 0.0;
-      else { std::nth_element(byion_intensities_.begin(), mid, byion_intensities_.end()); byion_floor_ = *mid; }
+      std::nth_element(byion_intensities_.begin(), mid, byion_intensities_.end());
+      byion_floor_ = *mid;
     }
 #pragma omp parallel for schedule(dynamic, 64) num_threads(threads_) if (threads_ > 1 && hits_.size() >= 256)
     for (std::ptrdiff_t h = 0; h < static_cast<std::ptrdiff_t>(hits_.size()); ++h)
     {
     try
     {
-      const std::size_t index = hits_[static_cast<std::size_t>(h)];
+      const auto& [index, tensor, evidence] = hits_[static_cast<std::size_t>(h)];
       Sample& sample = samples_[index];
       const bool compatible_im = sample.precursor_im > 0.0 && (mobilities != nullptr || scalar_valid);
-      float* const tensor = hit_tensor_[static_cast<std::size_t>(h)];
       // Mixed availability cannot be represented by one sample mask. Collapse
       // such a sample to an XIC instead of inventing an IM position for missing data.
       if (!compatible_im && !sample.saw_missing_im && im_bins_ == IM_BINS)
@@ -512,14 +495,12 @@ namespace OpenMS::OpenDIA
       {
         sample.has_im = true;
       }
-      const auto rt_bin = std::min(RT_BINS - 1, static_cast<std::size_t>(
-        std::max(0.0, (rt - sample.apex_rt + rt_half_width_) / (2.0 * rt_half_width_)) * RT_BINS));
-      TraceEvidence* evidence = evidence_on_ ? &evidence_at_(index) : nullptr;
+      const std::size_t rt_bin = rtBin_(rt, sample.apex_rt);
       const bool core = evidence != nullptr && std::abs(rt - sample.apex_rt) <= core_half_width_;
       if (evidence != nullptr)
       {
         evidence->ms2_mask |= std::uint32_t{1} << rt_bin;
-        if (core && !byion_range_.empty()) { countByIons_(spectrum, index, std::abs(rt - sample.apex_rt)); }
+        if (core && !byion_range_.empty()) { countByIons_(spectrum, index, std::abs(rt - sample.apex_rt), *evidence); }
       }
       for (std::size_t fragment = 0; fragment < FRAGMENTS; ++fragment)
       {
@@ -565,13 +546,10 @@ namespace OpenMS::OpenDIA
     }
     catch (...)
     {
-#pragma omp critical (OpenDIA_TraceCollector_error)
-      {
-        if (!error) error = std::current_exception();
-      }
+      error.capture();
     }
     }
-    if (error) std::rethrow_exception(error);
+    error.rethrow();
   }
 
   float* TraceCollector::tensor_(std::size_t index)
@@ -611,13 +589,6 @@ namespace OpenMS::OpenDIA
       evidence_free_.pop_back();
     }
     return &evidence_chunks_[slot / EVIDENCE_CHUNK][slot % EVIDENCE_CHUNK];
-  }
-
-  TraceEvidence& TraceCollector::evidence_at_(std::size_t index)
-  {
-    if (!on_close_) return evidence_[index];
-    const std::uint32_t slot = evidence_slot_of_[index];
-    return evidence_chunks_[slot / EVIDENCE_CHUNK][slot % EVIDENCE_CHUNK];
   }
 
   const TraceEvidence& TraceCollector::evidence(std::size_t i) const

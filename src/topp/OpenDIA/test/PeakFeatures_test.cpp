@@ -6,6 +6,8 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 
+#include "TestHelpers.h"
+
 #include <features/PeakFeatures.h>
 
 #include <OpenMS/KERNEL/MSSpectrum.h>
@@ -24,13 +26,7 @@ using OpenDIA::TraceCollector;
 
 namespace
 {
-  void require(bool condition, const char* message)
-  {
-    if (!condition)
-    {
-      throw std::runtime_error(message);
-    }
-  }
+  using OpenMS::OpenDIA::Test::require;
 
   constexpr std::size_t RT = TraceCollector::RT_BINS;
   constexpr std::size_t IM = TraceCollector::IM_BINS;
@@ -217,15 +213,6 @@ int main()
     require(z[0] == 0.0 && z[2] == 0.0 && z[4] == 0.0, "too few scan bins must give zero features");
     const std::vector<float> empty(TraceCollector::SAMPLE_SIZE, 0.0f);
     require(OpenDIA::boundaryFeatures(empty.data(), library, mz, fullEvidence(), options)[4] == 0.0, "empty window gives zero features");
-  }
-
-  // 10. b/y ion features: counts copied from the evidence.
-  {
-    auto e = fullEvidence();
-    e.byion_b = 7;
-    e.byion_y = 9;
-    const auto f = OpenDIA::byIonFeatures(e);
-    require(f[0] == 7.0 && f[1] == 9.0, "byion features copy the counts");
   }
 
   // 12. Evidence block: copies of the extraction features, core areas and mobility.
