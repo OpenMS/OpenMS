@@ -27,6 +27,7 @@
 #define XXH_INLINE_ALL
 #include <xxhash/xxhash.h>  // vendored, extern/xxhash
 #include <OpenMS/SYSTEM/PathUtils.h>
+#include <OpenMS/SYSTEM/SysInfo.h>
 #include <zstd.h>
 
 #include <boost/interprocess/file_mapping.hpp>
@@ -51,9 +52,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-#ifdef _WIN32
-#include <process.h>
-#else
+#ifndef _WIN32
 #include <unistd.h>
 #endif
 
@@ -431,19 +430,11 @@ namespace OpenMS::OpenDIA::PredStore
     return h;
 #endif
   }
-  inline long processId()
-  {
-#ifdef _WIN32
-    return static_cast<long>(::_getpid());
-#else
-    return static_cast<long>(::getpid());
-#endif
-  }
   inline std::string uniqueName()
   {
     static std::atomic<unsigned> seq{0};
     const auto ns = std::chrono::system_clock::now().time_since_epoch().count();
-    return std::to_string(ns) + "-" + hostname() + "-" + std::to_string(processId()) + "-" + std::to_string(seq++);
+    return std::to_string(ns) + "-" + hostname() + "-" + std::to_string(SysInfo::getProcessId()) + "-" + std::to_string(seq++);
   }
   /// Creates the directory @p path (UTF-8) and its parents. @throws std::runtime_error if it is not a directory then
   inline void mkdirs(const std::string& path)

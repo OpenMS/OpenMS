@@ -180,7 +180,7 @@ namespace OpenMS::OpenDIA
     std::filesystem::remove(to_path(file_), ec);
   }
 
-  void SpectrumCache::read_(std::ifstream& in, const Entry& entry, MSSpectrum& out) const
+  void SpectrumCache::read_(std::ifstream& in, const Entry& entry, PeakBuffers& buffers, MSSpectrum& out) const
   {
     in.seekg(static_cast<std::streamoff>(entry.offset));
     Header h;
@@ -202,8 +202,9 @@ namespace OpenMS::OpenDIA
       precursor.setDriftTimeWindowUpperOffset(values[5]);
       precursor.setDriftTimeUnit(static_cast<DriftTimeUnit>(unit));
     }
-    std::vector<double> mz(h.peaks);
-    std::vector<float> intensity(h.peaks);
+    auto& [mz, intensity] = buffers;
+    mz.resize(h.peaks);
+    intensity.resize(h.peaks);
     in.read(reinterpret_cast<char*>(mz.data()), static_cast<std::streamsize>(mz.size() * sizeof(double)));
     in.read(reinterpret_cast<char*>(intensity.data()), static_cast<std::streamsize>(intensity.size() * sizeof(float)));
     out = MSSpectrum();
@@ -241,12 +242,13 @@ namespace OpenMS::OpenDIA
     consumer.setExpectedSize(selected.size(), 0);
     std::ifstream in(to_path(file_), std::ios::binary);
     if (!in) throw std::runtime_error("SpectrumCache: cannot open " + file_);
+    PeakBuffers buffers;  // used by one thread: this one, or the producer
     if (prefetch == 0)
     {
       MSSpectrum s;
       for (const Entry* e : selected)
       {
-        read_(in, *e, s);
+        read_(in, *e, buffers, s);
         consumer.consumeSpectrum(s);
       }
       return;
@@ -264,7 +266,7 @@ namespace OpenMS::OpenDIA
         for (const Entry* e : selected)
         {
           MSSpectrum s;
-          read_(in, *e, s);
+          read_(in, *e, buffers, s);
           std::unique_lock lock(m);
           cv.wait(lock, [&] { return stop || queue.size() < prefetch; });
           if (stop) return;

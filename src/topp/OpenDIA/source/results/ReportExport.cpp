@@ -7,25 +7,23 @@
 // --------------------------------------------------------------------------
 
 #include <results/ReportExport.h>
+#include <results/StagedFiles.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CONCEPT/Exception.h>
+#include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/FORMAT/ArrowIOHelpers.h>
 #include <OpenMS/SYSTEM/PathUtils.h>
 
-
 #include <algorithm>
-#include <atomic>
 #include <cctype>
 #include <charconv>
-#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
-#include <iomanip>
 #include <limits>
 #include <locale>
 #include <map>
-#include <memory>
+#include <optional>
 #include <stdexcept>
 #include <unordered_set>
 #include <variant>
@@ -58,80 +56,26 @@ namespace OpenMS::OpenDIA
       return result + '"';
     }
 
-    // Files become visible only after all writers have closed successfully. Every failure removes
-    // its unique partial files, including failures during Arrow initialization or final close.
-    // publish() moves existing reports aside first and restores them if a later rename fails, so a
-    // failed rerun leaves the previous report set. It is a rename sequence, not atomic for concurrent readers.
-    struct Publication
-    {
-      std::vector<std::pair<fs::path, fs::path>> paths;
-      ~Publication()
-      {
-        for (const auto& path : paths)
-        {
-          std::error_code error;
-          fs::remove(path.first, error);
-        }
-      }
-      fs::path add(const fs::path& destination)
-      {
-        static std::atomic<unsigned long long> serial{0};
-        auto partial = destination;
-        partial += ".partial." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())
-                 + "." + std::to_string(serial++);
-        paths.emplace_back(partial, destination);
-        return partial;
-      }
-      void publish()
-      {
-        std::vector<std::pair<fs::path, fs::path>> backups; // final, previous
-        std::vector<fs::path> published;
-        try
-        {
-          for (const auto& [partial, destination] : paths)
-          {
-            if (fs::exists(destination))
-            {
-              // Only an earlier report file is moved aside. Any other entry (for example a directory) is an error.
-              if (!fs::is_regular_file(destination))
-                throw fs::filesystem_error("Report destination is not a regular file", destination,
-                                           std::make_error_code(std::errc::file_exists));
-              auto previous = partial;
-              previous += ".previous";
-              fs::rename(destination, previous);
-              backups.emplace_back(destination, previous);
-            }
-            fs::rename(partial, destination);
-            published.push_back(destination);
-          }
-        }
-        catch (...)
-        {
-          std::error_code error;
-          for (const auto& destination : published) fs::remove(destination, error);
-          for (auto it = backups.rbegin(); it != backups.rend(); ++it) fs::rename(it->second, it->first, error);
-          throw;
-        }
-        paths.clear();
-        std::error_code error;
-        for (const auto& backup : backups) fs::remove(backup.second, error);
-      }
-    };
-
     class Table
     {
     public:
-      Table(Publication& publication, const fs::path& base, std::vector<ParquetColumn> fields,
+      Table(StagedFiles& files, const fs::path& base, std::vector<ParquetColumn> fields,
             bool tsv, bool parquet) : columns_(std::move(fields))
       {
         // A wide matrix still has bounded buffering, not a run-count times 4096 allocation floor.
+        const auto stage = [&](const std::string& extension)
+        {
+          const auto destination = to_path(from_path(base) + extension);
+          const auto temporary = StagedFiles::temporaryFor(destination);
+          files.stage(temporary, destination);
+          return temporary;
+        };
         batch_limit_ = std::max<std::size_t>(1, std::min<std::size_t>(4096, 1048576 / columns_.size()));
         if (tsv)
         {
           text_.exceptions(std::ios::badbit | std::ios::failbit);
-          text_.open(publication.add(to_path(from_path(base) + ".tsv")), std::ios::binary);
+          text_.open(stage(".tsv"), std::ios::binary);
           text_.imbue(std::locale::classic());
-          text_ << std::setprecision(std::numeric_limits<double>::max_digits10);
           for (std::size_t i = 0; i < columns_.size(); ++i)
           {
             if (i) text_ << '\t';
@@ -144,7 +88,7 @@ namespace OpenMS::OpenDIA
           ParquetWriteConfig config;
           config.compression = ParquetWriteConfig::Compression::ZSTD;
           config.row_group_size = static_cast<int64_t>(batch_limit_);
-          stream_.emplace(from_path(publication.add(to_path(from_path(base) + ".parquet"))), config, nullptr);
+          stream_.emplace(from_path(stage(".parquet")), config, nullptr);
         }
       }
 
@@ -161,7 +105,7 @@ namespace OpenMS::OpenDIA
             else if (const auto* s = std::get_if<std::string>(&cell)) text_ << escaped(*s);
             else if (const auto* d = std::get_if<double>(&cell))
             {
-              // printf %.17g, the same text as the stream at max_digits10 precision without the stream's per-value cost.
+              // printf %.17g (round trip), without the per-value cost of the stream.
               char buffer[64];
               const auto end = std::to_chars(buffer, buffer + sizeof(buffer), *d, std::chars_format::general,
                                              std::numeric_limits<double>::max_digits10).ptr;
@@ -247,18 +191,6 @@ namespace OpenMS::OpenDIA
           && run_q <= threshold && global_q <= threshold;
     }
 
-    const QuantifiedEntity* entity(const std::vector<QuantifiedEntity>& entities,
-                                  const std::vector<std::uint32_t>& mapping, std::size_t precursor)
-    {
-      return precursor < mapping.size() && mapping[precursor] < entities.size() ? &entities[mapping[precursor]] : nullptr;
-    }
-
-    const EntityRun* evidence(const QuantifiedEntity* e, std::size_t run)
-    {
-      if (e) for (const auto& r : e->runs) if (r.run == run) return &r;
-      return nullptr;
-    }
-
     double selectedQ(const QuantifiedEntity& entity, const EntityRun& run, const ReportingOptions& options)
     {
       if (options.inference_context == "global") return entity.global_q_value;
@@ -285,17 +217,6 @@ namespace OpenMS::OpenDIA
           fields.push_back(realField(prefix + context + "_" + statistic));
         }
       }
-    }
-
-    std::string membership(const std::vector<std::string>& proteins)
-    {
-      std::string result;
-      for (const auto& protein : proteins)
-      {
-        if (!result.empty()) result += ';';
-        result += protein;
-      }
-      return result;
     }
 
     Row precursorMetadata(const AnalysisLibrary& library, std::size_t p, const GeneAnnotations& genes)
@@ -374,7 +295,7 @@ namespace OpenMS::OpenDIA
         if (!winner || window.score > winner->score) winner = &window;
       }
     fs::create_directories(to_path(directory));
-    Publication publication;
+    StagedFiles files("Report");
     const bool tsv = format != "parquet", parquet = format != "tsv";
     std::vector<ParquetColumn> metadata{
       textField("precursor_id"), textField("sequence"), textField("unmodified_sequence"),
@@ -389,16 +310,16 @@ namespace OpenMS::OpenDIA
     appendStatisticFields(long_fields, "peptide_");
     appendStatisticFields(long_fields, "protein_group_");
     long_fields.insert(long_fields.end(), {boolField("pass_peakgroup"), boolField("pass_peptide"), boolField("pass_protein_group")});
-    Table precursors(publication, to_path(directory) / "precursors", long_fields, tsv, parquet);
+    Table precursors(files, to_path(directory) / "precursors", long_fields, tsv, parquet);
     auto matrix_fields = metadata;
     for (const auto& name : run_names) matrix_fields.push_back(realField(name));
-    Table precursor_matrix(publication, to_path(directory) / "precursor_matrix", matrix_fields, tsv, parquet);
+    Table precursor_matrix(files, to_path(directory) / "precursor_matrix", matrix_fields, tsv, parquet);
     std::unordered_set<std::int64_t> feature_ids;
     for (const auto& [p, observed] : winners)
     {
       const auto& precursor = library.precursors[p];
-      const auto* peptide = entity(quantification.peptides, quantification.precursor_peptide, p);
-      const auto* group = entity(quantification.protein_groups, quantification.precursor_protein_group, p);
+      const auto* peptide = quantification.peptide(p);
+      const auto* group = quantification.proteinGroup(p);
       const double global = p < quantification.global_precursor_q.size() ? quantification.global_precursor_q[p] : na;
       const auto values = precursorMetadata(library, p, genes);
       auto matrix = values;
@@ -406,14 +327,12 @@ namespace OpenMS::OpenDIA
       bool eligible = false;
       for (const auto& [r, window] : observed)
       {
-        const auto* pe = evidence(peptide, r);
-        const auto* pg = evidence(group, r);
+        const auto* pe = peptide ? peptide->findRun(r) : nullptr;
+        const auto* pg = group ? group->findRun(r) : nullptr;
         const double run_q = quantification.runQ(r, p, window->q_value);
         const bool pass_peak = !precursor.decoy && passes(run_q, global, options.peakgroup_fdr);
-        const bool pass_peptide = pass_peak && peptide && !peptide->decoy && pe
-                               && passes(selectedQ(*peptide, *pe, options), peptide->global_q_value, options.peptide_fdr);
-        const bool pass_group = pass_peak && group && !group->decoy && pg
-                             && passes(selectedQ(*group, *pg, options), group->global_q_value, options.protein_fdr);
+        const bool pass_peptide = pass_peak && pe && entityRunPasses(*peptide, *pe, options.peptide_fdr, options);
+        const bool pass_group = pass_peak && pg && entityRunPasses(*group, *pg, options.protein_fdr, options);
         const auto feature_id = outputFeatureId(runs[r].run, std::string(precursor.id), window->candidate);
         if (!feature_ids.insert(feature_id).second)
         {
@@ -453,11 +372,11 @@ namespace OpenMS::OpenDIA
       appendStatisticFields(fields, "");
       fields.insert(fields.end(), {boolField("decoy"), realField("area"),
                                   textField("quantity_type"), textField("inference_context"), boolField("pass")});
-      Table long_table(publication, to_path(directory) / (stem == "peptide" ? "peptides" : "protein_groups"), fields, tsv, parquet);
-      Table matrix(publication, to_path(directory) / (stem + "_matrix"), wide_fields, tsv, parquet);
+      Table long_table(files, to_path(directory) / (stem == "peptide" ? "peptides" : "protein_groups"), fields, tsv, parquet);
+      Table matrix(files, to_path(directory) / (stem + "_matrix"), wide_fields, tsv, parquet);
       for (const auto& e : entities)
       {
-        const std::string proteins = membership(e.proteins);
+        const std::string proteins = StringUtils::concatenate(e.proteins, ";");
         Row wide{stem == "protein_group" && !proteins.empty() ? proteins : e.id, proteins};
         wide.resize(2 + runs.size());
         bool eligible = false;
@@ -483,6 +402,6 @@ namespace OpenMS::OpenDIA
     };
     write_entities(quantification.peptides, "peptide", "modified_sequence", options.peptide_fdr);
     write_entities(quantification.protein_groups, "protein_group", "protein_group", options.protein_fdr);
-    publication.publish();
+    files.publish();
   }
 }

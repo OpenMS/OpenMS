@@ -756,14 +756,13 @@ namespace OpenMS
       }
 
       // Cross-file protein inference (inferProteins(): the best PEP, or search engine score, per peptide per protein) and
-      // the optional picked-protein FDR. Picked-protein FDR needs identified decoy proteins: gate on DB-level decoys here,
-      // applyCompleteSetProteinFDR() checks the result of the inference (it could be target-only even with a decoy
-      // database if no decoy survived in any file). It infers the proteins on the pooled PSMs together with the PSMs of
+      // the optional picked-protein FDR, which needs decoys in the database (not among the inferred proteins, see
+      // applyCompleteSetProteinFDR()). It infers the proteins on the pooled PSMs together with the PSMs of
       // the files between FDR:PSM and FDR:protein_inference_PSM, and finalizes the result: with remove_decoys it strips
       // the decoys, and in any case the proteins without a pooled PSM and the references to removed proteins (peptide
       // evidences, indistinguishable proteins and protein groups), so that the result can still be stored as idXML.
-      // Without the protein FDR the merged output is a pooled intermediate that retains the target+decoy evidence for
-      // a downstream FDR.
+      // Without the protein FDR the merged output is a pooled intermediate that retains the target and the decoy evidence
+      // for a downstream FDR ('target+decoy' PSMs are evidence for their target proteins only).
       const bool protein_fdr = fdr_protein_ > 0.0 && result.have_decoys && !decoy_string.empty();
       startProgress(0, 1, protein_fdr ? "Pooled protein inference and protein FDR" : "Pooled protein inference");
       const OnScopeExit end_progress([this]() { endProgress(); }); // also when it fails
@@ -784,6 +783,8 @@ namespace OpenMS
       {
         IDFilter::keepNBestHits(merged_peptides, 1); // as the protein FDR keeps them
         inferProteins(merged_protein_ids, merged_peptides);
+        // the decoys that only 'target+decoy' PSMs referenced, which the inference removed
+        IDFilter::removeDanglingProteinReferences(merged_peptides, merged_protein_ids);
       }
     }
     catch (...)

@@ -5,9 +5,9 @@ general: database version
 general: taxonomy	
 general: search engine	Percolator	(version: 3.09-vendored)
 general: num. of runs	1
-general: num. of protein hits	47
-general: num. of non-redundant protein hits (only hits that differ in the accession)	47
-general: num. of matched spectra	1790
-general: num. of peptide hits	1790
-general: num. of modified top-hits	0
-general: num. of non-redundant peptide hits (only hits that differ in sequence and/or modifications): 	895
+general: num. of protein hits	48
+general: num. of non-redundant protein hits (only hits that differ in the accession)	48
+general: num. of matched spectra	2428
+general: num. of peptide hits	2428
+general: num. of modified top-hits	522
+general: num. of non-redundant peptide hits (only hits that differ in sequence and/or modifications): 	1211

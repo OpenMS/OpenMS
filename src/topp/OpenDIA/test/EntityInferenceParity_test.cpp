@@ -6,6 +6,8 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 
+#include "TestHelpers.h"
+
 #include <results/Quantification.h>
 #include <algorithm>
 #include <cmath>
@@ -30,16 +32,8 @@ std::string sequence(unsigned n)
   }
   return s + "PEPTK";
 }
-void require(bool pass, const char* message)
-{
-  if (!pass) throw std::runtime_error(message);
-}
-
-// Same value, or both NaN.
-bool same(double a, double b)
-{
-  return (std::isnan(a) && std::isnan(b)) || a == b;
-}
+using OpenMS::OpenDIA::Test::require;
+using OpenMS::OpenDIA::Test::same;
 
 /// Entity statistics keyed by class and id, so two quantify() calls can be compared.
 using Keyed = std::map<std::pair<bool, std::string>, const QuantifiedEntity*>;

@@ -39,8 +39,8 @@ namespace OpenMS
     {
       IDBoostGraph::PSM psm;
       psm.score = hit.getScore();
-      const PeptideHit::TargetDecoyType td = hit.getTargetDecoyType();
-      if (td != PeptideHit::TargetDecoyType::UNKNOWN) psm.target = td != PeptideHit::TargetDecoyType::DECOY;
+      // unknown without the meta value and if it is empty, as in files of older versions (getTargetDecoyType() would throw)
+      if (! hit.getMetaValue("target_decoy", "").toString().empty()) psm.target = hit.getTargetDecoyType() != PeptideHit::TargetDecoyType::DECOY;
       psm.sequence = hit.getSequence().toString();
       psm.unmodified_sequence = hit.getSequence().toUnmodifiedString();
       psm.charge = hit.getCharge();

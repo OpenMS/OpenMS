@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <common/PyProphet.h>
 #include <results/EntityInference.h>
 #include <stdexcept>
 
@@ -18,14 +19,6 @@ namespace OpenMS::OpenDIA
 namespace
 {
   using Math::MultipleTesting;
-
-  // PyProphet error_statistics defaults. pi0_lambda is np.arange(0.1, 0.5, 0.05), whose
-  // binary64 values are not the decimal literals (e.g. 0.15000000000000002). Empirical p-values
-  // are often exactly k/n, so p >= lambda at the boundary needs these exact values.
-  const std::vector<double> PI0_LAMBDA {0.1, 0.15000000000000002, 0.20000000000000004, 0.25000000000000006,
-                                        0.30000000000000004, 0.3500000000000001, 0.40000000000000013, 0.45000000000000007};
-  constexpr double LFDR_ADJ = 1.5;
-  constexpr double LFDR_EPS = 1e-8;
 
   /// One score of a distribution and where its statistics go.
   struct Slot
@@ -74,13 +67,11 @@ namespace
     try
     {
       table.p = MultipleTesting::pEmp(table.cutoffs, decoys);
-      // PyProphet stats.py takes np.percentile(pi0, 0.1) as the bootstrap reference: the
-      // 0.1th percentile, linearly interpolated (OpenMS defaults to R's 10 % quantile).
-      const double pi0 = MultipleTesting::pi0Est(table.p, PI0_LAMBDA, MultipleTesting::Pi0Method::Bootstrap, 3, false, 0.001, true).pi0;
+      const double pi0 = PyProphet::pi0(table.p);
       // PyProphet rejects this (e.g. all-tied scores) rather than reporting q and PEP of 0.
       if (!(pi0 > 0)) return "estimated pi0 <= 0";
       table.q = MultipleTesting::qValue(table.p, pi0, false);
-      table.pep = MultipleTesting::lfdr(table.p, pi0, true, true, MultipleTesting::LfdrTransform::Probit, LFDR_ADJ, LFDR_EPS);
+      table.pep = PyProphet::localFDR(table.p, pi0);
     }
     catch (const std::invalid_argument& error)
     {

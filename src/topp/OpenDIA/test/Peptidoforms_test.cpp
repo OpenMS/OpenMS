@@ -6,6 +6,8 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 
+#include "TestHelpers.h"
+
 #include <ipf/Peptidoforms.h>
 
 #include <OpenMS/CHEMISTRY/AASequence.h>
@@ -23,10 +25,7 @@ using namespace OpenMS::OpenDIA::IPF;
 
 namespace
 {
-  void require(bool condition, const std::string& message)
-  {
-    if (!condition) throw std::runtime_error(message);
-  }
+  using OpenMS::OpenDIA::Test::require;
   bool near(double a, double b, double tol) { return std::abs(a - b) <= tol; }
   double bIon(const std::string& sequence, std::size_t k)
   {

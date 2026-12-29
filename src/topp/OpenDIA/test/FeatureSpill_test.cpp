@@ -1,5 +1,7 @@
 // Copyright (c) 2002-present, OpenMS Inc. -- EKU Tuebingen, ETH Zurich, and FU Berlin
 // SPDX-License-Identifier: BSD-3-Clause
+#include "TestHelpers.h"
+
 #include <workflow/FeatureSpill.h>
 
 #include <filesystem>
@@ -10,10 +12,7 @@
 
 namespace
 {
-  void require(bool condition, const char* message)
-  {
-    if (!condition) throw std::runtime_error(message);
-  }
+  using OpenMS::OpenDIA::Test::require;
 }
 
 int main()

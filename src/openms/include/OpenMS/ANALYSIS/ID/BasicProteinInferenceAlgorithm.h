@@ -53,6 +53,13 @@ namespace OpenMS
       - @c "score_type" — explicit PSM score type to use; empty falls back to the main
         score.
 
+    A peptide of both target and decoy proteins (PSM annotated as 'target+decoy', e.g. by
+    @ref PeptideIndexing) is evidence for the target proteins only, whatever the parameters:
+    its references to decoy proteins are removed from the PSM. It counts as a target in the
+    PSM-level FDR, too. If it scored the decoy proteins, short peptides that occur by chance
+    in unrelated decoys would give these the scores of correct targets, and the protein FDR
+    of studies with many runs could not go below the cutoff.
+
     The algorithm assumes posteriors or posterior error probabilities; PEPs
     are converted to posteriors as part of scoring. Multiple runs are
     supported, each processed independently.

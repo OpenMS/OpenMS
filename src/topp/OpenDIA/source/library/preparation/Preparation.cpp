@@ -152,6 +152,11 @@ namespace OpenMS::OpenDIA::Preparation
       std::vector<const Compound*> sample;
       for (Size i = 0; i < sample_size; ++i) sample.push_back(annotated[i * annotated.size() / sample_size]);
 
+      std::vector<PredictionInput> batch; // the grid below sets nce and instrument
+      for (const auto* compound : sample)
+      {
+        if (auto precursor = predictionInput(*compound, 0.0, 0)) batch.push_back(std::move(*precursor));
+      }
       AssayPredictor predictor(predictorConfig(options, false));
       double best_cosine = -1.0;
       std::pair<double, std::string> best{20.0, std::string(ML::ALPHAPEPTDEEP_INSTRUMENTS.front())};
@@ -160,11 +165,10 @@ namespace OpenMS::OpenDIA::Preparation
         const std::string instrument(instrument_name);
         for (int nce = 20; nce <= 40; ++nce)
         {
-          std::vector<PredictionInput> batch;
-          for (const auto* compound : sample)
+          for (auto& precursor : batch)
           {
-            if (auto precursor = predictionInput(*compound, nce, ML::instrumentIndex(instrument)))
-              batch.push_back(std::move(*precursor));
+            precursor.nce = static_cast<float>(nce);
+            precursor.instrument_index = ML::instrumentIndex(instrument);
           }
           Size rejected = 0;
           const auto predicted = predictTolerant(predictor, batch, rejected);

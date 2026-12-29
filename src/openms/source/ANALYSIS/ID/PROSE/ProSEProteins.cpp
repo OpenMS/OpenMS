@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <functional>
 #include <limits>
 #include <map>
@@ -997,13 +998,13 @@ namespace OpenMS
     IDFilter::keepNBestHits(peptide_ids, 1);
     const std::string score_type = inferProteins(protein_ids, peptide_ids, inference_only_psms);
 
-    const auto is_decoy = [&](const ProteinHit& ph)
+    const auto is_decoy = [&](const std::string& accession)
     {
-      return decoy_is_prefix ? StringUtils::hasPrefix(ph.getAccession(), decoy_string)
-                             : StringUtils::hasSuffix(ph.getAccession(), decoy_string);
+      return decoy_is_prefix ? StringUtils::hasPrefix(accession, decoy_string) : StringUtils::hasSuffix(accession, decoy_string);
     };
     const auto& inferred = protein_ids[0].getHits();
-    const Size decoy_proteins = static_cast<Size>(std::count_if(inferred.begin(), inferred.end(), is_decoy));
+    const Size decoy_proteins = static_cast<Size>(std::count_if(inferred.begin(), inferred.end(),
+      [&](const ProteinHit& hit) { return is_decoy(hit.getAccession()); }));
     const auto with_hits = [](const PeptideIdentification& id) { return !id.getHits().empty(); };
     const Size reported = static_cast<Size>(std::count_if(peptide_ids.begin(), peptide_ids.end(), with_hits));
     const Size inference_only = static_cast<Size>(std::count_if(inference_only_psms.begin(), inference_only_psms.end(), with_hits));
@@ -1012,17 +1013,34 @@ namespace OpenMS
                     << (score_type.empty() ? "the main score" : score_type) << ": " << inferred.size() - decoy_proteins
                     << " target and " << decoy_proteins << " decoy proteins." << std::endl;
 
-    // Picked-protein FDR needs identified decoy PROTEINS, not merely a decoy database: if PSM-level
-    // filtering removed all decoy evidence, q-values would be estimated from targets only. The
-    // callers gate on a DB-level / pre-inference "decoys present" check, which does not catch this
-    // post-inference target-only edge -- guard it here.
+    if (inferred.empty())
+    {
+      OPENMS_LOG_WARN << "[ProSE] Protein FDR requested but the inference found no protein; nothing to filter." << std::endl;
+      removeUnreportedProteins(protein_ids, peptide_ids);
+      IDFilter::removeDanglingProteinReferences(peptide_ids, protein_ids);
+      return false;
+    }
+
+    // The q-values are estimated as (decoys + 1) / targets, so the picked-protein FDR also holds if the decoy database was
+    // searched and no decoy protein was found: each of T targets then has the q-value 1 / T (not 0). The callers gate on
+    // decoys in the database, without which this would mean nothing.
     if (decoy_proteins == 0)
     {
-      OPENMS_LOG_WARN << "[ProSE] Protein FDR requested but no decoy proteins remain after inference "
-                      << "(marker '" << decoy_string << "'); skipping picked-protein FDR to avoid "
-                      << "target-only q-values." << std::endl;
-      removeUnreportedProteins(protein_ids, peptide_ids); // the proteins only inference-only PSMs support
-      return false;
+      OPENMS_LOG_WARN << "[ProSE] No decoy proteins remain after inference (marker '" << decoy_string
+                      << "'): the protein FDR is estimated as (0 + 1) / targets." << std::endl;
+    }
+    // No q-value is below 1 / T (1 without a target), whatever the decoys: say so if that is above the threshold, as
+    // nothing can pass then. A protein has to pass with its group, and the FDR of the groups counts a group once.
+    const auto& inferred_groups = protein_ids[0].getIndistinguishableProteins();
+    const Size targets = inferred_groups.empty() ? inferred.size() - decoy_proteins
+      : static_cast<Size>(std::count_if(inferred_groups.begin(), inferred_groups.end(),
+          [&](const ProteinIdentification::ProteinGroup& group) { return !std::all_of(group.accessions.begin(), group.accessions.end(), is_decoy); }));
+    if (1.0 / static_cast<double>(std::max(targets, Size(1))) > protein_fdr)
+    {
+      OPENMS_LOG_WARN << "[ProSE] No protein can pass FDR:protein " << protein_fdr << ", so no protein and no PSM is reported: "
+                      << "the FDR is estimated as (decoys + 1) / targets, which takes at least " << std::ceil(1.0 / protein_fdr)
+                      << " target protein groups, and the inference found " << targets
+                      << ". Use a higher FDR:protein, or 0 for a result without protein FDR." << std::endl;
     }
 
     FalseDiscoveryRate fdr;

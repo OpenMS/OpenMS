@@ -75,6 +75,8 @@ Per run:
    to 28 peaks per precursor (`-extraction:max_peaks 0`, default; a fixed count otherwise). A
    fragment's value in a scan is the sum of the points inside its m/z and 1/K0 window (on diaPASEF, one fragment is
    many points of a frame), as in the extraction grid and the calibration.
+   - **Window pruning** (runs with a survey): each precursor keeps its K = 16 best candidates before the next steps. A two-stage fit uses LDA on survey-boundary labels, then a 3-feature logistic fit on the LDA winners. A user-set `-extraction:max_peaks` turns pruning off. Windows without a measurable co-elution score, mostly extra charge states at low load, can be removed. On 5 benchmark sets, the run stage was 4 to 28 % faster, peak memory was 18 to 39 % lower, and precursors at equal entrapment FDP 1 % changed by -0.9 to +0.9 %. If the fit has too few rows, the run keeps all windows. The log has one `Window prune fit:` line and one `Window prune:` line per pass.
+
 4. **Population**: every candidate of each target-decoy pair whose best candidate has at least 3 supporting fragments.
 5. **One more pass over the spectra** collects the scoring evidence: 6-fragment traces (each fragment within ±10 ppm,
    `-scoring:trace_tolerance_ppm`) and apex b/y ions (a match counts above the median peak intensity of the spectrum), and the 12-fragment grid of every window. A grid is held only while its
@@ -363,12 +365,13 @@ the same module directories, with no `OpenDIA` prefix on header or implementatio
 | `library/openswath/` | `OpenSwathFormats` (the OpenSWATH file-format boundary: TSV and PQP reader/writer) |
 | `library/preparation/` | `Assay`, `DecoySequences`, `AssayPrediction`, `PredictionStore`, `Preparation`, `FastaLibrary` |
 | `io/` | `SpectrumCache`, `PeakMapExport` |
-| `results/` | `Annotations`, `EntityInference`, `Quantification`, `QpxExport`, `ReportExport` |
+| `results/` | `Annotations`, `EntityInference`, `Quantification`, `QpxExport`, `ReportExport`, `StagedFiles` |
 | `calibration/` | `Calibration`, `PanelSearch`, `RTMap`, `RTRefine` |
 | `extraction/` | `Search`, `Traces`, `FragmentGrid`, `IonGrid`, `PeakPicker`, `MzIndex`, `ParallelSort` |
 | `features/` | `PeakFeatures`, `Interference` |
 | `scoring/` | `Scorer`, `GBM` |
 | `ipf/` | `Peptidoforms`, `Evidence`, `Inference`, `RunInference`, `CrossRun`, `Report` |
+| `common/` | `CompetitionQ`, `IonMobility`, `Median`, `ParallelError`, `PyProphet`, `Random`, `ResidueLetters` (small helpers that several modules use) |
 
 Includes are qualified relative to `include/`, for example `#include <extraction/Search.h>` and
 `#include <library/Library.h>`. Header-only components and implementations without a separate header remain in

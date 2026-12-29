@@ -33,6 +33,36 @@
 
 namespace OpenMS::OpenDIA
 {
+  namespace WindowPrune
+  {
+    struct Candidate
+    {
+      std::uint32_t precursor = 0;
+      SearchPeak peak;
+      bool decoy = false;
+    };
+
+    /**
+      @brief Per-run window pre-score and its scale, fitted on the survey claimants of the run.
+
+      Labels: a window of a target survey claimant is a right peak when the survey apex is inside its boundaries. The
+      pre-score is a three-feature logistic fit trained on LDA-top survey-claimant windows. keep() keeps the top K windows per precursor.
+    */
+    struct Fit
+    {
+      bool valid = false;  ///< False when the run has too few labelled windows or claimants: keep all windows.
+      std::array<double, 7> weights {};
+      std::size_t positives = 0, negatives = 0, target_claimants = 0;
+      double shrinkage = 0.0;
+    };
+
+    /// claim_rank: survey score and apex RT of precursor p at 2p and 2p + 1 (NaN when p is not a survey claimant).
+    Fit fit(const std::vector<Candidate>& candidates, const std::vector<double>& claim_rank, double rt_tolerance_s);
+
+    /// Indices (ascending) of the kept windows: the top @p k windows per precursor by pre-score, all windows if @p fit is not valid.
+    std::vector<std::size_t> keep(const std::vector<Candidate>& candidates, std::size_t k, const Fit& fit, double rt_tolerance_s);
+  }
+
   /**
     @brief The library of one OpenDIA analysis: precursors with their target-decoy pairing, peptide family, fold, the
     search fragments (up to 6) and the scoring fragments (up to 12).
@@ -249,6 +279,13 @@ namespace OpenMS::OpenDIA
   inline constexpr std::size_t SURVEY_REFINE_PEAKS = 28;
 
   /**
+    @brief K is the run-stage window budget.
+
+    Smallest K that held precursors within 1 % at equal entrapment FDP on the hardest benchmark set (diaPASEF PXD028735); measured across 5 datasets.
+  */
+  inline constexpr std::size_t WINDOW_PRUNE_K = 16;
+
+  /**
     @brief Candidate peaks per precursor estimated from the co-elution ranks of an earlier pass.
 
     RunAnalysis does not use it: its automatic counts are fixed (AUTO_INITIAL_PEAKS, SURVEY_REFINE_PEAKS).
@@ -393,6 +430,11 @@ namespace OpenMS::OpenDIA
     /// Stages 1 and 2 of the survey with the open spectrum cache and the calibration of @p calibrated. @p all_pairs:
     /// stage 1 searches every target-decoy pair of the library (run stage); else AnalysisLibrary::search_pairs.
     Survey surveySearch_(const std::string& path, const RunResult& calibrated, const Log& say, bool all_pairs);
+    /// The survey of the run stage (@p result: calibration set). Its hits train the RT refinement and claim fragments.
+    /// Returns the RT correction per precursor (empty: no refinement) and the RT tolerance of the full search.
+    /// @p claim_rank gets the claim score and the apex RT of each precursor with a hit (2 values per precursor, else NaN).
+    std::pair<std::vector<double>, double> surveyRun_(const std::string& path, const RunResult& result, const Log& say,
+                                                      std::vector<double>& claim_rank);
     /// The library side of precursor @p pi for the calibration; false without fragments.
     bool describe_(std::uint32_t pi, CalibrationPrecursor& out) const;
     /// The finished spectrum-centric search (PanelSearch) of the run over the library's search pairs (both members
@@ -414,6 +456,15 @@ namespace OpenMS::OpenDIA
     void openCache_(const std::string& path, const Log& say);
     /// Ends the cache: kept for a later stage (RunOptions::keep_cache) or removed.
     void closeCache_(const std::string& path);
+    /// Calls closeCache_() at the end of its scope.
+    struct CacheScope
+    {
+      RunAnalysis& analysis;
+      const std::string& path;
+      ~CacheScope() { analysis.closeCache_(path); }
+    };
+    /// A log that adds each line to the log of @p result and passes it on.
+    Log logTo_(RunResult& result) const;
     /// Steps 2-6 into @p result (calibration set). @p rt_correction (seconds per precursor, empty = none) is added to
     /// the calibrated library RT. @p rt_window (seconds per precursor, empty or 0 = @p rt_tolerance_s) is the RT window
     /// half width. @p population: search, extract and score only the precursors with a nonzero entry (null: all).
@@ -433,8 +484,7 @@ namespace OpenMS::OpenDIA
     /// Takes the larger thread budget of the run pool (RunPool::threadBudget) before @p stage, if any.
     void rebalanceThreads_(const std::string& stage, const Log& say);
     /// Fit the ridge RT correction on @p train (library precursor indices, targets @p y in seconds, CV folds @p folds).
-    /// Returns the per-precursor correction and the narrowed RT tolerance, or an empty correction when there are fewer
-    /// than rt_refine_min_ids training rows.
+    /// Returns the per-precursor correction and the narrowed RT tolerance.
     std::pair<std::vector<double>, double> refineRT_(const std::vector<std::size_t>& train, const std::vector<double>& y,
                                                      const std::vector<std::uint32_t>& folds, double tolerance_s,
                                                      const std::string& label, const Log& say);

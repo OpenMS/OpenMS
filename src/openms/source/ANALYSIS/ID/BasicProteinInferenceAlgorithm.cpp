@@ -11,6 +11,7 @@
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/CONCEPT/VersionInfo.h>
 #include <OpenMS/PROCESSING/ID/IDFilter.h>
+#include <OpenMS/METADATA/PeptideEvidence.h>
 #include <OpenMS/METADATA/PeptideHit.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
@@ -20,11 +21,83 @@
 #include <iostream>
 #include <map>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace OpenMS
 {
   using Internal::IDBoostGraph;
+
+  namespace
+  {
+    /// The accessions of the proteins of @p run that are annotated as decoys
+    std::unordered_set<std::string> collectDecoyAccessions(const ProteinIdentification& run)
+    {
+      std::unordered_set<std::string> decoys;
+      for (const ProteinHit& protein : run.getHits())
+      {
+        if (protein.getMetaValue(Constants::UserParam::TARGET_DECOY) == "decoy")
+        {
+          decoys.insert(protein.getAccession());
+        }
+      }
+      return decoys;
+    }
+
+    /**
+      @brief Removes the references to @p decoys from the 'target+decoy' hits of @p id
+
+      A peptide of a target and a decoy protein is a target identification, as in the PSM-level FDR. With its score, a
+      decoy protein would rank like a correctly identified target. The more runs are pooled, the more short peptides do
+      that, until no protein passes the protein FDR.
+    */
+    void removeDecoysFromTargetHits(PeptideIdentification& id, const std::unordered_set<std::string>& decoys)
+    {
+      for (PeptideHit& hit : id.getHits())
+      {
+        if (hit.getMetaValue(Constants::UserParam::TARGET_DECOY) != "target+decoy")
+        {
+          continue;
+        }
+        std::vector<PeptideEvidence> evidences = hit.getPeptideEvidences();
+        std::erase_if(evidences, [&decoys](const PeptideEvidence& evidence) { return decoys.contains(evidence.getProteinAccession()); });
+        hit.setPeptideEvidences(std::move(evidences));
+      }
+    }
+
+    /// As above, for the matches that the features of @p map link and, if @p include_unassigned is set, the unassigned ones
+    void removeDecoysFromTargetMatches(ConsensusMap& map, const std::unordered_set<std::string>& decoys, bool include_unassigned)
+    {
+      IdentificationData& data = map.getIdentificationData();
+      std::map<std::string, std::map<IdentificationData::MatchId, IdentificationData::MatchData>> edits; // per run
+      const auto collect = [&](const IdentificationData::QueryMatches& identification)
+      {
+        for (const auto* match : identification.matches)
+        {
+          if (match->target_decoy != IdentificationData::TargetDecoy::BOTH) continue;
+          IdentificationData::MatchData edited = match->getData();
+          if (std::erase_if(edited.sequence_evidence, [&decoys](const auto& evidence) { return decoys.contains(evidence.accession); }) > 0)
+          {
+            edits[identification.run->getIdentifier()].insert_or_assign(match->getId(), std::move(edited));
+          }
+        }
+      };
+      for (const auto& feature : map)
+      {
+        for (const auto& identification : feature.getLinkedIdentifications(data)) collect(identification);
+      }
+      if (include_unassigned)
+      {
+        for (const auto& identification : map.getUnassignedIdentifications()) collect(identification);
+      }
+      for (const auto& [run_identifier, matches] : edits)
+      {
+        auto& run = data.getRun(run_identifier);
+        for (const auto& [id, edited] : matches) run.replaceMatch(id, edited);
+      }
+    }
+  } // anonymous namespace
 
   BasicProteinInferenceAlgorithm::BasicProteinInferenceAlgorithm():
       DefaultParamHandler("BasicProteinInferenceAlgorithm"),
@@ -50,7 +123,8 @@ namespace OpenMS
                        "If this is true, different modification variants of the same peptide sequence count as individual evidences.");
     defaults_.setValidStrings("treat_modification_variants_separately", {"true","false"});
 
-    defaults_.setValue("use_shared_peptides", "true", "If this is true, shared peptides are used as evidences. Note: shared_peptides are not deleted and potentially resolved in postprocessing as well.");
+    defaults_.setValue("use_shared_peptides", "true", "If this is true, shared peptides are used as evidences. Note: shared_peptides are not deleted and potentially resolved in postprocessing as well."
+                       " Peptides shared by target and decoy proteins are evidences for the target proteins only.");
     defaults_.setValidStrings("use_shared_peptides", {"true","false"});
 
     defaults_.setValue("skip_count_annotation", "false", "If this is set, peptide counts won't be annotated at the proteins.");
@@ -145,6 +219,7 @@ namespace OpenMS
     auto& prot_hits = prot_run.getHits();
 
     IDFilter::keepNBestPeptideHits(cmap, 1); // we should filter for best psm per spec only, since those will be the psms used, also filterUnreferencedProteins depends on it (e.g. after resolution)
+    removeDecoysFromTargetMatches(cmap, collectDecoyAccessions(prot_run), include_unassigned);
     IdentificationDataAdapter::storeInferenceResult(data, result);
 
     // determine requested score type. This can be a search engine score name or a broader score category (e.g. PEP)
@@ -256,6 +331,9 @@ namespace OpenMS
     {
       IDFilter::removeMatchingItems<std::vector<ProteinHit>>(prot_run.getHits(),
           IDFilter::HasMaxMetaValue<ProteinHit>("nr_found_peptides", static_cast<int>(min_peptides_per_protein) - 1));
+      // the previous groups of the run are kept (unlike in processRun_())
+      IDFilter::updateProteinGroups(prot_run.getIndistinguishableProteins(), prot_run.getHits());
+      IDFilter::updateProteinGroups(prot_run.getProteinGroups(), prot_run.getHits());
       IdentificationDataAdapter::storeInferenceResult(data, result);
       IDFilter::removeDanglingProteinReferences(cmap, prot_run, true);
     }
@@ -526,6 +604,16 @@ namespace OpenMS
         phitp->setScore(phitp->getScore() / entry.second.second);
       }
     }
+
+    // A protein without peptides gets the worst score. The initial score of the aggregation is not (for 'product', it is
+    // the best probability; for 'sum', it was divided by zero above).
+    for (auto& entry : acc_to_protein_hitP_and_count)
+    {
+      if (entry.second.second == 0)
+      {
+        entry.second.first->setScore(getInitScoreForAggMethod_(AggregationMethod::BEST, higher_better));
+      }
+    }
   }
 
   void BasicProteinInferenceAlgorithm::checkCompat_(
@@ -684,6 +772,15 @@ namespace OpenMS
     }
 
     checkCompat_(main_score_name, aggregation_method);
+
+    const std::unordered_set<std::string> decoys = collectDecoyAccessions(prot_run);
+    for (PeptideIdentification& id : pep_ids)
+    {
+      if (id.getIdentifier() == prot_run.getIdentifier())
+      {
+        removeDecoysFromTargetHits(id, decoys);
+      }
+    }
 
     const auto candidates = candidates_(pep_ids, main_score_name, prot_run.getIdentifier());
     aggregatePeptideScores_(best_pep, candidates, main_higher_better);
