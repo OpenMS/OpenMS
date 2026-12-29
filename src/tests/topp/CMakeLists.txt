@@ -6557,6 +6557,10 @@ set_tests_properties("TOPP_DecoyDatabase_10_out" PROPERTIES DEPENDS "TOPP_DecoyD
 # ... entrapment is not supported for RNA
 add_test("TOPP_DecoyDatabase_11" ${TOPP_BIN_PATH}/DecoyDatabase -test -type RNA -in ${DATA_DIR_TOPP}/DecoyDatabase_4.fasta -out ${TESTS_TEMP_DIR}/DecoyDatabase_11.tmp.fasta -entrapment_ratio 1)
 set_tests_properties("TOPP_DecoyDatabase_11" PROPERTIES WILL_FAIL 1)
+# ... entrapment: P moves where the other residues alone give only near-copies of the target peptide (FPLPHR), but not after K, R or X (AVDRPGSLK, AKPLPEAPK, AEXPGPR); the first residue of a protein stays (MASTLVEAGK), as an internal peptide it moves
+add_test("TOPP_DecoyDatabase_12" ${TOPP_BIN_PATH}/DecoyDatabase -test -in ${DATA_DIR_TOPP}/DecoyDatabase_12.fasta -out ${TESTS_TEMP_DIR}/DecoyDatabase_12.tmp.fasta -entrapment_ratio 1)
+add_test("TOPP_DecoyDatabase_12_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/DecoyDatabase_12.tmp.fasta -in2 ${DATA_DIR_TOPP}/DecoyDatabase_12_out.fasta )
+set_tests_properties("TOPP_DecoyDatabase_12_out" PROPERTIES DEPENDS "TOPP_DecoyDatabase_12")
 # EntrapmentEvaluator: entrapment FDP per q-value threshold and class
 add_test("TOPP_EntrapmentEvaluator_1" ${TOPP_BIN_PATH}/EntrapmentEvaluator -test -in ${DATA_DIR_TOPP}/EntrapmentEvaluator_1_input.idXML -out ${TESTS_TEMP_DIR}/EntrapmentEvaluator_1.tmp.tsv -te_ratio 1 -q_value 0.01 0.05 -class_meta_value mod_class)
 add_test("TOPP_EntrapmentEvaluator_1_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/EntrapmentEvaluator_1.tmp.tsv -in2 ${DATA_DIR_TOPP}/EntrapmentEvaluator_1_output.tsv )
