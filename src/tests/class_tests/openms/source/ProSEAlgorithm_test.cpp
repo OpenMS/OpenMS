@@ -9630,9 +9630,9 @@ START_SECTION((static bool applyCompleteSetProteinFDR(std::vector<ProteinIdentif
   NEW_TMP_FILE_EXT(out_file, ".idXML")
   FileHandler().storeIdentifications(out_file, kept_proteins, kept_peptides, {FileTypes::IDXML});
 
-  // Skipped, and false: no decoy protein is left after the inference, which uses the best hit of each PSM only (the
-  // decoy here is the second hit of the only PSM; the PSM's evidence of a decoy does not make the FDR applied), or an
-  // empty decoy marker.
+  // No decoy protein is left after the inference, which uses the best hit of each PSM only (the decoy here is the second
+  // hit of the only PSM): the FDR is applied as (0 + 1) / targets, 1 for the only target. It passes a threshold of 1 only;
+  // at 5 % neither the protein nor its PSM is reported. Skipped, and false: an empty decoy marker, or no inferred protein.
   std::vector<ProteinIdentification> proteins(1);
   proteins[0].setIdentifier("run");
   PeptideIdentificationList peptides(1);
@@ -9656,10 +9656,34 @@ START_SECTION((static bool applyCompleteSetProteinFDR(std::vector<ProteinIdentif
   }
   std::vector<ProteinIdentification> unmarked_proteins = proteins;
   PeptideIdentificationList unmarked_peptides = peptides;
-  TEST_EQUAL(ProSEAlgorithm::applyCompleteSetProteinFDR(proteins, peptides, "DECOY_", true, 0.05, true, {}), false)
+  std::vector<ProteinIdentification> strict_proteins = proteins, no_proteins = proteins;
+  PeptideIdentificationList strict_peptides = peptides, no_peptides;
+  // Decoys only, kept: without a target the q-value is 1. The warning that nothing can pass comes at 5 %, not at 100 %.
+  for (const double protein_fdr : {0.05, 1.0})
+  {
+    std::vector<ProteinIdentification> decoy_proteins = proteins;
+    PeptideIdentificationList decoy_peptides = peptides;
+    decoy_peptides[0].setHits({peptides[0].getHits()[1]});
+    std::ostringstream captured;
+    OPENMS_LOG_WARN.insert(captured);
+    TEST_TRUE(ProSEAlgorithm::applyCompleteSetProteinFDR(decoy_proteins, decoy_peptides, "DECOY_", true, protein_fdr, false, {}))
+    OPENMS_LOG_WARN.remove(captured);
+    TEST_EQUAL(decoy_proteins[0].getHits().size(), protein_fdr == 1.0 ? 1 : 0)
+    TEST_EQUAL(decoy_peptides.size(), protein_fdr == 1.0 ? 1 : 0)
+    TEST_EQUAL(captured.str().find("No protein can pass FDR:protein") == std::string::npos, protein_fdr == 1.0)
+  }
+  TEST_EQUAL(ProSEAlgorithm::applyCompleteSetProteinFDR(proteins, peptides, "DECOY_", true, 1.0, true, {}), true)
   TEST_EQUAL(proteins[0].getHits().size(), 1)
   TEST_STRING_EQUAL(proteins[0].getHits()[0].getAccession(), "P1")
+  TEST_STRING_EQUAL(proteins[0].getScoreType(), "q-value")
+  TEST_REAL_SIMILAR(proteins[0].getHits()[0].getScore(), 1.0)
+  TEST_EQUAL(peptides.size(), 1)
+  TEST_EQUAL(ProSEAlgorithm::applyCompleteSetProteinFDR(strict_proteins, strict_peptides, "DECOY_", true, 0.05, true, {}), true)
+  TEST_EQUAL(strict_proteins[0].getHits().size(), 0)
+  TEST_EQUAL(strict_peptides.size(), 0)
   TEST_EQUAL(ProSEAlgorithm::applyCompleteSetProteinFDR(unmarked_proteins, unmarked_peptides, "", true, 0.05, true, {}), false)
+  TEST_EQUAL(ProSEAlgorithm::applyCompleteSetProteinFDR(no_proteins, no_peptides, "DECOY_", true, 0.05, true, {}), false)
+  TEST_EQUAL(no_proteins[0].getHits().size(), 0)
 }
 END_SECTION
 
@@ -9720,7 +9744,8 @@ const auto accessions_of = [](const ProteinIdentification& run)
 
 START_SECTION((static std::string inferProteins(std::vector<ProteinIdentification>& protein_ids, const PeptideIdentificationList& peptide_ids, const PeptideIdentificationList& inference_only_psms = PeptideIdentificationList())))
 {
-  // the best score of each protein over the best hits of the PSMs that reference it
+  // the best score of each protein over the best hits of the PSMs that reference it ('target+decoy' PSMs are evidence for
+  // the target proteins only)
   const auto best_scores = [](const PeptideIdentificationList& peptides, const std::function<double(const PeptideHit&)>& score)
   {
     std::map<std::string, double> best;
@@ -9728,8 +9753,10 @@ START_SECTION((static std::string inferProteins(std::vector<ProteinIdentificatio
     {
       if (id.getHits().empty()) { continue; }
       const PeptideHit& hit = id.getHits()[0];
+      const bool target_and_decoy = hit.getMetaValue("target_decoy").toString() == "target+decoy";
       for (const std::string& accession : hit.extractProteinAccessionsSet())
       {
+        if (target_and_decoy && accession.starts_with("DECOY_")) { continue; }
         auto [it, inserted] = best.emplace(accession, score(hit));
         if (!inserted) { it->second = std::max(it->second, score(hit)); }
       }
@@ -9812,11 +9839,20 @@ START_SECTION(([EXTRA] applyCompleteSetProteinFDR infers the proteins on the rep
 {
   for (const bool pep : {true, false})
   {
-    // Only the inference-only PSMs have a decoy: without them, the picked-protein FDR has no decoy protein and is
-    // skipped; the reported proteins are those of the reported PSMs.
+    // Only the inference-only PSMs have a decoy: without them, the three proteins of the reported PSMs have the q-value
+    // (0 + 1) / 3. They pass at 40 %; at 30 % neither they nor their PSMs are reported.
     InferenceRun run = make_inference_run(pep);
-    TEST_FALSE(ProSEAlgorithm::applyCompleteSetProteinFDR(run.proteins, run.reported, "DECOY_", true, 0.4, true, {}))
+    TEST_TRUE(ProSEAlgorithm::applyCompleteSetProteinFDR(run.proteins, run.reported, "DECOY_", true, 0.4, true, {}))
     TEST_STRING_EQUAL(accessions_of(run.proteins[0]), "T1,T2,T3")
+    TEST_EQUAL(run.proteins[0].getScoreType(), "q-value")
+    for (const ProteinHit& hit : run.proteins[0].getHits()) { TEST_REAL_SIMILAR(hit.getScore(), 1.0 / 3.0) }
+    TEST_EQUAL(run.proteins[0].getIndistinguishableProteins().size(), 3)
+    TEST_EQUAL(run.reported.size(), 3)
+    run = make_inference_run(pep);
+    TEST_TRUE(ProSEAlgorithm::applyCompleteSetProteinFDR(run.proteins, run.reported, "DECOY_", true, 0.3, true, {}))
+    TEST_EQUAL(run.proteins[0].getHits().size(), 0)
+    TEST_EQUAL(run.proteins[0].getIndistinguishableProteins().size(), 0)
+    TEST_EQUAL(run.reported.size(), 0)
 
     // With them, the decoy (PEP 0.2) ranks above T2 (PEP 0.3, although its q-value is 0). With FalseDiscoveryRate's
     // conservative estimate (D + 1) / T (T1 1/1, T4 1/2, T3 1/3, decoy 2/3, T2 2/4), T2 gets the q-value 1/2 and fails
@@ -9860,6 +9896,22 @@ START_SECTION(([EXTRA] applyCompleteSetProteinFDR infers the proteins on the rep
     TEST_TRUE(ProSEAlgorithm::applyCompleteSetProteinFDR(run.proteins, run.reported, "DECOY_", true, 0.4, false, run.inference_only))
     TEST_STRING_EQUAL(accessions_of(run.proteins[0]), "T1,T3")
   }
+
+  // A 'target+decoy' PSM is no evidence for its decoy protein (OpenMS/OpenMS#11327): if no other PSM supports a decoy, the
+  // protein FDR is (0 + 1) / 3 as above. The decoy protein is removed, and so is the reference of the PSM to it (idXML
+  // could not be stored otherwise). The PSM stays.
+  InferenceRun run = make_inference_run(true);
+  run.reported[0].getHits()[0].setMetaValue("target_decoy", "target+decoy");
+  run.reported[0].getHits()[0].addPeptideEvidence(PeptideEvidence("DECOY_T6"));
+  TEST_TRUE(ProSEAlgorithm::applyCompleteSetProteinFDR(run.proteins, run.reported, "DECOY_", true, 0.4, true, {}))
+  TEST_STRING_EQUAL(accessions_of(run.proteins[0]), "T1,T2,T3")
+  TEST_REAL_SIMILAR(run.proteins[0].getHits()[0].getScore(), 1.0 / 3.0)
+  TEST_EQUAL(run.reported.size(), 3)
+  ABORT_IF(run.reported[0].getHits().size() != 1)
+  TEST_TRUE(run.reported[0].getHits()[0].extractProteinAccessionsSet() == std::set<std::string>{"T1"})
+  std::string out_file;
+  NEW_TMP_FILE_EXT(out_file, ".idXML")
+  FileHandler().storeIdentifications(out_file, run.proteins, run.reported, {FileTypes::IDXML});
 }
 END_SECTION
 
