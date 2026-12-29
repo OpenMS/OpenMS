@@ -5,6 +5,8 @@
 // $Maintainer: Justin Sing $
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
+#include "TestHelpers.h"
+
 #include <OpenMS/FORMAT/ArrowIOHelpers.h>
 #include <filesystem>
 #include <iostream>
@@ -17,10 +19,7 @@ using OpenMS::ArrowIOHelpers::ParquetColumn;
 namespace fs = std::filesystem;
 namespace
 {
-void require(bool ok, const std::string& message)
-{
-  if (! ok) throw std::runtime_error(message);
-}
+using OpenMS::OpenDIA::Test::require;
 void sql(sqlite3* db, const char* query)
 {
   char* error = nullptr;

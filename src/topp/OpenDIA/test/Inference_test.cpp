@@ -6,6 +6,8 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 
+#include "TestHelpers.h"
+
 #include <ipf/Inference.h>
 
 #include <OpenMS/CONCEPT/Exception.h>
@@ -23,22 +25,14 @@ using namespace OpenMS::OpenDIA::IPF;
 
 namespace
 {
-  void require(bool condition, const std::string& message)
-  {
-    if (!condition) throw std::runtime_error(message);
-  }
+  using OpenMS::OpenDIA::Test::normal;
+  using OpenMS::OpenDIA::Test::require;
   bool near(double a, double b, double tol) { return std::abs(a - b) <= tol; }
   template <class F> bool throws(F f)
   {
     try { f(); }
     catch (const OpenMS::Exception::InvalidParameter&) { return true; }
     return false;
-  }
-  /// Portable standard normal (Box-Muller on mt19937 words).
-  double normal(std::mt19937& rng)
-  {
-    const double u = (rng() + 0.5) / 4294967296.0, v = (rng() + 0.5) / 4294967296.0;
-    return std::sqrt(-2.0 * std::log(u)) * std::cos(6.283185307179586 * v);
   }
   double mean(const std::vector<double>& v) { return std::accumulate(v.begin(), v.end(), 0.0) / static_cast<double>(v.size()); }
 }
@@ -111,8 +105,7 @@ int main()
       y.push_back(target ? 1 : 0);
       fold.push_back(static_cast<std::uint8_t>(i % 3));
     }
-    const std::vector<bool> train(rows, true);
-    const auto scores = crossFitIonScores(x, y, train, fold, 3, 1.0);
+    const auto scores = crossFitIonScores(x, y, fold, 3, 1.0);
     for (std::uint8_t f = 0; f < 3; ++f)
     {
       std::vector<double> t, n;
@@ -120,7 +113,7 @@ int main()
         if (fold[i] == f) (y[i] ? t : n).push_back(scores[i]);
       require(mean(t) > mean(n) + 1.0, "target ions score above null ions in fold " + std::to_string(f));
     }
-    require(crossFitIonScores(x, y, train, fold, 3, 1.0) == scores, "deterministic");
+    require(crossFitIonScores(x, y, fold, 3, 1.0) == scores, "deterministic");
     // Separable data stays finite.
     std::vector<float> sx;
     std::vector<std::uint8_t> sy, sf;
@@ -130,16 +123,16 @@ int main()
       sy.push_back(i % 2);
       sf.push_back(static_cast<std::uint8_t>(i % 2 == 0 ? (i / 2) % 2 : (i / 2) % 2));
     }
-    const auto sep = crossFitIonScores(sx, sy, std::vector<bool>(60, true), sf, 2, 1.0);
+    const auto sep = crossFitIonScores(sx, sy, sf, 2, 1.0);
     for (std::size_t i = 0; i < 60; ++i) require(std::isfinite(sep[i]) && (sy[i] ? sep[i] > 0 : sep[i] < 0), "separable data");
     // A fold whose training rows have one label scores 0.
     const std::vector<std::uint8_t> one_label_fold{0, 0, 1, 1};
     std::vector<float> fx(4 * ION_FEATURES, 0.0f);
     fx[0] = 1.0f, fx[ION_FEATURES] = -1.0f, fx[2 * ION_FEATURES] = 1.0f, fx[3 * ION_FEATURES] = 1.0f;
-    const auto one = crossFitIonScores(fx, {1, 0, 1, 1}, std::vector<bool>(4, true), one_label_fold, 2, 1.0);
+    const auto one = crossFitIonScores(fx, {1, 0, 1, 1}, one_label_fold, 2, 1.0);
     require(one[0] == 0.0 && one[1] == 0.0, "rows whose model has one label score 0");
-    require(throws([&] { crossFitIonScores(fx, {1, 0, 1}, std::vector<bool>(4, true), one_label_fold, 2); }), "size mismatch throws");
-    require(throws([&] { crossFitIonScores(fx, {1, 0, 1, 1}, std::vector<bool>(4, true), {0, 0, 2, 1}, 2); }), "fold index throws");
+    require(throws([&] { crossFitIonScores(fx, {1, 0, 1}, one_label_fold, 2); }), "size mismatch throws");
+    require(throws([&] { crossFitIonScores(fx, {1, 0, 1, 1}, {0, 0, 2, 1}, 2); }), "fold index throws");
 
     // Ion PEPs: half the scores like the null, half far right.
     std::vector<double> null_scores, target_scores;

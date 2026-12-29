@@ -88,7 +88,13 @@ namespace OpenMS::OpenDIA
                 const std::function<bool(const Entry&)>& keep = {}) const;
 
   private:
-    void read_(std::ifstream& in, const Entry& entry, MSSpectrum& out) const;
+    /// Peak arrays of a record, reused between records.
+    struct PeakBuffers
+    {
+      std::vector<double> mz;
+      std::vector<float> intensity;
+    };
+    void read_(std::ifstream& in, const Entry& entry, PeakBuffers& buffers, MSSpectrum& out) const;
 
     std::string directory_, file_;
     std::unique_ptr<std::ofstream> out_;

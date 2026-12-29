@@ -6,6 +6,8 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 
+#include "TestHelpers.h"
+
 #include <results/ReportExport.h>
 #include <OpenMS/FORMAT/ArrowIOHelpers.h>
 
@@ -26,10 +28,7 @@ namespace fs = std::filesystem;
 
 namespace
 {
-  void require(bool condition, const std::string& message)
-  {
-    if (!condition) throw std::runtime_error(message);
-  }
+  using OpenMS::OpenDIA::Test::require;
 
   // Parse quoted TSV, including embedded line breaks and doubled quotes. Keeping an independent
   // reader here checks data recovery, rather than just matching a writer-specific escaped string.

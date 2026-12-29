@@ -365,12 +365,13 @@ the same module directories, with no `OpenDIA` prefix on header or implementatio
 | `library/openswath/` | `OpenSwathFormats` (the OpenSWATH file-format boundary: TSV and PQP reader/writer) |
 | `library/preparation/` | `Assay`, `DecoySequences`, `AssayPrediction`, `PredictionStore`, `Preparation`, `FastaLibrary` |
 | `io/` | `SpectrumCache`, `PeakMapExport` |
-| `results/` | `Annotations`, `EntityInference`, `Quantification`, `QpxExport`, `ReportExport` |
+| `results/` | `Annotations`, `EntityInference`, `Quantification`, `QpxExport`, `ReportExport`, `StagedFiles` |
 | `calibration/` | `Calibration`, `PanelSearch`, `RTMap`, `RTRefine` |
 | `extraction/` | `Search`, `Traces`, `FragmentGrid`, `IonGrid`, `PeakPicker`, `MzIndex`, `ParallelSort` |
 | `features/` | `PeakFeatures`, `Interference` |
 | `scoring/` | `Scorer`, `GBM` |
 | `ipf/` | `Peptidoforms`, `Evidence`, `Inference`, `RunInference`, `CrossRun`, `Report` |
+| `common/` | `CompetitionQ`, `IonMobility`, `Median`, `ParallelError`, `PyProphet`, `Random`, `ResidueLetters` (small helpers that several modules use) |
 
 Includes are qualified relative to `include/`, for example `#include <extraction/Search.h>` and
 `#include <library/Library.h>`. Header-only components and implementations without a separate header remain in

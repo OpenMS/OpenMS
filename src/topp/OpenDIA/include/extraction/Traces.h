@@ -204,7 +204,7 @@ namespace OpenMS::OpenDIA
     std::array<std::uint16_t, 2> byIonCounts(std::size_t i) const;
 
   private:
-    void setup_(std::size_t max_samples, std::size_t max_tensor_bytes);
+    void setup_(std::size_t max_tensor_bytes);
     void ionRange_(const std::string& sequence, const std::string& id, std::array<std::uint32_t, 3>& range);
     struct Sample
     {
@@ -264,22 +264,25 @@ namespace OpenMS::OpenDIA
     std::size_t held_ = 0;
     std::size_t peak_held_ = 0;
     int threads_ = 1;
-    std::vector<std::uint32_t> hits_;   ///< Samples isolated by the current MS2 spectrum.
-    std::vector<float*> hit_tensor_;    ///< Their tensors.
-    std::vector<std::size_t> ms1_hits_;          ///< Scratch: samples reached by the current MS1 spectrum.
-    std::vector<TraceEvidence*> ms1_evidence_;   ///< Their evidence.
+    /// A sample that the current spectrum reaches, with its storage.
+    struct Hit
+    {
+      std::size_t sample;
+      float* tensor;            ///< MS2 spectra only.
+      TraceEvidence* evidence;  ///< nullptr without enableEvidence().
+    };
+    std::vector<Hit> hits_;             ///< Scratch: samples reached by the current spectrum.
     std::vector<std::pair<double, double>> isolation_; ///< Scratch: isolation windows of the current MS2 spectrum.
     SpectrumMzIndex mz_index_;          ///< m/z buckets of the current spectrum.
 
     float* tensor_(std::size_t index);
     TraceEvidence* openEvidence_(std::size_t index);  ///< Serial: the evidence of a window, allocating its slot.
-    TraceEvidence& evidence_at_(std::size_t index);
     const float* storedTensor_(std::size_t index) const;
     void close_(double rt);
     void flush_();
 
     void consumeMS1_(MSSpectrum& spectrum);
-    void countByIons_(const MSSpectrum& spectrum, std::size_t index, double dt);
+    void countByIons_(const MSSpectrum& spectrum, std::size_t index, double dt, TraceEvidence& evidence) const;
     std::size_t rtBin_(double rt, double apex_rt) const;
   };
 }

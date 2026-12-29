@@ -300,10 +300,14 @@ int main(int argc, char** argv)
     require(not_readable, "missing library not FileNotReadable");
     ParquetLibraryWriter writer((dir / "closed.parquet").string());
     writer.close();
+    writer.close(); // no effect: the file is complete and has its name
+    requireEqual(Library{}, readParquetLibrary((dir / "closed.parquet").string()), "library changed by a second close()");
     const auto precursor = ParquetLibraryWriter::Precursor{};
     rejectsAdd([&] { writer.add(precursor, {ParquetLibraryWriter::Fragment{}}); }, "library add() after close()");
     FragmentStoreWriter store((dir / "closed_store.parquet").string());
     store.close();
+    store.close(); // no effect
+    require(fs::is_regular_file(dir / "closed_store.parquet"), "store lost by a second close()");
     rejectsAdd([&] { store.add(StoredFragment{}); }, "store add() after close()");
     require(store.fragments() == 0, "store counted a fragment after close()");
   }

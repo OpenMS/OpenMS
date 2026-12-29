@@ -40,11 +40,9 @@
 #include <iostream>
 #include <iomanip>
 #include <iterator>
-#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
-#include <thread>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -380,11 +378,6 @@ protected:
     row.append(1, '\t').append(buffer, r.ptr);
   }
 
-  static bool startsWith_(const std::string& line, std::string_view prefix)
-  {
-    return line.size() >= prefix.size() && line.compare(0, prefix.size(), prefix) == 0;
-  }
-
   static std::string withoutMemory_(std::string line)
   {
     const auto memory = line.find(" rss_mb=");
@@ -392,24 +385,18 @@ protected:
     return line;
   }
 
+  /// Lines of the log at debug level 0: the main steps and the warnings.
   static bool isHighLevel_(const std::string& line)
   {
-    if (line.empty() || startsWith_(line, "WARNING:")) return true;
-    if (startsWith_(line, "FASTA survey library: predicted")) return false;
-    if (startsWith_(line, "FASTA final library:") && line.find(" pairs predicted") != std::string::npos) return false;
-    if (startsWith_(line, "Library:"))
-    {
-      return startsWith_(line, "Library: precursors") || startsWith_(line, "Library: cannot");
-    }
-    if (startsWith_(line, "Calibration:")) return startsWith_(line, "Calibration fit:");
-    if (startsWith_(line, "Candidate evidence:")) return false;
-    return startsWith_(line, "Decoy prediction:") || startsWith_(line, "Predicting decoys") || startsWith_(line, "FASTA library:") ||
-           startsWith_(line, "FASTA:") || startsWith_(line, "FASTA candidates:") || startsWith_(line, "FASTA RT:") ||
-           startsWith_(line, "FASTA 1/K0:") || startsWith_(line, "FASTA survey library:") || startsWith_(line, "FASTA final library:") ||
-           startsWith_(line, "Survey only:") || startsWith_(line, "Cross-run RT") || startsWith_(line, "Reading library") || startsWith_(line, "Run ") ||
-           startsWith_(line, "Calibration fit:") || startsWith_(line, "Search:") || startsWith_(line, "Scoring:") || startsWith_(line, "Peak maps:") || startsWith_(line, "IPF") ||
-           startsWith_(line, "QPX and reports:") || startsWith_(line, "Run complete:") || startsWith_(line, "Run summary:") ||
-           startsWith_(line, "Overall:") || startsWith_(line, "Parallel runs:");
+    if (line.empty()) return true;
+    if (line.starts_with("FASTA survey library: predicted")) return false;
+    if (line.starts_with("FASTA final library:") && line.find(" pairs predicted") != std::string::npos) return false;
+    static constexpr std::string_view PREFIXES[] = {
+      "WARNING:", "Reading library", "Library: precursors", "Library: cannot", "Decoy prediction:", "Predicting decoys",
+      "FASTA:", "FASTA library:", "FASTA candidates:", "FASTA RT:", "FASTA 1/K0:", "FASTA survey library:", "FASTA final library:",
+      "Survey only:", "Parallel runs:", "Run ", "Calibration fit:", "Search:", "Scoring:", "Peak maps:", "IPF", "Cross-run RT",
+      "QPX and reports:", "Overall:"};
+    return std::any_of(std::begin(PREFIXES), std::end(PREFIXES), [&](std::string_view prefix) { return line.starts_with(prefix); });
   }
 
   void logInfo_(const std::string& line)
@@ -714,7 +701,7 @@ protected:
       logInfo_("FASTA library: " + fasta + " instrument=" + p.instrument + " nce=" + std::to_string(p.nce) + " im=" +
                (p.predict_im ? "on" : "off") + " prefilter_pairs=" + std::to_string(fo.prefilter_pairs));
       const auto library_start = std::chrono::steady_clock::now();
-      const auto paths = OpenDIA::buildFastaLibrary(fo, inputs, options, [this](const std::string& line) { logInfo_(line); });
+      const auto paths = OpenDIA::buildFastaLibrary(fo, inputs, options, log_line);
       logInfo_("FASTA library: total seconds=" +
                std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - library_start).count()));
       if (fo.survey_only)
@@ -1033,10 +1020,11 @@ protected:
         adjustment << std::fixed << std::setprecision(1) << 2.0 * largest_spill / 1e9;
         logInfo_("Cross-run memory: + " + adjustment.str() + " GB per run for the feature matrices");
       }
+      const auto cross_header = [&](std::size_t k)
+      { return "Cross-run RT pass " + std::to_string(k + 1) + "/" + std::to_string(results.size()) + ": " +
+               file_name(analyzed_index[k]); };
       const auto cross_failures = OpenDIA::RunPool::run(cross_sizes, pool, pooled(
-        [&](std::size_t k)
-        { return "Cross-run RT pass " + std::to_string(k + 1) + "/" + std::to_string(results.size()) + ": " +
-                 std::filesystem::path(analyzed[k]).filename().string(); },
+        cross_header,
         [&](std::size_t k, int threads, const Say& say)
         {
           const std::string name = stem_(analyzed[k]);
@@ -1050,8 +1038,7 @@ protected:
                     std::to_string(bin.p50_s) + "/" + std::to_string(bin.quantile_s) + "/" + std::to_string(bin.window_s) +
                     (bin.pooled ? "p" : "");
           }
-          say("Cross-run RT pass " + std::to_string(k + 1) + "/" + std::to_string(results.size()) + ": " +
-              std::filesystem::path(analyzed[k]).filename().string() + " sources=" + std::to_string(cross.sources) +
+          say(cross_header(k) + " sources=" + std::to_string(cross.sources) +
               " rejected=" + std::to_string(cross.rejected) + " min_rho=" + std::to_string(cross.min_correlation) +
               " targets=" + std::to_string(cross.targets) + " decoys=" + std::to_string(cross.decoys) + " partners=" +
               std::to_string(cross.partners) + " map_mad_s=" + std::to_string(cross.map_mad_s) + " residual_points=" +
@@ -1077,7 +1064,7 @@ protected:
       {
         // crossRunPass keeps the earlier result when its data fail (RunDataError), so a run cannot get here with an
         // incomplete result. Stop rather than report one.
-        writeLogError_("Cross-run RT pass failed for " + std::filesystem::path(analyzed[cross_failures.front().run]).filename().string() +
+        writeLogError_("Cross-run RT pass failed for " + file_name(analyzed_index[cross_failures.front().run]) +
                        ": " + cross_failures.front().reason);
         return UNKNOWN_ERROR;
       }
@@ -1097,7 +1084,7 @@ protected:
     const auto reports_start = std::chrono::steady_clock::now();
     OpenDIA::writeReports(out_dir, library, results, quantification, genes, reporting, getStringOption_("report:output_format"));
     if (options.ipf.enabled)
-      OpenDIA::IPF::writePeptidoforms(out_dir, library, results, options.ipf, q_cut, getStringOption_("report:output_format"), [this](const std::string& line) { logInfo_(line); });
+      OpenDIA::IPF::writePeptidoforms(out_dir, library, results, options.ipf, q_cut, getStringOption_("report:output_format"), log_line);
     logInfo_("QPX and reports: seconds=" + since(reporting_start) + " quantify_s=" + quantify_seconds + " qpx_s=" + qpx_seconds +
              " reports_s=" + since(reports_start));
 
@@ -1154,7 +1141,7 @@ protected:
     for (std::size_t r = 0; r < results.size(); ++r)
     {
       run_total_seconds += run_seconds[r];
-      logInfo_("Run " + from_path(to_path(analyzed[r]).filename()) + " precursors=" + std::to_string(countRunPrecursors(r, results[r])) +
+      logInfo_("Run " + file_name(analyzed_index[r]) + " precursors=" + std::to_string(countRunPrecursors(r, results[r])) +
                " peptides=" + std::to_string(countEntities(quantification.peptides, r, reporting.peptide_fdr, false)) +
                " proteins=" + std::to_string(countEntities(quantification.protein_groups, r, reporting.protein_fdr, false)) +
                " seconds=" + std::to_string(run_seconds[r]));

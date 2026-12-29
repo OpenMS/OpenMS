@@ -8,7 +8,7 @@
 
 #include <extraction/IonGrid.h>
 
-#include <OpenMS/IONMOBILITY/IMTypes.h>
+#include <common/IonMobility.h>
 
 #include <algorithm>
 #include <cmath>
@@ -65,14 +65,7 @@ namespace OpenMS::OpenDIA
     if (active_.empty()) return;
     if (!spectrum.isSorted()) spectrum.sortByPosition();
 
-    const DataArrays::FloatDataArray* mobility = nullptr;
-    if (im_half_ > 0.0 && spectrum.containsIMData())
-    {
-      const auto [index, unit] = spectrum.getIMData();
-      if (spectrum.getFloatDataArrays()[index].size() == spectrum.size() &&
-          (unit == DriftTimeUnit::VSSC || (im_array_as_vssc_ && unit != DriftTimeUnit::CCS)))
-        mobility = &spectrum.getFloatDataArrays()[index];
-    }
+    const DataArrays::FloatDataArray* mobility = im_half_ > 0.0 ? mobilityArray(spectrum, im_array_as_vssc_) : nullptr;
     const auto isolates = [&](double mz)
     {
       for (const auto& p : spectrum.getPrecursors())

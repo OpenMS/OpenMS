@@ -26,12 +26,9 @@ namespace OpenMS::OpenDIA::IPF
   constexpr std::size_t PROFILE_BINS = 32;
   using Profile = std::array<float, PROFILE_BINS>;
 
-  /// Features of one ion at one window, in this order (ionFeatureNames()).
+  /// Features of one ion at one window: "coelution", "shape", "apex_shift", "log_area", "area_ratio", "sn", "ppm", "points".
   constexpr std::size_t ION_FEATURES = 8;
   using IonFeatures = std::array<float, ION_FEATURES>;
-
-  /// "coelution", "shape", "apex_shift", "log_area", "area_ratio", "sn", "ppm", "points".
-  const std::array<const char*, ION_FEATURES>& ionFeatureNames();
 
   /**
     @brief Evidence features of one ion profile against the window's detection profile.
@@ -55,15 +52,14 @@ namespace OpenMS::OpenDIA::IPF
   /**
     @brief Cross-fitted L2-regularized logistic regression of ion labels on standardized features.
 
-    Rows with fold f are scored by the model trained on the training rows of all other folds (folds 0..folds-1).
-    Training rows: @p train[i] true. Labels: 1 target ion, 0 null ion. Features are standardized with the mean and
+    Rows with fold f are scored by the model trained on the rows of all other folds (folds 0..folds-1).
+    Labels: 1 target ion, 0 null ion. Features are standardized with the mean and
     standard deviation of the training rows of the model (sd 0 -> the feature is ignored). Optimizer: Newton (IRLS)
     with @p l2 on the weights (not the intercept), at most 50 iterations, stop when the largest step is below 1e-8.
     A fold model without both labels among its training rows gives score 0 to its rows.
 
     @param[in] features Row-major rows x ION_FEATURES.
     @param[in] labels Per row 1 or 0.
-    @param[in] train Per row whether the row trains.
     @param[in] fold Per row its fold (< folds).
     @param[in] folds Number of folds (>= 2).
     @param[in] l2 Ridge weight (>= 0).
@@ -71,8 +67,7 @@ namespace OpenMS::OpenDIA::IPF
     @throws Exception::InvalidParameter On inconsistent sizes, folds < 2 or a fold index >= folds.
   */
   std::vector<double> crossFitIonScores(const std::vector<float>& features, const std::vector<std::uint8_t>& labels,
-                                        const std::vector<bool>& train, const std::vector<std::uint8_t>& fold,
-                                        std::size_t folds, double l2 = 1.0);
+                                        const std::vector<std::uint8_t>& fold, std::size_t folds, double l2 = 1.0);
 
   /**
     @brief PEP of each score against a null sample: OpenMS Math::MultipleTesting pEmp(scores, null), bootstrap pi0

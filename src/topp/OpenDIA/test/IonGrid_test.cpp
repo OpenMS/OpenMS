@@ -6,6 +6,8 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 
+#include "TestHelpers.h"
+
 #include <extraction/IonGrid.h>
 #include <ipf/RunInference.h>
 
@@ -22,10 +24,7 @@ using namespace OpenMS::OpenDIA;
 
 namespace
 {
-  void require(bool condition, const std::string& message)
-  {
-    if (!condition) throw std::runtime_error(message);
-  }
+  using OpenMS::OpenDIA::Test::require;
   MSSpectrum ms2(double rt, double centre, double half, const std::vector<std::pair<double, float>>& peaks)
   {
     MSSpectrum s;
