@@ -24,6 +24,9 @@
 #include <OpenMS/MATH/MathFunctions.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
 
+#include <algorithm>
+#include <array>
+#include <cstdlib>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -123,8 +126,10 @@ protected:
                        "peptide (as defined by 'enzyme', no missed cleavages) shuffled as in Wen et al., Nat. Methods 2025: the C-terminal residue and "
                        "K, R and P stay in place and the residues between them are permuted, never replaced, so every entrapment peptide has the mass "
                        "of its target peptide. A shuffle is repeated (up to 'shuffle_max_attempts' times) until the entrapment peptide is no target "
-                       "peptide and its identity to the target peptide is at most 'shuffle_sequence_identity_threshold' (else the least similar "
-                       "shuffle is used); identical target peptides get the same entrapment peptide. "
+                       "peptide (I = L) and at most the fraction 'shuffle_sequence_identity_threshold' of its residues, and of its b/y fragment "
+                       "masses, is that of the target peptide. If that fails, P that does not decide about a cleavage site is shuffled too, and "
+                       "then the least similar shuffle is used. Short peptides (e.g. 'AK') cannot be changed. "
+                       "Identical target peptides get the same entrapment peptide. "
                        "Entrapment proteins receive decoys like "
                        "targets do and are searched as targets; PSMs that only match entrapment proteins are false by construction, which lets "
                        "EntrapmentEvaluator measure the false discovery proportion at a nominal FDR.", false);
@@ -186,49 +191,90 @@ protected:
   }
   
 
+  /// I and L have the same mass, so peptides that differ only in them are the same peptide for a search engine
+  static std::string toIL_(std::string peptide)
+  {
+    std::replace(peptide.begin(), peptide.end(), 'I', 'L');
+    return peptide;
+  }
+
+  /// Similarity of a peptide and a permutation of it: the fraction of residues at the same position or the fraction of
+  /// prefixes with the same composition, whichever is larger. A prefix with the same composition gives the same b and y ion
+  /// in both, so the second one also finds peptides that differ only by local swaps, e.g. 'LDFVAR' and 'DLVFAR' (4 of 6).
+  /// The whole peptide counts as a prefix, because it is one in a peptide with a missed cleavage.
+  static double permutationSimilarity_(const std::string& peptide, const std::string& permuted)
+  {
+    Size same_residues = 0, same_prefixes = 0, open = 0; // open: residues of the two prefixes without a partner in the other
+    std::array<int, 256> balance{};
+    auto add = [&](char residue, int sign)
+    {
+      int& count = balance[static_cast<unsigned char>(residue == 'I' ? 'L' : residue)];
+      open -= std::abs(count);
+      count += sign;
+      open += std::abs(count);
+    };
+    for (Size i = 0; i < peptide.size(); ++i)
+    {
+      same_residues += (peptide[i] == permuted[i]);
+      add(peptide[i], 1);
+      add(permuted[i], -1);
+      same_prefixes += (open == 0);
+    }
+    return static_cast<double>(std::max(same_residues, same_prefixes)) / static_cast<double>(peptide.size());
+  }
+
   /// Shuffle one peptide for an entrapment sequence. The C-terminal residue and K, R and P (they decide the tryptic cleavage
   /// sites) stay in place, as in Wen et al., Nat. Methods 2025, and the other residues are permuted within each stretch
   /// between them, never replaced. So the peptide, and every peptide it contains under Trypsin, Trypsin/P, Lys-C or Arg-C,
-  /// keeps its composition and mass. Of up to @p max_attempts shuffles, the first that is no target peptide (@p targets)
-  /// and has a sequence identity to @p peptide at or below @p identity_threshold is taken, otherwise the least similar
-  /// one that is no target peptide (otherwise the least similar one). Entrapment peptides close to their target attract
-  /// that target's spectra and inflate the FDP estimate; a foreign-proteome entrapment agreed with this shuffle and not with
-  /// one that keeps peptides unchanged when their few permutations are taken.
-  static std::string shuffleEntrapmentPeptide_(const std::string& peptide, double identity_threshold, int max_attempts,
+  /// keeps its composition and mass. Of up to @p max_attempts shuffles, the first that is no target peptide (@p targets,
+  /// with I = L) and has a similarity (permutationSimilarity_) to @p peptide at or below @p similarity_threshold is taken.
+  /// If there is none, P moves as well in up to @p max_attempts further shuffles, except where it decides about a cleavage
+  /// site (first residue, or after K or R): in peptides like 'FPLPHR' no other residue can move. If that fails too, the
+  /// least similar shuffle that is no target peptide is taken (otherwise the least similar one).
+  /// Entrapment peptides close to their target attract that target's spectra and inflate the FDP estimate; decoys have no
+  /// such twins.
+  static std::string shuffleEntrapmentPeptide_(const std::string& peptide, double similarity_threshold, int max_attempts,
                                                Math::RandomShuffler& shuffler, const std::unordered_set<std::string>& targets)
   {
-    auto fixed = [&](Size k) { return k + 1 == peptide.size() || peptide[k] == 'K' || peptide[k] == 'R' || peptide[k] == 'P'; };
-    std::vector<std::pair<Size, Size>> stretches; // [begin, end) of residues that may move
-    for (Size i = 0; i < peptide.size();)
-    {
-      if (fixed(i)) { ++i; continue; }
-      Size end = i;
-      while (end < peptide.size() && !fixed(end)) ++end;
-      if (end - i > 1) stretches.emplace_back(i, end);
-      i = end;
-    }
-    if (stretches.empty()) return peptide;
-
     std::string best = peptide;
-    Size best_same = peptide.size() + 1; // the first shuffle is always taken
-    bool best_is_target = true;
-    for (int attempt = 0; attempt < std::max(1, max_attempts); ++attempt)
+    auto best_rank = std::make_pair(true, 2.0); // is a target peptide, similarity; the first shuffle is always taken
+    for (const bool move_proline : {false, true})
     {
-      std::string shuffled = peptide;
-      for (const auto& [begin, end] : stretches)
+      auto decidesCleavage = [&](Size k) { return k == 0 || peptide[k - 1] == 'K' || peptide[k - 1] == 'R'; };
+      auto fixed = [&](Size k)
       {
-        shuffler.portable_random_shuffle(shuffled.begin() + begin, shuffled.begin() + end);
-      }
-      Size same = 0;
-      for (Size i = 0; i < peptide.size(); ++i) same += (shuffled[i] == peptide[i]);
-      const bool is_target = targets.contains(shuffled);
-      if (std::make_pair(is_target, same) < std::make_pair(best_is_target, best_same))
+        return k + 1 == peptide.size() || peptide[k] == 'K' || peptide[k] == 'R' || (peptide[k] == 'P' && (!move_proline || decidesCleavage(k)));
+      };
+      std::vector<std::pair<Size, Size>> stretches; // [begin, end) of residues that may move
+      bool has_proline = false;
+      for (Size i = 0; i < peptide.size();)
       {
-        best = std::move(shuffled);
-        best_same = same;
-        best_is_target = is_target;
+        if (fixed(i)) { ++i; continue; }
+        Size end = i;
+        while (end < peptide.size() && !fixed(end)) has_proline |= (peptide[end++] == 'P');
+        if (end - i > 1) stretches.emplace_back(i, end);
+        i = end;
       }
-      if (!best_is_target && static_cast<double>(best_same) / static_cast<double>(peptide.size()) <= identity_threshold) break;
+      if (stretches.empty() || (move_proline && !has_proline)) continue;
+
+      for (int attempt = 0; attempt < std::max(1, max_attempts); ++attempt)
+      {
+        std::string shuffled = peptide;
+        bool new_site = false;
+        for (const auto& [begin, end] : stretches)
+        {
+          shuffler.portable_random_shuffle(shuffled.begin() + begin, shuffled.begin() + end);
+          new_site |= (shuffled[begin] == 'P' && decidesCleavage(begin));
+        }
+        if (new_site) continue;
+        const auto rank = std::make_pair(targets.contains(toIL_(shuffled)), permutationSimilarity_(peptide, shuffled));
+        if (rank < best_rank)
+        {
+          best = std::move(shuffled);
+          best_rank = rank;
+        }
+        if (!best_rank.first && best_rank.second <= similarity_threshold) return best;
+      }
     }
     return best;
   }
@@ -526,7 +572,7 @@ protected:
 
     Math::RandomShuffler shuffler(seed);
 
-    // entrapment: the target peptides (an entrapment peptide should not equal one), and per entrapment copy its own generator
+    // entrapment: the target peptides with I = L (an entrapment peptide should not equal one), and per entrapment copy its own generator
     // (seeded apart from the decoy seed, so entrapment and decoy sequences differ even with method 'shuffle') and the
     // entrapment peptide of every target peptide
     std::unordered_set<std::string> entrapment_targets;
@@ -544,7 +590,7 @@ protected:
         {
           peptides.clear();
           digestion.digest(AASequence::fromString(entry.sequence), peptides);
-          for (const auto& peptide : peptides) entrapment_targets.insert(peptide.toString());
+          for (const auto& peptide : peptides) entrapment_targets.insert(toIL_(peptide.toString()));
         }
       }
     }
