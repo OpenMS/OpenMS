@@ -17,6 +17,10 @@
 #include <string>
 #include <vector>
 
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
 using namespace OpenMS::OpenDIA;
 namespace SM = OpenMS::OpenDIA::SurveyModel;
 
@@ -83,6 +87,31 @@ int main()
     const auto flat = SM::fitLogistic({1.0, 1.0, 2.0, 2.0}, {0.0, 1.0, 0.0, 1.0}, 1);
     require(near(flat[0], 0.0, 1e-6) && near(flat[1], 0.0, 1e-6), "fitLogistic of a balanced set");
   }
+
+#ifdef _OPENMP
+  // fitLogistic does not depend on the thread count, also for more rows than one block of its sums.
+  {
+    constexpr std::size_t rows = 20000, d = 5;
+    std::mt19937_64 rng(7);
+    std::normal_distribution<double> noise(0.0, 1.0);
+    std::vector<double> x, y;
+    for (std::size_t i = 0; i < rows; ++i)
+    {
+      double sum = noise(rng);
+      for (std::size_t j = 0; j < d; ++j) sum += x.emplace_back(noise(rng));
+      y.push_back(sum > 0.0 ? 1.0 : 0.0);
+    }
+    const int original = omp_get_max_threads();
+    omp_set_num_threads(1);
+    const auto one = SM::fitLogistic(x, y, d);
+    for (const int threads : {2, 3, 4, 7})
+    {
+      omp_set_num_threads(threads);
+      require(SM::fitLogistic(x, y, d) == one, "fitLogistic with " + std::to_string(threads) + " threads equals one thread");
+    }
+    omp_set_num_threads(original);
+  }
+#endif
 
   // stage2Features of a synthetic candidate.
   {

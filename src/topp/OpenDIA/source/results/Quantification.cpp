@@ -263,6 +263,7 @@ Quantification quantify(const AnalysisLibrary& library, const std::vector<RunRes
       if (out.library_target[p] != missing) target_score[out.library_target[p]] = w->score;
       if (library.precursors[p].decoy)
       {
+        // Every pair index is below library.pairs: the loader numbers the pairs from 0 without gaps.
         auto& best_decoy = decoy_score[library.precursors[p].pair];
         best_decoy = std::max(best_decoy, static_cast<double>(w->score));
       }

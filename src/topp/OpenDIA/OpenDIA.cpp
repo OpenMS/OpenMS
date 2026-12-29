@@ -1017,7 +1017,7 @@ protected:
       }
       const auto cross_header = [&](std::size_t k)
       { return "Cross-run RT pass " + std::to_string(k + 1) + "/" + std::to_string(results.size()) + ": " +
-               std::filesystem::path(analyzed[k]).filename().string(); };
+               file_name(analyzed_index[k]); };
       const auto cross_failures = OpenDIA::RunPool::run(cross_sizes, pool, pooled(
         cross_header,
         [&](std::size_t k, int threads, const Say& say)
@@ -1059,7 +1059,7 @@ protected:
       {
         // crossRunPass keeps the earlier result when its data fail (RunDataError), so a run cannot get here with an
         // incomplete result. Stop rather than report one.
-        writeLogError_("Cross-run RT pass failed for " + std::filesystem::path(analyzed[cross_failures.front().run]).filename().string() +
+        writeLogError_("Cross-run RT pass failed for " + file_name(analyzed_index[cross_failures.front().run]) +
                        ": " + cross_failures.front().reason);
         return UNKNOWN_ERROR;
       }
@@ -1136,7 +1136,7 @@ protected:
     for (std::size_t r = 0; r < results.size(); ++r)
     {
       run_total_seconds += run_seconds[r];
-      logInfo_("Run " + from_path(to_path(analyzed[r]).filename()) + " precursors=" + std::to_string(countRunPrecursors(r, results[r])) +
+      logInfo_("Run " + file_name(analyzed_index[r]) + " precursors=" + std::to_string(countRunPrecursors(r, results[r])) +
                " peptides=" + std::to_string(countEntities(quantification.peptides, r, reporting.peptide_fdr, false)) +
                " proteins=" + std::to_string(countEntities(quantification.protein_groups, r, reporting.protein_fdr, false)) +
                " seconds=" + std::to_string(run_seconds[r]));

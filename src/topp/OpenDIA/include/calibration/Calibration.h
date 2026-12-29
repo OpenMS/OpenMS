@@ -307,7 +307,8 @@ namespace OpenMS::OpenDIA
       Library constructor when @p pairs lists, in compound order, every target with a TRAML_ID not starting with DECOY_
       and the precursor named DECOY_\<its TRAML_ID\>.
       @param[in] pairs Candidate (target, decoy) precursor index pairs.
-      @param[in] describe Fills the library side of a precursor; false if it has no fragments.
+      @param[in] describe Fills the library side of a precursor; false if it has no fragments. It is called again for
+                          the selected precursors, so it must give the same result each time.
       @param[in] options Fixed calibration settings.
       @param[in] window If set, collect each member only inside its stage-3 window around this stage-1 map
                         (plus a 30 s margin), and let calibrate() skip stages 1 and 2.

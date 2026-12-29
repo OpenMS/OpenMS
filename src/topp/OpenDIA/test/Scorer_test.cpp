@@ -61,6 +61,10 @@ namespace
 
 int main()
 {
+  // 0. The published FNV-1a 64 values: validation split, seeds and IPF folds depend on them.
+  check(CrossFitScorer::fnv1a("") == 0xcbf29ce484222325ULL && CrossFitScorer::fnv1a("a") == 0xaf63dc4c8601ec8cULL &&
+        CrossFitScorer::fnv1a("foobar") == 0x85944171f73967e8ULL, "FNV-1a 64 reference values");
+
   // 1. Gradient of the readout objective against central finite differences.
   {
     WhitenedNetwork net(5, 7, 3, 11);
