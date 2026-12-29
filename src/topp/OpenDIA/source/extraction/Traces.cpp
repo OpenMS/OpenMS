@@ -463,6 +463,7 @@ namespace OpenMS::OpenDIA
     if (!byion_range_.empty() && !hits_.empty())
     {
       // b/y ion floor: the median peak intensity of this spectrum (upper median for an even count).
+      // There is at least one peak: consumeSpectrum() skips empty spectra.
       byion_intensities_.clear();
       for (const auto& point : spectrum) byion_intensities_.push_back(point.getIntensity());
       const auto mid = byion_intensities_.begin() + static_cast<std::ptrdiff_t>(byion_intensities_.size() / 2);
