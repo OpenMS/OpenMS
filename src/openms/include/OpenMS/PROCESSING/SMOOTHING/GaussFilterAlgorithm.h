@@ -39,6 +39,10 @@ namespace OpenMS
 
     @note The data must be sorted according to ascending m/z!
 
+    @note Near the first and the last data point the window is cut off at the data and the remaining kernel area is
+          normalized to one. The first and the last data point contribute to all points within the window.
+          Data points without a neighbor inside the window get an intensity of zero.
+
     @ingroup SignalProcessing
   */
 
