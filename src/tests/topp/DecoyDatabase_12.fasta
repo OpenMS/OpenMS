@@ -1,2 +1,4 @@
 >SHORT_STRETCHES few residues can move between K, R and P
 LDKFPLPHRAVDRPGSLKAKPLPEAPKVLIGEFADK
+>UNKNOWN_RESIDUE Trypsin cuts after X unless P follows
+AEXPGPRLSDTVGEK

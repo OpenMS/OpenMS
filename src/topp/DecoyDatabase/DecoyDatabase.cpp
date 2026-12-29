@@ -25,8 +25,6 @@
 #include <OpenMS/METADATA/ProteinIdentification.h>
 
 #include <algorithm>
-#include <array>
-#include <cstdlib>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -199,37 +197,44 @@ protected:
   }
 
   /// Similarity of a peptide and a permutation of it: the fraction of residues at the same position or the fraction of
-  /// prefixes with the same composition, whichever is larger. A prefix with the same composition gives the same b and y ion
-  /// in both, so the second one also finds peptides that differ only by local swaps, e.g. 'LDFVAR' and 'DLVFAR' (4 of 6).
-  /// The whole peptide counts as a prefix, because it is one in a peptide with a missed cleavage.
+  /// prefix masses that both have, whichever is larger. Equal prefix masses give the same b and y ions, so the second one
+  /// also finds peptides that differ only by local swaps, e.g. 'LDFVAR' and 'DLVFAR' (4 of 6), or by residues of the same
+  /// mass (I and L, N and GG). The whole peptide counts as a prefix, because it is one in a peptide with a missed cleavage.
   static double permutationSimilarity_(const std::string& peptide, const std::string& permuted)
   {
-    Size same_residues = 0, same_prefixes = 0, open = 0; // open: residues of the two prefixes without a partner in the other
-    std::array<int, 256> balance{};
-    auto add = [&](char residue, int sign)
+    auto prefixMasses = [](const std::string& sequence)
     {
-      int& count = balance[static_cast<unsigned char>(residue == 'I' ? 'L' : residue)];
-      open -= std::abs(count);
-      count += sign;
-      open += std::abs(count);
+      std::vector<double> masses;
+      double mass = 0;
+      for (const char residue : sequence)
+      {
+        mass += ResidueDB::getInstance()->getResidue(std::string(1, residue))->getMonoWeight(Residue::Internal);
+        masses.push_back(mass);
+      }
+      return masses;
     };
-    for (Size i = 0; i < peptide.size(); ++i)
+    const std::vector<double> masses = prefixMasses(peptide), permuted_masses = prefixMasses(permuted);
+    Size same_residues = 0, same_masses = 0;
+    for (Size i = 0, j = 0; i < peptide.size(); ++i)
     {
       same_residues += (peptide[i] == permuted[i]);
-      add(peptide[i], 1);
-      add(permuted[i], -1);
-      same_prefixes += (open == 0);
+      while (j < permuted_masses.size() && permuted_masses[j] < masses[i] - 0.001) ++j;
+      if (j < permuted_masses.size() && permuted_masses[j] < masses[i] + 0.001)
+      {
+        ++same_masses;
+        ++j;
+      }
     }
-    return static_cast<double>(std::max(same_residues, same_prefixes)) / static_cast<double>(peptide.size());
+    return static_cast<double>(std::max(same_residues, same_masses)) / static_cast<double>(peptide.size());
   }
 
   /// Shuffle one peptide for an entrapment sequence. The C-terminal residue and K, R and P (they decide the tryptic cleavage
-  /// sites) stay in place, as in Wen et al., Nat. Methods 2025, and the other residues are permuted within each stretch
+  /// sites) stay in place, as in Wen et al., Nat. Methods 2025, also X (the enzymes cut after it), and the other residues are permuted within each stretch
   /// between them, never replaced. So the peptide, and every peptide it contains under Trypsin, Trypsin/P, Lys-C or Arg-C,
   /// keeps its composition and mass. Of up to @p max_attempts shuffles, the first that is no target peptide (@p targets,
   /// with I = L) and has a similarity (permutationSimilarity_) to @p peptide at or below @p similarity_threshold is taken.
   /// If there is none, P moves as well in up to @p max_attempts further shuffles, except where it decides about a cleavage
-  /// site (first residue, or after K or R): in peptides like 'FPLPHR' no other residue can move. If that fails too, the
+  /// site (first residue, or after K, R or X): in peptides like 'FPLPHR' no other residue can move. If that fails too, the
   /// least similar shuffle that is no target peptide is taken (otherwise the least similar one).
   /// Entrapment peptides close to their target attract that target's spectra and inflate the FDP estimate; decoys have no
   /// such twins.
@@ -240,10 +245,11 @@ protected:
     auto best_rank = std::make_pair(true, 2.0); // is a target peptide, similarity; the first shuffle is always taken
     for (const bool move_proline : {false, true})
     {
-      auto decidesCleavage = [&](Size k) { return k == 0 || peptide[k - 1] == 'K' || peptide[k - 1] == 'R'; };
+      auto isSite = [&](Size k) { return peptide[k] == 'K' || peptide[k] == 'R' || peptide[k] == 'X'; };
+      auto decidesCleavage = [&](Size k) { return k == 0 || isSite(k - 1); };
       auto fixed = [&](Size k)
       {
-        return k + 1 == peptide.size() || peptide[k] == 'K' || peptide[k] == 'R' || (peptide[k] == 'P' && (!move_proline || decidesCleavage(k)));
+        return k + 1 == peptide.size() || isSite(k) || (peptide[k] == 'P' && (!move_proline || decidesCleavage(k)));
       };
       std::vector<std::pair<Size, Size>> stretches; // [begin, end) of residues that may move
       bool has_proline = false;

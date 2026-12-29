@@ -6557,7 +6557,7 @@ set_tests_properties("TOPP_DecoyDatabase_10_out" PROPERTIES DEPENDS "TOPP_DecoyD
 # ... entrapment is not supported for RNA
 add_test("TOPP_DecoyDatabase_11" ${TOPP_BIN_PATH}/DecoyDatabase -test -type RNA -in ${DATA_DIR_TOPP}/DecoyDatabase_4.fasta -out ${TESTS_TEMP_DIR}/DecoyDatabase_11.tmp.fasta -entrapment_ratio 1)
 set_tests_properties("TOPP_DecoyDatabase_11" PROPERTIES WILL_FAIL 1)
-# ... entrapment: P moves where the other residues alone give only near-copies of the target peptide (FPLPHR), but not next to K or R (AVDRPGSLK, AKPLPEAPK)
+# ... entrapment: P moves where the other residues alone give only near-copies of the target peptide (FPLPHR), but not after K, R or X (AVDRPGSLK, AKPLPEAPK, AEXPGPR)
 add_test("TOPP_DecoyDatabase_12" ${TOPP_BIN_PATH}/DecoyDatabase -test -in ${DATA_DIR_TOPP}/DecoyDatabase_12.fasta -out ${TESTS_TEMP_DIR}/DecoyDatabase_12.tmp.fasta -entrapment_ratio 1)
 add_test("TOPP_DecoyDatabase_12_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/DecoyDatabase_12.tmp.fasta -in2 ${DATA_DIR_TOPP}/DecoyDatabase_12_out.fasta )
 set_tests_properties("TOPP_DecoyDatabase_12_out" PROPERTIES DEPENDS "TOPP_DecoyDatabase_12")
