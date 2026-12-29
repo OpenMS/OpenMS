@@ -1,0 +1,8 @@
+>SHORT_STRETCHES few residues can move between K, R and P
+LDKFPLPHRAVDRPGSLKAKPLPEAPKVLIGEFADK
+>UNKNOWN_RESIDUE Trypsin cuts after X unless P follows
+AEXPGPRLSDTVGEK
+>PROTEIN_START the first residue stays (Met-clipped peptides), but only at the start of a protein
+MASTLVEAGKNLDEFTR
+>NO_PROTEIN_START the same peptide, M moves
+NLDEFTRMASTLVEAGK
