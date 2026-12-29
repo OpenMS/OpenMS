@@ -90,8 +90,8 @@ START_SECTION(void pickChromatogram(const RichPeakChromatogram &chromatogram, Ri
 
   // Peak picking is done by cubic spline interpolation and searching for the
   // point with zero derivative.
-  TEST_REAL_SIMILAR( picked_chrom[0].getIntensity(), 9981.93933103869);
-  TEST_REAL_SIMILAR( picked_chrom[0].getRT(), 1495.11321013749);
+  TEST_REAL_SIMILAR( picked_chrom[0].getIntensity(), 9964.166);
+  TEST_REAL_SIMILAR( picked_chrom[0].getRT(), 1495.14902398288);
   TEST_REAL_SIMILAR( picked_chrom.getFloatDataArrays()[PeakPickerChromatogram::IDX_ABUNDANCE][0], 59512.1); // IntegratedIntensity
   TEST_REAL_SIMILAR( picked_chrom.getFloatDataArrays()[PeakPickerChromatogram::IDX_LEFTBORDER][0], 1490.95); // leftWidth
   TEST_REAL_SIMILAR( picked_chrom.getFloatDataArrays()[PeakPickerChromatogram::IDX_RIGHTBORDER][0], 1499.25); // rightWidth
@@ -105,8 +105,8 @@ START_SECTION(void pickChromatogram(const RichPeakChromatogram &chromatogram, Ri
 
   // Peak picking is done by cubic spline interpolation and searching for the
   // point with zero derivative.
-  TEST_REAL_SIMILAR( picked_chrom[0].getIntensity(), 78719.134569503);
-  TEST_REAL_SIMILAR( picked_chrom[0].getRT(), 1492.830608593);
+  TEST_REAL_SIMILAR( picked_chrom[0].getIntensity(), 78459.117);
+  TEST_REAL_SIMILAR( picked_chrom[0].getRT(), 1492.91242267728);
   TEST_REAL_SIMILAR( picked_chrom.getFloatDataArrays()[PeakPickerChromatogram::IDX_ABUNDANCE][0], 520301); // IntegratedIntensity
   TEST_REAL_SIMILAR( picked_chrom.getFloatDataArrays()[PeakPickerChromatogram::IDX_LEFTBORDER][0], 1484.61); // leftWidth
   TEST_REAL_SIMILAR( picked_chrom.getFloatDataArrays()[PeakPickerChromatogram::IDX_RIGHTBORDER][0], 1501.23); // rightWidth
@@ -119,10 +119,10 @@ START_SECTION(void pickChromatogram(const RichPeakChromatogram &chromatogram, Ri
   picker_param.setValue("peak_width", -1.0);
   picker.setParameters(picker_param);
   picker.pickChromatogram(chrom, picked_chrom);
-  TEST_REAL_SIMILAR( picked_chrom[0].getIntensity(), 9981.93933103869);
-  TEST_REAL_SIMILAR( picked_chrom[0].getRT(), 1495.11368082583);
-  TEST_REAL_SIMILAR( picked_chrom.getFloatDataArrays()[PeakPickerChromatogram::IDX_ABUNDANCE][0], 60605.7); // IntegratedIntensity
-  TEST_REAL_SIMILAR( picked_chrom.getFloatDataArrays()[PeakPickerChromatogram::IDX_LEFTBORDER][0], 1482.64); // leftWidth
+  TEST_REAL_SIMILAR( picked_chrom[0].getIntensity(), 9964.166);
+  TEST_REAL_SIMILAR( picked_chrom[0].getRT(), 1495.14902398288);
+  TEST_REAL_SIMILAR( picked_chrom.getFloatDataArrays()[PeakPickerChromatogram::IDX_ABUNDANCE][0], 60519.5); // IntegratedIntensity
+  TEST_REAL_SIMILAR( picked_chrom.getFloatDataArrays()[PeakPickerChromatogram::IDX_LEFTBORDER][0], 1485.41); // leftWidth
   TEST_REAL_SIMILAR( picked_chrom.getFloatDataArrays()[PeakPickerChromatogram::IDX_RIGHTBORDER][0], 1504.8);  // rightWidth
 
   chrom = get_chrom(1);
@@ -130,8 +130,8 @@ START_SECTION(void pickChromatogram(const RichPeakChromatogram &chromatogram, Ri
   TEST_EQUAL( picked_chrom.size(), 1);
   TEST_EQUAL( picked_chrom.getFloatDataArrays().size(), PeakPickerChromatogram::SIZE_OF_FLOATINDICES);
 
-  TEST_REAL_SIMILAR( picked_chrom[0].getIntensity(), 78719.1346);
-  TEST_REAL_SIMILAR( picked_chrom[0].getRT(), 1492.8305);
+  TEST_REAL_SIMILAR( picked_chrom[0].getIntensity(), 78459.117);
+  TEST_REAL_SIMILAR( picked_chrom[0].getRT(), 1492.91242267728);
   TEST_REAL_SIMILAR( picked_chrom.getFloatDataArrays()[PeakPickerChromatogram::IDX_ABUNDANCE][0], 525672.0); // IntegratedIntensity
   TEST_REAL_SIMILAR( picked_chrom.getFloatDataArrays()[PeakPickerChromatogram::IDX_LEFTBORDER][0], 1481.84);  // leftWidth
   TEST_REAL_SIMILAR( picked_chrom.getFloatDataArrays()[PeakPickerChromatogram::IDX_RIGHTBORDER][0], 1504.0);   // rightWidth

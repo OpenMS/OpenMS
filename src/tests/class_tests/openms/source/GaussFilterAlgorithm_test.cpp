@@ -9,6 +9,9 @@
 #include <OpenMS/CONCEPT/ClassTest.h>
 #include <OpenMS/test_config.h>
 
+#include <cmath>
+#include <limits>
+
 ///////////////////////////
 
 #include <OpenMS/PROCESSING/SMOOTHING/GaussFilterAlgorithm.h>
@@ -90,13 +93,13 @@ START_SECTION((bool filter(OpenMS::Interfaces::SpectrumPtr spectrum)))
 
   TEST_EQUAL(spectrum->getIntensityArray()->data.size(), 9) 
   TEST_REAL_SIMILAR(spectrum->getIntensityArray()->data[0],0.000734827)
-  TEST_REAL_SIMILAR(spectrum->getIntensityArray()->data[1],0.0543746)
-  TEST_REAL_SIMILAR(spectrum->getIntensityArray()->data[2],0.298025)
-  TEST_REAL_SIMILAR(spectrum->getIntensityArray()->data[3],0.707691)
+  TEST_REAL_SIMILAR(spectrum->getIntensityArray()->data[1],0.0317556423004)
+  TEST_REAL_SIMILAR(spectrum->getIntensityArray()->data[2],0.258725865272)
+  TEST_REAL_SIMILAR(spectrum->getIntensityArray()->data[3],0.697915034362)
   TEST_REAL_SIMILAR(spectrum->getIntensityArray()->data[4],0.8963)
-  TEST_REAL_SIMILAR(spectrum->getIntensityArray()->data[5],0.799397)
-  TEST_REAL_SIMILAR(spectrum->getIntensityArray()->data[6],0.352416)
-  TEST_REAL_SIMILAR(spectrum->getIntensityArray()->data[7],0.065132)
+  TEST_REAL_SIMILAR(spectrum->getIntensityArray()->data[5],0.78835358304)
+  TEST_REAL_SIMILAR(spectrum->getIntensityArray()->data[6],0.305943908347)
+  TEST_REAL_SIMILAR(spectrum->getIntensityArray()->data[7],0.0380381081326)
   TEST_REAL_SIMILAR(spectrum->getIntensityArray()->data[8],0.000881793)
 END_SECTION 
 
@@ -127,16 +130,60 @@ START_SECTION((bool filter(OpenMS::Interfaces::ChromatogramPtr chromatogram)))
 
   TEST_EQUAL(chromatogram->getIntensityArray()->data.size(), 9) 
   TEST_REAL_SIMILAR(chromatogram->getIntensityArray()->data[0],0.000734827)
-  TEST_REAL_SIMILAR(chromatogram->getIntensityArray()->data[1],0.0543746)
-  TEST_REAL_SIMILAR(chromatogram->getIntensityArray()->data[2],0.298025)
-  TEST_REAL_SIMILAR(chromatogram->getIntensityArray()->data[3],0.707691)
+  TEST_REAL_SIMILAR(chromatogram->getIntensityArray()->data[1],0.0317556423004)
+  TEST_REAL_SIMILAR(chromatogram->getIntensityArray()->data[2],0.258725865272)
+  TEST_REAL_SIMILAR(chromatogram->getIntensityArray()->data[3],0.697915034362)
   TEST_REAL_SIMILAR(chromatogram->getIntensityArray()->data[4],0.8963)
-  TEST_REAL_SIMILAR(chromatogram->getIntensityArray()->data[5],0.799397)
-  TEST_REAL_SIMILAR(chromatogram->getIntensityArray()->data[6],0.352416)
-  TEST_REAL_SIMILAR(chromatogram->getIntensityArray()->data[7],0.065132)
+  TEST_REAL_SIMILAR(chromatogram->getIntensityArray()->data[5],0.78835358304)
+  TEST_REAL_SIMILAR(chromatogram->getIntensityArray()->data[6],0.305943908347)
+  TEST_REAL_SIMILAR(chromatogram->getIntensityArray()->data[7],0.0380381081326)
   TEST_REAL_SIMILAR(chromatogram->getIntensityArray()->data[8],0.000881793)
 END_SECTION 
 
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
+
+START_SECTION([EXTRA] acquisition endpoints preserve positive constant signals)
+  GaussFilterAlgorithm filter;
+  filter.initialize(0.2, 0.01, 10.0, false);
+  for (const std::vector<double>& positions :
+       {std::vector<double>{500.0, 500.003}, std::vector<double>{500.0, 500.003, 500.008}})
+  {
+    const std::vector<double> input(positions.size(), 8.0);
+    std::vector<double> output_positions(positions.size()), output(positions.size());
+    TEST_TRUE(filter.filter(positions.begin(), positions.end(), input.begin(), output_positions.begin(), output.begin()))
+    TEST_TRUE(output_positions == positions)
+    for (const double intensity : output)
+    {
+      TEST_REAL_SIMILAR(intensity, 8.0)
+    }
+  }
+END_SECTION
+
+START_SECTION([EXTRA] strict kernel cutoff on both sides)
+  GaussFilterAlgorithm filter;
+  // Eight table entries, with a strict cutoff at 8 * 0.015625 = 0.125.
+  filter.initialize(0.21875, 0.015625, 10.0, false);
+  constexpr double left = 500.0, right = 500.125;
+  const std::vector<double> intensity(2, 8.0);
+  std::vector<double> output_positions(2), output(2);
+  for (const std::vector<double>& positions :
+       {std::vector<double>{left, std::nextafter(right, left)},
+        std::vector<double>{std::nextafter(left, right), right}})
+  {
+    TEST_TRUE(filter.filter(positions.begin(), positions.end(), intensity.begin(), output_positions.begin(), output.begin()))
+    TEST_REAL_SIMILAR(output[0], 8.0)
+    TEST_REAL_SIMILAR(output[1], 8.0)
+  }
+  for (const std::vector<double>& positions :
+       {std::vector<double>{left, right},
+        std::vector<double>{left, std::nextafter(right, std::numeric_limits<double>::infinity())},
+        std::vector<double>{std::nextafter(left, 0.0), right}})
+  {
+    TEST_FALSE(filter.filter(positions.begin(), positions.end(), intensity.begin(), output_positions.begin(), output.begin()))
+    TEST_EQUAL(output[0], 0.0)
+    TEST_EQUAL(output[1], 0.0)
+  }
+END_SECTION
+
 END_TEST

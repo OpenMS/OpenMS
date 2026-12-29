@@ -144,23 +144,23 @@ START_SECTION((template <typename PeakType> void filterExperiment(MSExperiment<P
   TEST_EQUAL(exp[3].size(),0)
 
   TEST_REAL_SIMILAR(exp[0][0].getIntensity(),0.000734827)  
-  TEST_REAL_SIMILAR(exp[0][1].getIntensity(),0.0543746)
-  TEST_REAL_SIMILAR(exp[0][2].getIntensity(),0.298025)
-  TEST_REAL_SIMILAR(exp[0][3].getIntensity(),0.707691)
+  TEST_REAL_SIMILAR(exp[0][1].getIntensity(),0.0317556423004)
+  TEST_REAL_SIMILAR(exp[0][2].getIntensity(),0.258725865272)
+  TEST_REAL_SIMILAR(exp[0][3].getIntensity(),0.697915034362)
   TEST_REAL_SIMILAR(exp[0][4].getIntensity(),0.8963)
-  TEST_REAL_SIMILAR(exp[0][5].getIntensity(),0.799397)
-  TEST_REAL_SIMILAR(exp[0][6].getIntensity(),0.352416)
-  TEST_REAL_SIMILAR(exp[0][7].getIntensity(),0.065132)
+  TEST_REAL_SIMILAR(exp[0][5].getIntensity(),0.78835358304)
+  TEST_REAL_SIMILAR(exp[0][6].getIntensity(),0.305943908347)
+  TEST_REAL_SIMILAR(exp[0][7].getIntensity(),0.0380381081326)
   TEST_REAL_SIMILAR(exp[0][8].getIntensity(),0.000881793)
 
   TEST_REAL_SIMILAR(exp[1][0].getIntensity(),0.000734827)  
-  TEST_REAL_SIMILAR(exp[1][1].getIntensity(),0.0543746)
-  TEST_REAL_SIMILAR(exp[1][2].getIntensity(),0.298025)
-  TEST_REAL_SIMILAR(exp[1][3].getIntensity(),0.707691)
+  TEST_REAL_SIMILAR(exp[1][1].getIntensity(),0.0317556423004)
+  TEST_REAL_SIMILAR(exp[1][2].getIntensity(),0.258725865272)
+  TEST_REAL_SIMILAR(exp[1][3].getIntensity(),0.697915034362)
   TEST_REAL_SIMILAR(exp[1][4].getIntensity(),0.8963)
-  TEST_REAL_SIMILAR(exp[1][5].getIntensity(),0.799397)
-  TEST_REAL_SIMILAR(exp[1][6].getIntensity(),0.352416)
-  TEST_REAL_SIMILAR(exp[1][7].getIntensity(),0.065132)
+  TEST_REAL_SIMILAR(exp[1][5].getIntensity(),0.78835358304)
+  TEST_REAL_SIMILAR(exp[1][6].getIntensity(),0.305943908347)
+  TEST_REAL_SIMILAR(exp[1][7].getIntensity(),0.0380381081326)
   TEST_REAL_SIMILAR(exp[1][8].getIntensity(),0.000881793)
 
   TEST_REAL_SIMILAR(exp[2][0].getIntensity(),0.0)
@@ -213,6 +213,31 @@ START_SECTION(([EXTRA] void filter(Mobilogram& mobilogram)))
   gauss.setParameters(param);
   TEST_EXCEPTION(Exception::IllegalArgument, gauss.filter(mobilogram))
 }
+END_SECTION
+
+
+START_SECTION([EXTRA] constant profiles retain intensities at the acquisition ends)
+  GaussFilter filter;
+  for (const Size size : {2, 3})
+  {
+    MSSpectrum spectrum;
+    MSChromatogram chromatogram;
+    const double positions[] = {500.0, 500.003, 500.008};
+    for (Size i = 0; i < size; ++i)
+    {
+      spectrum.push_back(Peak1D(positions[i], 8.0f));
+      chromatogram.push_back(ChromatogramPeak(positions[i], 8.0f));
+    }
+    filter.filter(spectrum);
+    filter.filter(chromatogram);
+    for (Size i = 0; i < size; ++i)
+    {
+      TEST_EQUAL(spectrum[i].getMZ(), positions[i])
+      TEST_EQUAL(chromatogram[i].getRT(), positions[i])
+      TEST_EQUAL(spectrum[i].getIntensity(), 8.0f)
+      TEST_EQUAL(chromatogram[i].getIntensity(), 8.0f)
+    }
+  }
 END_SECTION
 
 END_TEST
