@@ -346,13 +346,15 @@ namespace
     }
 
     // compare modifications by content, because addresses change from run to run and ids are not unique:
-    // "no mod" is less than "any mod"; std::nullopt if identical
+    // "no mod" is less than "any mod"; std::nullopt if identical (also at different addresses: the rest decides then)
     auto mod_less = [](const ResidueModification* a, const ResidueModification* b) -> std::optional<bool>
     {
       if (a == b) return std::nullopt;
       if (a == nullptr) return true;
       if (b == nullptr) return false;
-      return *a < *b;
+      if (*a < *b) return true;
+      if (*b < *a) return false;
+      return std::nullopt;
     };
 
     if (const auto less = mod_less(n_term_mod_, rhs.n_term_mod_))

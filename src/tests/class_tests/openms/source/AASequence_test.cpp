@@ -943,6 +943,18 @@ START_SECTION(bool operator<(const AASequence &rhs) const)
     TEST_TRUE((seq_a < seq_b) != (seq_b < seq_a))
   }
 
+  // the same modification at two addresses (e.g. registered by two threads at once) does not hide different residues
+  {
+    AASequence seq_a = AASequence::fromString(".(Acetyl)SLLLK"), seq_b = AASequence::fromString("TAAAK"), seq_c = AASequence::fromString("SLLLK");
+    const ResidueModification copy(*seq_a.getNTerminalModification());
+    seq_b.setNTerminalModification(&copy);
+    seq_c.setNTerminalModification(&copy);
+    TEST_TRUE(seq_a < seq_b)
+    TEST_FALSE(seq_b < seq_a)
+    TEST_FALSE(seq_a < seq_c)
+    TEST_FALSE(seq_c < seq_a)
+  }
+
   // alphabetic order
   TEST_EQUAL(AASequence::fromString("AAA") < AASequence::fromString("AAM"), true)
   TEST_EQUAL(AASequence::fromString("AAM") < AASequence::fromString("AMA"), true)
