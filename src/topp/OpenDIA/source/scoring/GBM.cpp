@@ -14,12 +14,15 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
+#include <exception>
 #include <iterator>
 #include <limits>
 #include <numeric>
 #include <stdexcept>
+#include <thread>
 #include <cassert>
 
 namespace OpenMS::OpenDIA
@@ -151,6 +154,19 @@ namespace OpenMS::OpenDIA
   void HistGBM::fit(const float* x, std::size_t d, const std::vector<std::uint32_t>& train, const std::vector<std::uint32_t>& valid,
                     const std::vector<std::uint8_t>& label, const std::vector<double>& weight, const Options& o)
   {
+    fitWith_(x, d, train, valid, label, [&weight](std::uint32_t r) { return weight[r]; }, o);
+  }
+
+  void HistGBM::fit(const float* x, std::size_t d, const std::vector<std::uint32_t>& train, const std::vector<std::uint32_t>& valid,
+                    const std::vector<std::uint8_t>& label, double positive_weight, double negative_weight, const Options& o)
+  {
+    fitWith_(x, d, train, valid, label, [&label, positive_weight, negative_weight](std::uint32_t r) { return label[r] ? positive_weight : negative_weight; }, o);
+  }
+
+  template <class Weight>
+  void HistGBM::fitWith_(const float* x, std::size_t d, const std::vector<std::uint32_t>& train, const std::vector<std::uint32_t>& valid,
+                         const std::vector<std::uint8_t>& label, const Weight& weight, const Options& o)
+  {
     clearPredictCache();
     trees_.clear();
     const std::size_t nt = train.size();
@@ -218,7 +234,7 @@ namespace OpenMS::OpenDIA
 
     // Init: weighted log-odds.
     double wp = 0.0, wn = 0.0;
-    for (std::uint32_t r : train) (label[r] ? wp : wn) += weight[r];
+    for (std::uint32_t r : train) (label[r] ? wp : wn) += weight(r);
     init = std::log(std::max(wp, EPS) / std::max(wn, EPS));
     std::vector<double> raw(nt, init), g(nt), h(nt), raw_valid(valid.size(), init), loss_valid(valid.size());
     std::vector<std::vector<std::uint8_t>> validation_split_codes;
@@ -234,7 +250,7 @@ namespace OpenMS::OpenDIA
         const double z = raw_valid[i];
         // log(1 + exp(-y' z)) with y' in {-1, 1}
         const double m = label[r] ? -z : z;
-        loss_valid[i] = weight[r] * (m > 0 ? m + std::log1p(std::exp(-m)) : std::log1p(std::exp(m)));
+        loss_valid[i] = weight(r) * (m > 0 ? m + std::log1p(std::exp(-m)) : std::log1p(std::exp(m)));
       }
       double s = 0.0;
       for (double l : loss_valid) s += l;
@@ -303,8 +319,8 @@ namespace OpenMS::OpenDIA
         const std::size_t i = static_cast<std::size_t>(ii);
         const std::uint32_t r = train[idx[i]];
         const double p = 1.0 / (1.0 + std::exp(-raw[idx[i]]));
-        g[i] = weight[r] * (p - (label[r] ? 1.0 : 0.0));
-        h[i] = weight[r] * std::max(p * (1.0 - p), 1e-16);
+        g[i] = weight(r) * (p - (label[r] ? 1.0 : 0.0));
+        h[i] = weight(r) * std::max(p * (1.0 - p), 1e-16);
       }
       std::vector<Node> tree(1);
       std::vector<std::uint8_t> split_codes(1, 255);
@@ -629,7 +645,6 @@ namespace OpenMS::OpenDIA
 
     std::vector<float> s = score, next(n);
     std::vector<std::uint8_t> label(n, 0);
-    std::vector<double> weight(n, 1.0);
     HistGBM::Options go;
     go.threads = threads;
     // Every competition is inside one fold (CrossFitScorer::perFoldCompetition): each fold has its own GBM, so scores of
@@ -671,6 +686,17 @@ namespace OpenMS::OpenDIA
         break;
       }
       std::string constant;  // the folds whose model gives one score to the whole fold, and why
+      // The training rows of each fold. A row trains the models of the other folds, and its label (target or decoy) is
+      // the same for all of them. Its weight differs per fold (wpos), so each fold has class weights instead of one
+      // shared weight vector.
+      struct FoldFit
+      {
+        std::vector<std::uint32_t> tr, va;
+        double wpos = 1.0;
+        std::size_t positives = 0, negatives = 0;
+        HistGBM model;
+      };
+      std::vector<FoldFit> fits(n_folds);
       for (std::uint8_t f = 0; f < n_folds; ++f)
       {
         std::vector<std::uint32_t> fp, fn;
@@ -685,30 +711,77 @@ namespace OpenMS::OpenDIA
           fn.resize(MAX_NEG);
           std::sort(fn.begin(), fn.end());
         }
-        const double wpos = fp.empty() ? 1.0 : static_cast<double>(fn.size()) / static_cast<double>(fp.size());
+        FoldFit& ff = fits[f];
+        ff.wpos = fp.empty() ? 1.0 : static_cast<double>(fn.size()) / static_cast<double>(fp.size());
+        ff.positives = fp.size();
+        ff.negatives = fn.size();
         std::vector<std::uint32_t> rows;
         rows.reserve(fp.size() + fn.size());
         std::merge(fp.begin(), fp.end(), fn.begin(), fn.end(), std::back_inserter(rows));
-        std::vector<std::uint32_t> tr, va;
         for (std::uint32_t r : rows)
         {
           label[r] = !in.decoy[r];
-          weight[r] = label[r] ? wpos : 1.0;
-          (in.pair_hash[r] % 100 < 10 ? va : tr).push_back(r);
+          (in.pair_hash[r] % 100 < 10 ? ff.va : ff.tr).push_back(r);
         }
-        HistGBM model;
-        const bool trained = !fp.empty() && !fn.empty() && !tr.empty();
-        if (trained) model.fit(in.features.data(), d, tr, va, label, weight, go);
+      }
+      // The folds train at the same time, each on an equal share of the threads. A model does not depend on the thread
+      // count (see HistGBM), so every fold gets the model that it gets alone. The first error in fold order is thrown.
+      {
+        const int fold_workers = std::max(1, std::min<int>(n_folds, threads));
+        std::vector<std::exception_ptr> fold_errors(n_folds);
+        std::atomic<int> next_fold{0};
+        const auto work = [&](int share)
+        {
+          HistGBM::Options fo = go;
+          fo.threads = share;
+          for (int k; (k = next_fold.fetch_add(1)) < n_folds;)
+          {
+            FoldFit& ff = fits[static_cast<std::size_t>(k)];
+            if (ff.positives == 0 || ff.negatives == 0 || ff.tr.empty()) continue;
+            try
+            {
+              ff.model.fit(in.features.data(), d, ff.tr, ff.va, label, ff.wpos, 1.0, fo);
+            }
+            catch (...)
+            {
+              fold_errors[static_cast<std::size_t>(k)] = std::current_exception();
+            }
+          }
+        };
+        // If a worker fails to start, the started workers finish their folds and are joined before the error propagates.
+        std::vector<std::thread> workers;
+        try
+        {
+          for (int w = 1; w < fold_workers; ++w)
+            workers.emplace_back(work, threads / fold_workers + (w < threads % fold_workers ? 1 : 0));
+        }
+        catch (...)
+        {
+          next_fold = n_folds;
+          for (auto& t : workers) t.join();
+          throw;
+        }
+        work(threads / fold_workers + (0 < threads % fold_workers ? 1 : 0));
+        for (auto& t : workers) t.join();
+        for (const auto& error : fold_errors)
+          if (error) std::rethrow_exception(error);
+      }
+      // Each row gets the score of its fold's model (one pass over the rows for all folds).
+#pragma omp parallel for num_threads(threads) schedule(static)
+      for (std::ptrdiff_t r = 0; r < static_cast<std::ptrdiff_t>(n); ++r)
+        next[r] = static_cast<float>(fits[in.fold[r]].model.predict(in.features.data() + static_cast<std::size_t>(r) * d));
+      for (std::uint8_t f = 0; f < n_folds; ++f)
+      {
+        const HistGBM& model = fits[f].model;
+        const bool trained = fits[f].positives != 0 && fits[f].negatives != 0 && !fits[f].tr.empty();
         const bool splits = std::any_of(model.trees().begin(), model.trees().end(), [](const auto& t)
                                         { return std::any_of(t.begin(), t.end(), [](const auto& node) { return node.feature >= 0; }); });
         if (!trained)
-          constant += " fold " + std::to_string(f) + " (no training rows: pos " + std::to_string(fp.size()) + " neg " + std::to_string(fn.size()) + ")";
+          constant += " fold " + std::to_string(f) + " (no training rows: pos " + std::to_string(fits[f].positives) + " neg " +
+                      std::to_string(fits[f].negatives) + ")";
         else if (!splits)
           constant += " fold " + std::to_string(f) + " (no split)";
         line += (f ? "/" : "") + std::to_string(model.trees().size());
-#pragma omp parallel for num_threads(threads) schedule(static)
-        for (std::ptrdiff_t r = 0; r < static_cast<std::ptrdiff_t>(n); ++r)
-          if (in.fold[r] == f) next[r] = static_cast<float>(model.predict(in.features.data() + static_cast<std::size_t>(r) * d));
         // Also a model with splits can give every held-out row of the fold one score (degenerate features).
         if (splits)
         {
