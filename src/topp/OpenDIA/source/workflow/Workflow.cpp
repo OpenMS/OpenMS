@@ -2577,6 +2577,8 @@ namespace OpenMS::OpenDIA
       input.pair_hash.push_back(p.pair_seed);
       input.unpaired.push_back(p.unpaired);
     }
+    std::vector<std::uint32_t>().swap(dense_precursor);
+    std::vector<std::uint32_t>().swap(dense_pair);
     // Seeds: the window nearest each used anchor (|apex - anchor run RT| <= anchor_apex_s) is positive; the decoy partner's
     // best search window (most supporting fragments, then most scans, then lowest row) and a sample of other decoy windows
     // are negative.
@@ -2631,6 +2633,10 @@ namespace OpenMS::OpenDIA
       }
     }
     say("Seeds: positives=" + std::to_string(positives) + " negatives=" + std::to_string(input.seeds.size() - positives));
+    std::vector<std::uint32_t>().swap(best_of);
+    std::vector<std::uint32_t>().swap(anchor_window);
+    negative_rows.clear();
+    negative_rows.rehash(0);
     // The scorer needs a second fold. A small population (for example of the narrow cross-run windows) can lack one: this
     // is a property of the run's data, not an invalid call, so the run fails (or keeps its earlier result) alone.
     if (std::none_of(input.fold.begin(), input.fold.end(), [](std::uint8_t f) { return f > 0; }))
