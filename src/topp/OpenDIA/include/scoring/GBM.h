@@ -53,9 +53,9 @@ namespace OpenMS::OpenDIA
     };
 
     double init = 0.0;
-    /// The fitted trees. predict() uses a compact copy that fit() makes. If the number of trees changes after fit(),
-    /// predict() walks these trees instead of the copy.
-    std::vector<std::vector<Node>> trees;
+
+    /// The fitted trees. Only fit() changes them, so the compact copy that predict() uses always agrees with them.
+    const std::vector<std::vector<Node>>& trees() const { return trees_; }
 
     /**
       @brief Fit on rows `train` of the row-major matrix `x` (n x d); rows `valid` drive early stopping (may be empty).
@@ -74,6 +74,7 @@ namespace OpenMS::OpenDIA
     double predict(const float* row) const;
 
   private:
+    std::vector<std::vector<Node>> trees_;
     struct CompactNode
     {
       std::uint8_t feature = 0;

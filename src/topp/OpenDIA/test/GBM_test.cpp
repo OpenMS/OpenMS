@@ -93,7 +93,7 @@ int main()
       y.push_back(p.y[i]);
     }
     const double a = auc(s, y);
-    std::cout << "separable AUC " << a << " trees " << m.trees.size() << '\n';
+    std::cout << "separable AUC " << a << " trees " << m.trees().size() << '\n';
     check(a > 0.99, "separable AUC > 0.99");
   }
 
@@ -111,14 +111,14 @@ int main()
     a.fit(p.x.data(), p.d, tr, va, p.y, p.w, o);
     o.threads = 4;
     b.fit(p.x.data(), p.d, tr, va, p.y, p.w, o);
-    bool same = a.trees.size() == b.trees.size() && a.init == b.init;
-    for (std::size_t t = 0; same && t < a.trees.size(); ++t)
+    bool same = a.trees().size() == b.trees().size() && a.init == b.init;
+    for (std::size_t t = 0; same && t < a.trees().size(); ++t)
     {
-      same = a.trees[t].size() == b.trees[t].size();
-      for (std::size_t k = 0; same && k < a.trees[t].size(); ++k)
+      same = a.trees()[t].size() == b.trees()[t].size();
+      for (std::size_t k = 0; same && k < a.trees()[t].size(); ++k)
       {
-        const auto& x = a.trees[t][k];
-        const auto& y = b.trees[t][k];
+        const auto& x = a.trees()[t][k];
+        const auto& y = b.trees()[t][k];
         same = x.feature == y.feature && x.threshold == y.threshold && x.left == y.left && x.right == y.right && x.value == y.value;
       }
     }
@@ -388,7 +388,7 @@ int main()
     const auto t0 = std::chrono::steady_clock::now();
     m.fit(p.x.data(), p.d, tr, va, p.y, p.w, o);
     const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    std::cout << "bench " << tr.size() << " x 49 threads " << o.threads << ": " << m.trees.size() << " trees in " << sec << " s\n";
+    std::cout << "bench " << tr.size() << " x 49 threads " << o.threads << ": " << m.trees().size() << " trees in " << sec << " s\n";
   }
 
   // Compact prediction must match the reference tree walk, including NaNs.
@@ -410,7 +410,7 @@ int main()
     for (std::size_t i = 0; i < n; ++i)
     {
       double reference = m.init;
-      for (const auto& tree : m.trees)
+      for (const auto& tree : m.trees())
       {
         int k = 0;
         while (tree[k].feature >= 0)
@@ -419,7 +419,7 @@ int main()
       }
       check(m.predict(p.x.data() + i * d) == reference, "compact prediction is bit-identical to reference tree walk");
     }
-    check(m.trees.size() % 8 != 0, "the test model has trees after the last block of eight");
+    check(m.trees().size() % 8 != 0, "the test model has trees after the last block of eight");
 
     // A failed refit leaves no trees: predict() gives init, not the margin of the earlier model.
     bool threw = false;
@@ -431,7 +431,7 @@ int main()
     {
       threw = true;
     }
-    check(threw && m.trees.empty(), "a fit without training rows throws and leaves no trees");
+    check(threw && m.trees().empty(), "a fit without training rows throws and leaves no trees");
     check(m.predict(p.x.data()) == m.init, "after a failed refit predict() gives init");
   }
 
@@ -462,7 +462,7 @@ int main()
       o.min_samples_leaf = 1;
       o.threads = 4;
       m.fit(x.data(), d, rows, {}, y, w, o);
-      const auto& tree = m.trees.front();
+      const auto& tree = m.trees().front();
       std::vector<int> depth(tree.size(), 0);
       int max_depth = 0;
       for (std::size_t k = 0; k < tree.size(); ++k)

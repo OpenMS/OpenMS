@@ -79,12 +79,12 @@ namespace OpenMS::OpenDIA
     predict_bases_.clear();
     predict_depths_.clear();
     predict_values_.clear();
-    predict_bases_.reserve(trees.size());
-    predict_depths_.reserve(trees.size());
+    predict_bases_.reserve(trees_.size());
+    predict_depths_.reserve(trees_.size());
     // The code of a value counts only the thresholds of the splits on its feature. A small model has few of them, so
     // a row needs fewer search steps. For a split on threshold T at rank r: x < T if and only if code(x) <= r.
     for (auto& t : predict_thresholds_) t.clear();
-    for (const auto& tree : trees)
+    for (const auto& tree : trees_)
       for (const auto& node : tree)
         if (node.feature >= 0) predict_thresholds_[static_cast<std::size_t>(node.feature)].push_back(node.threshold);
     for (auto& t : predict_thresholds_)
@@ -94,7 +94,7 @@ namespace OpenMS::OpenDIA
     }
     // B = 8 trees in lockstep (HistGBM::predict) was faster than 16 in a measurement (2M rows, 300 trees, 51 features).
     // It is not a model parameter.
-    for (const auto& tree : trees)
+    for (const auto& tree : trees_)
     {
       // A compact node stores its left child in uint16 and a tree stores its depth in uint8. A larger tree (not with
       // the default 31 leaves) leaves the cache empty: predict() then walks the trees.
@@ -153,7 +153,7 @@ namespace OpenMS::OpenDIA
                     const std::vector<std::uint8_t>& label, const std::vector<double>& weight, const Options& o)
   {
     clearPredictCache();
-    trees.clear();
+    trees_.clear();
     const std::size_t nt = train.size();
     if (nt == 0) throw RunDataError("HistGBM::fit: no training rows.");
     // Feature ids are stored as uint8 values in the compact predictor.
@@ -478,12 +478,12 @@ namespace OpenMS::OpenDIA
         tree[leaf.node].value = v;
         for (std::size_t k = leaf.begin; k < leaf.end; ++k) raw[idx[k]] += v;
       }
-      trees.push_back(std::move(tree));
+      trees_.push_back(std::move(tree));
       validation_split_codes.push_back(std::move(split_codes));
       if (leaves.size() == 1) break;  // nothing left to split
       if (!valid.empty())
       {
-        const auto& t = trees.back();
+        const auto& t = trees_.back();
 #pragma omp parallel for num_threads(threads) schedule(static)
         for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(valid.size()); ++i)
         {
@@ -511,7 +511,7 @@ namespace OpenMS::OpenDIA
 
   double HistGBM::predict(const float* row) const
   {
-    if (!predict_bases_.empty() && predict_bases_.size() == trees.size())
+    if (!predict_bases_.empty())
     {
       std::array<std::uint8_t, 256> codes{};
       // Code = number of split thresholds <= x (as std::upper_bound), NaN = 255. Binary search without branches over
@@ -558,7 +558,7 @@ namespace OpenMS::OpenDIA
       return z;
     }
     double z = init;
-    for (const auto& t : trees)
+    for (const auto& t : trees_)
     {
       int k = 0;
       while (t[k].feature >= 0) k = row[t[k].feature] < t[k].threshold ? t[k].left : t[k].right;
@@ -694,13 +694,13 @@ namespace OpenMS::OpenDIA
         HistGBM model;
         const bool trained = !fp.empty() && !fn.empty() && !tr.empty();
         if (trained) model.fit(in.features.data(), d, tr, va, label, weight, go);
-        const bool splits = std::any_of(model.trees.begin(), model.trees.end(), [](const auto& t)
+        const bool splits = std::any_of(model.trees().begin(), model.trees().end(), [](const auto& t)
                                         { return std::any_of(t.begin(), t.end(), [](const auto& node) { return node.feature >= 0; }); });
         if (!trained)
           constant += " fold " + std::to_string(f) + " (no training rows: pos " + std::to_string(fp.size()) + " neg " + std::to_string(fn.size()) + ")";
         else if (!splits)
           constant += " fold " + std::to_string(f) + " (no split)";
-        line += (f ? "/" : "") + std::to_string(model.trees.size());
+        line += (f ? "/" : "") + std::to_string(model.trees().size());
 #pragma omp parallel for num_threads(threads) schedule(static)
         for (std::ptrdiff_t r = 0; r < static_cast<std::ptrdiff_t>(n); ++r)
           if (in.fold[r] == f) next[r] = static_cast<float>(model.predict(in.features.data() + static_cast<std::size_t>(r) * d));
