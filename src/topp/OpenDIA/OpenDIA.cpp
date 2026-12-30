@@ -135,8 +135,9 @@ namespace
   table. The long `precursors` report has one row per run winner of a precursor. Each run has a `<run>.calibration.parquet` sidecar.
   With @p -ipf:enable, the `peptidoforms` and `peptidoform_matrix` reports are written as well. `failed_runs.tsv` has one
   line per run that was skipped (only the header when every run was analysed).
-  With cross-run RT enabled, temporary feature matrices use an `opendia_feature_spill/` subdirectory under
-  @p -extraction:spectrum_cache_dir or @p -out_dir. Allow about one matrix size per run in free disk space.
+  With cross-run RT enabled, temporary feature matrices and candidate windows use an `opendia_feature_spill/`
+  subdirectory under @p -extraction:spectrum_cache_dir or @p -out_dir. Allow about 1.5 feature matrix sizes per run in
+  free disk space.
   The QPX Parquet views preserve final-scored candidate features, scores, q-values, quantities and provenance. Windows
   that the final scorer did not keep are omitted from the canonical feature view but remain in the linked diagnostic
   candidate views. The high-level reports apply @p -report:q, @p -report:peptide_q and @p -report:protein_q, while the
@@ -344,7 +345,8 @@ protected:
     registerStringOption_("extraction:spectrum_cache_dir", "<dir>", "", "Advanced: parent directory of the temporary spectrum cache (default: out_dir); "
                           "a fast local disk is best. The cache is removed after each run, unless a later stage reads the same run again "
                           "(FASTA survey to run stage, first pass to cross-run pass) and the disk has room to keep it. Cross-run feature "
-                          "matrices also use an opendia_feature_spill subdirectory and need about one matrix size per run in free disk space", false, true);
+                          "matrices and candidate windows also use an opendia_feature_spill subdirectory and need about 1.5 matrix sizes per "
+                          "run in free disk space", false, true);
     registerIntOption_("extraction:groups", "<n>", 0, "Advanced: with the spectrum cache, extract features in this many precursor m/z groups, "
                        "each replaying only the spectra that can isolate its precursors (outputs are identical; fewer windows are held at "
                        "once). 0 = auto (16)", false, true);
