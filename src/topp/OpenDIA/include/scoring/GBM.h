@@ -53,6 +53,8 @@ namespace OpenMS::OpenDIA
     };
 
     double init = 0.0;
+    /// The fitted trees. predict() uses a compact copy that fit() makes. If the number of trees changes after fit(),
+    /// predict() walks these trees instead of the copy.
     std::vector<std::vector<Node>> trees;
 
     /**
@@ -78,12 +80,14 @@ namespace OpenMS::OpenDIA
       std::uint8_t split_code = 255;
       std::uint16_t left = 0;
     };
-    std::vector<std::vector<float>> predict_thresholds_;
+    std::vector<std::vector<float>> predict_thresholds_;  ///< Per feature: the thresholds, then NaN up to 255 entries.
     std::vector<CompactNode> predict_nodes_;
     std::vector<std::uint32_t> predict_bases_;
     std::vector<std::uint8_t> predict_depths_;
     std::vector<double> predict_values_;
 
+    void clearPredictCache();
+    /// Builds the compact copy of the trees. Leaves it empty if a tree does not fit the compact nodes.
     void rebuildPredictCache();
   };
 

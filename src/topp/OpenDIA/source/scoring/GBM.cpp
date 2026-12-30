@@ -61,6 +61,15 @@ namespace OpenMS::OpenDIA
     }
   }
 
+  void HistGBM::clearPredictCache()
+  {
+    predict_thresholds_.clear();
+    predict_nodes_.clear();
+    predict_bases_.clear();
+    predict_depths_.clear();
+    predict_values_.clear();
+  }
+
   void HistGBM::rebuildPredictCache()
   {
     predict_nodes_.clear();
@@ -73,6 +82,13 @@ namespace OpenMS::OpenDIA
     // It is not a model parameter.
     for (const auto& tree : trees)
     {
+      // A compact node stores its left child in uint16 and a tree stores its depth in uint8. A larger tree (not with
+      // the default 31 leaves) leaves the cache empty: predict() then walks the trees.
+      if (tree.size() > std::numeric_limits<std::uint16_t>::max() + std::size_t{1})
+      {
+        clearPredictCache();
+        return;
+      }
       predict_bases_.push_back(static_cast<std::uint32_t>(predict_nodes_.size()));
       std::vector<int> depth(tree.size(), 0);
       int max_depth = 0;
@@ -99,13 +115,21 @@ namespace OpenMS::OpenDIA
         predict_nodes_.push_back(compact);
         predict_values_.push_back(node.feature >= 0 ? 0.0 : node.value);
       }
+      if (max_depth > std::numeric_limits<std::uint8_t>::max())
+      {
+        clearPredictCache();
+        return;
+      }
       predict_depths_.push_back(static_cast<std::uint8_t>(max_depth));
     }
+    // NaN after the last threshold: NaN <= x is false for every x, so the search in predict() needs no bounds check.
+    for (auto& t : predict_thresholds_) t.resize(255, std::numeric_limits<float>::quiet_NaN());
   }
 
   void HistGBM::fit(const float* x, std::size_t d, const std::vector<std::uint32_t>& train, const std::vector<std::uint32_t>& valid,
                     const std::vector<std::uint8_t>& label, const std::vector<double>& weight, const Options& o)
   {
+    clearPredictCache();
     trees.clear();
     const std::size_t nt = train.size();
     if (nt == 0) throw RunDataError("HistGBM::fit: no training rows.");
@@ -464,10 +488,19 @@ namespace OpenMS::OpenDIA
 
   double HistGBM::predict(const float* row) const
   {
-    if (!predict_bases_.empty())
+    if (!predict_bases_.empty() && predict_bases_.size() == trees.size())
     {
       std::array<std::uint8_t, 256> codes{};
-      for (std::size_t j = 0; j < predict_thresholds_.size(); ++j) codes[j] = valueCode(predict_thresholds_[j], row[j]);
+      // Code = number of thresholds <= x (as std::upper_bound), NaN = 255. Binary search without branches over the
+      // 255 entries of each feature (thresholds, then NaN).
+      for (std::size_t j = 0; j < predict_thresholds_.size(); ++j)
+      {
+        const float* t = predict_thresholds_[j].data();
+        const float v = row[j];
+        std::size_t p = 0;
+        for (std::size_t step = 128; step; step >>= 1) p += (t[p + step - 1] <= v) ? step : 0;
+        codes[j] = std::isnan(v) ? 255 : static_cast<std::uint8_t>(p);
+      }
       double z = init;
       constexpr std::size_t B = 8;
       const CompactNode* nodes = predict_nodes_.data();
