@@ -2963,6 +2963,7 @@ Size Percolator::rescorePSMsWithScorer(PeptideIdentificationList& peptide_ids,
          << (st.considered ? 1 : 0) << '\t' << st.search_score << '\t' << st.score << '\t' << st.q_value << '\t'
          << pid.getSpectrumReference() << '\t' << hit.getCharge() << '\n';
     }
+    os.close(); // (writes what is still buffered: also a table that did not fit on the disk is reported)
     if (!os)
     {
       throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, impl_->reset_stem_table);
