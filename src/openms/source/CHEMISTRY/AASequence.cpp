@@ -205,6 +205,8 @@ namespace
   std::string AASequence::toString() const
   {
     std::stringstream ss;
+    // a stream hides a std::bad_alloc of its buffer by default: the sequence would be returned cut off
+    ss.exceptions(std::ios::badbit);
     ss << *this;
     return ss.str();
   }
