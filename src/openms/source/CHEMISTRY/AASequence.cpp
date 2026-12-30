@@ -204,11 +204,12 @@ namespace
 
   std::string AASequence::toString() const
   {
-    std::stringstream ss;
-    // a stream hides a std::bad_alloc of its buffer by default: the sequence would be returned cut off
-    ss.exceptions(std::ios::badbit);
-    ss << *this;
-    return ss.str();
+    // No stringstream: it hides a std::bad_alloc of its buffer, and the sequence would be returned cut off
+    std::string s;
+    if (n_term_mod_ != nullptr) s += n_term_mod_->toString();
+    for (const Residue* r : peptide_) s += r->toString();
+    if (c_term_mod_ != nullptr) s += c_term_mod_->toString();
+    return s;
   }
 
   std::string AASequence::toUnmodifiedString() const
@@ -720,26 +721,7 @@ namespace
 
   std::ostream& operator<<(std::ostream& os, const AASequence& peptide)
   {
-    // this is basically the implementation of toString
-
-    // deal with N-terminal modifications first
-    if (peptide.n_term_mod_ != nullptr)
-    {
-      os << peptide.n_term_mod_->toString();
-    }
-
-    for (const auto& aa : peptide)
-    {
-      os << aa.toString();
-    }
-
-    // deal with C-terminal modifications
-    if (peptide.c_term_mod_ != nullptr)
-    {
-      os << peptide.c_term_mod_->toString();
-    }
-
-    return os;
+    return os << peptide.toString();
   }
 
   std::string::const_iterator AASequence::parseModRoundBrackets_(const std::string::const_iterator str_it,

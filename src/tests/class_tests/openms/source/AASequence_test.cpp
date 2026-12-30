@@ -24,6 +24,7 @@
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <iostream>
 #include <set>
+#include <sstream>
 #include <unordered_set>
 #include <functional>
 #include <OpenMS/SYSTEM/StopWatch.h>
@@ -625,9 +626,17 @@ START_SECTION(Iterator end())
   NOT_TESTABLE
 END_SECTION
 
-//START_SECTION(friend std::ostream& operator << (std::ostream& os, const AASequence& peptide))
-//  // TODO
-//END_SECTION
+START_SECTION(friend std::ostream& operator << (std::ostream& os, const AASequence& peptide))
+  // the same as toString()
+  for (const std::string sequence : {"", "DFPIANGER", ".(Acetyl)DFPIAN(Deamidated)GER.(Amidated)"})
+  {
+    const AASequence seq = AASequence::fromString(sequence);
+    std::ostringstream os;
+    os << seq;
+    TEST_STRING_EQUAL(os.str(), sequence)
+    TEST_STRING_EQUAL(seq.toString(), sequence)
+  }
+END_SECTION
 
 //START_SECTION(friend std::istream& operator > (std::istream& is, const AASequence& peptide))
 //  // TODO
