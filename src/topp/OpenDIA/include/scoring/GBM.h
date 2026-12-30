@@ -91,8 +91,8 @@ namespace OpenMS::OpenDIA
     std::vector<double> predict_values_;
 
     void clearPredictCache();
-    /// Builds the compact copy of the trees. Leaves it empty if a tree does not fit the compact nodes.
-    void rebuildPredictCache();
+    /// Builds the compact copy of the trees for d features. Leaves it empty if the trees do not fit the compact nodes.
+    void rebuildPredictCache(std::size_t d);
   };
 
   /**

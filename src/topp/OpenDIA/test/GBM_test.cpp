@@ -487,6 +487,51 @@ int main()
     oversized(33, 33, 33, 33000, false);
   }
 
+  // More than 256 features: fit() works, the model has no compact copy, and predict() walks the trees.
+  {
+    const std::size_t n = 400, d = 257;
+    std::vector<float> x(n * d, 0.0f);
+    std::vector<std::uint8_t> y(n);
+    std::vector<double> w(n, 1.0);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+      y[i] = static_cast<std::uint8_t>(i % 2);
+      x[i * d + d - 1] = static_cast<float>(y[i]) + 0.001f * static_cast<float>(i);
+    }
+    std::vector<std::uint32_t> rows(n);
+    std::iota(rows.begin(), rows.end(), 0u);
+    HistGBM m;
+    HistGBM::Options o;
+    o.max_iter = 5;
+    bool threw = false;
+    try
+    {
+      m.fit(x.data(), d, rows, {}, y, w, o);
+    }
+    catch (const std::exception&)
+    {
+      threw = true;
+    }
+    bool last_feature = false;
+    for (const auto& tree : m.trees())
+      for (const auto& node : tree) last_feature = last_feature || node.feature == static_cast<int>(d - 1);
+    check(!threw && last_feature, "a model with 257 features fits and splits on feature 256");
+    std::size_t differ = 0;
+    for (std::size_t r = 0; r < n; ++r)
+    {
+      double reference = m.init;
+      for (const auto& tree : m.trees())
+      {
+        int k = 0;
+        while (tree[k].feature >= 0)
+          k = x[r * d + static_cast<std::size_t>(tree[k].feature)] < tree[k].threshold ? tree[k].left : tree[k].right;
+        reference += tree[k].value;
+      }
+      if (m.predict(x.data() + r * d) != reference) ++differ;
+    }
+    check(differ == 0, "a model with 257 features predicts as the tree walk");
+  }
+
   if (failures) std::cerr << failures << " failure(s)\n";
   else std::cout << "all OpenDIAGBM tests passed\n";
   return failures ? EXIT_FAILURE : EXIT_SUCCESS;

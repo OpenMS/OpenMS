@@ -73,17 +73,16 @@ namespace OpenMS::OpenDIA
     predict_values_.clear();
   }
 
-  void HistGBM::rebuildPredictCache()
+  void HistGBM::rebuildPredictCache(std::size_t d)
   {
-    predict_nodes_.clear();
-    predict_bases_.clear();
-    predict_depths_.clear();
-    predict_values_.clear();
+    clearPredictCache();
+    // A compact node stores its feature in uint8, so a model with more than 256 features has no compact copy.
+    if (d > 256) return;
+    predict_thresholds_.resize(d);
     predict_bases_.reserve(trees_.size());
     predict_depths_.reserve(trees_.size());
     // The code of a value counts only the thresholds of the splits on its feature. A small model has few of them, so
     // a row needs fewer search steps. For a split on threshold T at rank r: x < T if and only if code(x) <= r.
-    for (auto& t : predict_thresholds_) t.clear();
     for (const auto& tree : trees_)
       for (const auto& node : tree)
         if (node.feature >= 0) predict_thresholds_[static_cast<std::size_t>(node.feature)].push_back(node.threshold);
@@ -156,8 +155,6 @@ namespace OpenMS::OpenDIA
     trees_.clear();
     const std::size_t nt = train.size();
     if (nt == 0) throw RunDataError("HistGBM::fit: no training rows.");
-    // Feature ids are stored as uint8 values in the compact predictor.
-    if (d > 256) throw std::invalid_argument("HistGBM::fit: feature dimension exceeds uint8 predictor limit.");
     const int max_bins = std::clamp(o.max_bins, 2, 255);
     const int threads = std::max(1, o.threads);
 
@@ -197,7 +194,6 @@ namespace OpenMS::OpenDIA
       }
     }
     // max_bins is clamped to 255, so each feature has at most 254 thresholds and codes fit in uint8.
-    predict_thresholds_ = thresholds;
     std::vector<std::uint8_t> bins(nt * d);
 #pragma omp parallel for num_threads(threads) schedule(static)
     for (std::ptrdiff_t jj = 0; jj < static_cast<std::ptrdiff_t>(d); ++jj)
@@ -506,7 +502,16 @@ namespace OpenMS::OpenDIA
         else if (++since_best >= o.patience) break;
       }
     }
-    rebuildPredictCache();
+    // If the copy fails (for example std::bad_alloc), predict() must not read a part of it.
+    try
+    {
+      rebuildPredictCache(d);
+    }
+    catch (...)
+    {
+      clearPredictCache();
+      throw;
+    }
   }
 
   double HistGBM::predict(const float* row) const
