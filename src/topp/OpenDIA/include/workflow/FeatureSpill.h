@@ -7,7 +7,9 @@
 #include <OpenMS/CONCEPT/Exception.h>
 #include <OpenMS/SYSTEM/PathUtils.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -17,6 +19,45 @@
 
 namespace OpenMS::OpenDIA
 {
+  /// True for a window with a kept score (the best window of its precursor). The cross-run aligner and the reports use
+  /// only these windows.
+  inline bool keptWindow(const RunWindow& window)
+  {
+    return std::isfinite(window.score) && window.score > CrossFitScorer::NOT_KEPT;
+  }
+
+  /// Removes the windows without a kept score and releases their memory. The indices into @p windows change.
+  inline void compactWindows(std::vector<RunWindow>& windows)
+  {
+    windows.erase(std::remove_if(windows.begin(), windows.end(), [](const RunWindow& window) { return !keptWindow(window); }),
+                  windows.end());
+    windows.shrink_to_fit();
+  }
+
+  /**
+    @brief compactWindows() for the final result of a run.
+
+    IPF stores indices into RunResult::windows (IPF::WindowInference::window), and the peptidoform report reads the
+    peaks through them. A window that IPF uses stays, also without a kept score. Each stored index changes to the new
+    position of its window.
+  */
+  inline void compactWindows(RunResult& result)
+  {
+    std::vector<char> used(result.windows.size(), 0);
+    for (const auto& inferred : result.ipf.windows) used.at(inferred.window) = 1;
+    std::vector<std::uint32_t> position(result.windows.size(), 0);
+    std::size_t kept = 0;
+    for (std::size_t i = 0; i < result.windows.size(); ++i)
+    {
+      if (!used[i] && !keptWindow(result.windows[i])) continue;
+      position[i] = static_cast<std::uint32_t>(kept);
+      result.windows[kept++] = result.windows[i];
+    }
+    result.windows.resize(kept);
+    result.windows.shrink_to_fit();
+    for (auto& inferred : result.ipf.windows) inferred.window = position[inferred.window];
+  }
+
   /// Temporarily stores scored windows while a run waits for the cross-run pass.
   class WindowSpill
   {

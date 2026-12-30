@@ -53,13 +53,6 @@ using namespace OpenMS;
 namespace
 {
   namespace Preparation = OpenMS::OpenDIA::Preparation;
-
-  void compactWindows(std::vector<OpenMS::OpenDIA::RunWindow>& windows)
-  {
-    windows.erase(std::remove_if(windows.begin(), windows.end(), [](const OpenMS::OpenDIA::RunWindow& window)
-    { return !std::isfinite(window.score) || window.score <= OpenMS::OpenDIA::CrossFitScorer::NOT_KEPT; }), windows.end());
-    windows.shrink_to_fit();
-  }
 }
 
 /**
@@ -848,8 +841,9 @@ protected:
       std::vector<float>().swap(result.features);
       std::vector<double>().swap(result.rt_correction);
       std::vector<std::pair<std::string, double>>().swap(result.anchors);
-      compactWindows(result.windows);
-      compactWindows(result.superseded);
+      // The IPF indices into the windows change with the windows (the peptidoform report reads the peaks through them).
+      OpenDIA::compactWindows(result);
+      OpenDIA::compactWindows(result.superseded);
     };
     // One job of a run pool (the first passes, then the cross-run pass): the log block of the job (see above) around
     // @p work(r, threads, say), which returns the job's seconds. @p title(r) heads the block.
@@ -960,8 +954,10 @@ protected:
           const bool windows_spilled = windows_written && superseded_written;
           if (windows_spilled)
           {
-            compactWindows(result.windows);
-            compactWindows(result.superseded);
+            // No change to the IPF indices: read() restores every window at its earlier position before the cross-run
+            // pass, and nothing reads the IPF indices before that.
+            OpenDIA::compactWindows(result.windows);
+            OpenDIA::compactWindows(result.superseded);
             say("Windows: " + std::to_string(window_spills[r].bytes() + superseded_spills[r].bytes()) + " bytes written");
           }
           else

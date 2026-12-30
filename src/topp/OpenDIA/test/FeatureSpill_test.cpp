@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
@@ -58,15 +59,49 @@ int main()
       require(windows_spill.write(root.string(), "windows", windows, ".windows"), "window spill should succeed");
       require(windows.size() == original.size(), "window spill should keep the caller's rows");
       require(superseded_spill.write(root.string(), "superseded", superseded, ".superseded"), "empty superseded spill should succeed");
-      windows.erase(std::remove_if(windows.begin(), windows.end(), [](const auto& window)
-      { return window.score <= OpenMS::OpenDIA::CrossFitScorer::NOT_KEPT; }), windows.end());
-      windows.shrink_to_fit();
+      OpenMS::OpenDIA::compactWindows(windows);
       require(windows.size() == 1 && windows.front().precursor == 3, "compaction should retain the kept window");
       windows_spill.read(windows);
       superseded_spill.read(superseded);
       require(windows.size() == original.size(), "window spill should restore every row");
       require(std::memcmp(windows.data(), original.data(), original.size() * sizeof(original.front())) == 0, "window spill bytes should match");
       require(superseded.empty(), "empty superseded spill should restore empty");
+    }
+    {
+      // Final compaction with IPF: each inferred window must still point to its own peak.
+      OpenMS::OpenDIA::RunResult result;
+      const float scores[] = {OpenMS::OpenDIA::CrossFitScorer::NOT_KEPT, 2.0F, OpenMS::OpenDIA::CrossFitScorer::NOT_KEPT,
+                              std::numeric_limits<float>::quiet_NaN(), 5.0F};
+      for (std::uint32_t i = 0; i < 5; ++i)
+      {
+        OpenMS::OpenDIA::RunWindow window;
+        window.precursor = 10 + i;
+        window.score = scores[i];
+        window.peak.rt_apex = 100.0 + i;
+        result.windows.push_back(window);
+      }
+      // Window 2 has no kept score but IPF uses it: it must stay.
+      for (std::uint32_t w : {4U, 1U, 2U})
+      {
+        OpenMS::OpenDIA::IPF::WindowInference inferred;
+        inferred.window = w;
+        inferred.precursor = 10 + w;
+        result.ipf.windows.push_back(inferred);
+      }
+      OpenMS::OpenDIA::compactWindows(result);
+      require(result.windows.size() == 3, "final compaction should keep the kept windows and the IPF windows");
+      for (const auto& inferred : result.ipf.windows)
+      {
+        require(inferred.window < result.windows.size(), "IPF index should be inside the windows");
+        const auto& window = result.windows[inferred.window];
+        require(window.precursor == inferred.precursor, "IPF index should point to its own window");
+        require(window.peak.rt_apex == 100.0 + (inferred.precursor - 10), "IPF index should point to its own peak");
+      }
+      OpenMS::OpenDIA::RunResult no_ipf;
+      no_ipf.windows = result.windows;
+      no_ipf.windows.push_back(OpenMS::OpenDIA::RunWindow());
+      OpenMS::OpenDIA::compactWindows(no_ipf);
+      require(no_ipf.windows.size() == 2, "without IPF only the kept windows should stay");
     }
     values = expected;
     {
