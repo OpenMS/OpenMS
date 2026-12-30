@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <iterator>
 #include <limits>
@@ -64,6 +65,8 @@ namespace OpenMS::OpenDIA
   void HistGBM::clearPredictCache()
   {
     predict_thresholds_.clear();
+    predict_features_.clear();
+    predict_steps_.clear();
     predict_nodes_.clear();
     predict_bases_.clear();
     predict_depths_.clear();
@@ -78,6 +81,17 @@ namespace OpenMS::OpenDIA
     predict_values_.clear();
     predict_bases_.reserve(trees.size());
     predict_depths_.reserve(trees.size());
+    // The code of a value counts only the thresholds of the splits on its feature. A small model has few of them, so
+    // a row needs fewer search steps. For a split on threshold T at rank r: x < T if and only if code(x) <= r.
+    for (auto& t : predict_thresholds_) t.clear();
+    for (const auto& tree : trees)
+      for (const auto& node : tree)
+        if (node.feature >= 0) predict_thresholds_[static_cast<std::size_t>(node.feature)].push_back(node.threshold);
+    for (auto& t : predict_thresholds_)
+    {
+      std::sort(t.begin(), t.end());
+      t.erase(std::unique(t.begin(), t.end()), t.end());
+    }
     // B = 8 trees in lockstep (HistGBM::predict) was faster than 16 in a measurement (2M rows, 300 trees, 51 features).
     // It is not a model parameter.
     for (const auto& tree : trees)
@@ -122,8 +136,17 @@ namespace OpenMS::OpenDIA
       }
       predict_depths_.push_back(static_cast<std::uint8_t>(max_depth));
     }
-    // NaN after the last threshold: NaN <= x is false for every x, so the search in predict() needs no bounds check.
-    for (auto& t : predict_thresholds_) t.resize(255, std::numeric_limits<float>::quiet_NaN());
+    // NaN after the last threshold, up to 2^k - 1 entries: NaN <= x is false for every x, so the search in predict()
+    // takes k steps and needs no bounds check. A feature without splits needs no code.
+    for (std::size_t j = 0; j < predict_thresholds_.size(); ++j)
+    {
+      auto& t = predict_thresholds_[j];
+      if (t.empty()) continue;
+      const std::size_t size = std::bit_ceil(t.size() + 1);
+      t.resize(size - 1, std::numeric_limits<float>::quiet_NaN());
+      predict_features_.push_back(static_cast<std::uint8_t>(j));
+      predict_steps_.push_back(static_cast<std::uint8_t>(size / 2));
+    }
   }
 
   void HistGBM::fit(const float* x, std::size_t d, const std::vector<std::uint32_t>& train, const std::vector<std::uint32_t>& valid,
@@ -491,14 +514,15 @@ namespace OpenMS::OpenDIA
     if (!predict_bases_.empty() && predict_bases_.size() == trees.size())
     {
       std::array<std::uint8_t, 256> codes{};
-      // Code = number of thresholds <= x (as std::upper_bound), NaN = 255. Binary search without branches over the
-      // 255 entries of each feature (thresholds, then NaN).
-      for (std::size_t j = 0; j < predict_thresholds_.size(); ++j)
+      // Code = number of split thresholds <= x (as std::upper_bound), NaN = 255. Binary search without branches over
+      // the padded thresholds of each feature that has splits.
+      for (std::size_t u = 0; u < predict_features_.size(); ++u)
       {
+        const std::size_t j = predict_features_[u];
         const float* t = predict_thresholds_[j].data();
         const float v = row[j];
         std::size_t p = 0;
-        for (std::size_t step = 128; step; step >>= 1) p += (t[p + step - 1] <= v) ? step : 0;
+        for (std::size_t step = predict_steps_[u]; step; step >>= 1) p += (t[p + step - 1] <= v) ? step : 0;
         codes[j] = std::isnan(v) ? 255 : static_cast<std::uint8_t>(p);
       }
       double z = init;

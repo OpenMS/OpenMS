@@ -80,7 +80,10 @@ namespace OpenMS::OpenDIA
       std::uint8_t split_code = 255;
       std::uint16_t left = 0;
     };
-    std::vector<std::vector<float>> predict_thresholds_;  ///< Per feature: the thresholds, then NaN up to 255 entries.
+    /// Per feature: the distinct thresholds of the splits on it, then NaN up to 2^k - 1 entries.
+    std::vector<std::vector<float>> predict_thresholds_;
+    std::vector<std::uint8_t> predict_features_;  ///< The features with splits.
+    std::vector<std::uint8_t> predict_steps_;     ///< Per feature with splits: the first step of its search (2^(k-1)).
     std::vector<CompactNode> predict_nodes_;
     std::vector<std::uint32_t> predict_bases_;
     std::vector<std::uint8_t> predict_depths_;
