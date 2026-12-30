@@ -57,11 +57,14 @@ int main()
       OpenMS::OpenDIA::WindowSpill superseded_spill;
       // The same vector is spilled and then compacted, as in OpenDIA.cpp: the kept row must stay in memory.
       require(windows_spill.write(root.string(), "windows", windows, ".windows"), "window spill should succeed");
+      require(windows_spill.spilled(), "written windows should be on disk");
       require(windows.size() == original.size(), "window spill should keep the caller's rows");
       require(superseded_spill.write(root.string(), "superseded", superseded, ".superseded"), "empty superseded spill should succeed");
+      require(!superseded_spill.spilled(), "an empty vector should not go to disk");
       OpenMS::OpenDIA::compactWindows(windows);
       require(windows.size() == 1 && windows.front().precursor == 3, "compaction should retain the kept window");
       windows_spill.read(windows);
+      require(!windows_spill.spilled(), "read windows should no longer be on disk");
       superseded_spill.read(superseded);
       require(windows.size() == original.size(), "window spill should restore every row");
       require(std::memcmp(windows.data(), original.data(), original.size() * sizeof(original.front())) == 0, "window spill bytes should match");

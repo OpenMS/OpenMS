@@ -113,6 +113,8 @@ namespace OpenMS::OpenDIA
     }
 
     std::uintmax_t bytes() const { return bytes_; }
+    /// True while the windows are on disk (after a successful write() of a vector that is not empty, until read()).
+    bool spilled() const { return !path_.empty(); }
     const std::string& reason() const { return reason_; }
 
   private:
