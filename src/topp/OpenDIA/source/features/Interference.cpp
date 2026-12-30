@@ -315,7 +315,7 @@ namespace OpenMS::OpenDIA
         throw std::invalid_argument("InterferenceResolver: the claim filter needs rank, own and family sized like the windows.");
       }
       // A claimant b may claim from a (claim competition) when rank[b] > own[a] and family[b] != family[a]; the scan reads
-      // these per index entry (see e_rank, e_family).
+      // these per window (see w_rank, w_family).
       const auto claimant = [&](std::uint32_t b) { return std::isfinite((*claims->rank)[b]); };
       // Only a filtered set: index the claimants only.
       const bool claimants_only = filtered && !plain;
@@ -423,11 +423,13 @@ namespace OpenMS::OpenDIA
       // Within a bin the scan starts at the first entry whose running maximum of rt_end reaches a.rt_start: every entry
       // before it ends before a starts and fails the overlap test. It never starts before rt_start = a.rt_start - widest
       // range, where the scan started before, so the visited entries that pass are the same. The index is kept as
-      // separate arrays so that the scan reads only rt_start, rt_end and the precursor of entries that fail.
-      std::vector<std::int64_t> key_bin;
-      std::vector<std::uint32_t> key_pos, cursor;
-      std::vector<double> e_rt_start, e_rt_end, e_reach, e_im, e_apex, e_rank;
-      std::vector<std::uint64_t> e_family;
+      // separate arrays so that the scan reads only rt_start, rt_end and the precursor of entries that fail. The apex
+      // and the claim filter's rank and family are read only for an entry that passes these tests, so the index keeps
+      // them once per window (by group position), not once per fragment entry. It keeps the 1/K0 of an entry only when
+      // links test it.
+      std::vector<std::uint32_t> cursor;
+      std::vector<double> e_rt_start, e_rt_end, e_reach, e_im, w_apex, w_rank;
+      std::vector<std::uint64_t> w_family;
       std::vector<std::uint32_t> e_pos, e_precursor;
       std::vector<Packed> packed;
       std::vector<std::int32_t> pid_map(precursors.size(), -1);
@@ -441,31 +443,29 @@ namespace OpenMS::OpenDIA
         std::size_t h = g;
         while (h < m && precursors[windows[order[h]].precursor].isolation == iso) ++h;
 
-        key_bin.clear();
-        key_pos.clear();
         // Widest indexed range: the scan start of the former search (all windows, or claimants for a filtered set).
         double widest_all = 0.0, widest_claimants = 0.0;
         std::int64_t bin_min = std::numeric_limits<std::int64_t>::max(), bin_max = std::numeric_limits<std::int64_t>::min();
+        // The indexed windows: all, or the claimants only for a filtered set.
+        const auto indexed_window = [&](std::size_t q) { return !claimants_only || claimant(order[q]); };
+        std::size_t ne = 0;
         for (std::size_t q = g; q < h; ++q)
         {
+          if (!indexed_window(q)) continue;
           const Window& b = windows[order[q]];
-          const bool is_claimant = filtered && claimant(order[q]);
-          if (claimants_only && !is_claimant) continue;
           widest_all = std::max(widest_all, b.rt_end - b.rt_start);
-          if (is_claimant) widest_claimants = std::max(widest_claimants, b.rt_end - b.rt_start);
+          if (filtered && claimant(order[q])) widest_claimants = std::max(widest_claimants, b.rt_end - b.rt_start);
           const SortedFragments& sb = sorted[b.precursor];
           for (std::size_t k = 0; k < sb.count; ++k)
           {
             const std::int64_t bin = fragment_bin[b.precursor][k];
             bin_min = std::min(bin_min, bin);
             bin_max = std::max(bin_max, bin);
-            key_bin.push_back(bin);
-            key_pos.push_back(static_cast<std::uint32_t>(q));
           }
+          ne += sb.count;
         }
-        // Counting sort by bin. Keys are made in group order, which is (rt_start, window index), so each bin's entries
-        // come out sorted by (rt_start, position), the order of the former comparison sort.
-        const std::size_t ne = key_bin.size();
+        // Counting sort by bin. Two passes count and then place the entries in group order, which is (rt_start, window
+        // index). Thus each bin's entries come out sorted by (rt_start, position), the order of the former comparison sort.
         if (ne == 0)
         {
           bin_min = 0;
@@ -473,35 +473,47 @@ namespace OpenMS::OpenDIA
         }
         const std::size_t n_bins = static_cast<std::size_t>(bin_max - bin_min + 1);
         bin_offset.assign(n_bins + 1, 0);
-        for (const auto bin : key_bin) ++bin_offset[static_cast<std::size_t>(bin - bin_min) + 1];
+        for (std::size_t q = g; q < h; ++q)
+        {
+          if (!indexed_window(q)) continue;
+          const std::uint32_t p = windows[order[q]].precursor;
+          for (std::size_t k = 0; k < sorted[p].count; ++k) ++bin_offset[static_cast<std::size_t>(fragment_bin[p][k] - bin_min) + 1];
+        }
         for (std::size_t k = 0; k < n_bins; ++k) bin_offset[k + 1] += bin_offset[k];
         cursor.assign(bin_offset.begin(), bin_offset.end() - 1);
         e_rt_start.resize(ne);
         e_rt_end.resize(ne);
         e_reach.resize(ne);
-        e_im.resize(ne);
-        e_apex.resize(ne);
+        e_im.resize(im_link_width > 0.0 ? ne : 0);
         e_pos.resize(ne);
         e_precursor.resize(ne);
-        // The claim filter's rank and family of each entry's window, read in index order instead of by window id.
-        e_rank.resize(filtered ? ne : 0);
-        e_family.resize(filtered ? ne : 0);
-        for (std::size_t i = 0; i < ne; ++i)
+        for (std::size_t q = g; q < h; ++q)
         {
-          const std::uint32_t e = cursor[static_cast<std::size_t>(key_bin[i] - bin_min)]++;
-          const Window& b = windows[order[key_pos[i]]];
-          e_rt_start[e] = b.rt_start;
-          e_rt_end[e] = b.rt_end;
-          e_im[e] = precursors[b.precursor].im;
-          e_apex[e] = b.rt_apex;
-          e_pos[e] = key_pos[i];
-          e_precursor[e] = b.precursor;
+          if (!indexed_window(q)) continue;
+          const Window& b = windows[order[q]];
+          for (std::size_t k = 0; k < sorted[b.precursor].count; ++k)
+          {
+            const std::uint32_t e = cursor[static_cast<std::size_t>(fragment_bin[b.precursor][k] - bin_min)]++;
+            e_rt_start[e] = b.rt_start;
+            e_rt_end[e] = b.rt_end;
+            if (im_link_width > 0.0) e_im[e] = precursors[b.precursor].im;
+            e_pos[e] = static_cast<std::uint32_t>(q);
+            e_precursor[e] = b.precursor;
+          }
+        }
+        // Per group position: the apex, and the claim filter's rank and family, read in group order instead of by window id.
+        w_apex.resize(h - g);
+        w_rank.resize(filtered ? h - g : 0);
+        w_family.resize(filtered ? h - g : 0);
+        for (std::size_t q = g; q < h; ++q)
+        {
+          w_apex[q - g] = windows[order[q]].rt_apex;
           if (filtered)
           {
             // A window with a rank that is not finite is not a claimant: NaN fails every claim test below.
-            const double r = (*claims->rank)[order[key_pos[i]]];
-            e_rank[e] = std::isfinite(r) ? r : std::numeric_limits<double>::quiet_NaN();
-            e_family[e] = (*claims->family)[order[key_pos[i]]];
+            const double r = (*claims->rank)[order[q]];
+            w_rank[q - g] = std::isfinite(r) ? r : std::numeric_limits<double>::quiet_NaN();
+            w_family[q - g] = (*claims->family)[order[q]];
           }
         }
         for (std::size_t k = 0; k < n_bins; ++k)
@@ -594,9 +606,9 @@ namespace OpenMS::OpenDIA
                   seen_window.push_back(q);
                   prefetchClaimant(&packed[q]);
                   const std::uint32_t lp = local_pid[q];
-                  const Candidate cand{e_precursor[e], order[e_pos[e]], std::abs(a.rt_apex - e_apex[e]), q, 1};
+                  const Candidate cand{e_precursor[e], order[e_pos[e]], std::abs(a.rt_apex - w_apex[q]), q, 1};
                   if (plain) red_plain.add(lp, cand);
-                  if (filtered && e_rt_start[e] >= rt_from_claimants && e_rank[e] > own_a && e_family[e] != family_a) red_filtered.add(lp, cand);
+                  if (filtered && e_rt_start[e] >= rt_from_claimants && w_rank[q] > own_a && w_family[q] != family_a) red_filtered.add(lp, cand);
                 }
               }
             }
