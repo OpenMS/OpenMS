@@ -232,7 +232,8 @@ namespace OpenMS::OpenDIA
     std::function<void()> after_extraction;
     /// Extraction with a spectrum cache runs per group of precursors (contiguous in m/z, about equal windows each); each
     /// group replays only the cached spectra that can isolate its precursors. Per-window results are unchanged, and
-    /// extraction memory follows the groups in flight. 0 = auto (16). Without a cache extraction is one group.
+    /// extraction memory follows the groups in flight. 0 = auto (4 per group in flight: 16 with 8 threads). Without a cache
+    /// extraction is one group.
     std::size_t extraction_groups = 0;
     /// Groups extracted concurrently, each with threads / this many threads. 0 = auto (threads / 2, at least 1). With
     /// 16 threads on Astral runs, two threads per group extract about 20 % faster than four. One thread per group is not

@@ -341,6 +341,11 @@ namespace OpenMS::OpenDIA
   namespace
   {
     constexpr std::size_t K12 = FragmentGrid::FRAGMENTS;
+    /// Extraction groups per group in flight (automatic group count). With 8 threads per run (4 groups in flight) this
+    /// gives the earlier fixed count of 16. With 16 threads (8 in flight), 4 per group in flight extracted faster than 2,
+    /// with the same results (6 runs each). PXD028735 timsTOF: 359 s to 315 s per run. PXD049412 low FAIMS: 258 s to
+    /// 236 s and 11.5 to 12.9 busy cores, at its limit of 20 groups. 8 was not faster than 4.
+    constexpr std::size_t GROUPS_PER_SLOT = 4;
 
     [[noreturn]] void invalid(const std::string& message, const std::string& value)
     {
@@ -2129,7 +2134,15 @@ namespace OpenMS::OpenDIA
       for (std::size_t l = 0; l < local_precursors.size(); ++l) mz[l] = lib.precursors[local_precursors[l]].mz;
       isolation_of = FragmentGridCollector::isolationIndices(isolation_keys, mz);
     }
-    std::size_t group_count = partition ? (options_.extraction_groups == 0 ? 16 : options_.extraction_groups) : 1;
+    // Groups in flight. The automatic count comes from the admitted thread share. More threads after rebalanceThreads_
+    // go to the groups, not to more groups: each group holds its own collectors, and the run pool measured the admitted
+    // share.
+    const int admitted = admitted_threads_ > 0 ? admitted_threads_ : threads;
+    std::size_t parallel = 1;
+    if (partition)
+      parallel = options_.extraction_parallel == 0 ? static_cast<std::size_t>(std::max(1, admitted / 2)) : options_.extraction_parallel;
+    // Automatic group count: GROUPS_PER_SLOT groups for each group in flight (see there).
+    std::size_t group_count = partition ? (options_.extraction_groups == 0 ? GROUPS_PER_SLOT * parallel : options_.extraction_groups) : 1;
     group_count = std::clamp<std::size_t>(group_count, 1, std::max<std::size_t>(1, local_precursors.size()));
     std::vector<std::vector<std::uint32_t>> group_members;      // global window indices, ascending
     std::vector<std::pair<double, double>> group_mz;            // precursor m/z range of each group
@@ -2186,15 +2199,7 @@ namespace OpenMS::OpenDIA
         r.second = std::max(r.second, lib.precursors[local_precursors[l]].mz);
       }
     }
-    std::size_t parallel = 1;
-    if (partition)
-    {
-      // The automatic group count comes from the admitted thread share. More threads after rebalanceThreads_ go to the
-      // groups, not to more groups: each group holds its own collectors, and the run pool measured the admitted share.
-      const int admitted = admitted_threads_ > 0 ? admitted_threads_ : threads;
-      parallel = options_.extraction_parallel == 0 ? static_cast<std::size_t>(std::max(1, admitted / 2)) : options_.extraction_parallel;
-      parallel = std::clamp<std::size_t>(parallel, 1, group_count);
-    }
+    parallel = std::clamp<std::size_t>(parallel, 1, group_count);
     const int group_threads = std::max(1, threads / static_cast<int>(parallel));
     const std::size_t group_tensor_bytes = (options_.trace_tensor_gb << 30) / parallel;
 

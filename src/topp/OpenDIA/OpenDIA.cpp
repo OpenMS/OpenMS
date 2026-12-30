@@ -343,7 +343,7 @@ protected:
                           "matrices also use an opendia_feature_spill subdirectory and need about one matrix size per run in free disk space", false, true);
     registerIntOption_("extraction:groups", "<n>", 0, "Advanced: with the spectrum cache, extract features in this many precursor m/z groups, "
                        "each replaying only the spectra that can isolate its precursors (outputs are identical; fewer windows are held at "
-                       "once). 0 = auto (16)", false, true);
+                       "once). 0 = auto (4 per group in flight, see extraction:parallel)", false, true);
     setMinInt_("extraction:groups", 0);
     registerIntOption_("extraction:parallel", "<n>", 0, "Advanced: extraction groups run concurrently, sharing -threads (0 = auto, threads / 2)", false, true);
     setMinInt_("extraction:parallel", 0);
