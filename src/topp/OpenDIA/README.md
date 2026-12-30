@@ -23,18 +23,20 @@ get the runs in input order.
   threads busy, 53 % of 48 and of 96 threads). The largest run (by input size) then runs first and alone. OpenDIA
   measures its peak memory and the memory that it keeps, and starts only as many runs as the available memory holds.
   Before each run starts, the available memory must hold one more peak, else the run waits.
-  The cross-run pass reuses this measurement, plus twice the largest feature matrix for each run, if it leaves room for
+  The cross-run pass reuses this measurement, plus twice the largest feature matrix and the largest set of windows on
+  disk for each run, if it leaves room for
   more than one run. It then starts as many runs as the cores and the memory allow, and does not first measure one run
   alone.
 - `-parallel_runs <n>`: at most `n` runs at the same time, without the measurement.
 - The spectrum cache uses one cache for each concurrent run. Make sure that the cache directory has room for the selected number of runs.
   A complete cache stays for a later stage that reads the same run again (FASTA survey to run stage, run stage to
   cross-run pass), but only while the disk has room for one more cache per concurrent run.
-- With cross-run RT (two or more runs), the feature matrix of each run waits for the cross-run pass on disk, in
-  `opendia_feature_spill/` under `-extraction:spectrum_cache_dir` (`-out_dir` if that is not set, or with
-  `-extraction:no_spectrum_cache`). This needs about one matrix size
-  per run in free disk space. A matrix stays in memory if less than twice its size is free when it is written. The
-  `Feature matrix:` log line of the run says which. The files are removed when they are read back.
+- With cross-run RT (two or more runs), the feature matrix and the candidate windows of each run wait for the cross-run
+  pass on disk, in `opendia_feature_spill/` under `-extraction:spectrum_cache_dir` (`-out_dir` if that is not set, or
+  with `-extraction:no_spectrum_cache`). This needs about 1.5 matrix sizes per run in free disk space (the windows are
+  about half the size of the matrix). A matrix or a set of windows stays in memory if less than twice its size is free
+  when it is written. The `Feature matrix:` and `Windows:` log lines of the run say which. The files are removed when
+  they are read back.
 - `-memory_limit <GB>`: the memory for the whole process. Default 0: the smallest of the cgroup memory limit of the job
   (also on a cgroup above the task), SLURM's memory request and the free system memory. A container can hide the job
   limits (for example Singularity `--cleanenv`): then only the free memory of the machine is left. Set
