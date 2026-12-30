@@ -2762,6 +2762,8 @@ and spectrum written to to the mzML file
 
 :param d: The DataProcessing object to be added
 )doc")
+        .def("finish", &OpenMS::PlainMSDataWritingConsumer::finish,
+             "Finish and close the mzML. Call this to report output errors; calling it twice does not write the footer again.")
         .def("getNrSpectraWritten", [](OpenMS::PlainMSDataWritingConsumer& self) { return self.getNrSpectraWritten(); }, "Returns the number of spectra written")
         .def("getNrChromatogramsWritten", [](OpenMS::PlainMSDataWritingConsumer& self) { return self.getNrChromatogramsWritten(); }, "Returns the number of chromatograms written")
         .def("setOptions", [](OpenMS::PlainMSDataWritingConsumer& self, const OpenMS::PeakFileOptions& opt) { return self.setOptions(opt); }, "opt"_a)

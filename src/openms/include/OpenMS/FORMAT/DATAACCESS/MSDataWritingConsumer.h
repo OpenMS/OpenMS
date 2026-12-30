@@ -174,14 +174,13 @@ namespace OpenMS
       virtual void processChromatogram_(ChromatogramType & c) = 0;
       //@}
 
+    protected:
       /**
         @brief Cleanup function called by the destructor.
 
         Will write the last tags to the file and close the file stream.
       */
       virtual void doCleanup_();
-
-    protected:
 
       /// Writes the count of the spectrumList tag and what follows it in the tag
       void writeSpectrumCount_(Size count, Size padding);
@@ -239,6 +238,16 @@ namespace OpenMS
       void processChromatogram_(MapType::ChromatogramType & /* c */) override {}
 
     public:
+
+      /**
+        @brief Write the final mzML tags and close the output.
+        Call explicitly when a successful return must mean that the stream reported no error.
+        It is safe to finish twice: successful finalization does not repeat the footer; an output
+        failure is reported again. Do not consume further spectra or chromatograms after finish().
+        Without an explicit call, the destructor still attempts cleanup but cannot report success.
+        @throws Exception::UnableToCreateFile when the output stream reports a write or close error.
+      */
+      void finish();
 
       explicit PlainMSDataWritingConsumer(std::string filename) : MSDataWritingConsumer(filename) {}
     };

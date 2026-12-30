@@ -1503,6 +1503,62 @@ START_SECTION([EXTRA] the streaming mzML writer refuses compressed file names)
 }
 END_SECTION
 
+START_SECTION([EXTRA] explicitly finishing a streaming mzML checks the result)
+{
+  std::string path;
+  NEW_TMP_FILE(path);
+  {
+    PlainMSDataWritingConsumer writer(path);
+    writer.setExpectedSize(1, 0);
+    MSSpectrum s;
+    s.setNativeID("scan=1");
+    s.setRT(1.0);
+    s.push_back(Peak1D(111., 7.f));
+    writer.consumeSpectrum(s);
+    writer.finish();
+    const auto size = File::fileSize(path);
+    writer.finish();
+    TEST_EQUAL(File::fileSize(path), size)
+    OnDiscMSExperiment parsed;
+    TEST_EQUAL(parsed.openFile(path), true)
+    TEST_EQUAL(parsed.getNrSpectra(), 1)
+    TEST_REAL_SIMILAR(parsed.getSpectrum(0)[0].getMZ(), 111.)
+    TEST_EXCEPTION(Exception::IllegalArgument, writer.consumeSpectrum(s))
+    MSChromatogram chrom;
+    TEST_EXCEPTION(Exception::IllegalArgument, writer.consumeChromatogram(chrom))
+  }
+  // A stream can open successfully and fail only after data has been accepted.
+  struct FailingWriter : PlainMSDataWritingConsumer
+  {
+    using PlainMSDataWritingConsumer::PlainMSDataWritingConsumer;
+    void simulateWriteFailure() { ofs_.setstate(std::ios::badbit); }
+  };
+  std::string failure;
+  NEW_TMP_FILE(failure);
+  {
+    FailingWriter writer(failure);
+    MSSpectrum s;
+    s.setNativeID("scan=1");
+    s.push_back(Peak1D(111., 7.f));
+    writer.setExpectedSize(1, 0);
+    writer.consumeSpectrum(s);
+    writer.simulateWriteFailure();
+    TEST_EXCEPTION(Exception::UnableToCreateFile, writer.finish())
+    TEST_EXCEPTION(Exception::UnableToCreateFile, writer.finish())
+  }
+  // Do not schema-validate a deliberately incomplete file from this test.
+  File::remove(failure);
+  // A regular file cannot be an output directory on any supported system.
+  PlainMSDataWritingConsumer bad(path + "/child.mzML");
+  TEST_EXCEPTION(Exception::UnableToCreateFile, bad.finish())
+  TEST_EXCEPTION(Exception::UnableToCreateFile, bad.finish())
+  // Existing users rely on an empty name for a consumer which writes nothing.
+  NoopMSDataWritingConsumer noop("");
+  MSSpectrum unused;
+  noop.consumeSpectrum(unused);
+}
+END_SECTION
+
 START_SECTION([EXTRA] the streaming mzML writer corrects the count of spectra it announced)
 {
   // The writer gets the number of spectra before the first one (setExpectedSize()) and writes it into the

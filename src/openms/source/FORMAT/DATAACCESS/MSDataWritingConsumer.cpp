@@ -50,7 +50,26 @@ namespace OpenMS
 
    MSDataWritingConsumer::~MSDataWritingConsumer()
   {
-    doCleanup_();
+    try { doCleanup_(); }
+    catch (...) { /* Best effort only. Explicit finish() reports finalization errors. */ }
+  }
+
+   void PlainMSDataWritingConsumer::finish()
+  {
+    try
+    {
+      // One cleanup owns the footer and closes the stream.
+      MSDataWritingConsumer::doCleanup_();
+    }
+    catch (...)
+    {
+      ofs_.setstate(std::ios::badbit);
+      throw;
+    }
+    if (ofs_.fail())
+    {
+      throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, file_, "writing the file failed (e.g. disk full or I/O error)");
+    }
   }
 
    void MSDataWritingConsumer::setExperimentalSettings(const ExperimentalSettings& exp)
@@ -67,6 +86,7 @@ namespace OpenMS
 
    void MSDataWritingConsumer::consumeSpectrum(SpectrumType & s)
   {
+    if (!validator_) { throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Cannot write after finalization."); }
     if (writing_chromatograms_)
     {
       throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
@@ -116,6 +136,7 @@ namespace OpenMS
 
    void MSDataWritingConsumer::consumeChromatogram(ChromatogramType & c)
   {
+    if (!validator_) { throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Cannot write after finalization."); }
     // make sure to close an open List tag
     if (writing_spectra_)
     {
@@ -173,6 +194,9 @@ namespace OpenMS
 
    void MSDataWritingConsumer::doCleanup_()
   {
+    std::unique_ptr<Internal::MzMLValidator> validator(std::exchange(validator_, nullptr));
+    if (!validator) return;
+
     //--------------------------------------------------------------------------------------------
     //cleanup
     //--------------------------------------------------------------------------------------------
@@ -193,7 +217,7 @@ namespace OpenMS
     {
       MapType dummy;
       dummy = settings_;
-      Internal::MzMLHandler::writeHeader_(ofs_, dummy, dps_, *validator_);
+      Internal::MzMLHandler::writeHeader_(ofs_, dummy, dps_, *validator);
       started_writing_ = true;
     }
 
@@ -224,7 +248,6 @@ namespace OpenMS
                          << spectra_count_written_ << ", the number that was expected." << std::endl;
       }
     }
-    delete validator_;
     ofs_.close();
   }
 
