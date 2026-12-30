@@ -1528,9 +1528,11 @@ START_SECTION([EXTRA] explicitly finishing a streaming mzML checks the result)
     TEST_EXCEPTION(Exception::IllegalArgument, writer.consumeChromatogram(chrom))
   }
   // A stream can open successfully and fail only after data has been accepted.
-  struct FailingWriter : PlainMSDataWritingConsumer
+  struct FailingWriter : MSDataWritingConsumer
   {
-    using PlainMSDataWritingConsumer::PlainMSDataWritingConsumer;
+    using MSDataWritingConsumer::MSDataWritingConsumer;
+    void processSpectrum_(MSSpectrum&) override {}
+    void processChromatogram_(MSChromatogram&) override {}
     void simulateWriteFailure() { ofs_.setstate(std::ios::badbit); }
   };
   std::string failure;
@@ -1555,7 +1557,10 @@ START_SECTION([EXTRA] explicitly finishing a streaming mzML checks the result)
   // Existing users rely on an empty name for a consumer which writes nothing.
   NoopMSDataWritingConsumer noop("");
   MSSpectrum unused;
-  noop.consumeSpectrum(unused);
+  MSDataWritingConsumer& sink = noop;
+  sink.consumeSpectrum(unused);
+  sink.finish();
+  sink.finish();
 }
 END_SECTION
 

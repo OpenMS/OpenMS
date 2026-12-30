@@ -34,7 +34,7 @@ namespace OpenMS
       Example usage:
 
       @code
-      MSDataWritingConsumer * consumer = new MSDataWritingConsumer(outfile); // some implementation
+      auto consumer = std::make_unique<PlainMSDataWritingConsumer>(outfile);
       consumer->setExpectedSize(specsize, chromsize);
       consumer->setExperimentalSettings(exp_settings);
       consumer->addDataProcessing(dp); // optional, will be added to all spectra and chromatograms
@@ -43,7 +43,7 @@ namespace OpenMS
       consumer->consumeSpectrum(spec);
       consumer->consumeChromatogram(chrom);
       [...]
-      delete consumer;
+      consumer->finish(); // report write or close errors before returning success
       @endcode
 
       @note The first usage of consumeChromatogram or consumeSpectrum will start
@@ -174,7 +174,6 @@ namespace OpenMS
       virtual void processChromatogram_(ChromatogramType & c) = 0;
       //@}
 
-    protected:
       /**
         @brief Cleanup function called by the destructor.
 
@@ -182,6 +181,18 @@ namespace OpenMS
       */
       virtual void doCleanup_();
 
+    public:
+      /**
+        @brief Write the final mzML tags and close the output.
+        Call explicitly when a successful return must mean that the stream reported no error.
+        It is safe to finish twice: successful finalization does not repeat the footer; an output
+        failure is reported again. Do not consume further spectra or chromatograms after finish().
+        Without an explicit call, the destructor still attempts cleanup but cannot report success.
+        @throws Exception::UnableToCreateFile when the output stream reports a write or close error.
+      */
+      virtual void finish();
+
+    protected:
       /// Writes the count of the spectrumList tag and what follows it in the tag
       void writeSpectrumCount_(Size count, Size padding);
 
@@ -239,16 +250,6 @@ namespace OpenMS
 
     public:
 
-      /**
-        @brief Write the final mzML tags and close the output.
-        Call explicitly when a successful return must mean that the stream reported no error.
-        It is safe to finish twice: successful finalization does not repeat the footer; an output
-        failure is reported again. Do not consume further spectra or chromatograms after finish().
-        Without an explicit call, the destructor still attempts cleanup but cannot report success.
-        @throws Exception::UnableToCreateFile when the output stream reports a write or close error.
-      */
-      void finish();
-
       explicit PlainMSDataWritingConsumer(std::string filename) : MSDataWritingConsumer(filename) {}
     };
 
@@ -265,6 +266,7 @@ namespace OpenMS
     public:
 
       explicit NoopMSDataWritingConsumer(std::string filename) : MSDataWritingConsumer(filename) {}
+      void finish() override {}
       void setExperimentalSettings(const ExperimentalSettings& /* exp */) override {}
       void consumeSpectrum(SpectrumType & /* s */) override {}
       void consumeChromatogram(ChromatogramType & /* c */) override {}

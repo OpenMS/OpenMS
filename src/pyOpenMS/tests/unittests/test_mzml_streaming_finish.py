@@ -45,3 +45,9 @@ def test_finish_reports_unwritable_output_on_each_attempt(tmp_path):
     for _ in range(2):
         with pytest.raises((OSError, RuntimeError), match="output.mzML"):
             writer.finish()
+
+
+def test_noop_finish_needs_no_output_file():
+    writer = oms.NoopMSDataWritingConsumer("")
+    writer.finish()
+    writer.finish()

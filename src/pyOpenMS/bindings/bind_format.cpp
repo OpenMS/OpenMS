@@ -2108,6 +2108,7 @@ required
 )doc")
         .def(nb::init<std::string>())
         .def("setExperimentalSettings", [](OpenMS::NoopMSDataWritingConsumer& self, const OpenMS::ExperimentalSettings& p0) { return self.setExperimentalSettings(p0); }, "exp"_a)
+        .def("finish", &OpenMS::NoopMSDataWritingConsumer::finish, "No operation for a non-writing consumer")
         .def("consumeSpectrum", [](OpenMS::NoopMSDataWritingConsumer& self, OpenMS::MSSpectrum& p0) { return self.consumeSpectrum(p0); }, "spectrum"_a)
         .def("consumeChromatogram", [](OpenMS::NoopMSDataWritingConsumer& self, OpenMS::MSChromatogram& p0) { return self.consumeChromatogram(p0); }, "chromatogram"_a)
         .def("setExpectedSize", [](OpenMS::NoopMSDataWritingConsumer& self, size_t expectedSpectra, size_t expectedChromatograms) { return self.setExpectedSize(expectedSpectra, expectedChromatograms); }, "expectedSpectra"_a, "expectedChromatograms"_a)
@@ -2762,7 +2763,7 @@ and spectrum written to to the mzML file
 
 :param d: The DataProcessing object to be added
 )doc")
-        .def("finish", &OpenMS::PlainMSDataWritingConsumer::finish,
+        .def("finish", [](OpenMS::PlainMSDataWritingConsumer& self) { self.finish(); },
              "Finish and close the mzML. Call this to report output errors; calling it twice does not write the footer again.")
         .def("getNrSpectraWritten", [](OpenMS::PlainMSDataWritingConsumer& self) { return self.getNrSpectraWritten(); }, "Returns the number of spectra written")
         .def("getNrChromatogramsWritten", [](OpenMS::PlainMSDataWritingConsumer& self) { return self.getNrChromatogramsWritten(); }, "Returns the number of chromatograms written")

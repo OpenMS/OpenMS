@@ -54,7 +54,7 @@ namespace OpenMS
     catch (...) { /* Best effort only. Explicit finish() reports finalization errors. */ }
   }
 
-   void PlainMSDataWritingConsumer::finish()
+   void MSDataWritingConsumer::finish()
   {
     try
     {
