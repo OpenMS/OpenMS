@@ -1144,6 +1144,33 @@ namespace OpenMS::OpenDIA
     }
   }
 
+  std::unique_ptr<SpectrumCache> RunAnalysis::cacheRun(const std::string& path, const std::string& cache_dir, int threads)
+  {
+    // Takes the spectra and keeps none: the cache is the only output.
+    struct Discard final : Interfaces::IMSDataConsumer
+    {
+      void consumeSpectrum(MSSpectrum&) override {}
+      void consumeChromatogram(MSChromatogram&) override {}
+      void setExpectedSize(Size, Size) override {}
+      void setExperimentalSettings(const ExperimentalSettings&) override {}
+    };
+    try
+    {
+      // A new thread does not have the OpenMP threads of the run: the reader gets them here.
+      const ThreadsOfThisThread scope(std::max(1, threads));
+      auto cache = std::make_unique<SpectrumCache>(cache_dir + "/opendia_cache_" + File::getUniqueName(false));
+      Discard discard;
+      // The same write-through read as the first read of run(), but no spectrum goes on to a consumer.
+      readSpectra(path, discard, {}, cache.get(), {}, threads);
+      if (cache->complete() && cache->usable()) return cache;
+    }
+    catch (...)
+    {
+      // The cache is optional: run() then reads the raw file.
+    }
+    return nullptr;
+  }
+
   RunAnalysis::Log RunAnalysis::logTo_(RunResult& result) const
   {
     return [this, &result](const std::string& line)
@@ -2521,6 +2548,13 @@ namespace OpenMS::OpenDIA
     std::vector<float>().swap(boundary);
     std::vector<float>().swap(evidence_block);
     std::vector<float>().swap(mf_block);
+    if (options_.after_extraction)
+    {
+      // Once per run: the cross-run pass of the run calls this function again.
+      const auto after_extraction = std::move(options_.after_extraction);
+      options_.after_extraction = nullptr;
+      after_extraction();
+    }
 
     // 6. Scorer.
     rebalanceThreads_("scoring of pass " + std::string(pass), say);

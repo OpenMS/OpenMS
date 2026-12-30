@@ -12,6 +12,7 @@
 #include <OpenMS/METADATA/Precursor.h>
 #include <OpenMS/SYSTEM/SysInfo.h>
 
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -19,6 +20,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace OpenMS;
@@ -249,6 +251,25 @@ int main()
     OpenDIA::SpectrumCacheStore full(std::numeric_limits<std::size_t>::max());
     const bool full_kept = full.put("run.mzML", std::move(kept));
     require(!full_kept && !std::filesystem::exists(base / "c3"), "cache without disk room removed");
+  }
+  {
+    // Preparation: take() waits until fulfil() ends it. A run with a cache, or one in preparation, cannot be reserved.
+    OpenDIA::SpectrumCacheStore store;
+    require(store.reserve("run.mzML") && !store.reserve("run.mzML"), "one preparation per run");
+    std::thread writer([&]()
+    {
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      auto cache = std::make_unique<OpenDIA::SpectrumCache>((base / "c5").string());
+      for (const auto& s : input) cache->append(s);
+      cache->finishWriting();
+      store.fulfil("run.mzML", std::move(cache));
+    });
+    auto prepared = store.take("run.mzML");
+    writer.join();
+    require(prepared && prepared->complete() && prepared->index().size() == 5, "take() waits for the prepared cache");
+    require(store.reserve("run.mzML"), "a taken run can be reserved again");
+    require(!store.fulfil("run.mzML", nullptr) && store.take("run.mzML") == nullptr, "a failed preparation keeps nothing");
+    require(store.put("other.mzML", std::move(prepared)) && !store.reserve("other.mzML"), "a kept cache is not prepared again");
   }
   std::filesystem::remove_all(base);
   std::cout << "OpenDIASpectrumCache_test passed\n";

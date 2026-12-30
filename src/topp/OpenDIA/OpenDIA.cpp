@@ -47,6 +47,7 @@
 #include <set>
 #include <sstream>
 #include <string_view>
+#include <thread>
 
 using namespace OpenMS;
 
@@ -923,13 +924,63 @@ protected:
     };
     // A run whose data cannot support the analysis (OpenDIA::RunDataError, for example too few calibration anchors) is
     // skipped. Every other error stops the job.
+    //
+    // The first raw read of a run writes its spectrum cache. That read keeps few cores busy (timsTOF: 145 s per run with
+    // 3.2 of 16 cores busy). After the extraction of a run, its peak memory is over. Then a thread of its own writes the
+    // cache of the next run in the start order that did not start, while the run scores. The next run then replays the
+    // cache, as a later stage of a run does (same spectra, same order, same results).
+    const bool prefetch = options.cache_store && !options.spectrum_cache_dir.empty() && run_count >= 2;
+    std::vector<std::size_t> start_order;
+    pool.start_order = prefetch ? &start_order : nullptr;
+    std::mutex prefetch_mutex;
+    std::vector<char> run_started(run_count, 0);
+    std::size_t prefetch_next = 0;  // the next position in start_order to examine
+    std::vector<std::thread> prefetches;
+    const auto joinPrefetches = [&prefetches]()
+    {
+      for (auto& thread : prefetches)
+        if (thread.joinable()) thread.join();
+      prefetches.clear();
+    };
+    // If the pool stops with an error, the threads end before their data.
+    struct JoinAtExit
+    {
+      std::function<void()> join;
+      ~JoinAtExit() { join(); }
+    } join_at_exit{joinPrefetches};
+    const auto prefetchNext = [&](int threads)
+    {
+      std::lock_guard<std::mutex> lock(prefetch_mutex);
+      while (prefetch_next < start_order.size() && run_started[start_order[prefetch_next]]) ++prefetch_next;
+      if (prefetch_next == start_order.size()) return;
+      const std::string path = inputs[start_order[prefetch_next++]];
+      const auto store = options.cache_store;
+      if (!store->reserve(path)) return;
+      const std::string dir = options.spectrum_cache_dir;
+      try
+      {
+        prefetches.emplace_back([store, path, dir, threads]() { store->fulfil(path, OpenDIA::RunAnalysis::cacheRun(path, dir, threads)); });
+      }
+      catch (...)
+      {
+        // No thread: the run reads the raw file.
+        store->fulfil(path, nullptr);
+      }
+    };
     const auto failures = OpenDIA::RunPool::run(sizes, pool, pooled(
       [&](std::size_t r) { return "Run " + std::to_string(r + 1) + "/" + std::to_string(run_count) + ": " + file_name(r); },
       [&](std::size_t r, int threads, const Say& say)
       {
+        if (prefetch)
+        {
+          // From now on no thread starts a cache of this run: the run writes its own, or waits for the one in progress.
+          std::lock_guard<std::mutex> lock(prefetch_mutex);
+          run_started[r] = 1;
+        }
         const std::string name = stem_(inputs[r]);
         OpenDIA::RunOptions run_options = options;
         run_options.threads = threads;
+        if (prefetch) run_options.after_extraction = [&prefetchNext, threads]() { prefetchNext(threads); };
         run_options.peakmaps_path = peakmaps_out && !cross_pass ? out_dir + "/" + name + ".xipm" : "";
         // The final steps (IPF, peak maps) run on the final result: after the cross-run RT pass when there is one.
         run_options.ipf.enabled = options.ipf.enabled && !cross_pass;
@@ -971,6 +1022,9 @@ protected:
         slot_seconds[r] = seconds;
         return seconds;
       }), logLine);
+    // Every run that started took its cache, so all the threads ended.
+    joinPrefetches();
+    pool.start_order = nullptr;
     capture.reset(); // The console sinks are back for the cross-run steps.
     // The cross-run steps get the analysed runs in input order, whatever order they ran in.
     std::vector<std::size_t> analyzed_index;

@@ -91,6 +91,8 @@ namespace OpenMS::OpenDIA
         int threads = 0;           ///< The threads of the measured run.
       };
       Measurement* measurement = nullptr;
+      /// Receives the order in which the runs start (run indices), before the first run starts. Null: not given.
+      std::vector<std::size_t>* start_order = nullptr;
       /// Full OpenMP synchronization is available. Tests can replace this decision.
 #ifdef _OPENMP
       bool openmp_synchronization = true;
