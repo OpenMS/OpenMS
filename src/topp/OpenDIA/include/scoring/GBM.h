@@ -53,7 +53,9 @@ namespace OpenMS::OpenDIA
     };
 
     double init = 0.0;
-    std::vector<std::vector<Node>> trees;
+
+    /// The fitted trees. Only fit() changes them, so the compact copy that predict() uses always agrees with them.
+    const std::vector<std::vector<Node>>& trees() const { return trees_; }
 
     /**
       @brief Fit on rows `train` of the row-major matrix `x` (n x d); rows `valid` drive early stopping (may be empty).
@@ -70,6 +72,27 @@ namespace OpenMS::OpenDIA
 
     /// Raw margin (log-odds) of one row.
     double predict(const float* row) const;
+
+  private:
+    std::vector<std::vector<Node>> trees_;
+    struct CompactNode
+    {
+      std::uint8_t feature = 0;
+      std::uint8_t split_code = 255;
+      std::uint16_t left = 0;
+    };
+    /// Per feature: the distinct thresholds of the splits on it, then NaN up to 2^k - 1 entries.
+    std::vector<std::vector<float>> predict_thresholds_;
+    std::vector<std::uint8_t> predict_features_;  ///< The features with splits.
+    std::vector<std::uint8_t> predict_steps_;     ///< Per feature with splits: the first step of its search (2^(k-1)).
+    std::vector<CompactNode> predict_nodes_;
+    std::vector<std::uint32_t> predict_bases_;
+    std::vector<std::uint8_t> predict_depths_;
+    std::vector<double> predict_values_;
+
+    void clearPredictCache();
+    /// Builds the compact copy of the trees for d features. Leaves it empty if the trees do not fit the compact nodes.
+    void rebuildPredictCache(std::size_t d);
   };
 
   /**

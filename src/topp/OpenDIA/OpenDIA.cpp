@@ -53,7 +53,6 @@ using namespace OpenMS;
 namespace
 {
   namespace Preparation = OpenMS::OpenDIA::Preparation;
-
 }
 
 /**
@@ -778,6 +777,7 @@ protected:
     std::vector<double> slot_seconds(run_count, 0.0);
     // Feature matrices of the runs that wait for the cross-run pass (by input index).
     std::vector<OpenDIA::FeatureSpill> feature_spills(run_count);
+    std::vector<OpenDIA::WindowSpill> window_spills(run_count);
     const std::string spill_dir = options.spectrum_cache_dir.empty() ? out_dir : options.spectrum_cache_dir;
     const std::string feature_spill_dir = spill_dir + "/opendia_feature_spill";
     const bool peakmaps_out = getFlag_("report:peakmaps_out");
@@ -841,11 +841,14 @@ protected:
           std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - evidence_start).count()));
       say("Run complete: " + name + " windows=" + std::to_string(result.windows.size()) + " seconds=" + std::to_string(seconds) +
           " threads=" + std::to_string(threads));
-      // Candidate diagnostics have been persisted. Retain windows for cross-run reporting. The search RTs and anchors
+      // Candidate diagnostics have been persisted. Retain only windows consumed by reporting. The search RTs and anchors
       // only serve a later pass of this run: free them.
       std::vector<float>().swap(result.features);
       std::vector<double>().swap(result.rt_correction);
       std::vector<std::pair<std::string, double>>().swap(result.anchors);
+      // The IPF indices into the windows change with the windows (the peptidoform report reads the peaks through them).
+      OpenDIA::compactWindows(result);
+      OpenDIA::compactWindows(result.superseded);
     };
     // One job of a run pool (the first passes, then the cross-run pass): the log block of the job (see above) around
     // @p work(r, threads, say), which returns the job's seconds. @p title(r) heads the block.
@@ -950,6 +953,16 @@ protected:
         // does not hold them.
         else
         {
+          // result.superseded is empty here: only the cross-run pass fills it.
+          if (window_spills[r].write(spill_dir, name, result.windows, ".windows"))
+          {
+            // No change to the IPF indices: read() restores every window at its earlier position before the cross-run
+            // pass, and nothing reads the IPF indices before that.
+            OpenDIA::compactWindows(result.windows);
+            say("Windows: " + std::to_string(window_spills[r].bytes()) + " bytes written");
+          }
+          else
+            say("Windows: kept in memory (" + window_spills[r].reason() + ")");
           if (feature_spills[r].write(spill_dir, name, result.features))
           {
             std::ostringstream size;
@@ -1011,14 +1024,18 @@ protected:
       for (const std::size_t r : analyzed_index) cross_sizes.push_back(sizes[r]);
       // A cross-run result replaces the earlier result of its run: it keeps no memory beyond what is already held.
       run_memory.kept_kb = 0.0;
-      std::uintmax_t largest_spill = 0;
+      std::uintmax_t largest_spill = 0, largest_windows = 0;
       for (const auto& spill : feature_spills) largest_spill = std::max(largest_spill, spill.bytes());
-      // Cross-run holds the read-back old matrix and builds the merged matrix while the new matrix exists.
-      run_memory.transient_kb += 2.0 * static_cast<double>(largest_spill) / 1024.0;
+      // Windows that stayed in memory are already outside the available memory: count only those on disk.
+      for (const auto& spill : window_spills)
+        if (spill.spilled()) largest_windows = std::max(largest_windows, spill.bytes());
+      // Cross-run holds the read-back old matrix and windows, and builds the merged matrix while the new matrix exists.
+      const double per_run = 2.0 * static_cast<double>(largest_spill) + static_cast<double>(largest_windows);
+      run_memory.transient_kb += per_run / 1024.0;
       {
         std::ostringstream adjustment;
-        adjustment << std::fixed << std::setprecision(1) << 2.0 * largest_spill / 1e9;
-        logInfo_("Cross-run memory: + " + adjustment.str() + " GB per run for the feature matrices");
+        adjustment << std::fixed << std::setprecision(1) << per_run / 1e9;
+        logInfo_("Cross-run memory: + " + adjustment.str() + " GB per run for the feature matrices and the windows");
       }
       const auto cross_header = [&](std::size_t k)
       { return "Cross-run RT pass " + std::to_string(k + 1) + "/" + std::to_string(results.size()) + ": " +
@@ -1051,6 +1068,7 @@ protected:
           run_options.peakmaps_path = peakmaps_out ? out_dir + "/" + name + ".xipm" : "";
           run_options.peakmaps_run_id = analyzed_index[k];
           OpenDIA::RunAnalysis analysis(library, run_options, say);
+          window_spills[analyzed_index[k]].read(results[k].windows);
           feature_spills[analyzed_index[k]].read(results[k].features);
           if (!analysis.crossRunPass(analyzed[k], results[k], cross))
             say("Cross-run RT pass " + std::to_string(k + 1) + ": skipped, the earlier result is kept");
