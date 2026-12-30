@@ -1130,4 +1130,188 @@ START_SECTION(([EXTRA] condition mappings agree when the sample section has a no
 }
 END_SECTION
 
+START_SECTION(([EXTRA] prefractionation mappings agree when the sample section has no non-Sample factors))
+{
+  // Without any factor other than Sample, getUniqueSampleRowToSampleMapping(),
+  // getSampleToPrefractionationMapping() and getPathLabelToPrefractionationMapping()
+  // should all place every sample into one shared group (group 0).
+  auto checkAllSamePrefractionation = [](const ExperimentalDesign& design, Size n_samples)
+  {
+    const auto& ss = design.getSampleSection();
+    const auto u2s = design.getUniqueSampleRowToSampleMapping();
+    TEST_EQUAL(u2s.size(), 1)
+    if (u2s.size() == 1)
+    {
+      TEST_EQUAL(u2s.begin()->second.size(), n_samples)
+      for (const auto& name : ss.getSamples())
+      {
+        TEST_EQUAL(u2s.begin()->second.count(name), 1)
+      }
+    }
+
+    const auto s2pf = design.getSampleToPrefractionationMapping();
+    TEST_EQUAL(s2pf.size(), n_samples)
+    for (const auto& name : ss.getSamples())
+    {
+      TEST_TRUE(s2pf.find(name) != s2pf.end())
+      if (s2pf.find(name) != s2pf.end())
+      {
+        TEST_EQUAL(s2pf.at(name), 0)
+      }
+    }
+
+    const auto pl2pf = design.getPathLabelToPrefractionationMapping(false);
+    TEST_EQUAL(pl2pf.size(), design.getMSFileSection().size())
+    for (const auto& entry : pl2pf)
+    {
+      TEST_EQUAL(entry.second, 0)
+    }
+
+    const auto pl2pf_base = design.getPathLabelToPrefractionationMapping(true);
+    TEST_EQUAL(pl2pf_base.size(), design.getMSFileSection().size())
+    for (const auto& entry : pl2pf_base)
+    {
+      TEST_EQUAL(entry.second, 0)
+    }
+  };
+
+  auto msFileSectionFor = [](const std::vector<std::string>& names)
+  {
+    ExperimentalDesign::MSFileSection fs;
+    for (Size i = 0; i < names.size(); ++i)
+    {
+      ExperimentalDesign::MSFileSectionEntry e;
+      e.fraction_group = static_cast<unsigned>(i) + 1;
+      e.fraction = 1;
+      e.label = 1;
+      e.path = "/data/run_" + StringUtils::toStr(i) + ".mzML";
+      e.sample = static_cast<unsigned>(i);
+      e.sample_name = names[i];
+      fs.push_back(e);
+    }
+    return fs;
+  };
+
+  // 1. Several samples added with addSample(), so no factor columns at all.
+  {
+    ExperimentalDesign::SampleSection ss;
+    ss.addSample("BSA1");
+    ss.addSample("BSA2");
+    ss.addSample("BSA3");
+    ExperimentalDesign ed;
+    ed.setSampleSection(ss);
+    TEST_TRUE(ss.getFactors().empty())
+    checkAllSamePrefractionation(ed, 3);
+
+    const ExperimentalDesign with_files(msFileSectionFor({"BSA1", "BSA2", "BSA3"}), ss);
+    checkAllSamePrefractionation(with_files, 3);
+  }
+
+  // 2. Several samples whose only factor column is "Sample".
+  {
+    const ExperimentalDesign::SampleSection ss(
+      {{"BSA1"}, {"BSA2"}, {"BSA3"}},
+      {{"BSA1", 0}, {"BSA2", 1}, {"BSA3", 2}},
+      {{"Sample", 0}});
+    const ExperimentalDesign ed(msFileSectionFor({"BSA1", "BSA2", "BSA3"}), ss);
+    checkAllSamePrefractionation(ed, 3);
+  }
+
+  // 3. A single sample added with addSample() and no factors.
+  {
+    ExperimentalDesign::SampleSection ss;
+    ss.addSample("BSA1");
+    const ExperimentalDesign ed(msFileSectionFor({"BSA1"}), ss);
+    checkAllSamePrefractionation(ed, 1);
+  }
+
+  // 4. A completely empty design: every prefractionation mapping is empty and nothing throws.
+  {
+    const ExperimentalDesign ed;
+    TEST_EQUAL(ed.getUniqueSampleRowToSampleMapping().size(), 0)
+    TEST_EQUAL(ed.getSampleToPrefractionationMapping().size(), 0)
+    TEST_EQUAL(ed.getPathLabelToPrefractionationMapping(false).size(), 0)
+  }
+
+  // 5. A design inferred from identifications (factor-less sample section with MS files).
+  {
+    ProteinIdentification protein_id;
+    protein_id.setPrimaryMSRunPath({"a.mzML", "b.mzML", "c.mzML"});
+    const ExperimentalDesign ed = ExperimentalDesign::fromIdentifications({protein_id});
+    checkAllSamePrefractionation(ed, 3);
+  }
+}
+END_SECTION
+
+START_SECTION(([EXTRA] prefractionation mappings keep replicate columns and handle multiple fractions))
+{
+  // Prefractionation grouping ignores only Sample and keeps replicate columns.
+  // BSA1 and BSA2 have identical metadata rows (control, replicate 1), BSA3 differs in
+  // replicate (control, replicate 2), and BSA4 differs in condition (treated, replicate 1).
+  const ExperimentalDesign::SampleSection ss(
+    {{"BSA1", "control", "1"}, {"BSA2", "control", "1"}, {"BSA3", "control", "2"}, {"BSA4", "treated", "1"}},
+    {{"BSA1", 0}, {"BSA2", 1}, {"BSA3", 2}, {"BSA4", 3}},
+    {{"Sample", 0}, {"MSstats_Condition", 1}, {"MSstats_BioReplicate", 2}});
+
+  ExperimentalDesign::MSFileSection fs;
+  for (Size i = 0; i < 4; ++i)
+  {
+    for (unsigned frac = 1; frac <= 2; ++frac)
+    {
+      ExperimentalDesign::MSFileSectionEntry e;
+      e.fraction_group = static_cast<unsigned>(i) + 1;
+      e.fraction = frac;
+      e.label = 1;
+      e.path = "/data/s" + StringUtils::toStr(i) + "_f" + StringUtils::toStr(frac) + ".mzML";
+      e.sample = static_cast<unsigned>(i);
+      e.sample_name = ss.getSampleName(static_cast<unsigned>(i));
+      fs.push_back(e);
+    }
+  }
+  const ExperimentalDesign ed(fs, ss);
+
+  // Condition mapping ignores the replicate column (2 conditions), while prefractionation
+  // keeps it (3 groups).
+  TEST_EQUAL(ed.getConditionToSampleMapping().size(), 2)
+
+  const auto u2s = ed.getUniqueSampleRowToSampleMapping();
+  TEST_EQUAL(u2s.size(), 3)
+
+  const auto s2pf = ed.getSampleToPrefractionationMapping();
+  TEST_EQUAL(s2pf.size(), 4)
+  TEST_EQUAL(s2pf.at("BSA1"), s2pf.at("BSA2"))
+  TEST_NOT_EQUAL(s2pf.at("BSA1"), s2pf.at("BSA3"))
+  TEST_NOT_EQUAL(s2pf.at("BSA1"), s2pf.at("BSA4"))
+  TEST_NOT_EQUAL(s2pf.at("BSA3"), s2pf.at("BSA4"))
+
+  Size group(0);
+  for (const auto& entry : u2s)
+  {
+    for (const auto& name : entry.second)
+    {
+      TEST_EQUAL(s2pf.at(name), group)
+    }
+    ++group;
+  }
+
+  const auto pl2s = ed.getPathLabelToSampleMapping(false);
+  const auto pl2pf = ed.getPathLabelToPrefractionationMapping(false);
+  TEST_EQUAL(pl2pf.size(), 8)
+  for (const auto& entry : pl2s)
+  {
+    const std::string name = ss.getSampleName(entry.second);
+    TEST_EQUAL(pl2pf.at(entry.first), s2pf.at(name))
+  }
+
+  const auto pl2s_base = ed.getPathLabelToSampleMapping(true);
+  const auto pl2pf_base = ed.getPathLabelToPrefractionationMapping(true);
+  TEST_EQUAL(pl2pf_base.size(), 8)
+  for (const auto& entry : pl2s_base)
+  {
+    const std::string name = ss.getSampleName(entry.second);
+    TEST_EQUAL(pl2pf_base.at(entry.first), s2pf.at(name))
+  }
+}
+END_SECTION
+
 END_TEST
