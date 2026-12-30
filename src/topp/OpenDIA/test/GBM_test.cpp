@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <exception>
 #include <iostream>
 #include <numeric>
 #include <random>
@@ -92,7 +93,7 @@ int main()
       y.push_back(p.y[i]);
     }
     const double a = auc(s, y);
-    std::cout << "separable AUC " << a << " trees " << m.trees.size() << '\n';
+    std::cout << "separable AUC " << a << " trees " << m.trees().size() << '\n';
     check(a > 0.99, "separable AUC > 0.99");
   }
 
@@ -110,9 +111,18 @@ int main()
     a.fit(p.x.data(), p.d, tr, va, p.y, p.w, o);
     o.threads = 4;
     b.fit(p.x.data(), p.d, tr, va, p.y, p.w, o);
-    bool same = a.trees.size() == b.trees.size() && a.init == b.init;
-    for (std::size_t i = 0; same && i < n; ++i) same = a.predict(p.x.data() + i * p.d) == b.predict(p.x.data() + i * p.d);
-    check(same, "identical model for threads 1 and 4");
+    bool same = a.trees().size() == b.trees().size() && a.init == b.init;
+    for (std::size_t t = 0; same && t < a.trees().size(); ++t)
+    {
+      same = a.trees()[t].size() == b.trees()[t].size();
+      for (std::size_t k = 0; same && k < a.trees()[t].size(); ++k)
+      {
+        const auto& x = a.trees()[t][k];
+        const auto& y = b.trees()[t][k];
+        same = x.feature == y.feature && x.threshold == y.threshold && x.left == y.left && x.right == y.right && x.value == y.value;
+      }
+    }
+    check(same, "identical tree nodes for threads 1 and 4");
   }
 
   // (c) End-to-end gbmRescore on synthetic windows.
@@ -378,7 +388,148 @@ int main()
     const auto t0 = std::chrono::steady_clock::now();
     m.fit(p.x.data(), p.d, tr, va, p.y, p.w, o);
     const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    std::cout << "bench " << tr.size() << " x 49 threads " << o.threads << ": " << m.trees.size() << " trees in " << sec << " s\n";
+    std::cout << "bench " << tr.size() << " x 49 threads " << o.threads << ": " << m.trees().size() << " trees in " << sec << " s\n";
+  }
+
+  // Compact prediction must match the reference tree walk, including NaNs.
+  {
+    const std::size_t n = 4000, d = 9;
+    auto p = makeProblem(n, d, 31);
+    for (std::size_t i = 0; i < n; i += 37) p.x[i * d + 3] = std::numeric_limits<float>::quiet_NaN();
+    std::vector<std::uint32_t> rows(n);
+    std::iota(rows.begin(), rows.end(), 0u);
+    HistGBM m;
+    HistGBM::Options o;
+    // 43 trees: 5 blocks of 8 and 3 more, so the loop over the trees after the last block runs too.
+    o.max_iter = 43;
+    o.patience = 1000;
+    o.threads = 2;
+    std::vector<std::uint32_t> valid(rows.begin(), rows.begin() + 400);
+    for (std::size_t i = 0; i < valid.size(); ++i) p.x[static_cast<std::size_t>(valid[i]) * d + 3] = std::numeric_limits<float>::quiet_NaN();
+    m.fit(p.x.data(), d, rows, valid, p.y, p.w, o);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+      double reference = m.init;
+      for (const auto& tree : m.trees())
+      {
+        int k = 0;
+        while (tree[k].feature >= 0)
+          k = p.x[i * d + static_cast<std::size_t>(tree[k].feature)] < tree[k].threshold ? tree[k].left : tree[k].right;
+        reference += tree[k].value;
+      }
+      check(m.predict(p.x.data() + i * d) == reference, "compact prediction is bit-identical to reference tree walk");
+    }
+    check(m.trees().size() % 8 != 0, "the test model has trees after the last block of eight");
+
+    // A failed refit leaves no trees: predict() gives init, not the margin of the earlier model.
+    bool threw = false;
+    try
+    {
+      m.fit(p.x.data(), d, {}, valid, p.y, p.w, o);
+    }
+    catch (const std::exception&)
+    {
+      threw = true;
+    }
+    check(threw && m.trees().empty(), "a fit without training rows throws and leaves no trees");
+    check(m.predict(p.x.data()) == m.init, "after a failed refit predict() gives init");
+  }
+
+  // Trees that do not fit the compact nodes (more than 65536 nodes, or a depth above 255) use the plain tree walk.
+  {
+    const auto oversized = [&](std::size_t nx, std::size_t ny, std::size_t nz, int leaves, bool deep)
+    {
+      const std::size_t d = 3, n = nx * ny * nz;
+      std::vector<float> x(n * d);
+      std::vector<std::uint8_t> y(n);
+      std::vector<double> w(n, 1.0);
+      for (std::size_t i = 0; i < nx; ++i)
+        for (std::size_t j = 0; j < ny; ++j)
+          for (std::size_t k = 0; k < nz; ++k)
+          {
+            const std::size_t r = (i * ny + j) * nz + k;
+            x[r * d] = static_cast<float>(i);
+            x[r * d + 1] = static_cast<float>(j);
+            x[r * d + 2] = static_cast<float>(k);
+            y[r] = static_cast<std::uint8_t>((i + j + k) % 2);
+          }
+      std::vector<std::uint32_t> rows(n);
+      std::iota(rows.begin(), rows.end(), 0u);
+      HistGBM m;
+      HistGBM::Options o;
+      o.max_iter = 1;
+      o.max_leaf_nodes = leaves;
+      o.min_samples_leaf = 1;
+      o.threads = 4;
+      m.fit(x.data(), d, rows, {}, y, w, o);
+      const auto& tree = m.trees().front();
+      std::vector<int> depth(tree.size(), 0);
+      int max_depth = 0;
+      for (std::size_t k = 0; k < tree.size(); ++k)
+        if (tree[k].feature >= 0)
+        {
+          depth[static_cast<std::size_t>(tree[k].left)] = depth[static_cast<std::size_t>(tree[k].right)] = depth[k] + 1;
+          max_depth = std::max(max_depth, depth[k] + 1);
+        }
+      if (deep) check(max_depth > 255 && tree.size() <= 65536, "the deep test tree is deeper than 255 and has at most 65536 nodes");
+      else check(tree.size() > 65536, "the large test tree has more than 65536 nodes");
+      std::size_t differ = 0;
+      for (std::size_t r = 0; r < n; ++r)
+      {
+        int k = 0;
+        while (tree[k].feature >= 0)
+          k = x[r * d + static_cast<std::size_t>(tree[k].feature)] < tree[k].threshold ? tree[k].left : tree[k].right;
+        if (m.predict(x.data() + r * d) != m.init + tree[k].value) ++differ;
+      }
+      check(differ == 0, deep ? "a tree deeper than 255 predicts as the tree walk" : "a tree with more than 65536 nodes predicts as the tree walk");
+    };
+    oversized(183, 181, 1, 25000, true);
+    oversized(33, 33, 33, 33000, false);
+  }
+
+  // More than 256 features: fit() works, the model has no compact copy, and predict() walks the trees.
+  {
+    const std::size_t n = 400, d = 257;
+    std::vector<float> x(n * d, 0.0f);
+    std::vector<std::uint8_t> y(n);
+    std::vector<double> w(n, 1.0);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+      y[i] = static_cast<std::uint8_t>(i % 2);
+      x[i * d + d - 1] = static_cast<float>(y[i]) + 0.001f * static_cast<float>(i);
+    }
+    std::vector<std::uint32_t> rows(n);
+    std::iota(rows.begin(), rows.end(), 0u);
+    HistGBM m;
+    HistGBM::Options o;
+    o.max_iter = 5;
+    bool threw = false;
+    try
+    {
+      m.fit(x.data(), d, rows, {}, y, w, o);
+    }
+    catch (const std::exception&)
+    {
+      threw = true;
+    }
+    bool last_feature = false;
+    for (const auto& tree : m.trees())
+      for (const auto& node : tree) last_feature = last_feature || node.feature == static_cast<int>(d - 1);
+    check(!threw && last_feature, "a model with 257 features fits and splits on feature 256");
+    std::size_t differ = 0;
+    for (std::size_t r = 0; r < n; ++r)
+    {
+      double reference = m.init;
+      for (const auto& tree : m.trees())
+      {
+        int k = 0;
+        while (tree[k].feature >= 0)
+          k = x[r * d + static_cast<std::size_t>(tree[k].feature)] < tree[k].threshold ? tree[k].left : tree[k].right;
+        reference += tree[k].value;
+      }
+      if (m.predict(x.data() + r * d) != reference) ++differ;
+    }
+    check(differ == 0, "a model with 257 features predicts as the tree walk");
   }
 
   if (failures) std::cerr << failures << " failure(s)\n";
