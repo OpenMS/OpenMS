@@ -304,7 +304,7 @@ namespace OpenMS
           id.setScoreType(svm_score);
           id.setHigherScoreBetter(true);
         }
-        if (!ids.empty()) { tdcQValues_(ids, true); }
+        if (!ids.empty()) { tdcQValues_(ids); }
       }
       for (PeptideIdentification& id : ids)
       {
@@ -339,8 +339,12 @@ namespace OpenMS
       }
       pf.inference_only_peptide_ids = PeptideIdentificationList();
       bool filtered = false;
+      pf.stats.lowest_psm_q_value = -1.0;
+      pf.stats.psm_fdr_targets = 0;
+      pf.stats.psm_fdr_charge_groups = false; // (one competition of the file)
       if (fdr_psm_ > 0.0)
       {
+        recordPsmFdrInput_(ids, pf.stats);
         if (fdr_protein_ > 0.0) { collectInferenceOnlyPsms_(ids, fdr_psm_, pf.inference_only_peptide_ids); }
         IDFilter::filterHitsByScore(ids, fdr_psm_);
         filtered = true;
@@ -450,6 +454,7 @@ namespace OpenMS
       {
         Percolator perc;
         perc.setParameters(pp);
+        dropDecoyTwins_(training); // as in rescoreWithPercolator_()
         const PercolatorModel model = perc.trainPSMs(training, feature_set, enzyme, min_charge, max_charge);
         const std::string transferred = "its PSMs are scored with a model trained on the PSMs of the "
           + StringUtils::toStr(own.size()) + " input(s) that Percolator rescored on their own, on the scale of that "
@@ -474,6 +479,7 @@ namespace OpenMS
         // the best hit of each spectrum by the SVM score (the q-values of the training PSMs at a score have plateaus,
         // which would leave ties to the search engine's order); target-decoy competition follows in adopt()
         cut_to_rescored(ids);
+        dropDecoyTwins_(ids);
         perc.scorePSMs(ids, model, training, feature_set, enzyme, min_charge, max_charge, "svm");
         IDFilter::keepNBestHits(ids, 1);
         std::vector<PeptideIdentificationList> parts(mfres.per_file.size());
@@ -750,14 +756,13 @@ namespace OpenMS
       }
 
       // Cross-file protein inference (inferProteins(): the best PEP, or search engine score, per peptide per protein) and
-      // the optional picked-protein FDR. Picked-protein FDR needs identified decoy proteins: gate on DB-level decoys here,
-      // applyCompleteSetProteinFDR() checks the result of the inference (it could be target-only even with a decoy
-      // database if no decoy survived in any file). It infers the proteins on the pooled PSMs together with the PSMs of
+      // the optional picked-protein FDR, which needs decoys in the database (not among the inferred proteins, see
+      // applyCompleteSetProteinFDR()). It infers the proteins on the pooled PSMs together with the PSMs of
       // the files between FDR:PSM and FDR:protein_inference_PSM, and finalizes the result: with remove_decoys it strips
       // the decoys, and in any case the proteins without a pooled PSM and the references to removed proteins (peptide
       // evidences, indistinguishable proteins and protein groups), so that the result can still be stored as idXML.
-      // Without the protein FDR the merged output is a pooled intermediate that retains the target+decoy evidence for
-      // a downstream FDR.
+      // Without the protein FDR the merged output is a pooled intermediate that retains the target and the decoy evidence
+      // for a downstream FDR ('target+decoy' PSMs are evidence for their target proteins only).
       const bool protein_fdr = fdr_protein_ > 0.0 && result.have_decoys && !decoy_string.empty();
       startProgress(0, 1, protein_fdr ? "Pooled protein inference and protein FDR" : "Pooled protein inference");
       const OnScopeExit end_progress([this]() { endProgress(); }); // also when it fails
@@ -778,6 +783,8 @@ namespace OpenMS
       {
         IDFilter::keepNBestHits(merged_peptides, 1); // as the protein FDR keeps them
         inferProteins(merged_protein_ids, merged_peptides);
+        // the decoys that only 'target+decoy' PSMs referenced, which the inference removed
+        IDFilter::removeDanglingProteinReferences(merged_peptides, merged_protein_ids);
       }
     }
     catch (...)

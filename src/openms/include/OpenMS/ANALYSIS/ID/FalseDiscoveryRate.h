@@ -73,6 +73,9 @@ public:
 
     @param[in,out] id peptide identifications, containing target and decoy hits
     @param[in] annotate_peptide_fdr adds the peptide q-value or peptide fdr meta value to each PSM. Calculation uses best PSM per peptide.
+
+    @throw Exception::InvalidValue (Exception::InvalidMetaValueName) if "<score type>_score", the meta value that keeps
+    the search score, is not a valid meta value name; thrown before any identification is changed
     */
     void apply(PeptideIdentificationList& id, bool annotate_peptide_fdr = false) const;
 
@@ -144,8 +147,8 @@ public:
      * @brief  Applies a picked protein FDR.
      * Behaves like a normal target-decoy FDR where only the score of the best protein per
      * target-decoy pair is used. A pair is calculated by checking accession equality after removing the decoy string.
-     * If @p decoy_string is empty, we try to guess it. If you set @p decoy_string you should also set @p prefix and
-     * say if the string is a prefix (true) or suffix (false).
+     * If @p decoy_string is empty, we try to guess it from the proteins annotated as decoys. If you set @p decoy_string
+     * you should also set @p prefix and say if the string is a prefix (true) or suffix (false).
      * @p groups_too decides if also a (indistinguishable) group-level FDR will be calculated, if there are any groups.
      * Here a group score will be taken if not ALL proteins in the group were picked already. Targets preferred.
      */

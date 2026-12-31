@@ -6,6 +6,8 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 
+#include "TestHelpers.h"
+
 #include <calibration/RTRefine.h>
 
 #include <algorithm>
@@ -20,10 +22,7 @@ using namespace OpenMS::OpenDIA;
 
 namespace
 {
-  void require(bool condition, const char* message)
-  {
-    if (!condition) throw std::runtime_error(message);
-  }
+  using OpenMS::OpenDIA::Test::require;
   bool near(double a, double b, double tol) { return std::abs(a - b) <= tol; }
   bool sameBytes(const std::vector<double>& a, const std::vector<double>& b)
   {

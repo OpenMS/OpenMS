@@ -22,7 +22,7 @@ class RunStatistics
 public:
   /// Generate statistics for the given Run object.
   ///
-  /// @param enable_im Whether ion mobility is used as a scoring feature. This
+  /// @param[in] enable_im Whether ion mobility is used as a scoring feature. This
   /// is a global, all-or-nothing decision made by the caller across all runs
   /// (so the geometric-mean MBR score stays on one scale); when false, no IM
   /// tolerance is built and the IM feature is omitted everywhere.
@@ -37,12 +37,12 @@ public:
   /// from the predicted/randomised RT). Only the RT feature is affected; mass
   /// error and intensity remain properties of the donor identity / acceptor.
   ///
-  /// @param rt_mode How the retention-time feature is scored (see RtScoreMode).
+  /// @param[in] rt_mode How the retention-time feature is scored (see RtScoreMode).
   /// On the default Raw mode the score is byte-identical to before: rt_diff_error
   /// is the raw |Δrt| and RT is excluded from the geometric mean. On Svm/SvmAndMbr
   /// the SIGNED RT residual is calibrated against @p rt_dist into a [0,1] agreement
   /// score (rt_score); SvmAndMbr additionally folds it into the geometric mean.
-  /// @param rt_dist Data-driven RT prediction-error distribution for the current
+  /// @param[in] rt_dist Data-driven RT prediction-error distribution for the current
   /// run pair (FlashLFQ-style). When null but a calibrated mode is requested, a
   /// neutral agreement score is used (no hard penalty for an unestimable pair).
   Score score(const Feature&, const Feature&,

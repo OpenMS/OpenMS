@@ -33,6 +33,36 @@
 
 namespace OpenMS::OpenDIA
 {
+  namespace WindowPrune
+  {
+    struct Candidate
+    {
+      std::uint32_t precursor = 0;
+      SearchPeak peak;
+      bool decoy = false;
+    };
+
+    /**
+      @brief Per-run window pre-score and its scale, fitted on the survey claimants of the run.
+
+      Labels: a window of a target survey claimant is a right peak when the survey apex is inside its boundaries. The
+      pre-score is a three-feature logistic fit trained on LDA-top survey-claimant windows. keep() keeps the top K windows per precursor.
+    */
+    struct Fit
+    {
+      bool valid = false;  ///< False when the run has too few labelled windows or claimants: keep all windows.
+      std::array<double, 7> weights {};
+      std::size_t positives = 0, negatives = 0, target_claimants = 0;
+      double shrinkage = 0.0;
+    };
+
+    /// claim_rank: survey score and apex RT of precursor p at 2p and 2p + 1 (NaN when p is not a survey claimant).
+    Fit fit(const std::vector<Candidate>& candidates, const std::vector<double>& claim_rank, double rt_tolerance_s);
+
+    /// Indices (ascending) of the kept windows: the top @p k windows per precursor by pre-score, all windows if @p fit is not valid.
+    std::vector<std::size_t> keep(const std::vector<Candidate>& candidates, std::size_t k, const Fit& fit, double rt_tolerance_s);
+  }
+
   /**
     @brief The library of one OpenDIA analysis: precursors with their target-decoy pairing, peptide family, fold, the
     search fragments (up to 6) and the scoring fragments (up to 12).
@@ -159,7 +189,8 @@ namespace OpenMS::OpenDIA
     /// Calibrate on the spectrum-search panel from the start (the library panel is the fallback, once), if the search
     /// pool has more pairs than the panel takes.
     bool panel_search_first = false;
-    /// Candidate peaks per precursor. 0 = automatic: AUTO_INITIAL_PEAKS in the survey and SURVEY_REFINE_PEAKS after RT refinement.
+    /// Candidate peaks per precursor. 0 = automatic: AUTO_INITIAL_PEAKS in the survey, SURVEY_REFINE_PEAKS in the full
+    /// search and the cross-run pass (with or without RT refinement).
     std::size_t max_peaks = 0;
     double search_valley_fraction = 0.5;        ///< XicPickerOptions::valley_fraction of the candidate search.
     /// Multiplies the calibrated 1/K0 half width used by the search, the grid, the trace tensor and the interference
@@ -180,14 +211,16 @@ namespace OpenMS::OpenDIA
     int threads = 1;
     bool im_array_as_vssc = false;
     std::size_t trace_tensor_gb = 64;  ///< Hard cap on the 6-fragment trace tensor (raw floats), in GiB.
-    /// Per-run ridge RT correction and a second search/extract/score pass (-calibration:no_rt_refine turns it off).
+    /// Per-run ridge RT correction and narrower RT window of the full search, fitted from the run survey
+    /// (-calibration:no_rt_refine turns it off: the full search then uses the calibration RT map).
     bool rt_refine = true;
     std::size_t rt_refine_min_ids = 500;  ///< Fewer training IDs skip the refinement.
     /// Cross-run RT pass with two or more runs (CrossRunAligner, RunAnalysis::crossRunPass; -calibration:no_cross_run_rt
     /// turns it off).
     bool cross_run_rt = true;
     /// Parent directory of a run-local spectrum cache: the first raw read writes MS1/MS2 there and the later passes
-    /// replay it (same spectra, same order; outputs unchanged). Removed after the run. Empty = read the raw file each pass.
+    /// replay it (same spectra, same order; outputs unchanged). Removed after the run unless keep_cache passes it to
+    /// cache_store. Empty = read the raw file each pass.
     std::string spectrum_cache_dir;
     /// Spectrum caches kept between the stages of the job (null: none). A run takes its kept cache instead of writing a
     /// new one.
@@ -235,21 +268,30 @@ namespace OpenMS::OpenDIA
   /// q-value (run q including the transferred-subset q) at which the cross-run RT pass accepts a transferred target.
   /// Fixed, so the peptide and protein statistics (quantify) do not depend on the reporting cuts (ReportingOptions).
   inline constexpr double TRANSFER_Q = 0.01;
-  /// Run survey: pair winners up to this q are the claimants of the claim competition in the RT-refined pass. The RT
+  /// Run survey: pair winners up to this q are the claimants of the claim competition in the full search. The RT
   /// refinement trains only on the winners at q <= 0.01. A survey finds fewer IDs than a full pass: at 100-250 pg the
   /// claimants at q <= 0.01 alone lost 2.6% of the precursors (PXD046357, PXD049412).
   inline constexpr double SURVEY_CLAIM_Q = 0.2;
 
   /// Candidate peaks per precursor of the survey with RunOptions::max_peaks = 0.
   inline constexpr std::size_t AUTO_INITIAL_PEAKS = 10;
-  /// Candidate peaks of the RT-refined pass with RunOptions::max_peaks = 0.
+  /// Candidate peaks of the full search and the cross-run pass with RunOptions::max_peaks = 0.
   inline constexpr std::size_t SURVEY_REFINE_PEAKS = 28;
 
   /**
-    @brief Candidate peaks per precursor for the passes after the first (RunOptions::max_peaks = 0).
+    @brief K is the run-stage window budget.
 
-    @p counts[r] is the number of first-pass target winners at q <= @p q whose peak had co-elution rank r, for r <
-    @p k (the first pass kept @p k peaks). About q x n of the n winners are false, spread evenly over the k ranks
+    Smallest K that held precursors within 1 % at equal entrapment FDP on the hardest benchmark set (diaPASEF PXD028735); measured across 5 datasets.
+  */
+  inline constexpr std::size_t WINDOW_PRUNE_K = 16;
+
+  /**
+    @brief Candidate peaks per precursor estimated from the co-elution ranks of an earlier pass.
+
+    RunAnalysis does not use it: its automatic counts are fixed (AUTO_INITIAL_PEAKS, SURVEY_REFINE_PEAKS).
+
+    @p counts[r] is the number of target winners of the earlier pass at q <= @p q whose peak had co-elution rank r, for
+    r < @p k (that pass kept @p k peaks). About q x n of the n winners are false, spread evenly over the k ranks
     (a false winner is a noise peak at any rank): that floor is subtracted. A geometric tail rho^r is fitted (least
     squares of the log counts) over the ranks k / 2 to k - 1 that stay positive. The result is the smallest K >= k
     whose expected true winners at ranks >= K are at most q x n (the cut loses no more IDs than the false ones the
@@ -310,10 +352,16 @@ namespace OpenMS::OpenDIA
     3. Population: every candidate of every pair whose best candidate has >= population_min_support fragments.
     4. One pass over the MS2 spectra collects, per population window, the 6-fragment trace tensor and the apex b/y ion
        counts (TraceCollector) and the 12-fragment grid (FragmentGridCollector).
-    5. Features (24): search (4), boundary (5), b/y ions (2), 12-fragment evidence (6), fragment deficit (3), shared-signal
-       interference (4).
+    5. Features (55): search (6), boundary (5), b/y ions (2), 12-fragment evidence (6), fragment deficit (3), shared-signal
+       interference (4), evidence block (12), matched filter (9), charge-state siblings (4), claim competition (4).
     6. CrossFitScorer: three folds, seeds = calibration anchor windows (positives), their decoys' best windows and a
        random sample of decoy windows (negatives); q-values by pooled paired target-decoy competition.
+
+    Between steps 1 and 2, run() surveys the run with the calibrated library: a spectrum-centric search of every
+    target-decoy pair, then a fragment and MS1 search around the best spectrum of each pair, scored by
+    SurveyModel::learnedSurvey. Its pair winners at q <= 0.01 train the RT refinement of step 2 (RunOptions::rt_refine),
+    and those at q <= SURVEY_CLAIM_Q are the claimants of the claim competition. Steps 2-6 run once per run, and once
+    more in crossRunPass().
 
     Steps 1, 2 and 4 each read the spectra once (calibration may take up to three passes).
   */
@@ -330,8 +378,10 @@ namespace OpenMS::OpenDIA
       @brief Cross-run RT pass: search, extract and score the run of @p result again (same calibration).
 
       Precursors with a finite centre in @p cross are searched within their own window around it (capped at the RT
-      window of the pass that gave @p result). The others keep the RTs and window of that pass. Claim competition comes
-      from @p result's windows, as in the RT refinement pass. The pass keeps @p result (no new search, or its result
+      window of the pass that gave @p result). Only the transferred pairs, the pairs confident in @p result (run q <=
+      0.01) and the calibration anchors are searched. Those without a centre keep the RTs and window of the earlier pass.
+      The claimants of the claim competition are the pair winners of @p result at run q <= 0.01, not those of the survey
+      as in run(). The pass keeps @p result (no new search, or its result
       discarded) without centres (CrossRunRT::targets == 0), without a transferable pair, or when the new search cannot
       be scored (RunDataError). In these cases the deferred final steps (IPF, peak maps) still run on @p result.
 
@@ -380,6 +430,11 @@ namespace OpenMS::OpenDIA
     /// Stages 1 and 2 of the survey with the open spectrum cache and the calibration of @p calibrated. @p all_pairs:
     /// stage 1 searches every target-decoy pair of the library (run stage); else AnalysisLibrary::search_pairs.
     Survey surveySearch_(const std::string& path, const RunResult& calibrated, const Log& say, bool all_pairs);
+    /// The survey of the run stage (@p result: calibration set). Its hits train the RT refinement and claim fragments.
+    /// Returns the RT correction per precursor (empty: no refinement) and the RT tolerance of the full search.
+    /// @p claim_rank gets the claim score and the apex RT of each precursor with a hit (2 values per precursor, else NaN).
+    std::pair<std::vector<double>, double> surveyRun_(const std::string& path, const RunResult& result, const Log& say,
+                                                      std::vector<double>& claim_rank);
     /// The library side of precursor @p pi for the calibration; false without fragments.
     bool describe_(std::uint32_t pi, CalibrationPrecursor& out) const;
     /// The finished spectrum-centric search (PanelSearch) of the run over the library's search pairs (both members
@@ -390,7 +445,7 @@ namespace OpenMS::OpenDIA
     PanelSearch panelSearch_(const std::string& path, const CalibrationOptions& options, const Log& say, bool sample = false,
                              const CalibrationRT* cal = nullptr, const PanelSearch::Pairs* pool = nullptr);
     /// Step 2: deliver each library precursor's candidates when its RT window closes. @p max_peaks: candidate peaks
-    /// per precursor (0: RunOptions::max_peaks, else AUTO_INITIAL_PEAKS).
+    /// per precursor (0: RunOptions::max_peaks, else AUTO_INITIAL_PEAKS). @p population: see makeSearchLibrary().
     void search_(const std::string& path, const CalibrationRT& cal, const std::vector<double>& rt_correction,
                  double rt_tolerance_s, const Log& say, const StreamSearch::CandidateSink& consume,
                  std::string_view pass = "initial", const std::vector<double>* fixed_rt = nullptr,
@@ -401,15 +456,25 @@ namespace OpenMS::OpenDIA
     void openCache_(const std::string& path, const Log& say);
     /// Ends the cache: kept for a later stage (RunOptions::keep_cache) or removed.
     void closeCache_(const std::string& path);
+    /// Calls closeCache_() at the end of its scope.
+    struct CacheScope
+    {
+      RunAnalysis& analysis;
+      const std::string& path;
+      ~CacheScope() { analysis.closeCache_(path); }
+    };
+    /// A log that adds each line to the log of @p result and passes it on.
+    Log logTo_(RunResult& result) const;
     /// Steps 2-6 into @p result (calibration set). @p rt_correction (seconds per precursor, empty = none) is added to
     /// the calibrated library RT. @p rt_window (seconds per precursor, empty or 0 = @p rt_tolerance_s) is the RT window
-    /// half width.
+    /// half width. @p population: search, extract and score only the precursors with a nonzero entry (null: all).
     void searchAndScore_(const std::string& path, RunResult& result,
                          const std::vector<std::pair<std::string, double>>& anchors, const std::vector<double>& rt_correction,
                          double rt_tolerance_s, const Log& say, std::chrono::steady_clock::time_point t_run,
                          const std::vector<double>* claim_rank = nullptr, std::string_view pass = "initial",
                          const std::vector<double>& rt_window = {}, const std::vector<char>* population = nullptr);
-    /// Claim competition input from @p result's windows (two values per precursor, see run()).
+    /// Claim competition input of the cross-run pass from @p result's windows. Two values per precursor: its rank (score)
+    /// and the apex RT of the claiming peak in run seconds, both NaN for a precursor that is not a claimant.
     std::vector<double> claimRanks_(const RunResult& result, const Log& say) const;
     /// Optional peak-map export (RunOptions::peakmaps_path) of the final @p result, while the cache is open.
     void exportMaps_(const std::string& path, const RunResult& result, const Log& say);
@@ -419,8 +484,7 @@ namespace OpenMS::OpenDIA
     /// Takes the larger thread budget of the run pool (RunPool::threadBudget) before @p stage, if any.
     void rebalanceThreads_(const std::string& stage, const Log& say);
     /// Fit the ridge RT correction on @p train (library precursor indices, targets @p y in seconds, CV folds @p folds).
-    /// Returns the per-precursor correction and the narrowed RT tolerance, or an empty correction when there are fewer
-    /// than rt_refine_min_ids training rows.
+    /// Returns the per-precursor correction and the narrowed RT tolerance.
     std::pair<std::vector<double>, double> refineRT_(const std::vector<std::size_t>& train, const std::vector<double>& y,
                                                      const std::vector<std::uint32_t>& folds, double tolerance_s,
                                                      const std::string& label, const Log& say);

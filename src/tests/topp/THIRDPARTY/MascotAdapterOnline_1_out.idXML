@@ -27,6 +27,7 @@
 				<UserParam type="string" name="MascotAdapterOnline:1:mass_type" value="monoisotopic"/>
 				<UserParam type="int" name="MascotAdapterOnline:1:number_of_hits" value="0"/>
 				<UserParam type="string" name="MascotAdapterOnline:1:skip_spectrum_charges" value="false"/>
+				<UserParam type="string" name="MascotAdapterOnline:1:write_possible_charges" value="false"/>
 				<UserParam type="string" name="MascotAdapterOnline:1:decoy" value="false"/>
 				<UserParam type="string" name="MascotAdapterOnline:1:search_title" value="OpenMS_search"/>
 				<UserParam type="string" name="MascotAdapterOnline:1:username" value=""/>

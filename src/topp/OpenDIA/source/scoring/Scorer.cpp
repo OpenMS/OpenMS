@@ -7,12 +7,16 @@
 // --------------------------------------------------------------------------
 
 #include <scoring/Scorer.h>
+#include <common/CompetitionQ.h>
+#include <common/Median.h>
+#include <common/Random.h>
 #include <workflow/RunDataError.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <exception>
+#include <iterator>
 #include <limits>
 #include <numeric>
 #include <stdexcept>
@@ -31,18 +35,12 @@ namespace OpenMS::OpenDIA
 #endif
   namespace
   {
-    /// splitmix64: deterministic on every platform (std distributions are not).
+    /// Deterministic on every platform (std distributions are not).
     class Random
     {
     public:
       explicit Random(std::uint64_t seed) : state_(seed) {}
-      std::uint64_t next()
-      {
-        std::uint64_t z = (state_ += 0x9e3779b97f4a7c15ULL);
-        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
-        z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
-        return z ^ (z >> 31);
-      }
+      std::uint64_t next() { return splitmix64(state_); }
       /// Uniform in [0, n) without modulo bias.
       std::uint64_t below(std::uint64_t n)
       {
@@ -103,15 +101,6 @@ namespace OpenMS::OpenDIA
         b[i] /= a[i * k + i];
       }
       return b;
-    }
-
-    double median(std::vector<double> v)
-    {
-      const std::size_t n = v.size(), h = n / 2;
-      std::nth_element(v.begin(), v.begin() + h, v.end());
-      const double upper = v[h];
-      if (n % 2) return upper;
-      return 0.5 * (upper + *std::max_element(v.begin(), v.begin() + h));
     }
 
     constexpr std::size_t CHUNK = 32; ///< Rows per gradient chunk; chunks are summed in order (thread independence).
@@ -463,6 +452,44 @@ namespace OpenMS::OpenDIA
       return winners;
     }
 
+    /// Best of the precursor @p winners of each pair by value(row), ties to the decoy. A target without a library decoy
+    /// (Input::unpaired) has no opponent and would win its pair automatically, so it does not compete.
+    template <typename Value>
+    std::vector<std::uint32_t> pairWinners(const CrossFitScorer::Input& in, const std::vector<std::uint32_t>& winners, const Value& value)
+    {
+      std::uint32_t n_pairs = 0;
+      for (std::uint32_t r : winners) n_pairs = std::max(n_pairs, in.pair[r] + 1);
+      std::vector<std::uint32_t> best(n_pairs, NO_ROW);
+      for (std::uint32_t r : winners)
+      {
+        if (!in.unpaired.empty() && in.unpaired[r]) continue;
+        auto& b = best[in.pair[r]];
+        if (b == NO_ROW) { b = r; continue; }
+        const double vr = value(r), vb = value(b);
+        if (vr > vb || (vr == vb && in.decoy[r] && !in.decoy[b])) b = r;
+      }
+      std::erase(best, NO_ROW);
+      return best;
+    }
+
+    /// Rank @p rows by value(row) (ties: decoys first, then the lower row) and append them with their q-values to @p out.
+    template <typename Value>
+    void rankInto(const CrossFitScorer::Input& in, const std::vector<std::uint32_t>& rows, const Value& value, CrossFitScorer::Competition& out)
+    {
+      std::vector<std::pair<double, std::uint32_t>> ranked;
+      ranked.reserve(rows.size());
+      for (std::uint32_t r : rows) ranked.emplace_back(value(r), r);
+      std::sort(ranked.begin(), ranked.end(), [&](const auto& x, const auto& y)
+      {
+        if (x.first != y.first) return x.first > y.first;
+        if (in.decoy[x.second] != in.decoy[y.second]) return in.decoy[x.second] > in.decoy[y.second];
+        return x.second < y.second;
+      });
+      const auto q = competitionQ(ranked.size(), [&](std::size_t i) { return in.decoy[ranked[i].second] != 0; });
+      for (const auto& entry : ranked) out.ranked.push_back(entry.second);
+      out.q.insert(out.q.end(), q.begin(), q.end());
+    }
+
     /// Per-fold decoy tail map: the decoy winner survival as -log((m - i + 1) / (m + 1)), linear between unique decoy
     /// scores up to the top 1 % (at least 10), an exponential tail above with the mean excess as scale, and a linear
     /// extension below the lowest decoy.
@@ -509,11 +536,8 @@ namespace OpenMS::OpenDIA
                                                               const std::vector<std::uint32_t>& rows)
   {
     // Eligibility (as calibrateTail): rows at NOT_KEPT (or NaN) never compete. They keep the default q-value of 1.
-    constexpr std::uint32_t NONE = NO_ROW;
     Competition out;
     out.winners = precursorWinners(input, score, &rows);
-    std::uint32_t n_pairs = 0;
-    for (std::uint32_t r : out.winners) n_pairs = std::max(n_pairs, input.pair[r] + 1);
 
     // Per-fold standardisation by the decoy winners' median and 1.4826 MAD.
     std::uint8_t n_folds = 0;
@@ -538,37 +562,7 @@ namespace OpenMS::OpenDIA
     }
     const auto standard = [&](std::uint32_t r) { return (score[r] - centre[input.fold[r]]) / spread[input.fold[r]]; };
 
-    // Best member of each pair (ties to the decoy).
-    std::vector<std::uint32_t> pair_best(n_pairs, NONE);
-    for (std::uint32_t r : out.winners)
-    {
-      // A target without a library decoy has no opponent and would win its pair automatically.
-      if (!input.unpaired.empty() && input.unpaired[r]) continue;
-      auto& b = pair_best[input.pair[r]];
-      if (b == NONE) { b = r; continue; }
-      const double sr = standard(r), sb = standard(b);
-      if (sr > sb || (sr == sb && input.decoy[r] && !input.decoy[b])) b = r;
-    }
-    std::vector<std::pair<double, std::uint32_t>> ranked;
-    for (std::uint32_t b : pair_best)
-      if (b != NONE) ranked.emplace_back(standard(b), b);
-    std::sort(ranked.begin(), ranked.end(), [&](const auto& x, const auto& y)
-    {
-      if (x.first != y.first) return x.first > y.first;
-      if (input.decoy[x.second] != input.decoy[y.second]) return input.decoy[x.second] > input.decoy[y.second];
-      return x.second < y.second;
-    });
-    out.ranked.resize(ranked.size());
-    out.q.resize(ranked.size());
-    double targets = 0.0, decoys = 0.0;
-    for (std::size_t i = 0; i < ranked.size(); ++i)
-    {
-      out.ranked[i] = ranked[i].second;
-      if (input.decoy[ranked[i].second]) decoys += 1.0;
-      else targets += 1.0;
-      out.q[i] = std::min(1.0, (decoys + 1.0) / std::max(targets, 1.0));
-    }
-    for (std::size_t i = out.q.size(); i-- > 1;) out.q[i - 1] = std::min(out.q[i - 1], out.q[i]);
+    rankInto(input, pairWinners(input, out.winners, standard), standard, out);
     return out;
   }
 
@@ -597,18 +591,8 @@ namespace OpenMS::OpenDIA
 
   CrossFitScorer::Competition CrossFitScorer::perFoldCompetition(const Input& in, const std::vector<float>& s)
   {
-    constexpr std::uint32_t NONE = std::numeric_limits<std::uint32_t>::max();
     Competition comp;
-    std::uint32_t n_pairs = 0;
-    for (std::uint32_t p : in.pair) n_pairs = std::max(n_pairs, p + 1);
-    std::vector<std::uint32_t> pair_best(n_pairs, NONE);
     comp.winners = precursorWinners(in, s);
-    for (std::uint32_t r : comp.winners)
-    {
-      if (!in.unpaired.empty() && in.unpaired[r]) continue;
-      auto& b = pair_best[in.pair[r]];
-      if (b == NONE || s[r] > s[b] || (s[r] == s[b] && in.decoy[r] && !in.decoy[b])) b = r;
-    }
     std::uint8_t n_folds = 0;
     for (std::uint32_t r : comp.winners) n_folds = std::max<std::uint8_t>(n_folds, in.fold[r] + 1);
     // A fold without decoy winners has no decoy evidence, and tailCompetition cannot calibrate it. Its pairs do not
@@ -617,37 +601,18 @@ namespace OpenMS::OpenDIA
     for (std::uint32_t r : comp.winners)
       if (in.decoy[r]) has_decoy[in.fold[r]] = 1;
     std::vector<std::vector<std::uint32_t>> by_fold(n_folds);
-    for (std::uint32_t b : pair_best)
-      if (b != NONE && has_decoy[in.fold[b]]) by_fold[in.fold[b]].push_back(b);
-    for (auto& v : by_fold)
-    {
-      std::sort(v.begin(), v.end(), [&](std::uint32_t a, std::uint32_t b)
-      {
-        if (s[a] != s[b]) return s[a] > s[b];
-        if (in.decoy[a] != in.decoy[b]) return in.decoy[a] > in.decoy[b];
-        return a < b;
-      });
-      std::vector<double> q(v.size());
-      double decoys = 0.0, targets = 0.0;
-      for (std::size_t i = 0; i < v.size(); ++i)
-      {
-        (in.decoy[v[i]] ? decoys : targets) += 1.0;
-        q[i] = std::min(1.0, (decoys + 1.0) / std::max(targets, 1.0));
-      }
-      for (std::size_t i = q.size(); i-- > 1;) q[i - 1] = std::min(q[i - 1], q[i]);
-      comp.ranked.insert(comp.ranked.end(), v.begin(), v.end());
-      comp.q.insert(comp.q.end(), q.begin(), q.end());
-    }
+    const auto value = [&](std::uint32_t r) { return s[r]; };
+    for (std::uint32_t b : pairWinners(in, comp.winners, value))
+      if (has_decoy[in.fold[b]]) by_fold[in.fold[b]].push_back(b);
+    for (const auto& rows : by_fold) rankInto(in, rows, value, comp);
     return comp;
   }
 
   CrossFitScorer::Competition CrossFitScorer::tailCompetition(const Input& in, const std::vector<float>& s, std::vector<float>* calibrated)
   {
-    constexpr std::uint32_t NONE = std::numeric_limits<std::uint32_t>::max();
-    const std::size_t n = in.rows();
     Competition comp;
     comp.winners = precursorWinners(in, s);
-    std::vector<float> c(n, NOT_KEPT);
+    std::vector<float> c(in.rows(), NOT_KEPT);
     std::uint8_t n_folds = 0;
     for (std::uint32_t r : comp.winners) n_folds = std::max<std::uint8_t>(n_folds, in.fold[r] + 1);
     for (std::uint8_t f = 0; f < n_folds; ++f)
@@ -661,37 +626,11 @@ namespace OpenMS::OpenDIA
       for (std::uint32_t r : comp.winners)
         if (in.fold[r] == f) c[r] = static_cast<float>(map(s[r]));
     }
-    std::uint32_t n_pairs = 0;
-    for (std::uint32_t r : comp.winners) n_pairs = std::max(n_pairs, in.pair[r] + 1);
-    std::vector<std::uint32_t> pair_best(n_pairs, NONE);
-    for (std::uint32_t r : comp.winners)
-    {
-      if (!in.unpaired.empty() && in.unpaired[r]) continue;
-      if (!(c[r] > -1e29f)) continue;  // fold without decoy winners: not calibrated, does not compete
-      auto& b = pair_best[in.pair[r]];
-      if (b == NONE) { b = r; continue; }
-      if (c[r] > c[b] || (c[r] == c[b] && in.decoy[r] && !in.decoy[b])) b = r;
-    }
-    std::vector<std::pair<double, std::uint32_t>> ranked;
-    for (std::uint32_t b : pair_best)
-      if (b != NONE) ranked.emplace_back(c[b], b);
-    std::sort(ranked.begin(), ranked.end(), [&](const auto& x, const auto& y)
-    {
-      if (x.first != y.first) return x.first > y.first;
-      if (in.decoy[x.second] != in.decoy[y.second]) return in.decoy[x.second] > in.decoy[y.second];
-      return x.second < y.second;
-    });
-    comp.ranked.resize(ranked.size());
-    comp.q.resize(ranked.size());
-    double decoys = 0.0, targets = 0.0;
-    for (std::size_t i = 0; i < ranked.size(); ++i)
-    {
-      comp.ranked[i] = ranked[i].second;
-      if (in.decoy[ranked[i].second]) decoys += 1.0;
-      else targets += 1.0;
-      comp.q[i] = std::min(1.0, (decoys + 1.0) / std::max(targets, 1.0));
-    }
-    for (std::size_t i = comp.q.size(); i-- > 1;) comp.q[i - 1] = std::min(comp.q[i - 1], comp.q[i]);
+    // The winners of a fold without decoy winners are not calibrated and do not compete.
+    std::vector<std::uint32_t> competing;
+    std::copy_if(comp.winners.begin(), comp.winners.end(), std::back_inserter(competing), [&](std::uint32_t r) { return c[r] > -1e29f; });
+    const auto value = [&](std::uint32_t r) { return c[r]; };
+    rankInto(in, pairWinners(in, competing, value), value, comp);
     if (calibrated) *calibrated = std::move(c);
     return comp;
   }

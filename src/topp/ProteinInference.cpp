@@ -39,15 +39,20 @@ using namespace std;
     <table>
         <tr>
             <th ALIGN = "center"> pot. predecessor tools </td>
-            <td VALIGN="middle" ROWSPAN=4> &rarr; ProteinInterference &rarr;</td>
+            <td VALIGN="middle" ROWSPAN=5> &rarr; ProteinInference &rarr;</td>
             <th ALIGN = "center"> pot. successor tools </td>
         </tr>
         <tr>
             <td VALIGN="middle" ALIGN = "center" ROWSPAN=1> @ref TOPP_CometAdapter (or other ID engines)</td>
-            <td VALIGN="middle" ALIGN = "center" ROWSPAN=3> @ref TOPP_PeptideIndexer </td>
+            <td VALIGN="middle" ALIGN = "center" ROWSPAN=1> @ref TOPP_FalseDiscoveryRate </td>
+        </tr>
+        <tr>
+            <td VALIGN="middle" ALIGN = "center" ROWSPAN=1> @ref TOPP_PeptideIndexer </td>
+            <td VALIGN="middle" ALIGN = "center" ROWSPAN=1> @ref TOPP_IDFilter </td>
         </tr>
         <tr>
             <td VALIGN="middle" ALIGN = "center" ROWSPAN=1> @ref TOPP_FalseDiscoveryRate </td>
+            <td VALIGN="middle" ALIGN = "center" ROWSPAN=2> @ref TOPP_ProteinQuantifier </td>
         </tr>
         <tr>
             <td VALIGN="middle" ALIGN = "center" ROWSPAN=1> @ref TOPP_IDFilter </td>
@@ -58,6 +63,9 @@ using namespace std;
 This tool counts and aggregates the scores of peptide sequences that match a protein accession. Only the top PSM for a peptide is used.
 By default it also annotates the number of peptides used for the calculation (metavalue "nr_found_peptides") and
 can be used for further filtering. 0 probability peptides are counted but ignored in aggregation method "multiplication".
+
+Peptides that match both target and decoy proteins (annotated as 'target+decoy' by @ref TOPP_PeptideIndexer) are used for the
+target proteins only. Their references to decoy proteins are removed.
 
 @note Currently mzIdentML (mzid) is not directly supported as an input/output format of this tool. Convert mzid files to/from idXML using @ref TOPP_IDFileConverter if necessary.
 

@@ -298,10 +298,12 @@ namespace OpenMS
   except every factor whose column name contains @c "replicate" or @c "Replicate". Samples that
   agree on all remaining factors form one condition. For a design whose sample section has
   factor columns, this is what getConditionToSampleMapping(), getSampleToConditionMapping(),
-  getPathLabelToConditionMapping() and getConditionToPathLabelVector() return. For a factor-less
-  section -- as built by fromConsensusMap() and fromIdentifications() -- they currently disagree:
-  getSampleToConditionMapping() gives every sample its own condition, while the other three
-  collapse all samples into one. ConsensusMapMergerAlgorithm uses getConditionToPathLabelVector() to
+  getPathLabelToConditionMapping() and getConditionToPathLabelVector() return. If the sample
+  section has no non-replicate factor columns -- no factor columns at all, as in sections built
+  by fromConsensusMap() and fromIdentifications(), or only the @c Sample column and/or replicate
+  columns -- there is no condition information, so all samples are treated as one shared
+  condition (condition 0) by all four functions.
+  ConsensusMapMergerAlgorithm uses getConditionToPathLabelVector() to
   merge ID runs per condition; @ref TOPP_ProteomicsLFQ does not -- it merges
   every ID run study-wide regardless of condition.
 
@@ -619,6 +621,7 @@ namespace OpenMS
 
       A condition is the unique combination of the sample section's factor values, ignoring the
       @c Sample column and every column whose NAME contains @c "replicate" or @c "Replicate".
+      If the sample section has no non-replicate factors, all samples share one condition.
       That naming convention is the only thing that marks a column as a replicate column: a
       column called @c MSstats_BioReplicate is excluded, one called @c Donor is not and would
       split the replicates it names into separate conditions.
@@ -645,6 +648,7 @@ namespace OpenMS
     /// sample section, except for replicates. Numbering of conditions is alphabetical due to map.
     /// Keyed by sample NAME, like getSampleToPrefractionationMapping(); it previously used the
     /// stringified zero-based sample row index, which only matched designs OpenMS inferred itself.
+    /// If the sample section has no non-replicate factors, every sample maps to condition 0.
     std::map<std::string, unsigned> getSampleToConditionMapping() const;
 
     /// return <file_path, label> to sample index mapping

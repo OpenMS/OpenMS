@@ -18,6 +18,7 @@
 
 #include <string>
 #include <fstream>
+#include <memory>
 #include <unordered_map>
 
 namespace OpenMS
@@ -58,18 +59,24 @@ namespace Internal
   {
     /// Name of the file
     std::string filename_;
-    /// Binary offsets to all spectra
-    std::vector< std::streampos > spectra_offsets_;
-    /// Mapping of spectra native ids to offsets
-    std::unordered_map< std::string, Size > spectra_native_ids_;
-    /// Binary offsets to all chromatograms
-    std::vector< std::streampos > chromatograms_offsets_;
-    /// Mapping of chromatogram native ids to offsets
-    std::unordered_map< std::string, Size > chromatograms_native_ids_;
-    /// offset to the \<indexList\> element
-    std::streampos index_offset_;
-    /// Whether spectra are written before chromatograms in this file
-    bool spectra_before_chroms_;
+    /// Index of a file: byte offsets and native ids of its spectra and chromatograms
+    struct Index
+    {
+      /// Binary offsets to all spectra
+      std::vector< std::streampos > spectra_offsets;
+      /// Mapping of spectra native ids to offsets
+      std::unordered_map< std::string, Size > spectra_native_ids;
+      /// Binary offsets to all chromatograms
+      std::vector< std::streampos > chromatograms_offsets;
+      /// Mapping of chromatogram native ids to offsets
+      std::unordered_map< std::string, Size > chromatograms_native_ids;
+      /// offset to the \<indexList\> element
+      std::streampos index_offset = -1;
+      /// Whether spectra are written before chromatograms in this file
+      bool spectra_before_chroms = true;
+    };
+    /// The index of the open file. Copies share it; it is never changed, openFile() replaces it.
+    std::shared_ptr<const Index> index_ = std::make_shared<const Index>();
     /// The current filestream (opened by openFile)
     std::ifstream filestream_;
     /// Whether parsing the indexedmzML file was successful

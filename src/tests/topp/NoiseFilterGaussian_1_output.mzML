@@ -104,7 +104,7 @@
 						<cvParam cvRef="MS" accession="MS:1000515" name="intensity array" unitAccession="MS:1000131" unitName="number of detector counts" unitCvRef="MS"/>
 						<cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" />
 						<cvParam cvRef="MS" accession="MS:1000576" name="no compression" />
-						<binary>whYIQ4aPJ0NS/AdD5Lh0Q9rbWUMAnxtDZ3C1Qq2Da0LmsBRDhiQlQu1dET+9czpBUZpHQuS6hEIx2ctCWxxjQljpV0PSsgNEt18HRMyoiUNc1YVC/e+cQi1XSEI+pARDueWfRJsmxkWyC3FGMHtqRo23wkVrSvBESGdURfYB3EUTbKJFFcwIRUJ2jkSlqS9FKaC5RV1QlUUGg8REHjfxQxrHe0Tgl9BEwXyZRHY6xEMke4ZCbML1QtO3kkPvFdxDqCxdQ2sKDEPhTY5DAM0BRF3IKUTKWWtD1R2KQvn/PkMpVlFDWT3kQ8NpJkSkmYJDy0GYQkpGWUOZAH5D2+/FQpp3oEH0hk8+</binary>
+						<binary>whYIQ4k4MUOUBQ9D5Lh0Q9rbWUMAnxtDZ3C1Qq2Da0LmsBRDhiQlQu1dET+9czpBUZpHQuS6hEIx2ctCWxxjQljpV0PSsgNEt18HRMyoiUNc1YVC/e+cQi1XSEI+pARDueWfRJsmxkWyC3FGMHtqRo23wkVrSvBESGdURfYB3EUTbKJFFcwIRUJ2jkSlqS9FKaC5RV1QlUUGg8REHjfxQxrHe0Tgl9BEwXyZRHY6xEMke4ZCbML1QtO3kkPvFdxDqCxdQ2sKDEPhTY5DAM0BRF3IKUTKWWtD1R2KQvn/PkMpVlFDWT3kQ8NpJkSkmYJDy0GYQkpGWUOZAH5D0/GzQiiCMEH0hk8+</binary>
 					</binaryDataArray>
 				</binaryDataArrayList>
 			</spectrum>
@@ -129,7 +129,7 @@
 						<cvParam cvRef="MS" accession="MS:1000515" name="intensity array" unitAccession="MS:1000131" unitName="number of detector counts" unitCvRef="MS"/>
 						<cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" />
 						<cvParam cvRef="MS" accession="MS:1000576" name="no compression" />
-						<binary>7G4MQhVKNUMZM4BDKkkSQ6kce0Nm/z1Deo6qQqXvi0JBvIZB+A/rPuvgz0Hi8rpC1N/PQaUljz4AAAAAj5xLPngllUFvbp5CUeB/QtmyT0FlJmVBHRK9Qi0XVEN0325DA6aPRFl9ukWi7T5G4WUNRj35RUVTNZxEDptBRRjnwUX6Q39F3i2fRC9F8UPRn6pEDEkXRU9D60TSDTJEkpD0Q671QEQwwuFELOGyRGCsEkR+iWhDkN0xRHhqm0SA/RJEUKPlQm4bi0HWTgpDWdf6Q7gc3EMX1GFDrfqDQ4OiRUNrjbJCH2l4QRfJlkEPc4ZCtOWYQQ4sH0JDHhZDH1mWQnLuhkHKMzA+</binary>
+						<binary>7G4MQn0oBUPpi3FDKkkSQ6kce0Nm/z1Deo6qQqXvi0JBvIZB+A/rPuvgz0Hi8rpC1N/PQaUljz4AAAAAj5xLPngllUFvbp5CUeB/QtmyT0FlJmVBHRK9Qi0XVEN0325DA6aPRFl9ukWi7T5G4WUNRj35RUVTNZxEDptBRRjnwUX6Q39F3i2fRC9F8UPRn6pEDEkXRU9D60TSDTJEkpD0Q671QEQwwuFELOGyRGCsEkR+iWhDkN0xRHhqm0SA/RJEUKPlQm4bi0HWTgpDWdf6Q7gc3EMX1GFDrfqDQ4OiRUNrjbJCH2l4QRfJlkEPc4ZCtOWYQQ4sH0JDHhZDfq6IQoNrFEHKMzA+</binary>
 					</binaryDataArray>
 				</binaryDataArrayList>
 			</spectrum>

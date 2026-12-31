@@ -8,6 +8,8 @@
 
 #include <ipf/Report.h>
 
+#include <common/ResidueLetters.h>
+
 #include <ipf/Inference.h>
 
 #include <OpenMS/CONCEPT/Exception.h>
@@ -17,11 +19,9 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
-#include <filesystem>
 #include <fstream>
 #include <map>
 #include <optional>
-#include <set>
 #include <unordered_map>
 #include <variant>
 
@@ -29,20 +29,6 @@ namespace OpenMS::OpenDIA::IPF
 {
   namespace
   {
-    /// Residue letters of a modified sequence in OpenMS notation (modifications and terminal marks removed).
-    std::string residues(const std::string& sequence)
-    {
-      std::string out;
-      int depth = 0;
-      for (char c : sequence)
-      {
-        if (c == '(' || c == '[') ++depth;
-        else if (c == ')' || c == ']') --depth;
-        else if (depth == 0 && c >= 'A' && c <= 'Z') out.push_back(c);
-      }
-      return out;
-    }
-
     std::string number(double v)
     {
       char buffer[32];
@@ -168,20 +154,16 @@ namespace OpenMS::OpenDIA::IPF
     // The experiment-level ion model runs with and without transfer (Options::propagate only controls the links).
     const bool transfer = options.propagate && results.size() > 1;
     summary.cross_run = transferAcrossRuns(runs, classes, options);
-    const auto posterior = [&](const WindowInference& wi) -> const std::vector<float>&
-    { return !wi.posterior_xrun.empty() ? wi.posterior_xrun : wi.posterior; };
 
     // Rows: every (window, hypothesis); run q over all of them.
     std::vector<Row> rows;
-    std::map<std::pair<std::string, int>, double> best_pep;  // peptidoform, charge -> smallest PEP
-    std::vector<std::pair<std::string, int>> row_key;
     for (std::size_t r = 0; r < results.size(); ++r)
     {
       const std::size_t first = rows.size();
       for (std::size_t w = 0; w < results[r].ipf.windows.size(); ++w)
       {
         const auto& wi = results[r].ipf.windows[w];
-        const auto& post = posterior(wi);
+        const auto& post = wi.posterior_xrun;
         for (std::size_t h = 0; h + 1 < post.size(); ++h) rows.push_back({r, w, h, 1.0 - post[h], 1.0, 1.0});
       }
       std::vector<double> pep;
@@ -189,28 +171,37 @@ namespace OpenMS::OpenDIA::IPF
       const auto run_q = qValuesFromPEP(pep);
       for (std::size_t i = first; i < rows.size(); ++i) rows[i].run_q = run_q[i - first];
     }
-    std::set<std::pair<std::string, int>> decoy_keys;
+    // Global q over the smallest PEP of each peptidoform and charge.
+    struct Global
+    {
+      double pep = 1.0, q = 1.0;
+      bool decoy = false;
+      std::vector<std::pair<double, double>> runs;  ///< Per run (pep, area) of the accepted target rows; empty without one.
+    };
+    std::map<std::pair<std::string, int>, Global> peptidoforms;
+    std::vector<Global*> row_global;  // per row (the map does not move its values)
     for (const Row& row : rows)
     {
       const auto& wi = results[row.run].ipf.windows[row.window];
-      const auto& cls = classes.at(results[row.run].ipf.class_keys[wi.isomer_class]);
-      row_key.emplace_back(cls.hypotheses[row.hypothesis].sequence, library.precursors[wi.precursor].charge);
-      if (cls.hypotheses[row.hypothesis].decoy) decoy_keys.insert(row_key.back());
-      auto [it, inserted] = best_pep.emplace(row_key.back(), row.pep);
-      if (!inserted) it->second = std::min(it->second, row.pep);
+      const auto& hyp = classes.at(results[row.run].ipf.class_keys[wi.isomer_class]).hypotheses[row.hypothesis];
+      const auto [it, inserted] = peptidoforms.try_emplace({hyp.sequence, library.precursors[wi.precursor].charge});
+      Global& global = it->second;
+      global.pep = inserted ? row.pep : std::min(global.pep, row.pep);
+      global.decoy = global.decoy || hyp.decoy;
+      row_global.push_back(&global);
     }
     {
       std::vector<double> pep;
-      for (const auto& [key, p] : best_pep) pep.push_back(p);
+      for (const auto& [key, global] : peptidoforms) pep.push_back(global.pep);
       const auto global_q = qValuesFromPEP(pep);
       std::size_t k = 0;
-      for (auto& [key, p] : best_pep) p = global_q[k++];  // now holds the global q
+      for (auto& [key, global] : peptidoforms)
+      {
+        global.q = global_q[k++];
+        if (global.q <= q) ++(global.decoy ? summary.global_decoy_ids : summary.global_ids);
+      }
     }
-    for (const auto& [key, global_q] : best_pep)
-    {
-      if (global_q <= q) ++(decoy_keys.contains(key) ? summary.global_decoy_ids : summary.global_ids);
-    }
-    for (std::size_t i = 0; i < rows.size(); ++i) rows[i].global_q = best_pep.at(row_key[i]);
+    for (std::size_t i = 0; i < rows.size(); ++i) rows[i].global_q = row_global[i]->q;
 
     std::vector<std::string> run_names;
     for (const auto& result : results) run_names.push_back(File::stemName(result.run));
@@ -224,7 +215,6 @@ namespace OpenMS::OpenDIA::IPF
                   {"global_q", T::FLOAT}, {"posterior_run_only", T::FLOAT}, {"hypotheses", T::INT64}, {"site_ions", T::INT64},
                   {"ions_used", T::INT64}, {"site_probabilities", T::UTF8}},
                  tsv, parquet);
-    std::map<std::pair<std::string, int>, std::vector<std::pair<double, double>>> matrix;  // -> per run (pep, area)
     for (std::size_t i = 0; i < rows.size(); ++i)
     {
       const Row& row = rows[i];
@@ -237,16 +227,15 @@ namespace OpenMS::OpenDIA::IPF
         (hyp.decoy ? summary.decoy_run_ids : summary.run_ids) += 1;
         if (!hyp.decoy)
         {
-          auto& cells = matrix[row_key[i]];
+          auto& cells = row_global[i]->runs;
           cells.resize(results.size(), {2.0, 0.0});
           if (row.pep < cells[row.run].first) cells[row.run] = {row.pep, peak.area};
         }
       }
-      const auto& post = posterior(wi);
+      const auto& post = wi.posterior_xrun;
       if (!(row.pep <= options.max_report_pep)) continue;
-      const std::size_t used = &post == &wi.posterior_xrun ? wi.ions_used_xrun : evidenceCount(wi.ion_pep, options.max_ion_pep);
       std::string sites;
-      const std::string letters = residues(hyp.sequence);
+      const std::string letters = residueLetters(hyp.sequence);
       std::vector<std::vector<std::uint16_t>> all_sites;
       for (const auto& h : cls.hypotheses) all_sites.push_back(h.sites);
       const std::vector<double> post_d(post.begin(), post.end());
@@ -262,7 +251,7 @@ namespace OpenMS::OpenDIA::IPF
                   static_cast<std::int64_t>(precursor.charge), std::string(precursor.id),
                   double(peak.rt_apex), double(peak.area), double(wi.peakgroup_pep), double(post[row.hypothesis]), row.run_q, row.global_q,
                   double(wi.posterior[row.hypothesis]), std::int64_t(cls.hypotheses.size()), std::int64_t(cls.ions.size()),
-                  std::int64_t(used), sites});
+                  std::int64_t(wi.ions_used_xrun), sites});
       ++summary.rows;
     }
     out.close();
@@ -271,13 +260,11 @@ namespace OpenMS::OpenDIA::IPF
     std::vector<std::pair<std::string, T>> matrix_columns{{"peptidoform", T::UTF8}, {"charge", T::INT64}, {"global_q", T::FLOAT}};
     for (const auto& name : run_names) matrix_columns.emplace_back(name, T::FLOAT);
     TableOut mx(directory + "/peptidoform_matrix", matrix_columns, tsv, parquet);
-    for (const auto& [key, cells] : matrix)
+    for (const auto& [key, global] : peptidoforms)
     {
-      const double global_q = best_pep.at(key);
-      if (!(global_q <= q)) continue;
-      std::vector<Cell> row{std::string(key.first), static_cast<std::int64_t>(key.second), global_q};
-      for (std::size_t r = 0; r < results.size(); ++r)
-        row.push_back(r < cells.size() && cells[r].first <= 1.0 ? Cell(double(cells[r].second)) : Cell{});
+      if (global.runs.empty() || !(global.q <= q)) continue;
+      std::vector<Cell> row{std::string(key.first), static_cast<std::int64_t>(key.second), global.q};
+      for (const auto& [pep, area] : global.runs) row.push_back(pep <= 1.0 ? Cell(area) : Cell{});
       mx.append(row);
     }
     mx.close();

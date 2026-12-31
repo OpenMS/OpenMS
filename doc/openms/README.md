@@ -19,10 +19,10 @@ The documentation can be browsed online and offline.
 
 ## Browse OpenMS documentation online
 
-1. https://openms.readthedocs.io/en/develop
-2. https://openms.readthedocs.io/en/latest
+1. https://openms.readthedocs.io/en/latest
+2. https://openms.readthedocs.io/en/stable
 
-`develop` denotes the developing version of OpenMS documentation. `latest` corresponds to the OpenMS stable release
+`latest` denotes the developing version of OpenMS documentation. `stable` corresponds to the OpenMS stable release
 documentation.
 
 
@@ -30,8 +30,8 @@ documentation.
 
 1. Download latest [PDF](https://openms.readthedocs.io/_/downloads/en/latest/pdf/).
 2. Download latest [HTMLZip](https://openms.readthedocs.io/_/downloads/en/latest/htmlzip/).
-3. Download develop [PDF](https://openms.readthedocs.io/_/downloads/en/develop/pdf/).
-4. Download develop [HTMLZip](https://openms.readthedocs.io/_/downloads/en/develop/htmlzip/).
+3. Download stable [PDF](https://openms.readthedocs.io/_/downloads/en/stable/pdf/).
+4. Download stable [HTMLZip](https://openms.readthedocs.io/_/downloads/en/stable/htmlzip/).
 
 ## Build OpenMS Docs locally
 

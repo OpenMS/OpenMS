@@ -227,9 +227,35 @@ std::shared_ptr<const arrow::KeyValueMetadata> qpxFileMetadata(
   return std::make_shared<arrow::KeyValueMetadata>(std::move(keys), std::move(values));
 }
 
+namespace
+{
+  /// The numbers of a native ID made of several "key=number" terms, in order ("frame=120 scan=475 precursor=3" gives
+  /// 120, 475, 3). Empty for every other ID, and for the MS controller of Thermo files ("controllerType=0
+  /// controllerNumber=1 scan=N"): there the scan number alone names the spectrum.
+  std::vector<Int32> compositeNativeIDNumbers(const std::string& native_id)
+  {
+    if (StringUtils::hasPrefix(native_id, "controllerType=0 controllerNumber=1 ")) { return {}; }
+    std::vector<Int32> numbers;
+    for (size_t begin = 0; begin < native_id.size();)
+    {
+      const size_t end = std::min(native_id.find(' ', begin), native_id.size());
+      const size_t equals = native_id.find('=', begin);
+      if (equals == std::string::npos || equals + 1 >= end || native_id[equals + 1] == '-') { return {}; }
+      Int32 number = 0;
+      const auto [stop, error] = std::from_chars(native_id.data() + equals + 1, native_id.data() + end, number);
+      if (error != std::errc() || stop != native_id.data() + end) { return {}; }
+      numbers.push_back(number);
+      begin = end + 1;
+    }
+    if (numbers.size() < 2) { return {}; }
+    return numbers;
+  }
+}
+
 std::string qpxScanFormat(const std::string& native_id)
 {
   if (StringUtils::hasPrefix(native_id, "index=")) { return "index"; }
+  if (!compositeNativeIDNumbers(native_id).empty()) { return "nativeId"; }
   if (SpectrumNativeIDParser::isNativeID(native_id)) { return "scan"; }
   return "";
 }
@@ -537,8 +563,17 @@ std::string qpxRunFileName(const std::string& ms_run_path)
 std::vector<Int32> qpxScanComponents(const std::string& spectrum_reference)
 {
   if (spectrum_reference.empty()) { return {}; }
+  // All numbers of a composite ID: the scan number of a timsTOF spectrum repeats in every frame, and PSMs told apart
+  // only by the frame would get the same psm_id.
+  if (std::vector<Int32> numbers = compositeNativeIDNumbers(spectrum_reference); !numbers.empty()) { return numbers; }
+  const std::optional<Int32> scan = scanNumber(spectrum_reference);
+  return scan ? std::vector<Int32>{*scan} : std::vector<Int32>{};
+}
+
+std::optional<Int32> scanNumber(const std::string& spectrum_reference)
+{
   const std::string regex_str = SpectrumNativeIDParser::getRegExFromNativeID(spectrum_reference);
-  if (regex_str.empty()) { return {}; }
+  if (regex_str.empty()) { return std::nullopt; }
 
   // getRegExFromNativeID() maps every native-ID convention onto one of a handful of fixed
   // patterns, but compiling a RegularExpression parses the pattern each time -- and this runs once per
@@ -549,8 +584,8 @@ std::vector<Int32> qpxScanComponents(const std::string& spectrum_reference)
   if (entry == compiled.end()) { entry = compiled.emplace(regex_str, RegularExpression(regex_str)).first; }
 
   const Int scan = SpectrumNativeIDParser::extractScanNumber(spectrum_reference, entry->second, true);
-  if (scan < 0) { return {}; }
-  return {static_cast<Int32>(scan)};
+  if (scan < 0) { return std::nullopt; }
+  return static_cast<Int32>(scan);
 }
 
 QPXRunFileNameKeys::QPXRunFileNameKeys() :

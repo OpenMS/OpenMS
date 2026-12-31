@@ -41,7 +41,7 @@ public:
     identification list does not imply an identified peptide.
 
     @param[in] features Features to work on
-    @param[in,out] keep_matching Keeps all IDs that match the modified sequence of the best
+    @param[in] keep_matching Keeps all IDs that match the modified sequence of the best
     hit in the feature (e.g. keeps all IDs in a ConsensusMap if id'd same across multiple runs)
   **/
   static void resolve(FeatureMap& features, bool keep_matching = false);
@@ -55,7 +55,7 @@ public:
     identification list does not imply an identified peptide.
 
     @param[in] features Features to work on
-    @param[in,out] keep_matching Keeps all IDs that match the modified sequence of the best
+    @param[in] keep_matching Keeps all IDs that match the modified sequence of the best
     hit in the feature (e.g. keeps all IDs in a ConsensusMap if id'd same across multiple runs)
   **/
   static void resolve(ConsensusMap& features, bool keep_matching = false);

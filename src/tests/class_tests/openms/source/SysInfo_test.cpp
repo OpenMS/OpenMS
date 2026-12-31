@@ -13,7 +13,9 @@
 
 #include <OpenMS/SYSTEM/SysInfo.h>
 #include <OpenMS/FORMAT/MzMLFile.h>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <thread>
 #ifdef _OPENMP
   #include <omp.h>
@@ -152,6 +154,22 @@ START_SECTION(static bool ompThreadCountIsGlobal())
   #endif
 #else
   TEST_EQUAL(global, false)
+#endif
+}
+END_SECTION
+
+START_SECTION(static bool ompRuntimeIsLLVM())
+{
+#if defined(KMP_VERSION_MAJOR) // (defined by libomp's omp.h)
+  TEST_TRUE(SysInfo::ompRuntimeIsLLVM())
+#elif defined(_OPENMP) && defined(__linux__)
+  // compiled for libgomp: true only if libomp is loaded (in its place)
+  std::ifstream maps("/proc/self/maps");
+  const std::string loaded((std::istreambuf_iterator<char>(maps)), std::istreambuf_iterator<char>());
+  TEST_FALSE(loaded.empty())
+  TEST_EQUAL(SysInfo::ompRuntimeIsLLVM(), loaded.find("/libomp.so") != std::string::npos || loaded.find("/libiomp5.so") != std::string::npos)
+#else
+  TEST_FALSE(SysInfo::ompRuntimeIsLLVM())
 #endif
 }
 END_SECTION

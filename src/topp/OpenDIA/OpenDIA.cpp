@@ -40,11 +40,9 @@
 #include <iostream>
 #include <iomanip>
 #include <iterator>
-#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
-#include <thread>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -55,7 +53,6 @@ using namespace OpenMS;
 namespace
 {
   namespace Preparation = OpenMS::OpenDIA::Preparation;
-
 }
 
 /**
@@ -76,7 +73,8 @@ namespace
     <li><b>Calibrate the coordinates.</b> Identification-free calibration uses a panel of target-decoy pairs (with @p -fasta: the pairs with the
         best survey evidence) to
         estimate the retention-time mapping, fragment and precursor m/z offsets and tolerances, ion-mobility mapping when available,
-        and peak-boundary limits. The fitted values are written to a per-run calibration Parquet sidecar.</li>
+        and peak-boundary limits. If that panel fails, a spectrum-centric search of the run chooses a new panel
+        (@p -calibration:panel search uses it first, if the search pool is larger than the panel). The fitted values are written to a per-run calibration Parquet sidecar.</li>
     <li><b>Survey the run.</b> A calibrated spectrum-centric search of every target-decoy pair of the library, then a
         fragment and MS1 search around the best spectrum of each pair, scored by a survey model trained on this run
         only. The pair winners at a fixed q <= 0.01 (independent of @p -report:q) train a sequence-composition RT
@@ -120,6 +118,9 @@ namespace
   </ul>
   The same library is used for all runs in one invocation. Library and prediction caches can be supplied through
   @p -fasta_library:library_cache and @p -library:decoy_cache so that repeated analyses do not repeat expensive preparation.
+  With @p -fasta, the PeptDeep RT, CCS and MS2 predictions also go to a prediction store that all runs and studies share
+  (@p -fasta_library:prediction_store; default: the directory in @c $OPENDIA_PREDICTION_STORE, else the user cache
+  directory; @c none: no store), and only the inputs that are not in the store are predicted.
 
   <h3>Outputs</h3>
 
@@ -302,7 +303,7 @@ protected:
                           "panel if it fails)", false, true);
     setValidStrings_("calibration:panel", {"library", "search"});
     registerIntOption_("extraction:max_peaks", "<n>", 0, "Advanced: candidate peaks kept per precursor by the search, best fragment co-elution first "
-                       "(0: 10 in the run survey, 28 in the full search)", false, true);
+                       "(0: 10 in the run survey, 28 in the full search). A user-set peak count turns window pruning off", false, true);
     setMinInt_("extraction:max_peaks", 0);
     registerDoubleOption_("extraction:valley_fraction", "<fraction>", 0.5, "Advanced: in the search, two maxima stay separate candidate peaks only if the valley "
                           "between them is at most this fraction of the lower one (1 keeps every smoothed maximum)", false, true);
@@ -336,8 +337,9 @@ protected:
     registerFlag_("extraction:no_spectrum_cache", "Advanced: read the run file on every pass instead of caching its MS1/MS2 spectra once in a temporary "
                   "directory (outputs are identical either way; the cache needs about 12 bytes per peak of free disk space)", true);
     registerStringOption_("extraction:spectrum_cache_dir", "<dir>", "", "Advanced: parent directory of the temporary spectrum cache (default: out_dir); "
-                          "a fast local disk is best. The cache is removed after each run. Cross-run feature matrices also use an "
-                          "opendia_feature_spill subdirectory and need about one matrix size per run in free disk space", false, true);
+                          "a fast local disk is best. The cache is removed after each run, unless a later stage reads the same run again "
+                          "(FASTA survey to run stage, first pass to cross-run pass) and the disk has room to keep it. Cross-run feature "
+                          "matrices also use an opendia_feature_spill subdirectory and need about one matrix size per run in free disk space", false, true);
     registerIntOption_("extraction:groups", "<n>", 0, "Advanced: with the spectrum cache, extract features in this many precursor m/z groups, "
                        "each replaying only the spectra that can isolate its precursors (outputs are identical; fewer windows are held at "
                        "once). 0 = auto (16)", false, true);
@@ -370,11 +372,6 @@ protected:
     row.append(1, '\t').append(buffer, r.ptr);
   }
 
-  static bool startsWith_(const std::string& line, std::string_view prefix)
-  {
-    return line.size() >= prefix.size() && line.compare(0, prefix.size(), prefix) == 0;
-  }
-
   static std::string withoutMemory_(std::string line)
   {
     const auto memory = line.find(" rss_mb=");
@@ -382,24 +379,18 @@ protected:
     return line;
   }
 
+  /// Lines of the log at debug level 0: the main steps and the warnings.
   static bool isHighLevel_(const std::string& line)
   {
-    if (line.empty() || startsWith_(line, "WARNING:")) return true;
-    if (startsWith_(line, "FASTA survey library: predicted")) return false;
-    if (startsWith_(line, "FASTA final library:") && line.find(" pairs predicted") != std::string::npos) return false;
-    if (startsWith_(line, "Library:"))
-    {
-      return startsWith_(line, "Library: precursors") || startsWith_(line, "Library: cannot");
-    }
-    if (startsWith_(line, "Calibration:")) return startsWith_(line, "Calibration fit:");
-    if (startsWith_(line, "Candidate evidence:")) return false;
-    return startsWith_(line, "Decoy prediction:") || startsWith_(line, "Predicting decoys") || startsWith_(line, "FASTA library:") ||
-           startsWith_(line, "FASTA:") || startsWith_(line, "FASTA candidates:") || startsWith_(line, "FASTA RT:") ||
-           startsWith_(line, "FASTA 1/K0:") || startsWith_(line, "FASTA survey library:") || startsWith_(line, "FASTA final library:") ||
-           startsWith_(line, "Survey only:") || startsWith_(line, "Cross-run RT") || startsWith_(line, "Reading library") || startsWith_(line, "Run ") ||
-           startsWith_(line, "Calibration fit:") || startsWith_(line, "Search:") || startsWith_(line, "Scoring:") || startsWith_(line, "Peak maps:") || startsWith_(line, "IPF") ||
-           startsWith_(line, "QPX and reports:") || startsWith_(line, "Run complete:") || startsWith_(line, "Run summary:") ||
-           startsWith_(line, "Overall:") || startsWith_(line, "Parallel runs:");
+    if (line.empty()) return true;
+    if (line.starts_with("FASTA survey library: predicted")) return false;
+    if (line.starts_with("FASTA final library:") && line.find(" pairs predicted") != std::string::npos) return false;
+    static constexpr std::string_view PREFIXES[] = {
+      "WARNING:", "Reading library", "Library: precursors", "Library: cannot", "Decoy prediction:", "Predicting decoys",
+      "FASTA:", "FASTA library:", "FASTA candidates:", "FASTA RT:", "FASTA 1/K0:", "FASTA survey library:", "FASTA final library:",
+      "Survey only:", "Parallel runs:", "Run ", "Calibration fit:", "Search:", "Scoring:", "Peak maps:", "IPF", "Cross-run RT",
+      "QPX and reports:", "Overall:"};
+    return std::any_of(std::begin(PREFIXES), std::end(PREFIXES), [&](std::string_view prefix) { return line.starts_with(prefix); });
   }
 
   void logInfo_(const std::string& line)
@@ -704,7 +695,7 @@ protected:
       logInfo_("FASTA library: " + fasta + " instrument=" + p.instrument + " nce=" + std::to_string(p.nce) + " im=" +
                (p.predict_im ? "on" : "off") + " prefilter_pairs=" + std::to_string(fo.prefilter_pairs));
       const auto library_start = std::chrono::steady_clock::now();
-      const auto paths = OpenDIA::buildFastaLibrary(fo, inputs, options, [this](const std::string& line) { logInfo_(line); });
+      const auto paths = OpenDIA::buildFastaLibrary(fo, inputs, options, log_line);
       logInfo_("FASTA library: total seconds=" +
                std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - library_start).count()));
       if (fo.survey_only)
@@ -781,6 +772,7 @@ protected:
     std::vector<double> slot_seconds(run_count, 0.0);
     // Feature matrices of the runs that wait for the cross-run pass (by input index).
     std::vector<OpenDIA::FeatureSpill> feature_spills(run_count);
+    std::vector<OpenDIA::WindowSpill> window_spills(run_count);
     const std::string spill_dir = options.spectrum_cache_dir.empty() ? out_dir : options.spectrum_cache_dir;
     const std::string feature_spill_dir = spill_dir + "/opendia_feature_spill";
     const bool peakmaps_out = getFlag_("report:peakmaps_out");
@@ -844,11 +836,14 @@ protected:
           std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - evidence_start).count()));
       say("Run complete: " + name + " windows=" + std::to_string(result.windows.size()) + " seconds=" + std::to_string(seconds) +
           " threads=" + std::to_string(threads));
-      // Candidate diagnostics have been persisted. Retain windows for cross-run reporting. The search RTs and anchors
+      // Candidate diagnostics have been persisted. Retain only windows consumed by reporting. The search RTs and anchors
       // only serve a later pass of this run: free them.
       std::vector<float>().swap(result.features);
       std::vector<double>().swap(result.rt_correction);
       std::vector<std::pair<std::string, double>>().swap(result.anchors);
+      // The IPF indices into the windows change with the windows (the peptidoform report reads the peaks through them).
+      OpenDIA::compactWindows(result);
+      OpenDIA::compactWindows(result.superseded);
     };
     // One job of a run pool (the first passes, then the cross-run pass): the log block of the job (see above) around
     // @p work(r, threads, say), which returns the job's seconds. @p title(r) heads the block.
@@ -953,6 +948,16 @@ protected:
         // does not hold them.
         else
         {
+          // result.superseded is empty here: only the cross-run pass fills it.
+          if (window_spills[r].write(spill_dir, name, result.windows, ".windows"))
+          {
+            // No change to the IPF indices: read() restores every window at its earlier position before the cross-run
+            // pass, and nothing reads the IPF indices before that.
+            OpenDIA::compactWindows(result.windows);
+            say("Windows: " + std::to_string(window_spills[r].bytes()) + " bytes written");
+          }
+          else
+            say("Windows: kept in memory (" + window_spills[r].reason() + ")");
           if (feature_spills[r].write(spill_dir, name, result.features))
           {
             std::ostringstream size;
@@ -1014,19 +1019,24 @@ protected:
       for (const std::size_t r : analyzed_index) cross_sizes.push_back(sizes[r]);
       // A cross-run result replaces the earlier result of its run: it keeps no memory beyond what is already held.
       run_memory.kept_kb = 0.0;
-      std::uintmax_t largest_spill = 0;
+      std::uintmax_t largest_spill = 0, largest_windows = 0;
       for (const auto& spill : feature_spills) largest_spill = std::max(largest_spill, spill.bytes());
-      // Cross-run holds the read-back old matrix and builds the merged matrix while the new matrix exists.
-      run_memory.transient_kb += 2.0 * static_cast<double>(largest_spill) / 1024.0;
+      // Windows that stayed in memory are already outside the available memory: count only those on disk.
+      for (const auto& spill : window_spills)
+        if (spill.spilled()) largest_windows = std::max(largest_windows, spill.bytes());
+      // Cross-run holds the read-back old matrix and windows, and builds the merged matrix while the new matrix exists.
+      const double per_run = 2.0 * static_cast<double>(largest_spill) + static_cast<double>(largest_windows);
+      run_memory.transient_kb += per_run / 1024.0;
       {
         std::ostringstream adjustment;
-        adjustment << std::fixed << std::setprecision(1) << 2.0 * largest_spill / 1e9;
-        logInfo_("Cross-run memory: + " + adjustment.str() + " GB per run for the feature matrices");
+        adjustment << std::fixed << std::setprecision(1) << per_run / 1e9;
+        logInfo_("Cross-run memory: + " + adjustment.str() + " GB per run for the feature matrices and the windows");
       }
+      const auto cross_header = [&](std::size_t k)
+      { return "Cross-run RT pass " + std::to_string(k + 1) + "/" + std::to_string(results.size()) + ": " +
+               file_name(analyzed_index[k]); };
       const auto cross_failures = OpenDIA::RunPool::run(cross_sizes, pool, pooled(
-        [&](std::size_t k)
-        { return "Cross-run RT pass " + std::to_string(k + 1) + "/" + std::to_string(results.size()) + ": " +
-                 std::filesystem::path(analyzed[k]).filename().string(); },
+        cross_header,
         [&](std::size_t k, int threads, const Say& say)
         {
           const std::string name = stem_(analyzed[k]);
@@ -1040,8 +1050,7 @@ protected:
                     std::to_string(bin.p50_s) + "/" + std::to_string(bin.quantile_s) + "/" + std::to_string(bin.window_s) +
                     (bin.pooled ? "p" : "");
           }
-          say("Cross-run RT pass " + std::to_string(k + 1) + "/" + std::to_string(results.size()) + ": " +
-              std::filesystem::path(analyzed[k]).filename().string() + " sources=" + std::to_string(cross.sources) +
+          say(cross_header(k) + " sources=" + std::to_string(cross.sources) +
               " rejected=" + std::to_string(cross.rejected) + " min_rho=" + std::to_string(cross.min_correlation) +
               " targets=" + std::to_string(cross.targets) + " decoys=" + std::to_string(cross.decoys) + " partners=" +
               std::to_string(cross.partners) + " map_mad_s=" + std::to_string(cross.map_mad_s) + " residual_points=" +
@@ -1054,6 +1063,7 @@ protected:
           run_options.peakmaps_path = peakmaps_out ? out_dir + "/" + name + ".xipm" : "";
           run_options.peakmaps_run_id = analyzed_index[k];
           OpenDIA::RunAnalysis analysis(library, run_options, say);
+          window_spills[analyzed_index[k]].read(results[k].windows);
           feature_spills[analyzed_index[k]].read(results[k].features);
           if (!analysis.crossRunPass(analyzed[k], results[k], cross))
             say("Cross-run RT pass " + std::to_string(k + 1) + ": skipped, the earlier result is kept");
@@ -1067,7 +1077,7 @@ protected:
       {
         // crossRunPass keeps the earlier result when its data fail (RunDataError), so a run cannot get here with an
         // incomplete result. Stop rather than report one.
-        writeLogError_("Cross-run RT pass failed for " + std::filesystem::path(analyzed[cross_failures.front().run]).filename().string() +
+        writeLogError_("Cross-run RT pass failed for " + file_name(analyzed_index[cross_failures.front().run]) +
                        ": " + cross_failures.front().reason);
         return UNKNOWN_ERROR;
       }
@@ -1087,7 +1097,7 @@ protected:
     const auto reports_start = std::chrono::steady_clock::now();
     OpenDIA::writeReports(out_dir, library, results, quantification, genes, reporting, getStringOption_("report:output_format"));
     if (options.ipf.enabled)
-      OpenDIA::IPF::writePeptidoforms(out_dir, library, results, options.ipf, q_cut, getStringOption_("report:output_format"), [this](const std::string& line) { logInfo_(line); });
+      OpenDIA::IPF::writePeptidoforms(out_dir, library, results, options.ipf, q_cut, getStringOption_("report:output_format"), log_line);
     logInfo_("QPX and reports: seconds=" + since(reporting_start) + " quantify_s=" + quantify_seconds + " qpx_s=" + qpx_seconds +
              " reports_s=" + since(reports_start));
 
@@ -1144,7 +1154,7 @@ protected:
     for (std::size_t r = 0; r < results.size(); ++r)
     {
       run_total_seconds += run_seconds[r];
-      logInfo_("Run " + from_path(to_path(analyzed[r]).filename()) + " precursors=" + std::to_string(countRunPrecursors(r, results[r])) +
+      logInfo_("Run " + file_name(analyzed_index[r]) + " precursors=" + std::to_string(countRunPrecursors(r, results[r])) +
                " peptides=" + std::to_string(countEntities(quantification.peptides, r, reporting.peptide_fdr, false)) +
                " proteins=" + std::to_string(countEntities(quantification.protein_groups, r, reporting.protein_fdr, false)) +
                " seconds=" + std::to_string(run_seconds[r]));

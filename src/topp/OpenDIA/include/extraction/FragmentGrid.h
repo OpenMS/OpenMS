@@ -74,9 +74,8 @@ namespace OpenMS::OpenDIA
     */
     static std::array<float, DEFICIT> deficit(const Values& core_area, const Values& library, const Flags& search, double noise);
 
-    /// Median of the nonzero central areas of library fragments over all windows (1 if there are none).
-    static double noiseLevel(const std::vector<InterferenceResolver::Window>& windows, const std::vector<InterferenceResolver::Precursor>& precursors);
-    /// noiseLevel() of the values it collects (consumed): the same median for the same values in any order.
+    /// The run's noise floor: median of @p values, the nonzero central areas of library fragments over all windows (1 if
+    /// there are none). Reorders @p values.
     static double noiseLevel(std::vector<double>& values);
   };
 
@@ -151,7 +150,6 @@ namespace OpenMS::OpenDIA
               upper bound is above m/z (nested windows included); else -1.
     */
     static std::vector<std::int32_t> isolationIndices(const std::vector<std::pair<double, double>>& windows, const std::vector<double>& mz);
-    std::size_t isolationWindowCount() const { return lanes_.size(); }
     /// Largest number of grids held at once.
     std::size_t peakOpenGrids() const { return peak_open_; }
     /// Worker threads for the per-spectrum fragment sums (results do not depend on it). Default 1.

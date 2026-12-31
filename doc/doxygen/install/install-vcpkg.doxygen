@@ -171,7 +171,7 @@
     -DWITH_ONNX=ON -DWITH_WNETALIGN=ON -DUSE_EXTERNAL_ISOSPEC=ON
     \endcode
 
-    See @ref install_linux or other operating system build docs for the full
+    See @ref install_vcpkg_cmake_flags above for the full
     list of `WITH_*`/`USE_EXTERNAL_*` build flags and what each optional feature does.
 
     The set of dependencies and their versions or features are declared in the manifest file [vcpkg.json](https://github.com/OpenMS/OpenMS/blob/develop/vcpkg.json) at the root of the repository, and an overlay settings are declared in [vcpkg-configuration.json](https://github.com/OpenMS/OpenMS/blob/develop/vcpkg-configuration.json). For a general introduction to vcpkg and manifest mode, see the [vcpkg documentation](https://learn.microsoft.com/en-us/vcpkg/concepts/manifest-mode).

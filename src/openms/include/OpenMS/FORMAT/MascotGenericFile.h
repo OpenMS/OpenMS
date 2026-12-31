@@ -143,6 +143,21 @@ protected:
     void writeMSExperiment_(std::ostream& os, const std::string& filename, const PeakMap& experiment);
 
     /**
+      @brief reads the charges of a CHARGE line of a spectrum block
+
+      The sign may stand after the charge (Mascot's notation) or before it, and a charge without a sign is positive.
+      Several charges are separated by commas, spaces or "and" (e.g. "CHARGE=2+ and 3+").
+
+      @param[in] line The whole line, including "CHARGE="
+      @param[in] line_number Its number in the file, for the error message
+
+      @return the charges in the order of the line, each once; at least one
+
+      @throws Exception::ParseError if the line holds no charge, or anything else
+    */
+    static std::vector<Int> parseCharges_(const std::string& line, Size line_number);
+
+    /**
       @brief reads the next spectrum block (the section between 'BEGIN IONS' and 'END IONS') of a MGF file into @p spectrum
 
       @p spectrum is reset before the block is parsed, so no field of a previously read block carries over.
@@ -253,9 +268,10 @@ protected:
             }
             else if (StringUtils::hasPrefix(line, "CHARGE"))
             {
-              std::string tmp = StringUtils::substr(line, 7);
-              StringUtils::remove(tmp, '+');
-              spectrum.getPrecursors()[0].setCharge(StringUtils::toInt32(tmp));
+              const std::vector<Int> charges = parseCharges_(line, line_number);
+              // several charges (e.g. "2+ and 3+"): the charge is not known, any of them is possible
+              if (charges.size() == 1) { spectrum.getPrecursors()[0].setCharge(charges[0]); }
+              else { spectrum.getPrecursors()[0].setPossibleChargeStates(charges); }
             }
             else if (StringUtils::hasPrefix(line, "RTINSECONDS"))
             {

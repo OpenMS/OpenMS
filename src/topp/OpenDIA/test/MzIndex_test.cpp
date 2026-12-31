@@ -6,6 +6,8 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 
+#include "TestHelpers.h"
+
 #include <extraction/MzIndex.h>
 
 #include <cstdint>
@@ -17,10 +19,7 @@ using namespace OpenMS;
 
 namespace
 {
-  void require(bool value, const char* message)
-  {
-    if (!value) throw std::runtime_error(message);
-  }
+  using OpenMS::OpenDIA::Test::require;
 
   void check(const MSSpectrum& s, const OpenDIA::SpectrumMzIndex& index, double mz)
   {

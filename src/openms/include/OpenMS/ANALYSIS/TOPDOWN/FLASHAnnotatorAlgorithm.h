@@ -213,9 +213,9 @@ public:
 
     The averagine table is computed at the first call, up to the heaviest fragment (at most max_mass), and extended only
     if a later call needs heavier fragments.
-    @param spectra spectra referred to by PrSM::spectrum_index
-    @param prsms the PrSMs
-    @param results one result per PrSM, in the same order
+    @param[in] spectra spectra referred to by PrSM::spectrum_index
+    @param[in] prsms the PrSMs
+    @param[out] results one result per PrSM, in the same order
   */
   void annotate(const std::vector<PeakArrays>& spectra, const std::vector<PrSM>& prsms, std::vector<Result>& results);
 

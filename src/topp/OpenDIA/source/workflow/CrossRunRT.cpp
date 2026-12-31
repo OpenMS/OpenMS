@@ -7,6 +7,8 @@
 // --------------------------------------------------------------------------
 
 #include <workflow/CrossRunRT.h>
+#include <common/CompetitionQ.h>
+#include <common/Median.h>
 
 #include <algorithm>
 #include <cmath>
@@ -21,16 +23,8 @@ namespace OpenMS::OpenDIA
     constexpr double NaN = std::numeric_limits<double>::quiet_NaN();
     constexpr float NaN32 = std::numeric_limits<float>::quiet_NaN();
 
-    /// Quantile @p f of sorted @p v with linear interpolation (numpy's default). NaN for an empty @p v.
-    double sortedQuantile(const std::vector<double>& v, double f)
-    {
-      if (v.empty()) return NaN;
-      const double pos = f * static_cast<double>(v.size() - 1);
-      const std::size_t lo = static_cast<std::size_t>(pos), hi = std::min(lo + 1, v.size() - 1);
-      return v[lo] + (pos - static_cast<double>(lo)) * (v[hi] - v[lo]);
-    }
-
-    double median(std::vector<double> v)
+    /// Median as the 0.5 quantile: NaN if empty, and rounded differently from median() for an even count.
+    double quantileMedian(std::vector<double> v)
     {
       std::sort(v.begin(), v.end());
       return sortedQuantile(v, 0.5);
@@ -216,7 +210,7 @@ namespace OpenMS::OpenDIA
         if (std::isfinite(predicted)) residual.push_back(std::fabs(y - predicted));
       }
       if (residual.empty()) continue;
-      const double mad = 1.4826 * median(std::move(residual));
+      const double mad = 1.4826 * quantileMedian(std::move(residual));
       const double weight = 1.0 / std::pow(std::max(mad, 0.1), 2.0);
       mads.push_back(mad);
       ++out.sources;
@@ -227,7 +221,7 @@ namespace OpenMS::OpenDIA
       }
     }
     if (mapped.empty()) return out;
-    out.map_mad_s = median(mads);
+    out.map_mad_s = quantileMedian(mads);
 
     // Own centres: weighted median of the mapped values per precursor; the number of sources sets the window bin.
     std::sort(mapped.begin(), mapped.end());
@@ -285,7 +279,7 @@ namespace OpenMS::OpenDIA
     }
     out.residual_points = all.size();
     std::sort(all.begin(), all.end());
-    out.fwhm_s = fwhm.empty() ? 0.0 : median(std::move(fwhm));
+    out.fwhm_s = fwhm.empty() ? 0.0 : quantileMedian(std::move(fwhm));
     if (all.size() < options_.min_shared)
     {
       // Too few precursors to size the window: no centres for this run.
@@ -363,14 +357,8 @@ namespace OpenMS::OpenDIA
       if (better(a.first, b.first) != better(b.first, a.first)) return better(a.first, b.first);
       return lib.precursors[windows[a.first].precursor].decoy > lib.precursors[windows[b.first].precursor].decoy;
     });
-    std::vector<double> subset_q(winners.size());
-    double targets = 0.0, decoys = 0.0;
-    for (std::size_t i = 0; i < winners.size(); ++i)
-    {
-      (lib.precursors[windows[winners[i].first].precursor].decoy ? decoys : targets) += 1.0;
-      subset_q[i] = std::min(1.0, (decoys + 1.0) / std::max(targets, 1.0));
-    }
-    for (std::size_t i = subset_q.size(); i-- > 1;) subset_q[i - 1] = std::min(subset_q[i - 1], subset_q[i]);
+    const auto subset_q = competitionQ(winners.size(), [&](std::size_t i)
+                                       { return lib.precursors[windows[winners[i].first].precursor].decoy; });
     // Per transferred target: its pair's subset q (1 when the decoy won).
     std::vector<double> floor_q(np, 0.0);
     std::size_t passed = 0;

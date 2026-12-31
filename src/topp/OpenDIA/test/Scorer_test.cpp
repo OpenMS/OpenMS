@@ -6,6 +6,8 @@
 // $Authors: Justin Sing $
 // --------------------------------------------------------------------------
 
+#include "TestHelpers.h"
+
 #include <scoring/Scorer.h>
 
 #include <algorithm>
@@ -19,15 +21,8 @@ using namespace OpenMS::OpenDIA;
 
 namespace
 {
-  int failures = 0;
-  void check(bool ok, const std::string& what)
-  {
-    if (!ok)
-    {
-      ++failures;
-      std::cerr << "FAIL: " << what << '\n';
-    }
-  }
+  using OpenMS::OpenDIA::Test::check;
+  using OpenMS::OpenDIA::Test::failures;
 
   /// Synthetic population: `pairs` target-decoy pairs, `windows` windows per precursor, 3 folds. Targets have one true
   /// window (feature mean shift `effect` in the first two columns) if `present`; all other windows are noise.
@@ -66,6 +61,10 @@ namespace
 
 int main()
 {
+  // 0. The published FNV-1a 64 values: validation split, seeds and IPF folds depend on them.
+  check(CrossFitScorer::fnv1a("") == 0xcbf29ce484222325ULL && CrossFitScorer::fnv1a("a") == 0xaf63dc4c8601ec8cULL &&
+        CrossFitScorer::fnv1a("foobar") == 0x85944171f73967e8ULL, "FNV-1a 64 reference values");
+
   // 1. Gradient of the readout objective against central finite differences.
   {
     WhitenedNetwork net(5, 7, 3, 11);

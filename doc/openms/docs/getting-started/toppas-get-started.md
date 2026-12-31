@@ -17,4 +17,4 @@ TOPPAS is part of the graphical tools of OpenMS, which are developed in
 [OpenMS-TOPP-GUI](https://github.com/OpenMS/OpenMS-TOPP-GUI) and installed on top of OpenMS
 (see [Installation](/about/installation.rst)).
 
-See the [TOPPAS tutorial](https://archive.openms.de/openms/Documentation/release/latest/html-gui/TOPPAS_tutorial.html) for more details.
+See the [TOPPAS tutorial](https://archive.openms.de/openms/Documentation/nightly/latest/html-gui/TOPPAS_tutorial.html) for more details.

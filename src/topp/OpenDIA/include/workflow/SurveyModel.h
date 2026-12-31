@@ -40,8 +40,11 @@ namespace OpenMS::OpenDIA::SurveyModel
   std::vector<float> stage2Features(const AnalysisLibrary& lib, std::uint32_t pi, const SearchPeak& s1, const SearchCandidate& s2,
                                     double rt_tolerance_s, double pair_mass);
 
+  /// Neutral mass of the target precursor of each of the @p pairs pairs, 0 without one. @p pair_of: pair of each library precursor.
+  std::vector<double> pairMasses(const AnalysisLibrary& lib, const std::vector<std::size_t>& pair_of, std::size_t pairs);
+
   /// Logistic regression by Newton steps (L2 @p l2 on the slopes): b[0] intercept, b[1..d] slopes. @p x is n x d (row
-  /// major), @p y is 0 or 1. The same result for the same thread count.
+  /// major), @p y is 0 or 1. The result does not depend on the thread count.
   std::vector<double> fitLogistic(const std::vector<double>& x, const std::vector<double>& y, std::size_t d, double l2 = 1e-3, int steps = 25);
 
   /// Pair q-values of the pair competition: winner max(target, decoy), the target wins only above the decoy. q is the
@@ -53,7 +56,9 @@ namespace OpenMS::OpenDIA::SurveyModel
     STAGE2_FEATURES features in @p x. @p s1 is the stage-1 score of each row. 2 rounds starting from the stage-1
     score: positives are targets at pair q <= 1 % (their best row), negatives decoys (best row, at most
     max(3 x positives, 200,000), fixed seed), 3 folds by pair, each fold scored by the model of the other two.
-    Returns the best probability per precursor (0 without rows).
+    Returns the best probability per precursor (0 without rows). A round in which a fold has no positives or no negatives
+    is skipped and ends the learning: the scores of the round before (stage 1 before the first round) are kept.
+    @p row_score: if not null, gets the final score of each row.
   */
   std::vector<double> learnedSurvey(const AnalysisLibrary& lib, const std::vector<std::size_t>& pair_of, std::size_t pairs,
                                     const std::vector<std::uint32_t>& precursor, const std::vector<float>& x, const std::vector<float>& s1,

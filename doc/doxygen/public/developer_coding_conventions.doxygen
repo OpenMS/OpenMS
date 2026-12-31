@@ -394,7 +394,7 @@
 
   @section how_to_expose_classes_and_methods_to_python How to expose classes and methods to python
 
-  C++ classes and their methods can be exposed to python via pyOpenMS. If you are interested in exposing your algorithms to python, view the <a href="https://pyopenms.readthedocs.io/en/latest/wrap_classes.html">pyopenms documentation</a> for the coding conventions and examples.
+  C++ classes and their methods can be exposed to python via pyOpenMS. If you are interested in exposing your algorithms to python, view the <a href="https://pyopenms.readthedocs.io/en/latest/community/wrapping_workflows_new_classes.html">pyopenms documentation</a> for the coding conventions and examples.
 
   @section documentation Documentation
 
@@ -451,8 +451,8 @@
 
         A normal member taking two arguments and returning an integer value.
         The parameter @p dummy_a is an integer.
-        @param dummy_a An integer argument.
-        @param dummy_s A constant character pointer.
+        @param[in] dummy_a An integer argument.
+        @param[in] dummy_s A constant character pointer.
         @see Test()
         @return The dummy results.
       */

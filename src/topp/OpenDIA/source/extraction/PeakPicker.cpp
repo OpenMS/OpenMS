@@ -23,6 +23,23 @@ namespace OpenMS::OpenDIA
       const double t = a > b ? std::clamp((a - level) / (a - b), 0.0, 1.0) : 0.0;
       return static_cast<double>(inner) + t * (static_cast<double>(outer) - static_cast<double>(inner));
     }
+
+    /// @p passes of a 1-2-1 filter over y[0, n) with fixed ends. @p y and @p tmp are used in turn: returns the one with
+    /// the result.
+    double* smooth(double* y, double* tmp, std::size_t n, std::size_t passes)
+    {
+      for (std::size_t pass = 0; pass < passes && n > 2; ++pass)
+      {
+        tmp[0] = y[0];
+        tmp[n - 1] = y[n - 1];
+        for (std::size_t s = 1; s + 1 < n; ++s)
+        {
+          tmp[s] = 0.25 * y[s - 1] + 0.5 * y[s] + 0.25 * y[s + 1];
+        }
+        std::swap(y, tmp);
+      }
+      return y;
+    }
   }
 
   PickedPeak pickPeakGroup(const float* data, std::size_t fragments, std::size_t points, std::size_t fragment_stride,
@@ -37,7 +54,6 @@ namespace OpenMS::OpenDIA
     // Consensus trace: plain sum of the fragments (the brightest fragments dominate, as in a TIC of the group).
     scratch.assign(2 * points, 0.0);
     double* sum = scratch.data();
-    double* tmp = scratch.data() + points;
     for (std::size_t f = 0; f < fragments; ++f)
     {
       const float* trace = data + f * fragment_stride;
@@ -46,17 +62,7 @@ namespace OpenMS::OpenDIA
         sum[s] += std::max(0.0f, trace[s * point_stride]);
       }
     }
-    for (std::size_t pass = 0; pass < options.smoothing_passes && points > 2; ++pass)
-    {
-      tmp[0] = sum[0];
-      tmp[points - 1] = sum[points - 1];
-      for (std::size_t s = 1; s + 1 < points; ++s)
-      {
-        tmp[s] = 0.25 * sum[s - 1] + 0.5 * sum[s] + 0.25 * sum[s + 1];
-      }
-      std::swap(sum, tmp);
-    }
-    const double* y = sum;
+    const double* y = smooth(sum, sum + points, points, options.smoothing_passes);
 
     hint = std::min(hint, points - 1);
     const std::size_t lo = hint > options.apex_search ? hint - options.apex_search : 0;
@@ -167,8 +173,6 @@ namespace OpenMS::OpenDIA
     // Raw consensus (sum of fragments) and its smoothed copy, which only drives maxima, valleys and boundaries.
     scratch.assign(3 * scans, 0.0);
     double* raw = scratch.data();
-    double* y = raw + scans;
-    double* tmp = y + scans;
     for (std::size_t s = 0; s < scans; ++s)
     {
       for (std::size_t k = 0; k < fragments; ++k)
@@ -176,17 +180,8 @@ namespace OpenMS::OpenDIA
         raw[s] += value(s, k);
       }
     }
-    std::copy(raw, raw + scans, y);
-    for (std::size_t pass = 0; pass < options.smoothing_passes && scans > 2; ++pass)
-    {
-      tmp[0] = y[0];
-      tmp[scans - 1] = y[scans - 1];
-      for (std::size_t s = 1; s + 1 < scans; ++s)
-      {
-        tmp[s] = 0.25 * y[s - 1] + 0.5 * y[s] + 0.25 * y[s + 1];
-      }
-      std::copy(tmp, tmp + scans, y);
-    }
+    std::copy(raw, raw + scans, raw + scans);
+    const double* y = smooth(raw + scans, raw + 2 * scans, scans, options.smoothing_passes);
 
     // Local maxima, then a left-to-right merge: a maximum joins its left neighbour while the valley between
     // them stays above valley_fraction of the lower one, so noise bumps on one elution profile do not split it.
@@ -259,21 +254,18 @@ namespace OpenMS::OpenDIA
       }
       // Half widths at half maximum in scans on each side of the raw consensus (interpolated); a side that stays
       // above half maximum to its boundary takes the boundary distance.
+      const double half = 0.5 * peak.apex_height;
+      std::size_t half_l = peak.apex, half_r = peak.apex;  // outermost scans above half maximum
+      while (half_l > left && raw[half_l - 1] > half)
       {
-        const double half = 0.5 * peak.apex_height;
-        std::size_t i = peak.apex;
-        while (i > left && raw[i - 1] > half)
-        {
-          --i;
-        }
-        peak.half_width_left = static_cast<double>(peak.apex - i) + (i > left ? (raw[i] - half) / (raw[i] - raw[i - 1]) : 0.0);
-        i = peak.apex;
-        while (i < right && raw[i + 1] > half)
-        {
-          ++i;
-        }
-        peak.half_width_right = static_cast<double>(i - peak.apex) + (i < right ? (raw[i] - half) / (raw[i] - raw[i + 1]) : 0.0);
+        --half_l;
       }
+      while (half_r < right && raw[half_r + 1] > half)
+      {
+        ++half_r;
+      }
+      peak.half_width_left = static_cast<double>(peak.apex - half_l) + (half_l > left ? (raw[half_l] - half) / (raw[half_l] - raw[half_l - 1]) : 0.0);
+      peak.half_width_right = static_cast<double>(half_r - peak.apex) + (half_r < right ? (raw[half_r] - half) / (raw[half_r] - raw[half_r + 1]) : 0.0);
       if (options.boundary_half_widths > 0.0)
       {
         // At least half a scan per side, so a one-scan-wide side still keeps its neighbour scan. The cap sets the
@@ -296,20 +288,11 @@ namespace OpenMS::OpenDIA
         peak.signal_scans += raw[s] > 0.0;
       }
 
-      // FWHM of the raw consensus; a side that stays above half maximum ends at the peak boundary.
-      const double half = 0.5 * peak.apex_height;
-      std::size_t i = peak.apex;
-      while (i > left && raw[i - 1] > half)
-      {
-        --i;
-      }
-      const double half_left = i > left ? rts[i - 1] + (half - raw[i - 1]) * (rts[i] - rts[i - 1]) / (raw[i] - raw[i - 1]) : rts[left];
-      i = peak.apex;
-      while (i < right && raw[i + 1] > half)
-      {
-        ++i;
-      }
-      const double half_right = i < right ? rts[i] + (raw[i] - half) * (rts[i + 1] - rts[i]) / (raw[i] - raw[i + 1]) : rts[right];
+      // FWHM of the raw consensus; a side that stays above half maximum ends at the (capped) peak boundary.
+      half_l = std::max(half_l, left);
+      half_r = std::min(half_r, right);
+      const double half_left = half_l > left ? rts[half_l - 1] + (half - raw[half_l - 1]) * (rts[half_l] - rts[half_l - 1]) / (raw[half_l] - raw[half_l - 1]) : rts[left];
+      const double half_right = half_r < right ? rts[half_r] + (raw[half_r] - half) * (rts[half_r + 1] - rts[half_r]) / (raw[half_r] - raw[half_r + 1]) : rts[right];
       peak.fwhm = half_right - half_left;
 
       // Co-elution over the uncapped elution region, widened to at least correlation_half_window scans on each side

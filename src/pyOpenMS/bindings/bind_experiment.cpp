@@ -318,7 +318,7 @@ namespace
         },
         "i"_a,
         "getSpectrum(i): a copy of spectrum i. Raises IndexError unless 0 <= i < len(exp).\n\n"
-        "getSpectrum(*, x, y): a copy of the spectrum at pixel (x, y), or None for a cell inside the raster where nothing was "
+        "``getSpectrum(*, x, y)``: a copy of the spectrum at pixel (x, y), or None for a cell inside the raster where nothing was "
         "acquired. Raises IndexError for a pixel outside the raster, also for a negative coordinate, and RuntimeError if the "
         "pixel's spectrum index is not below the number of spectra. x and y are keyword-only.")
       .def(
@@ -1144,7 +1144,7 @@ experiment's raster. An unstamped region is not checked.)doc")
           "__deepcopy__", [](const OpenMS::MSImagingRegion& self, nb::dict) { return OpenMS::MSImagingRegion(self); }, "memo"_a)
         .def_static("rectangle", &OpenMS::MSImagingRegion::rectangle, "id"_a, "name"_a, nb::kw_only(), "min_x"_a, "min_y"_a, "max_x"_a,
                     "max_y"_a, "stamp"_a = nb::none(),
-                    "rectangle(id, name, *, min_x, min_y, max_x, max_y, stamp=None): a rectangular region over the inclusive bounding "
+                    "``rectangle(id, name, *, min_x, min_y, max_x, max_y, stamp=None)``: a rectangular region over the inclusive bounding "
                     "box [min_x, max_x] x [min_y, max_y] in raster coordinates. The bounds and stamp are keyword-only. stamp is the "
                     "RasterStamp of the raster the region is made for, or None. Raises RuntimeError if max < min on an axis.")
         .def_static(
@@ -1166,7 +1166,7 @@ experiment's raster. An unstamped region is not checked.)doc")
           "id"_a, "name"_a, "mask"_a, nb::kw_only(), "origin_x"_a, "origin_y"_a, "stamp"_a = nb::none(),
           nb::sig("def fromMask(id: int, name: str, mask: numpy.typing.NDArray[numpy.bool_], *, origin_x: int, origin_y: int, "
                   "stamp: pyopenms._pyopenms_experiment.RasterStamp | None = None) -> pyopenms._pyopenms_experiment.MSImagingRegion"),
-          "fromMask(id, name, mask, *, origin_x, origin_y, stamp=None): a mask region over a bounding box whose cell (0, 0) is "
+          "``fromMask(id, name, mask, *, origin_x, origin_y, stamp=None)``: a mask region over a bounding box whose cell (0, 0) is "
           "(origin_x, origin_y) in raster coordinates. mask is a two-dimensional NumPy bool array of shape (height, width). "
           "Read-only arrays, such as IonImage.mask_view(), are accepted; the mask is copied. Everything after mask is "
           "keyword-only. stamp is the RasterStamp of the raster the region is made for, or None. Raises TypeError for a mask "
@@ -1558,7 +1558,7 @@ MSSpectrum.sortByPosition() first.
       },
       "i"_a, "spectrum"_a,
       "setSpectrum(i, spectrum) replaces spectrum i; IndexError unless 0 <= i < len(exp).\n\n"
-      "setSpectrum(spectrum, *, x, y) replaces the spectrum at pixel (x, y); IndexError for a pixel outside the raster (also "
+      "``setSpectrum(spectrum, *, x, y)`` replaces the spectrum at pixel (x, y); IndexError for a pixel outside the raster (also "
       "for a negative coordinate), ValueError for a pixel where nothing was acquired, RuntimeError if the pixel's spectrum index "
       "is not below the number of spectra. x and y are keyword-only.\n\n"
       "Both write the pixel's file coordinates onto the new spectrum and store a copy sorted by m/z, as exp[i] = spectrum does, "
@@ -1577,7 +1577,7 @@ MSSpectrum.sortByPosition() first.
         return self.getMSExperiment()[checkedIndex(i, self.getNrSpectra()).value()];
       }, nb::rv_policy::reference_internal, "i"_a,
       "spectrum_view(i): a live view of spectrum i; IndexError unless 0 <= i < len(exp) (a negative i is not counted from the "
-      "end). spectrum_view(*, x, y): a live view of the spectrum at pixel (x, y), or None for a cell inside the raster where "
+      "end). ``spectrum_view(*, x, y)``: a live view of the spectrum at pixel (x, y), or None for a cell inside the raster where "
       "nothing was acquired; IndexError for a pixel outside the raster (also for a negative coordinate), RuntimeError if the "
       "pixel's spectrum index is not below the number of spectra (after spectra were removed through experiment_view()). The "
       "view aliases this object's "
