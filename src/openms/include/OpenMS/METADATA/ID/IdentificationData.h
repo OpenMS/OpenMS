@@ -454,6 +454,9 @@ public:
     std::vector<std::optional<double>> getScores(const Match& match) const;
     std::vector<std::optional<double>> getScores(MatchId match) const;
     void setScore(MatchId match, ScoreId score, std::optional<double> value);
+    /// Set one score of every match to what @p value returns for it (std::nullopt: no value). Evaluates all values before
+    /// committing, like filterMatches(), and needs no lookup by match ID, unlike setScore() for each match.
+    void setScores(ScoreId score, const std::function<std::optional<double>(const Match&)>& value);
     void setSelectedMatch(QueryId query, std::optional<MatchId> selected);
     void replaceObservation(QueryId query, const Observation& observation);
     /// Payload-only edits preserve scores and may not change molecular/ion identity.
