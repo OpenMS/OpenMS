@@ -37,6 +37,7 @@
 #include <chrono>
 #include <cmath>
 #include <exception>
+#include <future>
 #include <map>
 #include <numeric>
 #include <optional>
@@ -810,7 +811,7 @@ namespace OpenMS::OpenDIA::Preparation
       std::vector<std::size_t> todo;
       for (std::size_t k = 0; k < candidates.pairs(); ++k)
         if (!is_panel[k]) todo.push_back(k);
-      for (std::size_t begin = 0; begin < todo.size(); begin += CHUNK)
+      auto make_chunk = [&](std::size_t begin)
       {
         const std::size_t end = std::min(todo.size(), begin + CHUNK);
         std::vector<std::string> sequences;
@@ -822,14 +823,27 @@ namespace OpenMS::OpenDIA::Preparation
             sequences.push_back(candidates.peptidoforms[p.peptidoform].sequence);
             charges.push_back(p.charge);
           }
-        const auto ms2 = predictMS2(model, sequences, charges, settings);
-        // Fragments of the chunk in parallel, rows in pair order.
-        std::vector<std::vector<FragmentIon>> chunk_ions(sequences.size());
-        parallelFor(sequences.size(), settings.threads, [&](std::size_t j)
+        // The model is not safe for concurrent use: at most one chunk is predicted at a time.
+        return std::async(std::launch::async, [&model, sequences = std::move(sequences), charges = std::move(charges), &settings, &fragments, count]
         {
-          chunk_ions[j] = predictedFragments(IonLadder(AASequence::fromString(sequences[j])), charges[j], ms2[j], fragments.min_mz,
-                                             fragments.max_mz, count);
+          const auto ms2 = predictMS2(model, sequences, charges, settings);
+          std::vector<std::vector<FragmentIon>> ions(sequences.size());
+          parallelFor(sequences.size(), settings.threads, [&](std::size_t j)
+          {
+            ions[j] = predictedFragments(IonLadder(AASequence::fromString(sequences[j])), charges[j], ms2[j], fragments.min_mz,
+                                         fragments.max_mz, count);
+          });
+          return ions;
         });
+      };
+      // The writers are serial (rows in pair order): chunk N is written while chunk N + 1 is predicted.
+      std::future<std::vector<std::vector<FragmentIon>>> next;
+      if (!todo.empty()) next = make_chunk(0);
+      for (std::size_t begin = 0; begin < todo.size(); begin += CHUNK)
+      {
+        const std::size_t end = std::min(todo.size(), begin + CHUNK);
+        const auto chunk_ions = next.get();
+        if (end < todo.size()) next = make_chunk(end);
         for (std::size_t i = begin; i < end; ++i)
         {
           const std::size_t k = todo[i];
