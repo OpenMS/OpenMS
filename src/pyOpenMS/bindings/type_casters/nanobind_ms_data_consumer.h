@@ -174,7 +174,7 @@ public:
             py_consumer_.attr("consumeSpectrum")(arg.handle());
             arg.restore();
         } catch (nb::python_error&) {
-            callback_error_ = std::current_exception();
+            if (!callback_error_) { callback_error_ = std::current_exception(); }
             throw std::runtime_error("Python callback consumeSpectrum raised an exception");
         }
     }
@@ -188,7 +188,7 @@ public:
             py_consumer_.attr("consumeChromatogram")(arg.handle());
             arg.restore();
         } catch (nb::python_error&) {
-            callback_error_ = std::current_exception();
+            if (!callback_error_) { callback_error_ = std::current_exception(); }
             throw std::runtime_error("Python callback consumeChromatogram raised an exception");
         }
     }
@@ -198,7 +198,7 @@ public:
         try {
             py_consumer_.attr("setExpectedSize")(expectedSpectra, expectedChromatograms);
         } catch (nb::python_error&) {
-            callback_error_ = std::current_exception();
+            if (!callback_error_) { callback_error_ = std::current_exception(); }
             throw std::runtime_error("Python callback setExpectedSize raised an exception");
         }
     }
@@ -208,7 +208,7 @@ public:
         try {
             py_consumer_.attr("setExperimentalSettings")(nb::cast(exp, nb::rv_policy::copy));
         } catch (nb::python_error&) {
-            callback_error_ = std::current_exception();
+            if (!callback_error_) { callback_error_ = std::current_exception(); }
             throw std::runtime_error("Python callback setExperimentalSettings raised an exception");
         }
     }
