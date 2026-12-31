@@ -12,6 +12,7 @@
 
 #include <OpenMS/FORMAT/MSPFile.h>
 #include <OpenMS/FORMAT/FileTypes.h>
+#include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/KERNEL/StandardTypes.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
@@ -178,6 +179,59 @@ START_SECTION(void store(const std::string& filename, const AnnotatedMSRun& anno
 	TEST_EQUAL(ids[3].getHits().begin()->getCharge(), 2)
 	TEST_EQUAL(ids[4].getHits().begin()->getCharge(), 3)
 	
+END_SECTION
+
+START_SECTION([EXTRA] store/load: modified peptides keep residue and terminal modifications)
+{
+  std::vector<std::string> sequences = {
+    "PEPTM(Oxidation)IDEK",
+    "PEPTIDEK.(Amidated)",
+    "M(Oxidation)PEPTIDEK",
+    "PEPTIDEC(Carbamidomethyl)"
+  };
+
+  AnnotatedMSRun run;
+  MSExperiment exp;
+  PeptideIdentificationList ids;
+  for (Size i = 0; i < sequences.size(); ++i)
+  {
+    MSSpectrum spec;
+    spec.setRT(1.0 + i);
+    Peak1D peak;
+    peak.setMZ(100.0);
+    peak.setIntensity(1.0);
+    spec.push_back(peak);
+    exp.addSpectrum(spec);
+
+    PeptideIdentification pid;
+    pid.setRT(1.0 + i);
+    pid.setMZ(100.0);
+    pid.setScoreType("score");
+    PeptideHit hit;
+    hit.setSequence(AASequence::fromString(sequences[i]));
+    hit.setCharge(2);
+    hit.setScore(1.0);
+    pid.setHits(std::vector<PeptideHit>{hit});
+    ids.push_back(pid);
+  }
+  run.setMSExperiment(exp);
+  run.setPeptideIdentifications(ids);
+
+  MSPFile msp_file;
+  std::string filename;
+  NEW_TMP_FILE(filename);
+  msp_file.store(filename, run);
+
+  AnnotatedMSRun loaded;
+  msp_file.load(filename, loaded);
+  const PeptideIdentificationList& loaded_ids = loaded.getPeptideIdentifications();
+  TEST_EQUAL(loaded_ids.size(), sequences.size())
+  for (Size i = 0; i < sequences.size(); ++i)
+  {
+    TEST_EQUAL(loaded_ids[i].getHits().size(), 1)
+    TEST_STRING_EQUAL(loaded_ids[i].getHits()[0].getSequence().toString(), sequences[i])
+  }
+}
 END_SECTION
 
 /////////////////////////////////////////////////////////////

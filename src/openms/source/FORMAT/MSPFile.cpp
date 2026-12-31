@@ -205,7 +205,7 @@ namespace OpenMS
                 {
                   peptide.setNTerminalModification(mod_name);
                 }
-                catch (Exception::ElementNotFound& /*e*/)
+                catch (Exception::InvalidValue& /*e*/)
                 {
                   peptide.setModification(position, mod_name);
                 }
@@ -217,7 +217,7 @@ namespace OpenMS
                 {
                   peptide.setCTerminalModification(mod_name);
                 }
-                catch (Exception::ElementNotFound& /*e*/)
+                catch (Exception::InvalidValue& /*e*/)
                 {
                   peptide.setModification(position, mod_name);
                 }
@@ -412,6 +412,14 @@ namespace OpenMS
           std::string mod = hit.getSequence().getNTerminalModificationName();
           ++num_mods;
           std::string modification = "0," + hit.getSequence().begin()->getOneLetterCode() + "," + mod;
+          modifications.push_back(modification);
+        }
+        if (hit.getSequence().hasCTerminalModification())
+        {
+          std::string mod = hit.getSequence().getCTerminalModificationName();
+          ++num_mods;
+          Size last = hit.getSequence().size() - 1;
+          std::string modification = StringUtils::toStr(last) + "," + hit.getSequence()[last].getOneLetterCode() + "," + mod;
           modifications.push_back(modification);
         }
 
