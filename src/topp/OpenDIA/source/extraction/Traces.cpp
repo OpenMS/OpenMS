@@ -306,15 +306,27 @@ namespace OpenMS::OpenDIA
       const double half = mz * byion_ppm_ * 1e-6;
       double best = std::numeric_limits<double>::infinity();
       double best_intensity = 0.0;
-      for (auto point = mz_index_.lowerBound(mz - half); point != spectrum.end() && point->getMZ() <= mz + half; ++point)
+      auto point = mz_index_.lowerBound(mz);
+      auto consider = [&](MSSpectrum::ConstIterator candidate)
       {
-        const double distance = std::abs(point->getMZ() - mz);
+        if (candidate == spectrum.end() || candidate->getMZ() < mz - half || candidate->getMZ() > mz + half) return;
+        const double distance = std::abs(candidate->getMZ() - mz);
         if (distance < best)
         {
           best = distance;
-          best_intensity = point->getIntensity();
+          best_intensity = candidate->getIntensity();
         }
+      };
+      // The spectrum is sorted by m/z. Thus the nearest point is the last point below mz or the first point at or above
+      // it. A scan of the window keeps the first point of equal distance, so on the low side take the first of the
+      // points with that m/z, and test it before the high side.
+      if (point != spectrum.begin())
+      {
+        auto below = point - 1;
+        while (below != spectrum.begin() && (below - 1)->getMZ() == below->getMZ()) --below;
+        consider(below);
       }
+      consider(point);
       if (std::isfinite(best) && best_intensity > byion_floor_) { ++counts[t >= range[1] ? 1 : 0]; }
     }
     evidence.byion_apex_dt = static_cast<float>(dt);
