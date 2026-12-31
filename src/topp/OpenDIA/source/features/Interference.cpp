@@ -13,6 +13,7 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace OpenMS::OpenDIA
 {
@@ -57,6 +58,14 @@ namespace OpenMS::OpenDIA
       }
       return s;
     }
+
+    /// Result of sharedFragments() for one claimant precursor (see resolveWindow()).
+    struct SharedMaps
+    {
+      bool any = false;
+      std::array<std::int8_t, K> a_to_b{};
+      std::array<std::int8_t, K> b_to_a{};
+    };
 
     /**
       Shared-fragment maps of the ordered pair (a, b), as features_I.py: a_to_b[i] is the lowest slot of b within
@@ -224,7 +233,8 @@ namespace OpenMS::OpenDIA
       its default (zeros and the plain library cosine).
     */
     void resolveWindow(std::vector<Candidate>& best, const Resolver::Window& a, const Resolver::Precursor& pa, const SortedFragments& sa,
-                       const std::vector<Packed>& packed, double tol, double rt_bin_seconds, std::vector<Claim>& claims, float* o, Counts& n)
+                       const std::vector<Packed>& packed, double tol, double rt_bin_seconds,
+                       std::unordered_map<std::uint32_t, SharedMaps>& shared, std::vector<Claim>& claims, float* o, Counts& n)
     {
       claims.clear();
       std::sort(best.begin(), best.end(), [](const Candidate& x, const Candidate& y) { return x.precursor < y.precursor; });
@@ -234,8 +244,19 @@ namespace OpenMS::OpenDIA
       {
         n.pairs += b.windows;
         Claim claim;
-        if (sharedFragments(sa, packed[b.pos].fragments, tol, claim.a_to_b, claim.b_to_a))
+        // The maps depend only on the two precursors. The windows of one target precursor see mostly the same claimant
+        // precursors, so the caller keeps the maps while the target precursor stays the same.
+        auto known = shared.find(b.precursor);
+        if (known == shared.end())
         {
+          SharedMaps maps;
+          maps.any = sharedFragments(sa, packed[b.pos].fragments, tol, maps.a_to_b, maps.b_to_a);
+          known = shared.emplace(b.precursor, maps).first;
+        }
+        if (known->second.any)
+        {
+          claim.a_to_b = known->second.a_to_b;
+          claim.b_to_a = known->second.b_to_a;
           n.links += b.windows;
           claim.pos = b.pos;
           claims.push_back(claim);
@@ -556,6 +577,10 @@ namespace OpenMS::OpenDIA
           std::vector<std::uint32_t> seen_window;  ///< Windows (group positions) already counted for a, to skip repeats.
           std::vector<std::uint8_t> seen(h - g, 0);
           std::vector<Claim> claim_buffer;
+          // sharedFragments() maps of the current target precursor (see resolveWindow()). At most one entry per claimant
+          // precursor of that target: the map is cleared when the target precursor changes.
+          std::unordered_map<std::uint32_t, SharedMaps> shared;
+          std::uint32_t shared_target = UINT32_MAX;
           // Per bin, this thread's last scan start. Its windows come in rising rt_start, so a bin's start (the first entry
           // whose running-max rt_end reaches a.rt_start) usually only moves forward: a gallop from the last start replaces
           // the binary search over the whole bin. Any start it returns is the lower_bound, whatever the order. Above
@@ -613,15 +638,20 @@ namespace OpenMS::OpenDIA
               }
             }
             for (const std::uint32_t q : seen_window) seen[q] = 0;
+            if (shared_target != a.precursor)
+            {
+              shared.clear();
+              shared_target = a.precursor;
+            }
             if (plain)
             {
-              resolveWindow(red_plain.best, a, pa, sorted[a.precursor], packed, tol, rt_bin_seconds, claim_buffer,
+              resolveWindow(red_plain.best, a, pa, sorted[a.precursor], packed, tol, rt_bin_seconds, shared, claim_buffer,
                             plain->data() + static_cast<std::size_t>(ai) * Resolver::FEATURES, counts);
               red_plain.clear(local_pid);
             }
             if (filtered)
             {
-              resolveWindow(red_filtered.best, a, pa, sorted[a.precursor], packed, tol, rt_bin_seconds, claim_buffer,
+              resolveWindow(red_filtered.best, a, pa, sorted[a.precursor], packed, tol, rt_bin_seconds, shared, claim_buffer,
                             filtered->data() + static_cast<std::size_t>(ai) * Resolver::FEATURES, plain ? ignored : counts);
               red_filtered.clear(local_pid);
             }
