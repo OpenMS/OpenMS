@@ -11,6 +11,7 @@
 
 #include <OpenMS/ANALYSIS/MAPMATCHING/MapAlignmentAlgorithmTreeGuided.h>
 #include <OpenMS/FORMAT/FeatureXMLFile.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/MATH/StatisticFunctions.h>
 
 #include <algorithm>
@@ -135,12 +136,14 @@ START_SECTION((void computeTrafosByOriginalRT(std::vector<FeatureMap>& feature_m
   auto median_feature_rt_per_seq = [](const FeatureMap& fm)
   {
     std::map<std::string, std::vector<double>> rts;
-    for (const auto& feat : fm)
+    const auto ids = IdentificationDataConverter::exportMapIdentifications(fm);
+    for (Size i = 0; i < fm.size(); ++i)
     {
+      const auto& feat = fm[i];
       std::string best_seq;
       double best_distance = std::numeric_limits<double>::max();
       bool any_hit = false;
-      for (const auto& pid : feat.getPeptideIdentifications())
+      for (const auto& pid : ids.at({i}))
       {
         if (!pid.getHits().empty())
         {
@@ -190,6 +193,38 @@ START_SECTION((void computeTrafosByOriginalRT(std::vector<FeatureMap>& feature_m
     }
   }
   TEST_EQUAL(has_non_identity_shift, true);
+}
+END_SECTION
+
+START_SECTION(([EXTRA] align() of maps with different scores))
+{
+  // the same alignment as without the other score name of the second map
+  auto expected_maps = maps_orig;
+  vector<TransformationDescription> expected;
+  aligner.align(expected_maps, expected);
+  auto renamed = maps_orig;
+  auto ids = IdentificationDataConverter::exportMapIdentifications(renamed[1]);
+  for (auto& [path, peptides] : ids.features)
+    for (auto& peptide : peptides) peptide.setScoreType("another score");
+  for (auto& peptide : ids.unassigned) peptide.setScoreType("another score");
+  IdentificationDataConverter::importMapIdentifications(renamed[1], ids);
+  vector<TransformationDescription> transformations;
+  aligner.align(renamed, transformations);
+  ABORT_IF(transformations.size() != 3 || expected.size() != 3)
+  for (Size i = 0; i < 3; ++i)
+  {
+    const auto& points = transformations[i].getDataPoints();
+    const auto& expected_points = expected[i].getDataPoints();
+    TEST_EQUAL(points.empty(), false)
+    ABORT_IF(points.size() != expected_points.size())
+    for (Size j = 0; j < points.size(); ++j)
+    {
+      TEST_EQUAL(points[j].note, expected_points[j].note)
+      TEST_REAL_SIMILAR(points[j].first, expected_points[j].first)
+      TEST_REAL_SIMILAR(points[j].second, expected_points[j].second)
+    }
+    TEST_EQUAL(renamed[i].size(), maps_orig[i].size())
+  }
 }
 END_SECTION
 

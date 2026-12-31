@@ -58,7 +58,8 @@ def feature_map():
     ph.setAccession("PROT_A")
     ph.setScore(0.99)
     prot_id.setHits([ph])
-    fmap.setProteinIdentifications([prot_id])
+    ids = oms.MapPeptideIdentifications()
+    ids.proteins = [prot_id]
 
     # Feature 1 with PSM
     f1 = oms.Feature()
@@ -71,6 +72,9 @@ def feature_map():
     pep_id.setRT(100.0)
     pep_id.setMZ(500.25)
     pep_id.setIdentifier("PI_0")
+    # a score needs its type (the bundles store identification data, whose scores are named)
+    pep_id.setScoreType("q-value")
+    pep_id.setHigherScoreBetter(False)
     hit = oms.PeptideHit()
     hit.setSequence(oms.AASequence.fromString("PEPTIDE"))
     hit.setCharge(2)
@@ -81,7 +85,7 @@ def feature_map():
     pep_id.setHits([hit])
     pid_list = oms.PeptideIdentificationList()
     pid_list.append(pep_id)
-    f1.setPeptideIdentifications(pid_list)
+    ids.setFeature([0], pid_list)
     fmap.push_back(f1)
 
     # Feature 2 without PSM
@@ -91,7 +95,10 @@ def feature_map():
     f2.setIntensity(2000.0)
     f2.setCharge(3)
     fmap.push_back(f2)
+    oms.IdentificationDataConverter.importMapIdentifications(fmap, ids)
 
+    # the bundles link identifications to features by their unique IDs
+    fmap.setUniqueIds()
     return fmap
 
 
@@ -113,7 +120,8 @@ def consensus_map():
     ph.setAccession("PROT_A")
     ph.setScore(0.99)
     prot_id.setHits([ph])
-    cmap.setProteinIdentifications([prot_id])
+    ids = oms.MapPeptideIdentifications()
+    ids.proteins = [prot_id]
 
     # ConsensusFeature 1
     cf1 = oms.ConsensusFeature()
@@ -132,6 +140,9 @@ def consensus_map():
     pep_id.setRT(100.5)
     pep_id.setMZ(500.25)
     pep_id.setIdentifier("PI_0")
+    # a score needs its type (the bundles store identification data, whose scores are named)
+    pep_id.setScoreType("q-value")
+    pep_id.setHigherScoreBetter(False)
     hit = oms.PeptideHit()
     hit.setSequence(oms.AASequence.fromString("PEPTIDE"))
     hit.setCharge(2)
@@ -139,7 +150,7 @@ def consensus_map():
     pep_id.setHits([hit])
     pid_list = oms.PeptideIdentificationList()
     pid_list.append(pep_id)
-    cf1.setPeptideIdentifications(pid_list)
+    ids.setFeature([0], pid_list)
     cmap.push_back(cf1)
 
     # ConsensusFeature 2
@@ -155,7 +166,10 @@ def consensus_map():
     bf2.setRT(200.0)
     cf2.insert(0, bf2)
     cmap.push_back(cf2)
+    oms.IdentificationDataConverter.importMapIdentifications(cmap, ids)
 
+    # the bundles link identifications to features by their unique IDs
+    cmap.setUniqueIds()
     return cmap
 
 
@@ -302,7 +316,7 @@ class TestFeatureMapArrowZerocopy:
         table = featuremap_psms_to_arrow(oms.FeatureMap())
         assert table.num_rows == 0
         assert featuremap_import_psms_from_arrow(table, feature_map)
-        assert len(feature_map[0].getPeptideIdentifications()) == 1
+        assert len(oms.IdentificationDataConverter.exportMapIdentifications(feature_map).at([0])) == 1
         assert not featuremap_import_psms_from_arrow(table.drop(["feature_unique_id"]), feature_map)
 
 
@@ -375,7 +389,7 @@ class TestConsensusMapArrowZerocopy:
         table = table.select(["score_type", "consensus_feature_unique_id", "peptide_identification_index",
                               "precursor_charge", "score"])
         assert consensusmap_import_psms_from_arrow(table, consensus_map)
-        assert len(consensus_map[0].getPeptideIdentifications()) == 1
+        assert len(oms.IdentificationDataConverter.exportMapIdentifications(consensus_map).at([0])) == 1
         assert not consensusmap_import_psms_from_arrow(table.drop(["consensus_feature_unique_id"]), consensus_map)
         assert not consensusmap_import_psms_from_arrow(table.drop(["score"]), consensus_map)
 

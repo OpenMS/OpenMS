@@ -401,10 +401,7 @@ namespace OpenMS
           const auto value = score(*best);
           empty = false;
           if (score_cutoff_ && (definition.higher_better ? *value < min_score_ : *value > min_score_)) continue;
-          std::string molecule = best->representation;
-          const auto& adduct = best->details.value_or_default().adduct;
-          if (use_adducts_ && adduct) molecule += "+[" + adduct->getName() + "]";
-          rt_data[molecule].push_back(*query.rt);
+          rt_data[moleculeKey_(*best)].push_back(*query.rt);
         }
     }
     return empty;
@@ -577,11 +574,141 @@ namespace OpenMS
     if (!reference_given) reference_.clear();
   }
 
-  // explicit template instantiation for Windows DLL:
-  template bool OPENMS_DLLAPI MapAlignmentAlgorithmIdentification::getRetentionTimes_<>(const ConsensusMap& features, SeqToList& rt_data);
+  std::string MapAlignmentAlgorithmIdentification::moleculeKey_(const IdentificationData::Match& match) const
+  {
+    std::string molecule = match.representation;
+    const auto& adduct = match.details.value_or_default().adduct;
+    if (use_adducts_ && adduct) molecule += "+[" + adduct->getName() + "]";
+    return molecule;
+  }
 
-  // explicit template instantiation for Windows DLL:
-  template bool OPENMS_DLLAPI MapAlignmentAlgorithmIdentification::getRetentionTimes_<>(const FeatureMap& features, SeqToList& rt_data);
+  const IdentificationData::Match* MapAlignmentAlgorithmIdentification::getPassingMatch_(const IdentificationData::QueryMatches& entry) const
+  {
+    const auto* best = entry.getBestMatch();
+    if (!best || !score_cutoff_) return best;
+    const auto primary = *entry.run->getPrimaryScore();
+    const double score = *entry.run->getScore(best->getId(), primary);
+    return (entry.run->getScoreDefinition(primary).higher_better ? score >= min_score_ : score <= min_score_) ? best : nullptr;
+  }
+
+  void MapAlignmentAlgorithmIdentification::reduceIdentifications(FeatureMap& map) const
+  {
+    using ID = IdentificationData;
+    ID::ScoreDefinition common_score;
+    common_score.name = "alignment";
+    const auto& data = map.getIdentificationData();
+    ID reduced;
+    std::map<const ID::Run*, ID::Run*> runs;
+    for (const auto& original : data.getRuns())
+    {
+      auto& run = reduced.addRun(original.getIdentifier(), original.getMoleculeKind());
+      run.addSource(ID::SourceFile());
+      run.setPrimaryScore(run.addScore(common_score));
+      runs.emplace(&original, &run);
+    }
+    UInt64 next_query = 1; // IDs over all runs keep the order of the identifications of a feature
+    const auto keep = [&](const std::vector<ID::QueryMatches>& entries, Feature* feature) {
+      for (const auto& entry : entries)
+      {
+        const auto* best = getPassingMatch_(entry);
+        if (best == nullptr || !entry.query->rt) continue;
+        auto& run = *runs.at(entry.run);
+        ID::Observation observation;
+        observation.rt = entry.query->rt;
+        ID::MatchData match = *best;
+        match.sequence_evidence.clear();
+        match.clearMetaInfo();
+        const auto query = run.importIdentification(run.getSourceId(0), ID::QueryId {next_query++}, std::move(observation));
+        const auto id = run.addMatch(query, match, {min_score_});
+        if (feature != nullptr) feature->addIDMatch({run.getUuid(), id});
+      }
+    };
+    keep(map.getUnassignedIdentifications(), nullptr);
+    const auto reduce = [&](const auto& self, Feature& feature, bool top_level) -> void {
+      const auto entries = feature.getLinkedIdentifications(data);
+      feature.getIDQueries().clear();
+      feature.getIDMatches().clear();
+      if (top_level) keep(entries, &feature);
+      for (auto& subordinate : feature.getSubordinates()) self(self, subordinate, false);
+    };
+    for (auto& feature : map) reduce(reduce, feature, true);
+    map.getIdentificationData() = std::move(reduced);
+  }
+
+  bool MapAlignmentAlgorithmIdentification::getRetentionTimes_(const FeatureMap& features, SeqToList& rt_data)
+  {
+    return getMapRetentionTimes_(features, rt_data);
+  }
+
+  bool MapAlignmentAlgorithmIdentification::getRetentionTimes_(const ConsensusMap& features, SeqToList& rt_data)
+  {
+    return getMapRetentionTimes_(features, rt_data);
+  }
+
+  template <typename MapType>
+  bool MapAlignmentAlgorithmIdentification::getMapRetentionTimes_(const MapType& features, SeqToList& rt_data)
+  {
+    const auto& data = features.getIdentificationData();
+
+    const auto collect = [&](const std::vector<IdentificationData::QueryMatches>& entries) {
+      for (const auto& entry : entries)
+      {
+        if (!entry.query->rt) continue;
+        if (const auto* best = getPassingMatch_(entry)) rt_data[moleculeKey_(*best)].push_back(*entry.query->rt);
+      }
+    };
+
+    for (const auto& feature : features)
+    {
+      const auto entries = feature.getLinkedIdentifications(data);
+      if (use_feature_rt_)
+      {
+        // find the identification closest in RT to the feature centroid (among those that pass the score cut-off):
+        std::string sequence;
+        double rt_distance = std::numeric_limits<double>::max();
+        bool any_passing = false;
+        for (const auto& entry : entries)
+        {
+          if (entry.matches.empty() || !entry.query->rt) continue;
+          double current_distance = fabs(*entry.query->rt - feature.getRT());
+          if (current_distance < rt_distance)
+          {
+            if (const auto* best = getPassingMatch_(entry))
+            {
+              sequence = moleculeKey_(*best);
+              rt_distance = current_distance;
+              any_passing = true;
+            }
+          }
+        }
+
+        // a feature without a passing identification has no sequence (and is no alignment point)
+        if (any_passing) rt_data[sequence].push_back(feature.getRT());
+      }
+      else
+      {
+        collect(entries);
+      }
+    }
+
+    if (!use_feature_rt_ &&
+        param_.getValue("use_unassigned_peptides").toBool())
+    {
+      collect(features.getUnassignedIdentifications());
+    }
+
+    // remove duplicates (can occur if a peptide ID was assigned to several
+    // features due to overlap or annotation tolerance):
+    for (SeqToList::iterator rt_it = rt_data.begin(); rt_it != rt_data.end();
+         ++rt_it)
+    {
+      DoubleList& rt_values = rt_it->second;
+      sort(rt_values.begin(), rt_values.end());
+      DoubleList::iterator it = unique(rt_values.begin(), rt_values.end());
+      rt_values.resize(it - rt_values.begin());
+    }
+    return true; // RTs were already sorted for duplicate detection
+  }
 
   const PeptideHit* MapAlignmentAlgorithmIdentification::getBestScoringHit(const std::vector<PeptideHit>& hits, const bool is_higher_score_better)
   {

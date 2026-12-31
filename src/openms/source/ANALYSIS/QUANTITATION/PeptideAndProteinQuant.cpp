@@ -24,6 +24,7 @@
 #include <OpenMS/KERNEL/SpectrumHelper.h>
 #include <OpenMS/MATH/StatisticFunctions.h>
 #include <OpenMS/METADATA/ExperimentalDesign.h>
+#include <OpenMS/METADATA/ID/IdentificationDataAdapter.h>
 #include <OpenMS/METADATA/PeptideHit.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
@@ -31,6 +32,7 @@
 #include <OpenMS/SYSTEM/File.h>
 #include <algorithm>
 #include <array>
+#include <optional>
 
 using namespace std;
 
@@ -111,6 +113,44 @@ namespace OpenMS
       set<std::string> protein_accessions = hit.extractProteinAccessionsSet();
       data.accessions.insert(protein_accessions.begin(), protein_accessions.end());
     }
+  }
+
+
+  void PeptideAndProteinQuant::countPeptides_(const std::vector<IdentificationData::QueryMatches>& identifications)
+  {
+    for (const auto& identification : identifications)
+    {
+      const auto* best = identification.getBestMatch();
+      if (best == nullptr) continue;
+      PeptideData& data = pep_quant_[AASequence::fromString(best->representation)];
+      data.psm_count++;
+
+      // add protein accessions:
+      const std::set<std::string> protein_accessions = best->extractProteinAccessionsSet();
+      data.accessions.insert(protein_accessions.begin(), protein_accessions.end());
+    }
+  }
+
+
+  PeptideHit PeptideAndProteinQuant::getAnnotation_(const std::vector<IdentificationData::QueryMatches>& identifications)
+  {
+    const auto* best = identifications.empty() ? nullptr : identifications.front().getBestMatch();
+    if (best == nullptr) return {};
+    const AASequence sequence = AASequence::fromString(best->representation);
+
+    // check for ambiguities
+    for (auto it = ++identifications.begin(); it != identifications.end(); ++it)
+    {
+      const auto* current = it->getBestMatch();
+      if (current != nullptr && AASequence::fromString(current->representation) != sequence)
+      {
+        return {};
+      }
+    }
+    PeptideHit hit;
+    hit.setSequence(sequence);
+    hit.setCharge(best->charge);
+    return hit;
   }
 
 
@@ -824,22 +864,24 @@ namespace OpenMS
       filename = File::stemName(ed.getMSFileSection()[0].path);
     }
 
-    for (auto & f : features)
+    const FeatureMap& map = features;
+    for (const auto & f : map)
     {
-      if (f.getPeptideIdentifications().empty())
+      const auto identifications = f.getLinkedIdentifications(map.getIdentificationData());
+      if (identifications.empty())
       {
         stats_.blank_features++;
         continue;
       }
        
-      countPeptides_(f.getPeptideIdentifications());
-      PeptideHit hit = getAnnotation_(f.getPeptideIdentifications());
+      countPeptides_(identifications);
+      PeptideHit hit = getAnnotation_(identifications);
       FeatureHandle handle(0, f);
       const size_t fraction(1);
       const Int label(1); // Default label for LFQ data
       quantifyFeature_(handle, fraction, filename, hit, label); // updates "stats_.quant_features"
     }
-    countPeptides_(features.getUnassignedPeptideIdentifications());
+    countPeptides_(map.getUnassignedIdentifications());
     stats_.total_peptides = pep_quant_.size();
     stats_.ambig_features = stats_.total_features - stats_.blank_features -
                             stats_.quant_features;
@@ -918,19 +960,21 @@ namespace OpenMS
       quantification_fraction_group_labels_.emplace(it->second.fraction_group, label);
     }
 
-    for (auto & c : consensus)
+    const ConsensusMap& map = consensus;
+    for (const auto & c : map)
     {
       stats_.total_features += c.getFeatures().size();
 
       // count features without id
-      if (c.getPeptideIdentifications().empty())
+      const auto identifications = c.getLinkedIdentifications(map.getIdentificationData());
+      if (identifications.empty())
       {
         stats_.blank_features += c.getFeatures().size();
         continue;
       }
 
-      countPeptides_(c.getPeptideIdentifications());
-      PeptideHit hit = getAnnotation_(c.getPeptideIdentifications());
+      countPeptides_(identifications);
+      PeptideHit hit = getAnnotation_(identifications);
       for (auto const & f : c.getFeatures())
       {
         //TODO MULTIPLEXED: needs to be adapted for multiplexed experiments
@@ -956,7 +1000,7 @@ namespace OpenMS
         }
       }
     }
-    countPeptides_(consensus.getUnassignedPeptideIdentifications());
+    countPeptides_(map.getUnassignedIdentifications());
     stats_.total_peptides = pep_quant_.size();
     stats_.ambig_features = stats_.total_features - stats_.blank_features -
                             stats_.quant_features;
@@ -1050,6 +1094,76 @@ namespace OpenMS
 
       // count peptides in the different fractions, filenames, charge states, and channels
       pep_quant_[seq].abundances[fraction][filename][hit.getCharge()][label] += 1;
+    }
+    stats_.total_peptides = pep_quant_.size();
+  }
+
+
+  void PeptideAndProteinQuant::readQuantData(const IdentificationData& identifications, const ExperimentalDesign& ed)
+  {
+    updateMembers_(); // clear data
+    experimental_design_ = ed; // store experimental design for aggregation
+    buildSampleIDLookup_(); // precompute (basename, channel) -> sample lookup
+
+    stats_.n_samples = ed.getNumberOfSamples();
+    stats_.n_fractions = ed.getNumberOfFractions();
+    stats_.n_ms_files = ed.getNumberOfMSFiles();
+
+    // every identification with all its matches, and the MS file it comes from
+    std::vector<IdentificationData::QueryMatches> all;
+    std::vector<std::string> ms_files;
+    for (const auto& run : identifications.getRuns())
+    {
+      const StringList files = IdentificationDataAdapter::legacyFiles(run);
+      if (files.empty())
+      {
+        throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "No MS file annotated in identification run '" + run.getIdentifier() + "'.");
+      }
+      OPENMS_LOG_DEBUG << "  run " << run.getIdentifier() << " : MS file(s) " << ListUtils::concatenate(files, ", ") << endl;
+      for (const auto& source : run.getSources())
+      {
+        for (const auto& query : source.identifications)
+        {
+          IdentificationData::QueryMatches identification {&run, &query, {}};
+          for (const auto& match : query.getMatches()) identification.matches.push_back(&match);
+          all.push_back(std::move(identification));
+          // a file that is not known: the first file of the run, as for a peptide identification without 'id_merge_index'
+          ms_files.push_back(source.file.path.empty() ? files.front() : source.file.path);
+        }
+      }
+    }
+
+    stats_.total_features = all.size();
+    countPeptides_(all);
+
+    const ExperimentalDesign::MSFileSection& run_section = ed.getMSFileSection();
+    for (Size i = 0; i < all.size(); ++i)
+    {
+      const auto* best = all[i].getBestMatch();
+      if (best == nullptr) continue;
+
+      // don't quantify decoys
+      if (best->target_decoy == IdentificationData::TargetDecoy::DECOY) continue;
+
+      stats_.quant_features++;
+      const std::string& ms_file_path = ms_files[i];
+
+      // determine sample and fraction by MS file name
+      auto row = find_if(begin(run_section), end(run_section),
+        [&ms_file_path](const ExperimentalDesign::MSFileSectionEntry& r) { return File::basename(r.path) == File::basename(ms_file_path); });
+      if (row == end(run_section))
+      {
+        OPENMS_LOG_ERROR << "MS file: " << ms_file_path << " not found in experimental design." << endl;
+        for (const auto& r : run_section)
+        {
+          OPENMS_LOG_ERROR << r.path << endl;
+        }
+        throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                            "MS file annotated in identification run doesn't match any in the experimental design.");
+      }
+
+      // count peptides in the different fractions, filenames, charge states, and channels
+      pep_quant_[AASequence::fromString(best->representation)].abundances[row->fraction][File::stemName(ms_file_path)][best->charge][row->label] += 1;
     }
     stats_.total_peptides = pep_quant_.size();
   }

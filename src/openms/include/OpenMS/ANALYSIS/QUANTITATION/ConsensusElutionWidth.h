@@ -35,7 +35,7 @@ namespace OpenMS
 
       height_r x (w_c / g_r'(t_r)) x sqrt(2 pi).
 
-    A feature is identified if it carries a peptide identification of its own run. Features without a valid Gaussian
+    A feature is identified if it is linked to an identification in the identification data of its feature map. Features without a valid Gaussian
     fit (meta values "model_height", "model_Gauss_sigma", "model_status" starting with '0') keep their intensity, and so
     do all features of a consensus feature without identified fitted features.
 

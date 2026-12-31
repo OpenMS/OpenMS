@@ -19,6 +19,8 @@
 #include <OpenMS/KERNEL/FeatureMap.h>
 #include <OpenMS/METADATA/PeptideHit.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
+#include <OpenMS/METADATA/ProteinIdentification.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 
 #include <set>
 
@@ -27,7 +29,12 @@ using namespace std;
 
 namespace
 {
-  // Build a feature; a non-empty sequence attaches a peptide ID, turning the
+  // Test-only meta values of a feature: the sequence of its peptide ID and its q-value (see makeRun())
+  const std::string DONOR_SEQUENCE = "test:donor_sequence";
+  const std::string DONOR_Q = "test:donor_q";
+  const std::string DONOR_Q2 = "test:donor_q2"; // a second peptide ID of the same sequence with this q-value
+
+  // Build a feature; a non-empty sequence gives it a peptide ID (in makeRun()), turning the
   // feature into a PIP-ECHO "donor" (identified). Empty sequence -> "acceptor".
   Feature makeFeature(double rt, double mz, Int charge, double intensity,
                       const std::string& seq, UInt64 uid)
@@ -40,21 +47,53 @@ namespace
     f.setUniqueId(uid);
     if (!seq.empty())
     {
-      PeptideHit hit;
-      hit.setSequence(AASequence::fromString(seq));
-      hit.setCharge(charge);
-      PeptideIdentification pid;
-      pid.setHits({hit});
-      f.setPeptideIdentifications({pid});
+      f.setMetaValue(DONOR_SEQUENCE, seq);
     }
     return f;
   }
 
-  FeatureMap makeRun(const std::string& path, const vector<Feature>& feats)
+  // A run with the given features; the peptide IDs of the donors become
+  // identification data that the features link. Their score is the q-value (0.01 unless given), or with another
+  // score type, a hyperscore with the q-value as meta value.
+  FeatureMap makeRun(const std::string& path, const vector<Feature>& feats, const std::string& score_type = "q-value")
   {
     FeatureMap fm;
-    for (const auto& f : feats) { fm.push_back(f); }
+    MapPeptideIdentifications ids;
+    for (Feature f : feats)
+    {
+      if (f.metaValueExists(DONOR_SEQUENCE))
+      {
+        const double q = f.metaValueExists(DONOR_Q) ? double(f.getMetaValue(DONOR_Q)) : 0.01;
+        PeptideHit hit;
+        hit.setSequence(AASequence::fromString(f.getMetaValue(DONOR_SEQUENCE).toString()));
+        hit.setCharge(f.getCharge());
+        hit.setScore(score_type == "q-value" ? q : 50.0);
+        if (score_type != "q-value") hit.setMetaValue("q-value", q);
+        PeptideIdentification pid;
+        pid.setIdentifier("search");
+        pid.setScoreType(score_type);
+        pid.setHigherScoreBetter(score_type != "q-value");
+        pid.setHits({hit});
+        ids.features[{fm.size()}] = {pid};
+        if (f.metaValueExists(DONOR_Q2))
+        {
+          const double q2 = f.getMetaValue(DONOR_Q2);
+          pid.getHits()[0].setScore(score_type == "q-value" ? q2 : 50.0);
+          if (score_type != "q-value") pid.getHits()[0].setMetaValue("q-value", q2);
+          ids.features[{fm.size()}].push_back(pid);
+        }
+        f.removeMetaValue(DONOR_SEQUENCE);
+        f.removeMetaValue(DONOR_Q);
+        f.removeMetaValue(DONOR_Q2);
+      }
+      fm.push_back(f);
+    }
     fm.setPrimaryMSRunPath({path});
+    ProteinIdentification search;
+    search.setIdentifier("search");
+    search.setPrimaryMSRunPath({path});
+    ids.proteins = {search};
+    IdentificationDataConverter::importMapIdentifications(fm, ids);
     return fm;
   }
 
@@ -327,9 +366,7 @@ START_SECTION([EXTRA] donor_max_q transfers only precursors confidently identifi
   // As in the group() test, but PEPTIDEBBR is identified at q 0.001 and PEPTIDECCK only at q 0.2.
   auto withQ = [](Feature f, double q)
   {
-    auto peps = f.getPeptideIdentifications();
-    peps[0].getHits()[0].setMetaValue("q-value", q);
-    f.setPeptideIdentifications(peps);
+    f.setMetaValue(DONOR_Q, q);
     return f;
   };
   vector<Feature> runA = {
@@ -343,7 +380,8 @@ START_SECTION([EXTRA] donor_max_q transfers only precursors confidently identifi
     makeFeature(80.5, 600.00, 2, 1.9e6, "", 12),
     makeFeature(110.5, 700.00, 2, 2.9e6, "", 13)
   };
-  vector<FeatureMap> maps = {makeRun("runA.mzML", runA), makeRun("runB.mzML", runB)};
+  // the q-value as meta value of a hyperscore hit, as in the develop version of this test
+  vector<FeatureMap> maps = {makeRun("runA.mzML", runA, "hyperscore"), makeRun("runB.mzML", runB, "hyperscore")};
 
   auto transfers = [&maps](double donor_max_q)
   {
@@ -374,14 +412,17 @@ START_SECTION([EXTRA] donor_max_q transfers only precursors confidently identifi
   TEST_EQUAL(gated.count(12), 1) // PEPTIDEBBR (q 0.001) is transferred, PEPTIDECCK (q 0.2) is not
 
   // the best of a feature's identifications counts, not the first: a second, later PSM of PEPTIDECCK at q 0.001
-  {
-    auto peps = maps[0][2].getPeptideIdentifications();
-    PeptideIdentification second = peps[0];
-    second.getHits()[0].setMetaValue("q-value", 0.001);
-    peps.push_back(second);
-    maps[0][2].setPeptideIdentifications(peps);
-  }
+  runA[2].setMetaValue(DONOR_Q2, 0.001);
+  maps = {makeRun("runA.mzML", runA, "hyperscore"), makeRun("runB.mzML", runB, "hyperscore")};
   TEST_EQUAL(transfers(0.01).size(), 2)
+
+  // the q-value as the score of the hits
+  runA[2].removeMetaValue(DONOR_Q2);
+  maps = {makeRun("runA.mzML", runA), makeRun("runB.mzML", runB)};
+  TEST_EQUAL(transfers(1.0).size(), 2)
+  const auto gated_by_score = transfers(0.01);
+  TEST_EQUAL(gated_by_score.size(), 1)
+  TEST_EQUAL(gated_by_score.count(12), 1)
 }
 END_SECTION
 

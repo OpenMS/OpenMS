@@ -21,8 +21,10 @@ namespace OpenMS
 
   ConsensusMapNormalizerAlgorithmThreshold::~ConsensusMapNormalizerAlgorithmThreshold() = default;
 
-  vector<double> ConsensusMapNormalizerAlgorithmThreshold::computeCorrelation(const ConsensusMap& map, const double& ratio_threshold, const std::string& acc_filter, const std::string& desc_filter)
+  vector<double> ConsensusMapNormalizerAlgorithmThreshold::computeCorrelation(const ConsensusMap& input_map, const double& ratio_threshold, const std::string& acc_filter, const std::string& desc_filter)
   {
+    // the filters read the identification data
+    const ConsensusMap& map = input_map;
     Size number_of_features = map.size();
     // the maps are numbered by their position among the column headers: map indices need not be consecutive
     const std::map<UInt64, Size> positions = ConsensusMapNormalizerAlgorithmMedian::mapPositions_(map);

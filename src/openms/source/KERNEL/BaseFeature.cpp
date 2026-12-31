@@ -23,15 +23,6 @@ namespace OpenMS
 
   BaseFeature::BaseFeature() = default;
 
-  BaseFeature::BaseFeature(const BaseFeature& rhs, UInt64 map_index) :
-    BaseFeature(rhs)
-  {
-    for (auto& pep : peptides_)
-    {
-      pep.setMetaValue("map_index", map_index);
-    }
-  }
-
   BaseFeature::BaseFeature(const RichPeak2D& point) :
     RichPeak2D(point)
   {
@@ -52,7 +43,7 @@ namespace OpenMS
   bool BaseFeature::operator==(const BaseFeature& rhs) const
   {
     return RichPeak2D::operator==(rhs) && (quality_ == rhs.quality_) && (charge_ == rhs.charge_) && (width_ == rhs.width_)
-           && (peptides_ == rhs.peptides_) && (primary_id_ == rhs.primary_id_) && (id_matches_ == rhs.id_matches_)
+           && (primary_id_ == rhs.primary_id_) && (id_matches_ == rhs.id_matches_)
            && (id_queries_ == rhs.id_queries_);
   }
 
@@ -97,122 +88,53 @@ namespace OpenMS
     charge_ = charge;
   }
 
-  const PeptideIdentificationList& BaseFeature::getPeptideIdentifications()
-  const
+  BaseFeature::AnnotationState BaseFeature::annotationState(const PeptideIdentificationList& peptides)
   {
-    return peptides_;
-  }
-
-  PeptideIdentificationList& BaseFeature::getPeptideIdentifications()
-  {
-    return peptides_;
-  }
-
-  void BaseFeature::setPeptideIdentifications(
-    const PeptideIdentificationList& peptides)
-  {
-    peptides_ = peptides;
-  }
-
-  void BaseFeature::sortPeptideIdentifications()
-  {
-    // Sort the hits of every identification in a pass of its own. Doing it inside the comparator
-    // skips every identification the sort never compares (e.g. the only identification of a
-    // feature) and lets the comparator modify its arguments.
-    for (PeptideIdentification& pep : peptides_)
+    if (peptides.empty())
     {
-      pep.sort();
+      return AnnotationState::FEATURE_ID_NONE;
     }
-
-    // Read the score orientation once, from the first identification that has hits (default:
-    // higher is better), and use it for every comparison. Taking it from the left operand makes
-    // the comparator asymmetric as soon as two identifications disagree on isHigherScoreBetter(),
-    // and the sort requires a strict weak ordering.
-    const auto first_with_hits = std::find_if(peptides_.begin(), peptides_.end(),
-                                              [](const PeptideIdentification& pep) { return !pep.getHits().empty(); });
-    const bool higher_score_better = (first_with_hits == peptides_.end()) || first_with_hits->isHigherScoreBetter();
-
-    // Best first: the identification whose first (= best) hit scores best comes first,
-    // identifications without hits go last, and ties keep their relative order (stable sort).
-    // Hit presence is the guard, not PeptideIdentification::empty(): an identification with an
-    // identifier or score type but no hits is not empty(), yet it has no first hit to read.
-    std::stable_sort(peptides_.begin(), peptides_.end(),
-                     [higher_score_better](const PeptideIdentification& p1, const PeptideIdentification& p2)
-                     {
-                       if (p1.getHits().empty())
-                       {
-                         return false; // no hits: never precedes anything
-                       }
-                       if (p2.getHits().empty())
-                       {
-                         return true; // hits precede no hits
-                       }
-                       const double s1 = p1.getHits()[0].getScore();
-                       const double s2 = p2.getHits()[0].getScore();
-                       return higher_score_better ? (s1 > s2) : (s1 < s2);
-                     });
-  }
-
-  BaseFeature::AnnotationState BaseFeature::getAnnotationState() const
-  {
-    if (id_matches_.empty()) // consider IDs in old format
-    {
-      if (peptides_.empty())
-      {
-        return AnnotationState::FEATURE_ID_NONE;
-      }
-      if (peptides_.size() == 1 && !peptides_[0].getHits().empty())
-      {
-        return AnnotationState::FEATURE_ID_SINGLE;
-      }
-      std::set<std::string> seqs;
-      for (const PeptideIdentification& pep : peptides_)
-      {
-        const std::vector<PeptideHit>& hits = pep.getHits();
-        if (!hits.empty())
-        {
-          // best hit = first hit after PeptideIdentification::sort(), a stable sort with this comparator
-          const auto best = std::min_element(hits.begin(), hits.end(),
-                                             PeptideIdentification::getScoreComparator(pep.isHigherScoreBetter()));
-          seqs.insert(best->getSequence().toString());
-        }
-      }
-      if (seqs.size() == 1)
-      {
-        return AnnotationState::FEATURE_ID_MULTIPLE_SAME; // hits have identical seqs
-      }
-      if (seqs.size() > 1)
-      {
-        return AnnotationState::FEATURE_ID_MULTIPLE_DIVERGENT; // multiple different annotations ... probably bad mapping
-      }
-      return AnnotationState::FEATURE_ID_NONE;   // very rare case of empty hits
-    }
-
-    // consider IDs in new format
-    if (id_matches_.size() == 1)
+    if (peptides.size() == 1 && !peptides[0].getHits().empty())
     {
       return AnnotationState::FEATURE_ID_SINGLE;
     }
-    throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                        "Comparing multiple owning match annotations requires their IdentificationData");
+    std::set<std::string> seqs;
+    for (const PeptideIdentification& pep : peptides)
+    {
+      const std::vector<PeptideHit>& hits = pep.getHits();
+      if (!hits.empty())
+      {
+        // best hit = first hit after PeptideIdentification::sort(), a stable sort with this comparator
+        const auto best = std::min_element(hits.begin(), hits.end(),
+                                           PeptideIdentification::getScoreComparator(pep.isHigherScoreBetter()));
+        seqs.insert(best->getSequence().toString());
+      }
+    }
+    if (seqs.size() == 1)
+    {
+      return AnnotationState::FEATURE_ID_MULTIPLE_SAME; // hits have identical seqs
+    }
+    if (seqs.size() > 1)
+    {
+      return AnnotationState::FEATURE_ID_MULTIPLE_DIVERGENT; // multiple different annotations ... probably bad mapping
+    }
+    return AnnotationState::FEATURE_ID_NONE;   // very rare case of empty hits
   }
 
   BaseFeature::AnnotationState BaseFeature::getAnnotationState(const IdentificationData& data) const
   {
-    if (id_matches_.empty()) return getAnnotationState();
-    std::optional<IdentificationData::MoleculeIdentity> molecule;
-    bool divergent = false;
-    for (const auto& reference : id_matches_)
+    // as annotationState() for the peptide identifications that export gives the linked identifications
+    const auto identifications = getLinkedIdentifications(data);
+    std::set<IdentificationData::MoleculeIdentity> molecules;
+    for (const auto& identification : identifications)
     {
-      const auto* run = data.findRunByUuid(reference.run_uuid);
-      const auto* match = run ? run->findMatch(reference.match) : nullptr;
-      if (! match) throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Feature association refers to a missing match");
-      IdentificationData::MoleculeIdentity identity {match->encoding, match->representation};
-      if (molecule && *molecule != identity) divergent = true;
-      molecule = std::move(identity);
+      const auto* best = identification.getBestMatch();
+      if (! best && ! identification.matches.empty()) best = identification.matches.front(); // none has a primary score
+      if (best) molecules.insert({best->encoding, best->representation});
     }
-    if (id_matches_.size() == 1) return AnnotationState::FEATURE_ID_SINGLE;
-    return divergent ? AnnotationState::FEATURE_ID_MULTIPLE_DIVERGENT : AnnotationState::FEATURE_ID_MULTIPLE_SAME;
+    if (molecules.empty()) return AnnotationState::FEATURE_ID_NONE;
+    if (identifications.size() == 1) return AnnotationState::FEATURE_ID_SINGLE;
+    return molecules.size() == 1 ? AnnotationState::FEATURE_ID_MULTIPLE_SAME : AnnotationState::FEATURE_ID_MULTIPLE_DIVERGENT;
   }
 
   std::set<IdentificationData::QueryReference> BaseFeature::getLinkedIDQueries(const IdentificationData& data) const

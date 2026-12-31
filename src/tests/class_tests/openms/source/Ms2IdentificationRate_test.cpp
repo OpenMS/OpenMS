@@ -8,6 +8,7 @@
 
 #include <OpenMS/CONCEPT/ClassTest.h>
 #include <OpenMS/test_config.h>
+#include <OpenMS/NativeIdentificationTest.h>
 
 ///////////////////////////
 
@@ -29,14 +30,18 @@ START_TEST(Ms2IdentificationRate, "$Id$")
 /////////////////////////////////////////////////////////////
 
 
-// construct PeptideHits
+// construct PeptideHits (identification data needs a sequence)
 PeptideHit pep_hit1_t1;
+pep_hit1_t1.setSequence(AASequence::fromString("PEPTIDE"));
 pep_hit1_t1.setMetaValue("target_decoy", "target");
 PeptideHit pep_hit1_t2;
+pep_hit1_t2.setSequence(AASequence::fromString("PEPTIDE"));
 pep_hit1_t2.setMetaValue("target_decoy", "target");
 PeptideHit pep_hit2_d;
+pep_hit2_d.setSequence(AASequence::fromString("PEPTIDE"));
 pep_hit2_d.setMetaValue("target_decoy", "decoy");
 PeptideHit pep_hit_fdr;
+pep_hit_fdr.setSequence(AASequence::fromString("PEPTIDE"));
 
 // construct vectors of PeptideHits
 std::vector<PeptideHit> pep_hits_target = {pep_hit1_t1, pep_hit1_t2};
@@ -60,14 +65,11 @@ PeptideIdentificationList pep_ids_fdr = {pep_id_fdr};
 
 PeptideIdentificationList two_target_ids = {pep_id_target, pep_id_target, pep_id_decoy, pep_id_empty};
 
-// construct features with peptideIdentifications
+// construct features with peptideIdentifications (the first one has none, as the third)
 Feature feat_empty_pi;
-feat_empty_pi.setPeptideIdentifications(pep_ids_empty);
 Feature feat_target;
-feat_target.setPeptideIdentifications(pep_ids);
 Feature feat_empty;
 Feature feat_fdr;
-feat_fdr.setPeptideIdentifications(pep_ids_fdr);
 
 // construct FeatureMap
 FeatureMap fmap;
@@ -80,8 +82,16 @@ fmap_fdr.push_back(feat_fdr);
 
 FeatureMap fmap_empty;
 
-
-fmap.setUnassignedPeptideIdentifications(pep_ids);
+// the identifications of the maps: identification data needs their search run and a score type
+MapPeptideIdentifications fmap_ids;
+fmap_ids.features[{1}] = pep_ids;
+fmap_ids.unassigned = pep_ids;
+Internal::ClassTest::addSearchRun(fmap_ids);
+Internal::ClassTest::setIdentifications(fmap, fmap_ids);
+MapPeptideIdentifications fmap_fdr_ids;
+fmap_fdr_ids.features[{0}] = pep_ids_fdr;
+Internal::ClassTest::addSearchRun(fmap_fdr_ids);
+Internal::ClassTest::setIdentifications(fmap_fdr, fmap_fdr_ids);
 
 // construct MSSpectrum
 MSSpectrum ms2;

@@ -31,6 +31,7 @@
 #include <OpenMS/FORMAT/ConsensusMapArrowExport.h>
 #include <OpenMS/FORMAT/QPXIdentity.h>
 #include <OpenMS/FORMAT/QPXFile.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/FORMAT/ProteinGroupArrowExport.h>
 #include <OpenMS/FORMAT/QPXCollectionExport.h>
 
@@ -944,11 +945,12 @@ protected:
     ExperimentalDesign ed = getExperimentalDesignFeatureMap_(design_file, features);
 
     // protein inference results in the featureXML?
+    const auto feature_proteins = IdentificationDataConverter::proteinIdentifications(features);
     if (getStringOption_("protein_groups").empty() &&
-        (features.getProteinIdentifications().size() == 1) &&
-        (!features.getProteinIdentifications()[0].getHits().empty()))
+        (feature_proteins.size() == 1) &&
+        (!feature_proteins[0].getHits().empty()))
     {
-      proteins_ = features.getProteinIdentifications()[0];
+      proteins_ = feature_proteins[0];
     }
     quantifier.readQuantData(features, ed);
     quantifier.quantifyPeptides(peptides_);
@@ -987,11 +989,11 @@ protected:
 
   /// Process ConsensusXML input and perform quantification
   /// Loads @p in into @p consensus, quantifies it and writes the mzTab file. With @p annotate_proteins
-  /// (needed for the mzTab file and for exportQPX_()), the protein quantities are annotated to the
-  /// protein groups of the first identification run of @p consensus.
+  /// (needed for the mzTab file and for exportQPX_()), @p ids receives the identifications of @p consensus with
+  /// the protein quantities annotated to the protein groups of their first protein identification.
   ExperimentalDesign processConsensusXMLInput_(const std::string& in, const std::string& design_file, const std::string& mztab,
                                               const bool annotate_proteins, PeptideAndProteinQuant& quantifier,
-                                              ConsensusMap& consensus)
+                                              ConsensusMap& consensus, MapPeptideIdentifications& ids)
   {
     FileHandler().loadConsensusFeatures(in, consensus, {FileTypes::CONSENSUSXML});
 
@@ -1003,11 +1005,12 @@ protected:
     // Identifications agreeing on the same modified sequence are unambiguous and kept.
     {
       const Size before = consensus.size();
-      auto divergent = [](const ConsensusFeature& cf)
+      // by the best match of each identification of a feature
+      const auto& data = consensus.getIdentificationData();
+      consensus.eraseFeatures([&data](const ConsensusFeature& feature)
       {
-        return cf.getAnnotationState() == BaseFeature::AnnotationState::FEATURE_ID_MULTIPLE_DIVERGENT;
-      };
-      consensus.erase(std::remove_if(consensus.begin(), consensus.end(), divergent), consensus.end());
+        return feature.getAnnotationState(data) == BaseFeature::AnnotationState::FEATURE_ID_MULTIPLE_DIVERGENT;
+      });
       if (const Size removed = before - consensus.size(); removed > 0)
       {
         OPENMS_LOG_WARN << "ProteinQuantifier: ignoring " << removed << " of " << before
@@ -1025,31 +1028,35 @@ protected:
 
     bool inference_in_cxml = false;
     // protein inference results in the consensusXML or from external ID-only file?
-    if (getStringOption_("protein_groups").empty() &&
-        (consensus.getProteinIdentifications().size() == 1) &&
-        consensus.getProteinIdentifications()[0].hasInferenceData())
+    if (getStringOption_("protein_groups").empty())
     {
-      proteins_ = consensus.getProteinIdentifications()[0];
-      inference_in_cxml = true;
+      auto proteins = IdentificationDataConverter::proteinIdentifications(consensus);
+      if ((proteins.size() == 1) && proteins[0].hasInferenceData())
+      {
+        proteins_ = std::move(proteins[0]);
+        inference_in_cxml = true;
+      }
     }
 
     quantifier.readQuantData(consensus, ed);
     quantifier.quantifyPeptides(peptides_);
     quantifier.quantifyProteins(proteins_);
 
+    // the identifications as the mzTab file and exportQPX_() write them, with the quantified protein run: in place of
+    // the protein run of the inference results, or as the first protein identification
     if (annotate_proteins)
     {
+      ids = IdentificationDataConverter::exportMapIdentifications(consensus);
       // annotate quants to protein(groups) for easier export in mzTab and QPX
       auto const & protein_quants = quantifier.getProteinResults();
       quantifier.annotateQuantificationsToProteins(protein_quants, proteins_);
       if (!inference_in_cxml)
       {
-        auto& prots = consensus.getProteinIdentifications();
-        prots.insert(prots.begin(), proteins_); // insert inference information as first protein identification
+        ids.proteins.insert(ids.proteins.begin(), proteins_); // insert inference information as first protein identification
       }
       else
       {
-        std::swap(consensus.getProteinIdentifications()[0], proteins_);
+        std::swap(ids.proteins[0], proteins_);
       }
     }
 
@@ -1062,6 +1069,7 @@ protected:
       const bool report_subfeatures(false);
       MzTabFile().store(mztab,
         consensus,
+        ids,
         !inference_in_cxml,
         report_unidentified_features,
         report_unmapped,
@@ -1074,20 +1082,20 @@ protected:
   /**
     @brief Writes the three QPX views of @p consensus
 
-    The protein quantities have to be annotated already (see processConsensusXMLInput_()).
+    @p ids are the identifications of @p consensus with the protein quantities annotated (see processConsensusXMLInput_()).
 
     @param[in] protein_quantified Whether the run quantified any protein; names the likely cause if the export is refused
     @throws Exception::UnableToCreateFile if the collection cannot be written in full. The QPX files written by this export are removed then; files that were in the directory before are kept.
   */
-  void exportQPX_(const ConsensusMap& consensus, const ExperimentalDesign& ed, const std::string& out_qpx,
-                  const bool protein_quantified)
+  void exportQPX_(const ConsensusMap& consensus, const MapPeptideIdentifications& ids, const ExperimentalDesign& ed,
+                  const std::string& out_qpx, const bool protein_quantified)
   {
     OPENMS_LOG_INFO << "Exporting QPX Parquet files to: " << out_qpx << std::endl;
 
     // Validate the whole collection before the first write. Each view refuses input it
     // cannot represent, but only before its OWN file, so a refusal in the psm or pg view
     // would leave the earlier files behind as a partial collection.
-    if (!QPXCollectionExport::requireExportable(consensus, ed))
+    if (!QPXCollectionExport::requireExportable(consensus, ids, ed))
     {
       std::string reason = "the QPX collection cannot be written in full";
       if (!protein_quantified)
@@ -1108,7 +1116,7 @@ protected:
     QPXIdentity::FeatureLinks feature_links;
 
     // Feature-level export
-    if (!ConsensusMapArrowExport::exportToParquet(consensus, out_qpx + "/quantms.feature.parquet",
+    if (!ConsensusMapArrowExport::exportToParquet(consensus, ids, out_qpx + "/quantms.feature.parquet",
                                                   ParquetWriteConfig{}, &feature_links))
     {
       // Abort rather than log and continue: a partial QPX collection written with a zero
@@ -1117,21 +1125,8 @@ protected:
                                           out_qpx, "failed to write the features Parquet file");
     }
 
-    // PSM-level export
-    PeptideIdentificationList all_pepids;
-    for (const auto& feature : consensus)
-    {
-      for (const auto& pepid : feature.getPeptideIdentifications())
-      {
-        all_pepids.push_back(pepid);
-      }
-    }
-    for (const auto& pepid : consensus.getUnassignedPeptideIdentifications())
-    {
-      all_pepids.push_back(pepid);
-    }
-    if (!QPXFile::exportToParquet(consensus.getProteinIdentifications(), all_pepids,
-                                  out_qpx + "/quantms.psm.parquet", /*export_all_psms=*/false,
+    // PSM-level export: the identifications of the consensus features and the unassigned ones
+    if (!QPXFile::exportToParquet(ids, out_qpx + "/quantms.psm.parquet", /*export_all_psms=*/false,
                                   ParquetWriteConfig{}, &feature_links))
     {
       // Abort rather than log and continue: a partial QPX collection written with a zero
@@ -1144,7 +1139,7 @@ protected:
     // Pass the design that drove quantification: QPX 1.1 keys the pg view on the set of
     // files aggregated into one quantity, and the design defines each fraction-group/label
     // assay represented by the protein abundance arrays.
-    if (!ProteinGroupArrowExport::exportToParquet(consensus, ed, out_qpx + "/quantms.pg.parquet"))
+    if (!ProteinGroupArrowExport::exportToParquet(consensus, ids, ed, out_qpx + "/quantms.pg.parquet"))
     {
       // Abort rather than log and continue: a partial QPX collection written with a zero
       // exit code looks like a successful export.
@@ -1222,6 +1217,7 @@ protected:
 
     ExperimentalDesign ed;
     ConsensusMap consensus; // kept after processing: the QPX export reads it once the tables are written
+    MapPeptideIdentifications ids; // the identifications of consensus as the QPX export writes them
 
     // Validate QPX export is only used with consensusXML
     if (!out_qpx.empty() && in_type != FileTypes::CONSENSUSXML)
@@ -1249,7 +1245,7 @@ protected:
     else // consensusXML
     {
       const bool annotate_proteins = !mztab.empty() || !out_qpx.empty();
-      ed = processConsensusXMLInput_(in, design_file, mztab, annotate_proteins, quantifier, consensus);
+      ed = processConsensusXMLInput_(in, design_file, mztab, annotate_proteins, quantifier, consensus, ids);
     }
 
     // output:
@@ -1296,7 +1292,7 @@ protected:
     // with an error. That must not keep the tables and the statistics above from being written.
     if (!out_qpx.empty() && in_type == FileTypes::CONSENSUSXML)
     {
-      exportQPX_(consensus, ed, out_qpx, quantifier.getStatistics().quant_proteins > 0);
+      exportQPX_(consensus, ids, ed, out_qpx, quantifier.getStatistics().quant_proteins > 0);
     }
 
     return EXECUTION_OK;

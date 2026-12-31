@@ -773,6 +773,12 @@ namespace OpenMS
       writeDebug_(std::string("Error occurred in line ") + e.getLine() + " of file " + e.getFile() + " (in function: " + e.getFunction() + ") !", 1);
       return ILLEGAL_PARAMETERS;
     }
+    catch (IncompatibleScores& e)
+    {
+      writeLogError_("Error: Incompatible scores (" + e.getReason() + ")");
+      writeDebug_(std::string("Error occurred in line ") + e.getLine() + " of file " + e.getFile() + " (in function: " + e.getFunction() + ") !", 1);
+      return INCOMPATIBLE_INPUT_DATA;
+    }
     // Internal errors because of wrong use of this class
     catch (UnregisteredParameter& e)
     {

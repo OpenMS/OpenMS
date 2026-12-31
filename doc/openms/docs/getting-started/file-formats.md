@@ -58,13 +58,16 @@ tables instead of idXML, featureXML and consensusXML. Such a *bundle* is a direc
 | Format | Instead of | Files in the directory |
 | --- | --- | --- |
 | `.idparquet` | idXML | `manifest.json`, `queries.parquet`, `matches.parquet`, `database_sequences.parquet`, `inputs.parquet`, `proteins.parquet`, `groups.parquet` |
-| `.featureparquet` | featureXML | `features.parquet`, the identification tables `psms.parquet`, `proteins.parquet`, `protein_groups.parquet`, `search_params.parquet` and, for native identifications, `identifications/` (an `.idparquet` bundle) with `identification_links.parquet` |
-| `.consensusparquet` | consensusXML | `consensus_features.parquet` and the same identification tables as `.featureparquet` |
+| `.featureparquet` | featureXML | `features.parquet`, and for the identifications `identifications/` (an `.idparquet` bundle) with `identification_links.parquet`, which links them to the features |
+| `.consensusparquet` | consensusXML | `consensus_features.parquet` and the same tables for the identifications as `.featureparquet` |
 
 Any Parquet reader can load these tables without OpenMS, for example pandas or pyarrow in Python, the arrow package
 in R, or DuckDB. Every row of the `.idparquet` tables names its run (`run_uuid`), the score columns of
 `matches.parquet` are named after their scores (`score_q_value`, `score_posterior_error_probability`, ...), and
 frequent metadata values of queries and matches have typed columns named after them (`meta_isotope_error`, ...).
+The directories of feature and consensus maps also have the identification tables of OpenMS 3.6 (`psms.parquet`,
+`proteins.parquet`, `protein_groups.parquet`, `search_params.parquet`). They are read from older files, but written
+empty: scripts that used them find the rows in `identifications/`.
 In pyOpenMS, `IdentificationDataFile.psm_table()` returns one row per candidate with the columns of the spectrum it
 belongs to.
 

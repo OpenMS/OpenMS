@@ -257,7 +257,7 @@
 				<element map="8" id="8" rt="4881.263160000000425" mz="130.141144999999995" it="1903.108154"/>
 				<element map="9" id="9" rt="4881.263160000000425" mz="131.138180000000006" it="0.0"/>
 			</groupedElementList>
-			<PeptideIdentification identification_run_ref="PI_0" score_type="hyperscore" higher_score_better="true" significance_threshold="0" MZ="479.744303406726" RT="4881.26316" spectrum_reference="controllerType=0 controllerNumber=1 scan=24220" >
+			<PeptideIdentification identification_run_ref="PI_0" score_type="peptide q-value" higher_score_better="false" significance_threshold="0" MZ="479.744303406726" RT="4881.26316" spectrum_reference="controllerType=0 controllerNumber=1 scan=24220" >
 				<UserParam type="int" name="id_merge_index" value="0"/>
 			</PeptideIdentification>
 			<UserParam type="float" name="precursor_purity" value="1.0"/>

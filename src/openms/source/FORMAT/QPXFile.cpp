@@ -7,6 +7,10 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/FORMAT/QPXFile.h>
+#include <OpenMS/KERNEL/ConsensusMap.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
+
+#include <optional>
 
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/FORMAT/ArrowSchemaRegistry.h>
@@ -1718,6 +1722,49 @@ bool QPXFile::exportToParquet(
     if (!p.getSpectrumReference().empty()) { refs.push_back(p.getSpectrumReference()); }
   }
   return exportToParquet(table, filename, config, ArrowIOHelpers::qpxScanFormat(refs));
+}
+
+bool QPXFile::exportToParquet(
+  const ConsensusMap& input_map,
+  const std::string& filename,
+  bool export_all_psms,
+  const ParquetWriteConfig& config,
+  const QPXIdentity::FeatureLinks* feature_links)
+{
+  // the identifications as peptide identifications, which this format holds (assigned per feature, then unassigned)
+  return exportToParquet(IdentificationDataConverter::exportMapIdentifications(input_map), filename, export_all_psms,
+                         config, feature_links);
+}
+
+bool QPXFile::exportToParquet(
+  const MapPeptideIdentifications& ids,
+  const std::string& filename,
+  bool export_all_psms,
+  const ParquetWriteConfig& config,
+  const QPXIdentity::FeatureLinks* feature_links)
+{
+  PeptideIdentificationList peptides;
+  for (const PeptideIdentification* peptide : ids.peptides())
+  {
+    peptides.push_back(*peptide);
+  }
+  return exportToParquet(ids.proteins, peptides, filename, export_all_psms, config, feature_links);
+}
+
+bool QPXFile::exportToParquetStreaming(
+  const ConsensusMap& input_map,
+  const std::string& filename,
+  bool export_all_psms,
+  size_t batch_size,
+  const ParquetWriteConfig& config,
+  int n_threads,
+  const QPXIdentity::FeatureLinks* feature_links)
+{
+  // the identifications as peptide identifications, which this format holds; non-owning pointers (assigned per
+  // feature, then unassigned): no copies of the PSMs
+  const MapPeptideIdentifications ids = IdentificationDataConverter::exportMapIdentifications(input_map);
+  return exportToParquetStreaming(ids.proteins, ids.peptides(), filename, export_all_psms, batch_size, config, n_threads,
+                                  feature_links);
 }
 
 bool QPXFile::exportToParquet(

@@ -16,7 +16,8 @@
 #include <OpenMS/ANALYSIS/MAPMATCHING/TransformationDescription.h>
 #include <OpenMS/KERNEL/ConsensusMap.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
-#include <OpenMS/METADATA/PeptideIdentification.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
+#include <OpenMS/METADATA/ID/MapPeptideIdentifications.h>
 
 #include <cmath>
 
@@ -27,7 +28,7 @@ namespace
 {
   const double SQRT_2PI = std::sqrt(2.0 * Constants::PI);
 
-  Feature makeFeature(UInt64 uid, double height, double sigma, double center, bool identified, bool fit_ok = true)
+  Feature makeFeature(UInt64 uid, double height, double sigma, double center, bool fit_ok = true)
   {
     Feature f;
     f.setUniqueId(uid);
@@ -37,8 +38,27 @@ namespace
     f.setMetaValue("model_Gauss_sigma", sigma);
     f.setMetaValue("model_center", center);
     f.setMetaValue("model_status", fit_ok ? "0 (valid)" : "1 (invalid area)");
-    if (identified) f.getPeptideIdentifications().resize(1);
     return f;
+  }
+
+  /// Link the features at @p indices of @p map to an identification each
+  void identify(FeatureMap& map, const std::vector<Size>& indices)
+  {
+    MapPeptideIdentifications ids;
+    ProteinIdentification run;
+    run.setIdentifier("search");
+    ids.proteins = {run};
+    for (Size index : indices)
+    {
+      PeptideIdentification peptide;
+      peptide.setIdentifier("search");
+      peptide.setScoreType("q-value");
+      peptide.setHigherScoreBetter(false);
+      peptide.setRT(map[index].getRT());
+      peptide.insertHit(PeptideHit(0.01, 1, 2, AASequence::fromString("PEPTIDE")));
+      ids.features[{index}] = {peptide};
+    }
+    IdentificationDataConverter::importMapIdentifications(map, ids);
   }
 
   TransformationDescription linearTrafo(double slope)
@@ -69,12 +89,15 @@ START_SECTION((static Stats apply(ConsensusMap& consensus, const std::vector<Fea
   // Run 1's RT is stretched by 1.25 relative to the consensus scale (trafo slope 0.8, true width 6.25 s, height 0.8e6).
   // The width fits are off by factors 0.7, 1.4 (identified) and the fit of run 2 (unidentified) by 1.2.
   std::vector<FeatureMap> maps(3);
-  maps[0].push_back(makeFeature(10, 1e6, 5.0 * 0.7, 500.0, true));
-  maps[1].push_back(makeFeature(11, 0.8e6, 6.25 * 1.4, 625.0, true));
-  maps[2].push_back(makeFeature(12, 1e6, 5.0 * 1.2, 500.0, false));
+  maps[0].push_back(makeFeature(10, 1e6, 5.0 * 0.7, 500.0));
+  maps[1].push_back(makeFeature(11, 0.8e6, 6.25 * 1.4, 625.0));
+  maps[2].push_back(makeFeature(12, 1e6, 5.0 * 1.2, 500.0));
   // a second precursor without identified fits: unchanged
-  maps[0].push_back(makeFeature(20, 2e6, 4.0, 900.0, false));
-  maps[1].push_back(makeFeature(21, 2e6, 3.0, 900.0, true, false));
+  maps[0].push_back(makeFeature(20, 2e6, 4.0, 900.0));
+  maps[1].push_back(makeFeature(21, 2e6, 3.0, 900.0, false));
+  // identified: the first feature of runs 0 and 1, and the second (unfitted) one of run 1
+  identify(maps[0], {0});
+  identify(maps[1], {0, 1});
   std::vector<TransformationDescription> trafos = {TransformationDescription(), linearTrafo(0.8)};
 
   ConsensusMap cmap;

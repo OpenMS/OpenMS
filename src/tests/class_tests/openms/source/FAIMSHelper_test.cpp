@@ -122,6 +122,17 @@ START_SECTION((static FeatureMap filterFeaturesByFAIMSCV(const FeatureMap& featu
   TEST_EQUAL(at_45.getIdentifier(), "seeds")
   TEST_EQUAL(FAIMSHelper::filterFeaturesByFAIMSCV(features, -60.0).size(), 2)
   TEST_EQUAL(FAIMSHelper::filterFeaturesByFAIMSCV(features, -70.0).size(), 1)
+
+  // a kept feature still links its identification
+  auto& run = features.getIdentificationData().addRun("search");
+  IdentificationData::Observation observation;
+  observation.data_id = "scan=1";
+  features[1].addIDQuery({run.getUuid(), run.addIdentification(run.addSource({}), observation)});
+  const FeatureMap at_60 = FAIMSHelper::filterFeaturesByFAIMSCV(features, -60.0);
+  ABORT_IF(at_60.size() != 2)
+  const auto linked = at_60[0].getLinkedIdentifications(at_60.getIdentificationData());
+  ABORT_IF(linked.size() != 1)
+  TEST_EQUAL(linked[0].query->data_id, "scan=1")
 }
 END_SECTION
 

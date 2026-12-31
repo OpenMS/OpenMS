@@ -58,11 +58,10 @@ public:
     /**
         @brief stores the map @p feature_map in file with name @p filename.
 
-        featureXML holds peptide identifications. The identification data of a map without them is written converted
-        (IdentificationDataConverter::withPeptideIdentifications()).
+        featureXML holds peptide and protein identifications: the identification data of the map is written converted
+        (IdentificationDataConverter::exportMapIdentifications()).
 
         @exception Exception::UnableToCreateFile is thrown if the file could not be created
-        @exception Exception::InvalidParameter is thrown if the map has peptide identifications and identification data
     */
     void store(const std::string& filename, const FeatureMap& feature_map);
 

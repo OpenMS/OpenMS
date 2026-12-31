@@ -108,32 +108,34 @@ namespace
       TEST_EQUAL(row_counts[section], expected_rows)
     }
   }
+
+  /// The links of the features of a map against the identifications of the map as peptide identifications
   template<class Map>
-  void checkLinks(const Map& legacy)
+  void checkLinks(const Map& map)
   {
-    Map native = legacy;
-    TEST_TRUE(IdentificationDataConverter::moveToIdentificationData(native))
-    TEST_TRUE(! IdentificationDataConverter::hasPeptideIdentifications(native))
-    TEST_TRUE(! IdentificationDataConverter::moveToIdentificationData(native))
-    const auto& data = native.getIdentificationData();
+    const auto ids = IdentificationDataConverter::exportMapIdentifications(map);
+    const auto& data = map.getIdentificationData();
     Size best_matches = 0;
-    for (Size i = 0; i < legacy.size(); ++i)
+    for (Size i = 0; i < map.size(); ++i)
     {
-      TEST_TRUE(sequences(legacy[i].getPeptideIdentifications()) == sequences(native[i].getLinkedIdentifications(data)))
-      auto sorted = legacy[i];
-      sorted.sortPeptideIdentifications();
-      const auto best = native[i].getBestLinkedMatch(data);
-      const bool has_hit = ! sorted.getPeptideIdentifications().empty() && ! sorted.getPeptideIdentifications()[0].getHits().empty();
-      TEST_EQUAL(best.has_value(), has_hit)
-      if (! best || ! has_hit) continue;
+      const auto& peptides = ids.at({i});
+      TEST_TRUE(sequences(peptides) == sequences(map[i].getLinkedIdentifications(data)))
+      // the best hit of the peptide identifications (the first of equally good ones)
+      const PeptideHit* best_hit = nullptr;
+      for (const auto& peptide : peptides)
+        for (const auto& hit : peptide.getHits())
+          if (! best_hit || (peptide.isHigherScoreBetter() ? hit.getScore() > best_hit->getScore() : hit.getScore() < best_hit->getScore()))
+            best_hit = &hit;
+      const auto best = map[i].getBestLinkedMatch(data);
+      TEST_EQUAL(best.has_value(), best_hit != nullptr)
+      if (! best || ! best_hit) continue;
       ++best_matches;
       TEST_EQUAL(best->matches.size(), 1)
-      TEST_EQUAL(best->matches[0]->representation, sorted.getPeptideIdentifications()[0].getHits()[0].getSequence().toString())
-      TEST_REAL_SIMILAR(*best->run->getScore(best->matches[0]->getId(), *best->run->getPrimaryScore()), sorted.getPeptideIdentifications()[0].getHits()[0].getScore())
+      TEST_REAL_SIMILAR(*best->run->getScore(best->matches[0]->getId(), *best->run->getPrimaryScore()), best_hit->getScore())
     }
     TEST_TRUE(best_matches > 0)
-    TEST_TRUE(! legacy.getUnassignedPeptideIdentifications().empty())
-    TEST_TRUE(sequences(legacy.getUnassignedPeptideIdentifications()) == sequences(native.getUnassignedIdentifications()))
+    TEST_TRUE(! ids.unassigned.empty())
+    TEST_TRUE(sequences(ids.unassigned) == sequences(map.getUnassignedIdentifications()))
   }
 } // namespace
 
@@ -643,17 +645,18 @@ START_SECTION((feature ownership survives copies and reduced - data export inclu
   TEST_EQUAL(copy == map, true);
   TEST_EQUAL(copy.getUnassignedIDMatches().empty(), true);
   TEST_EQUAL(copy[0].getSubordinates()[0].getAnnotationState(copy.getIdentificationData()) == BaseFeature::AnnotationState::FEATURE_ID_SINGLE, true);
-  IdentificationDataConverter::exportFeatureIDs(copy, false);
-  TEST_EQUAL(copy[0].getPeptideIdentifications().size(), 1);
-  TEST_EQUAL(copy[0].getPeptideIdentifications()[0].getHits().empty(), true);
-  TEST_EQUAL(copy[0].getSubordinates()[0].getPeptideIdentifications()[0].getHits().size(), 1);
-  IdentificationDataConverter::exportFeatureIDs(copy, true);
+  const auto ids = IdentificationDataConverter::exportMapIdentifications(copy);
+  TEST_EQUAL(ids.at({0}).size(), 1);
+  TEST_EQUAL(ids.at({0})[0].getHits().empty(), true);
+  TEST_EQUAL(ids.at({0, 0})[0].getHits().size(), 1);
+  copy.clearIdentifications();
   TEST_EQUAL(copy.getIdentificationData().empty(), true);
   TEST_EQUAL(copy[0].getIDQueries().empty(), true);
   TEST_EQUAL(copy[0].getSubordinates()[0].getIDMatches().empty(), true);
-  IdentificationDataConverter::importFeatureIDs(copy, true);
-  TEST_EQUAL(copy[0].getPeptideIdentifications().empty(), true);
+  IdentificationDataConverter::importMapIdentifications(copy, ids);
   TEST_EQUAL(copy.getIdentificationData().getRuns().front().getNumberOfIdentifications(), 2);
+  TEST_EQUAL(copy[0].getIDQueries().size(), 1);
+  TEST_EQUAL(copy[0].getSubordinates()[0].getIDMatches().size(), 1);
 }
 END_SECTION
 START_SECTION((RNA feature conversion retains subordinate and empty - query associations))
@@ -668,11 +671,12 @@ START_SECTION((RNA feature conversion retains subordinate and empty - query asso
   ID::Observation empty;
   empty.data_id = "scan=empty";
   map[0].addIDQuery({run.getUuid(), run.addIdentification(run.getSourceId(0), empty)});
-  IdentificationDataConverter::exportFeatureIDs(map, true);
-  TEST_EQUAL(map[0].getPeptideIdentifications().size(), 1);
-  TEST_EQUAL(map[0].getPeptideIdentifications()[0].getHits().empty(), true);
-  TEST_EQUAL(map[0].getSubordinates()[0].getPeptideIdentifications()[0].getHits()[0].getMetaValue("label"), "ACUGp");
-  IdentificationDataConverter::importFeatureIDs(map, true);
+  const auto ids = IdentificationDataConverter::exportMapIdentifications(map);
+  TEST_EQUAL(ids.at({0}).size(), 1);
+  TEST_EQUAL(ids.at({0})[0].getHits().empty(), true);
+  TEST_EQUAL(ids.at({0, 0})[0].getHits()[0].getMetaValue("label"), "ACUGp");
+  map.clearIdentifications();
+  IdentificationDataConverter::importMapIdentifications(map, ids);
   TEST_EQUAL(map.getIdentificationData().getRuns().front().getMoleculeKind() == ID::MoleculeKind::OLIGONUCLEOTIDE, true);
   TEST_EQUAL(map[0].getIDQueries().size(), 1);
   TEST_EQUAL(map[0].getSubordinates()[0].getIDMatches().size(), 1);
@@ -701,57 +705,207 @@ START_SECTION(([EXTRA] maps: linked and unassigned identifications follow their 
   ConsensusMap consensus;
   ConsensusXMLFile().load(OPENMS_GET_TEST_DATA_PATH("ExperimentalDesign_ProteomicsLFQ_1_subset_out.consensusXML"), consensus);
   checkLinks(consensus);
-
-  // read access converts a copy, maps without peptide identifications are used as they are
-  std::optional<ConsensusMap> converted;
-  const auto& view = IdentificationDataConverter::withIdentificationData(consensus, converted);
-  TEST_TRUE(converted.has_value() && &view == &*converted)
-  TEST_TRUE(IdentificationDataConverter::hasPeptideIdentifications(consensus))
-  TEST_TRUE(! view.getIdentificationData().empty())
-  std::optional<ConsensusMap> again;
-  TEST_TRUE(&IdentificationDataConverter::withIdentificationData(view, again) == &view && ! again)
-  // both models at once are rejected
-  ConsensusMap both = *converted;
-  both.getUnassignedPeptideIdentifications() = consensus.getUnassignedPeptideIdentifications();
-  TEST_EXCEPTION(Exception::InvalidParameter, IdentificationDataConverter::withIdentificationData(both, again))
-  TEST_EXCEPTION(Exception::InvalidParameter, IdentificationDataConverter::moveToIdentificationData(both))
-
-  // the reverse, for code that writes peptide identifications: maps without identification data are used as they are
-  std::optional<ConsensusMap> legacy;
-  TEST_TRUE(&IdentificationDataConverter::withPeptideIdentifications(consensus, legacy) == &consensus && ! legacy)
-  const auto& exported = IdentificationDataConverter::withPeptideIdentifications(view, legacy);
-  TEST_TRUE(legacy.has_value() && &exported == &*legacy)
-  TEST_TRUE(exported.getIdentificationData().empty() && IdentificationDataConverter::hasPeptideIdentifications(exported))
-  TEST_EQUAL(exported.getUnassignedPeptideIdentifications().size(), consensus.getUnassignedPeptideIdentifications().size())
-  TEST_EXCEPTION_WITH_MESSAGE(Exception::InvalidParameter, IdentificationDataConverter::withPeptideIdentifications(both, legacy),
-                              "The map has peptide identifications and identification data; it can hold its identifications in "
-                              "one of them only. Convert the identification data into peptide identifications "
-                              "(IdentificationDataConverter::exportFeatureIDs() or exportConsensusIDs() with clear_original = true), "
-                              "or clear one of the two")
 }
 END_SECTION
 
-START_SECTION(([EXTRA] a map with peptide identifications and identification data is not imported))
+START_SECTION((static MapPeptideIdentifications exportMapIdentifications(const FeatureMap& map) and importMapIdentifications()))
 {
-  // The map holds matches (e.g. of AccurateMassSearch) and gets peptide identifications (e.g. of IDMapper).
-  FeatureMap map;
-  map.resize(1);
-  map.getIdentificationData() = fixture();
-  IdentificationDataConverter::exportFeatureIDs(map, true);
-  map.getIdentificationData() = fixture(ID::MoleculeKind::OLIGONUCLEOTIDE);
-  const auto original = map;
-  TEST_EQUAL(map.getUnassignedPeptideIdentifications().size(), 1)
-  TEST_EXCEPTION(Exception::InvalidParameter, IdentificationDataConverter::importFeatureIDs(map))
-  TEST_EXCEPTION(Exception::InvalidParameter, IdentificationDataConverter::importFeatureIDs(map, false))
-  TEST_TRUE(map == original)
+  // The view of a map is its identifications as peptide identifications; imported into the map without
+  // identifications, it gives identification data and links whose export gives the view again.
+  FeatureMap features;
+  FeatureXMLFile().load(OPENMS_GET_TEST_DATA_PATH("MQEvidence_3.featureXML"), features);
+  const auto view = IdentificationDataConverter::exportMapIdentifications(features);
+  Size assigned = 0;
+  for (Size i = 0; i < features.size(); ++i)
+  {
+    TEST_EQUAL(view.at({i}).size(), features[i].getLinkedIdentifications(features.getIdentificationData()).size())
+    assigned += view.at({i}).size();
+  }
+  TEST_NOT_EQUAL(assigned, 0)
+  TEST_EQUAL(view.peptides().size(), assigned + view.unassigned.size())
+  TEST_EQUAL(view.unassigned.size(), features.getUnassignedIdentifications().size())
+
+  FeatureMap native = features;
+  native.clearIdentifications();
+  IdentificationDataConverter::importMapIdentifications(native, view);
+  TEST_EQUAL(native.getIdentificationData().getRuns().size(), features.getIdentificationData().getRuns().size())
+  for (Size i = 0; i < native.size(); ++i)
+  {
+    TEST_EQUAL(native[i].getLinkedIdentifications(native.getIdentificationData()).size(),
+               features[i].getLinkedIdentifications(features.getIdentificationData()).size())
+  }
+  const auto exported = IdentificationDataConverter::exportMapIdentifications(native);
+  TEST_EQUAL(exported.proteins == view.proteins, true)
+  TEST_EQUAL(exported.features == view.features, true)
+  TEST_EQUAL(exported.unassigned == view.unassigned, true)
+
+  // a view refers to features by path; one that names no feature is rejected
+  MapPeptideIdentifications dangling;
+  dangling.proteins = view.proteins;
+  dangling.features[{features.size()}] = view.at({0});
+  TEST_EXCEPTION(Exception::InvalidParameter, IdentificationDataConverter::importMapIdentifications(native, dangling))
+
+  // consensus maps
   ConsensusMap consensus;
-  consensus.getProteinIdentifications() = map.getProteinIdentifications();
-  consensus.getUnassignedPeptideIdentifications() = map.getUnassignedPeptideIdentifications();
-  consensus.getIdentificationData() = map.getIdentificationData();
-  TEST_EXCEPTION(Exception::InvalidParameter, IdentificationDataConverter::importConsensusIDs(consensus))
-  TEST_EQUAL(consensus.getUnassignedPeptideIdentifications().size(), 1)
+  ConsensusXMLFile().load(OPENMS_GET_TEST_DATA_PATH("ExperimentalDesign_ProteomicsLFQ_1_subset_out.consensusXML"), consensus);
+  const auto consensus_view = IdentificationDataConverter::exportMapIdentifications(consensus);
+  ConsensusMap consensus_native = consensus;
+  consensus_native.clearIdentifications();
+  IdentificationDataConverter::importMapIdentifications(consensus_native, consensus_view);
+  const auto consensus_exported = IdentificationDataConverter::exportMapIdentifications(consensus_native);
+  TEST_EQUAL(consensus_exported.proteins == consensus_view.proteins, true)
+  TEST_EQUAL(consensus_exported.features == consensus_view.features, true)
+  TEST_EQUAL(consensus_exported.unassigned == consensus_view.unassigned, true)
 }
 END_SECTION
+START_SECTION((MapPeptideIdentifications: at(), peptides() and eraseFeature()))
+{
+  MapPeptideIdentifications ids;
+  PeptideIdentification a, b, c, d;
+  a.setIdentifier("a");
+  b.setIdentifier("b");
+  c.setIdentifier("c");
+  d.setIdentifier("d");
+  ids.features[{0}] = {a};
+  ids.features[{0, 1}] = {b};
+  ids.features[{1}] = {c};
+  ids.unassigned = {d};
+  TEST_EQUAL(ids.at({0, 1})[0].getIdentifier(), "b")
+  TEST_EQUAL(ids.at({2}).empty(), true)
+  const auto all = ids.peptides();
+  TEST_EQUAL(all.size(), 4)
+  TEST_EQUAL(all[0]->getIdentifier() + all[1]->getIdentifier() + all[2]->getIdentifier() + all[3]->getIdentifier(), "abcd")
+  ids.eraseFeature({0}); // with its subordinates
+  TEST_EQUAL(ids.features.size(), 1)
+  TEST_EQUAL(ids.at({1})[0].getIdentifier(), "c")
+  TEST_EQUAL(ids.empty(), false)
+}
+END_SECTION
+START_SECTION((static bool makeRunsDistinct(FeatureMap& map, std::set<std::string>& taken)))
+{
+  FeatureMap map;
+  map.getIdentificationData() = fixture();
+  auto& run = map.getIdentificationData().getRun("search");
+  const auto old_uuid = run.getUuid();
+  const auto query = run.getSources()[0].identifications[0].getId();
+  const auto match = run.getSources()[0].identifications[0].getMatches()[0].getId();
+  Feature feature, subordinate;
+  feature.addIDMatch({old_uuid, match});
+  subordinate.addIDQuery({old_uuid, query});
+  feature.getSubordinates().push_back(subordinate);
+  map.push_back(feature);
+  ID::InferenceResult inference;
+  inference.identifier = "inference";
+  inference.inputs.push_back({"search", old_uuid, std::nullopt, ""});
+  map.getIdentificationData().addInferenceResult(inference);
+  const auto original = map.getIdentificationData();
+
+  // runs that are not taken keep their UUIDs (and are taken then):
+  std::set<std::string> taken;
+  TEST_EQUAL(IdentificationDataConverter::makeRunsDistinct(map, taken), false)
+  TEST_EQUAL(taken.size(), 1)
+  TEST_EQUAL(taken.contains(old_uuid), true)
+  TEST_EQUAL(map.getIdentificationData() == original, true)
+
+  // a taken run gets a new UUID; links and inference inputs follow:
+  TEST_EQUAL(IdentificationDataConverter::makeRunsDistinct(map, taken), true)
+  const auto& renewed = map.getIdentificationData().getRun("search");
+  TEST_NOT_EQUAL(renewed.getUuid(), old_uuid)
+  TEST_EQUAL(taken.size(), 2)
+  TEST_EQUAL(taken.contains(renewed.getUuid()), true)
+  TEST_EQUAL(renewed.getIdentification(query).getMatches().size(), 1)
+  TEST_EQUAL(*map[0].getIDMatches().begin() == (ID::MatchReference {renewed.getUuid(), match}), true)
+  TEST_EQUAL(*map[0].getSubordinates()[0].getIDQueries().begin() == (ID::QueryReference {renewed.getUuid(), query}), true)
+  TEST_EQUAL(map.getIdentificationData().getInferenceResults()[0].inputs[0].run_uuid, renewed.getUuid())
+  TEST_EQUAL(map[0].getLinkedIdentifications(map.getIdentificationData()).size(), 1)
+}
+END_SECTION
+
+START_SECTION((static bool makeRunsDistinct(ConsensusMap& map, std::set<std::string>& taken)))
+{
+  ConsensusMap map;
+  map.getIdentificationData() = fixture();
+  const auto& run = map.getIdentificationData().getRun("search");
+  const auto old_uuid = run.getUuid();
+  const auto query = run.getSources()[0].identifications[0].getId();
+  ConsensusFeature feature;
+  feature.addIDQuery({old_uuid, query});
+  map.push_back(feature);
+  std::set<std::string> taken {old_uuid};
+  TEST_EQUAL(IdentificationDataConverter::makeRunsDistinct(map, taken), true)
+  const auto& uuid = map.getIdentificationData().getRun("search").getUuid();
+  TEST_NOT_EQUAL(uuid, old_uuid)
+  TEST_EQUAL(*map[0].getIDQueries().begin() == (ID::QueryReference {uuid, query}), true)
+}
+END_SECTION
+
+START_SECTION((static std::vector<ProteinIdentification> proteinIdentifications(const ConsensusMap& map)))
+{
+  ConsensusMap map;
+  TEST_EQUAL(IdentificationDataConverter::proteinIdentifications(map).empty(), true)
+  ProteinIdentification run;
+  run.setIdentifier("search");
+  run.setSearchEngine("engine");
+  map.resize(1);
+  PeptideIdentification peptide;
+  peptide.setIdentifier("search");
+  peptide.setScoreType("score");
+  peptide.insertHit(PeptideHit(1.0, 1, 2, AASequence::fromString("PEPTIDE")));
+  MapPeptideIdentifications ids;
+  ids.proteins = {run};
+  ids.features[{0}] = {peptide};
+  IdentificationDataConverter::importMapIdentifications(map, ids);
+
+  // the protein runs that export writes
+  const auto proteins = IdentificationDataConverter::proteinIdentifications(map);
+  ABORT_IF(proteins.size() != 1)
+  TEST_EQUAL(proteins[0].getIdentifier(), "search")
+  TEST_EQUAL(proteins[0].getSearchEngine(), "engine")
+  TEST_EQUAL(proteins == IdentificationDataConverter::exportMapIdentifications(map).proteins, true)
+}
+END_SECTION
+
+START_SECTION((static const std::vector<FeatureMap>& withDistinctRuns(const std::vector<FeatureMap>& maps, std::vector<FeatureMap>& converted)))
+{
+  // maps with distinct runs are used as they are:
+  std::vector<FeatureMap> maps(2);
+  maps[0].getIdentificationData() = fixture();
+  maps[1].getIdentificationData() = fixture();
+  std::vector<FeatureMap> converted;
+  TEST_EQUAL(&IdentificationDataConverter::withDistinctRuns(maps, converted) == &maps, true)
+  TEST_EQUAL(converted.empty(), true)
+  // a run that is also in an earlier map gets a new UUID in a copy:
+  maps[1] = maps[0];
+  const auto& distinct = IdentificationDataConverter::withDistinctRuns(maps, converted);
+  TEST_EQUAL(&distinct == &converted, true)
+  ABORT_IF(converted.size() != 2)
+  TEST_EQUAL(converted[0] == maps[0], true)
+  TEST_NOT_EQUAL(converted[1].getIdentificationData().getRuns()[0].getUuid(), maps[0].getIdentificationData().getRuns()[0].getUuid())
+  TEST_EQUAL(maps[1].getIdentificationData() == maps[0].getIdentificationData(), true)
+}
+END_SECTION
+
+START_SECTION((static const std::vector<ConsensusMap>& withDistinctRuns(const std::vector<ConsensusMap>& maps, std::vector<ConsensusMap>& converted)))
+{
+  // the same map twice: the copy of the second gets new UUIDs for its runs
+  std::vector<ConsensusMap> maps(2);
+  ConsensusXMLFile().load(OPENMS_GET_TEST_DATA_PATH("ExperimentalDesign_ProteomicsLFQ_1_subset_out.consensusXML"), maps[0]);
+  maps[1] = maps[0];
+  std::vector<ConsensusMap> converted;
+  const auto& prepared = IdentificationDataConverter::withDistinctRuns(maps, converted);
+  TEST_EQUAL(&prepared == &converted, true)
+  ABORT_IF(converted.size() != 2)
+  TEST_EQUAL(converted[0] == maps[0], true)
+  TEST_NOT_EQUAL(converted[1].getIdentificationData().getRuns()[0].getUuid(), maps[0].getIdentificationData().getRuns()[0].getUuid())
+  // with the same identifications
+  TEST_EQUAL(IdentificationDataConverter::exportMapIdentifications(converted[1]).features == IdentificationDataConverter::exportMapIdentifications(maps[1]).features, true)
+  // maps with distinct runs are used as they are
+  std::vector<ConsensusMap> again;
+  TEST_EQUAL(&IdentificationDataConverter::withDistinctRuns(converted, again) == &converted, true)
+  TEST_EQUAL(again.empty(), true)
+}
+END_SECTION
+
 START_SECTION(([EXTRA] the score type of an RNA run is that of its identifications with hits))
 {
   const auto from_legacy = [](const std::vector<ProteinIdentification>& proteins, const PeptideIdentificationList& peptides) {

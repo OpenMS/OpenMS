@@ -18,8 +18,11 @@
 #include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/PROCESSING/ID/IDFilter.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
+#include <OpenMS/METADATA/ID/IdentificationDataAdapter.h>
 
 #include <algorithm>
+#include <climits>
+#include <optional>
 #include <cmath>
 #include <limits>
 #include <unordered_set>
@@ -50,6 +53,71 @@ namespace OpenMS
       auto it = score_to_fdr.upper_bound(score); // the highest key that is not above the score
       if (it != score_to_fdr.begin()) { --it; }
       return it->second;
+    }
+
+    using ID = IdentificationData;
+
+    /// The identifications that a map-level FDR is calculated from: those the features of @p cmap link (with their
+    /// linked matches), and the unassigned ones if @p include_unassigned
+    std::vector<ID::QueryMatches> fdrScope(const ConsensusMap& cmap, bool include_unassigned)
+    {
+      std::vector<ID::QueryMatches> scope;
+      for (const auto& feature : cmap)
+      {
+        auto linked = feature.getLinkedIdentifications(cmap.getIdentificationData());
+        scope.insert(scope.end(), std::make_move_iterator(linked.begin()), std::make_move_iterator(linked.end()));
+      }
+      if (include_unassigned)
+      {
+        auto unassigned = cmap.getUnassignedIdentifications();
+        scope.insert(scope.end(), std::make_move_iterator(unassigned.begin()), std::make_move_iterator(unassigned.end()));
+      }
+      return scope;
+    }
+
+    /// Whether a match counts as target (target, or target and decoy), as the legacy "target_decoy" meta value is read
+    bool isTarget(const ID::Match& match)
+    {
+      if (match.target_decoy == ID::TargetDecoy::UNKNOWN)
+        throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                            "Target/decoy annotation does not exist for all PSMs! Reindex the idXML file with 'PeptideIndexer'");
+      return match.target_decoy != ID::TargetDecoy::DECOY;
+    }
+
+    /// The value of the primary score of a match
+    double primaryValue(const ID::Run& run, const ID::Match& match)
+    {
+      return *run.bindScore(*run.getPrimaryScore())(match);
+    }
+
+    /// The legacy FDR score definition: lower is better
+    ID::ScoreDefinition fdrDefinition(const std::string& name)
+    {
+      ID::ScoreDefinition definition;
+      definition.name = name;
+      definition.higher_better = false;
+      return definition;
+    }
+
+    /// Scores and target/decoy labels of the best match (or all matches) of each identification in @p scope
+    ScoreToTgtDecLabelPairs scopeScores(const std::vector<ID::QueryMatches>& scope, bool all_hits,
+                                        const std::function<bool(const ID::QueryMatches&)>& selected)
+    {
+      ScoreToTgtDecLabelPairs scores_labels;
+      for (const auto& entry : scope)
+      {
+        if (! selected(entry)) continue;
+        if (all_hits)
+        {
+          for (const auto* match : entry.matches)
+            scores_labels.emplace_back(primaryValue(*entry.run, *match), isTarget(*match));
+        }
+        else if (const auto* best = entry.getBestMatch())
+        {
+          scores_labels.emplace_back(primaryValue(*entry.run, *best), isTarget(*best));
+        }
+      }
+      return scores_labels;
     }
 
     /// Replaces the score of each peptide in @p seq_to_score_labels by its FDR (or q-value), which @p calculate_fdrs
@@ -631,32 +699,36 @@ namespace OpenMS
     const bool include_decoys = param_.getValue("add_decoy_peptides").toBool();
     const bool qvalues = ! param_.getValue("no_qvalues").toBool();
     std::vector<double> targets, decoys;
-    std::map<std::pair<std::string, UInt64>, std::pair<double, bool>> values;
+    // The score of each match that gets an FDR value (NaN for the others), per run in the order of its matches. No run
+    // changes before all values are known, so an exception leaves the data unchanged.
+    std::vector<std::vector<double>> values;
+    values.reserve(data.getRuns().size());
     for (const auto& run : data.getRuns())
     {
-      if (run.getMoleculeKind() == ID::MoleculeKind::COMPOUND || run.getScoreDefinitions().empty()) continue;
+      auto& run_values = values.emplace_back();
+      if (run.getScoreDefinitions().empty()) continue;
+      run_values.assign(run.getNumberOfMatches(), std::numeric_limits<double>::quiet_NaN());
+      if (run.getMoleculeKind() == ID::MoleculeKind::COMPOUND) continue;
       const auto column = run.findScore(score);
       const auto view = run.bindScore(column);
-      const auto collect = [&](const ID::Match& match) {
-        auto value = view(match);
-        if (! value) return;
-        if (match.target_decoy == ID::TargetDecoy::UNKNOWN)
-          throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "FDR requires target/decoy annotations");
-        const bool decoy = match.target_decoy == ID::TargetDecoy::DECOY;
-        (decoy ? decoys : targets).push_back(*value);
-        values.emplace(std::make_pair(run.getUuid(), match.getId().value), std::make_pair(*value, decoy));
-      };
+      Size at = 0;
       for (const auto& source : run.getSources())
         for (const auto& query : source.identifications)
         {
-          if (all_hits)
+          // without 'use_all_hits', the match that best-match filtering (IDFilter::keepBestMatchPerObservation) keeps
+          const auto* best = all_hits ? nullptr : run.getBestMatch(query, column);
+          for (const auto& match : query.getMatches())
           {
-            for (const auto& match : query.getMatches())
-              collect(match);
+            const Size row = at++;
+            if (! all_hits && &match != best) continue;
+            const auto value = view(match);
+            if (! value) continue;
+            if (match.target_decoy == ID::TargetDecoy::UNKNOWN)
+              throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "FDR requires target/decoy annotations");
+            const bool decoy = match.target_decoy == ID::TargetDecoy::DECOY;
+            (decoy ? decoys : targets).push_back(*value);
+            if (include_decoys || ! decoy) run_values[row] = *value;
           }
-          // the match that best-match filtering (IDFilter::keepBestMatchPerObservation) keeps
-          else if (const auto* best = run.getBestMatch(query, column))
-            collect(*best);
         }
     }
     std::map<double, double> fdr;
@@ -665,32 +737,34 @@ namespace OpenMS
     definition.name = qvalues ? "PSM-level q-value" : "PSM-level FDRScore";
     definition.accession = qvalues ? "MS:1002354" : "MS:1002355";
     definition.higher_better = false;
-    ID replacement(data);
-    for (const auto& current : replacement.getRuns())
+    for (Size i = 0; i < values.size(); ++i)
     {
-      auto& run = replacement.getRun(current.getIdentifier());
+      const auto& run = data.getRuns()[i];
+      const auto primary = run.getPrimaryScore();
+      const bool replaces_primary = primary && run.getScoreDefinition(*primary) == definition;
+      for (double& value : values[i])
+      {
+        if (! std::isnan(value))
+          value = fdr.at(value);
+        else if (replaces_primary)
+          throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                           "The FDR score '" + definition.name + "' is the primary score of run '" + run.getIdentifier()
+                                             + "', but this calculation gives no value to some of its matches (e.g. decoys or matches other "
+                                               "than the best of a spectrum), and a primary score cannot be removed. Select another "
+                                               "primary score first.");
+      }
+    }
+    for (Size i = 0; i < values.size(); ++i)
+    {
+      auto& run = data.getRun(data.getRuns()[i].getIdentifier());
       if (run.getScoreDefinitions().empty()) continue;
       // The column of an earlier calculation is reused: every match gets its value of this one, or loses its old value.
-      const auto column = run.addScore(definition);
-      const bool primary = run.getPrimaryScore() == column;
-      for (const auto& source : run.getSources())
-        for (const auto& query : source.identifications)
-          for (const auto& match : query.getMatches())
-          {
-            auto found = values.find({run.getUuid(), match.getId().value});
-            std::optional<double> value;
-            if (found != values.end() && (include_decoys || ! found->second.second)) value = fdr.at(found->second.first);
-            if (! value && primary)
-              throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-                                               "The FDR score '" + definition.name + "' is the primary score of run '" + run.getIdentifier()
-                                                 + "', but this calculation gives no value to some of its matches (e.g. decoys or matches other "
-                                                   "than the best of a spectrum), and a primary score cannot be removed. Select another "
-                                                   "primary score first.");
-            run.setScore(match.getId(), column, value);
-          }
+      Size at = 0;
+      run.setScores(run.addScore(definition), [&](const ID::Match&) {
+        const double value = values[i][at++];
+        return std::isnan(value) ? std::nullopt : std::optional<double>(value);
+      });
     }
-    replacement.validate();
-    data.swap(replacement);
     return definition;
   }
 
@@ -789,12 +863,11 @@ namespace OpenMS
     {
       const double& ds = decoy_scores[i];
 
-      // advance target index until score is better than decoy score
-      size_t k{0};
-      while (k != target_scores.size() && isFirstNoBetterScore(target_scores[k], ds, higher_score_better))
+      // the first target (they are sorted from the worst to the best) with a better score than the decoy
+      const Size k = std::partition_point(target_scores.begin(), target_scores.end(), [&](double target)
       {
-        ++k;
-      }
+        return isFirstNoBetterScore(target, ds, higher_score_better);
+      }) - target_scores.begin();
 
       // corner cases
       if (k == 0)
@@ -865,49 +938,19 @@ namespace OpenMS
 
   double FalseDiscoveryRate::rocN(const ConsensusMap& ids, Size fp_cutoff, bool include_unassigned_peptides) const
   {
-    bool higher_score_better(false);
-    // Check first ID in a feature for the score orientation.
-    for (const auto& f : ids)
-    {
-      const auto& pepids = f.getPeptideIdentifications();
-      if (!pepids.empty())
-      {
-        higher_score_better = pepids[0].isHigherScoreBetter();
-        break;
-      }
-    }
-    bool use_all_hits = param_.getValue("use_all_hits").toBool();
-
-    ScoreToTgtDecLabelPairs scores_labels;
-    IDScoreGetterSetter::getPeptideScoresFromMap_(scores_labels, ids, include_unassigned_peptides, use_all_hits);
-
-    if (scores_labels.empty())
-    {
-      throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "No scores could be extracted!");
-    }
-
-    sortBestFirst(scores_labels, higher_score_better);
-    // if fp_cutoff is zero do the full AUC.
-    return rocN(scores_labels, fp_cutoff == 0 ? scores_labels.size() : fp_cutoff);
+    return rocN(ids, fp_cutoff, std::string(), include_unassigned_peptides);
   }
 
   double FalseDiscoveryRate::rocN(const ConsensusMap& ids, Size fp_cutoff, const std::string& identifier, bool include_unassigned_peptides) const
   {
-    bool higher_score_better(false);
-    // Check first ID in a feature for the score orientation (as in the overload without identifier).
-    for (const auto& f : ids)
-    {
-      const auto& pepids = f.getPeptideIdentifications();
-      if (!pepids.empty())
-      {
-        higher_score_better = pepids[0].isHigherScoreBetter();
-        break;
-      }
-    }
+    const ConsensusMap& map = ids;
+    const auto primary = map.getIdentificationData().getPrimaryScoreDefinition();
+    const bool higher_score_better = primary && primary->higher_better;
     bool use_all_hits = param_.getValue("use_all_hits").toBool();
 
-    ScoreToTgtDecLabelPairs scores_labels;
-    IDScoreGetterSetter::getPeptideScoresFromMap_(scores_labels, ids, include_unassigned_peptides, [&identifier](const PeptideIdentification& id){return identifier == id.getIdentifier();}, use_all_hits);
+    ScoreToTgtDecLabelPairs scores_labels = scopeScores(fdrScope(map, include_unassigned_peptides), use_all_hits, [&](const ID::QueryMatches& entry) {
+      return identifier.empty() || IdentificationDataAdapter::legacyIdentifier(*entry.run) == identifier;
+    });
 
     if (scores_labels.empty())
     {
@@ -921,100 +964,94 @@ namespace OpenMS
 
   void FalseDiscoveryRate::applyBasic(ConsensusMap & cmap, bool include_unassigned_peptides)
   {
-    bool q_value = !param_.getValue("no_qvalues").toBool();
-    const string& score_type = q_value ? "q-value" : "FDR";
-    bool all_hits = param_.getValue("use_all_hits").toBool();
-
-    bool treat_runs_separately = param_.getValue("treat_runs_separately").toBool();
-    bool split_charge_variants = param_.getValue("split_charge_variants").toBool();
-
-    //TODO this assumes all used search engine scores have the same score orientation
-    // include the determination of orientation in the getScores methods instead
-    bool higher_score_better = false;
-    for (const auto& cf : cmap)
+    auto& data = cmap.getIdentificationData();
+    const auto primary = data.getPrimaryScoreDefinition();
+    if (primary)
     {
-      const auto& pep_ids = cf.getPeptideIdentifications();
-      if (!pep_ids.empty())
+      bool q_value = !param_.getValue("no_qvalues").toBool();
+      const string& score_type = q_value ? "q-value" : "FDR";
+      bool all_hits = param_.getValue("use_all_hits").toBool();
+      bool treat_runs_separately = param_.getValue("treat_runs_separately").toBool();
+      bool split_charge_variants = param_.getValue("split_charge_variants").toBool();
+      bool add_decoy_peptides = param_.getValue("add_decoy_peptides").toBool();
+      //TODO this assumes all used search engine scores have the same score orientation
+      // (the score schema of the identification data guarantees it)
+      const bool higher_score_better = primary->higher_better;
+
+      std::set<std::string> groups;
+      for (const auto& run : data.getRuns())
+        groups.insert(IdentificationDataAdapter::legacyIdentifier(run));
+      if (groups.size() <= 1) treat_runs_separately = false;
+      // Charge variants are separated only for separate runs, over the charge range of their search.
+      split_charge_variants = split_charge_variants && treat_runs_separately;
+
+      // The FDR is calculated from the identifications in the scope (the assigned ones, and the unassigned ones if
+      // requested): per run and charge, if requested. Every PSM of the map is rescored with it (the score of a run
+      // covers all its PSMs), each only with the FDRs of its run (and charge): a PSM whose run (and charge) has none
+      // gets the FDR 1, which passes no FDR cutoff (none of its run's (charge's) PSMs is in the scope, or its charge
+      // is outside the charge range of the search), as for peptide identifications (see convertHitsByCharge()).
+      using Key = std::pair<std::string, int>;
+      constexpr int all_charges = INT_MIN;
+      const auto group_of = [&](const ID::Run& run) { return treat_runs_separately ? IdentificationDataAdapter::legacyIdentifier(run) : std::string(); };
+      std::map<const ID::Run*, std::pair<int, int>> charge_ranges;
+      const auto in_range = [&](const ID::Run& run, int charge) {
+        auto range = charge_ranges.find(&run);
+        if (range == charge_ranges.end())
+          range = charge_ranges.emplace(&run, IdentificationDataAdapter::settingsToLegacy(run).getSearchParameters().getChargeRange()).first;
+        return charge != 0 && charge >= range->second.first && charge <= range->second.second;
+      };
+      const auto scope = fdrScope(cmap, include_unassigned_peptides);
+      std::map<Key, ScoreToTgtDecLabelPairs> labels;
+      for (const auto& entry : scope)
       {
-        higher_score_better = pep_ids[0].isHigherScoreBetter();
-        break;
-      }
-    }
-    if (cmap.empty())
-    {
-      for (const auto& id : cmap.getUnassignedPeptideIdentifications())
-      {
-        higher_score_better = id.isHigherScoreBetter();
-        break;
-      }
-    }
-
-    bool add_decoy_peptides = param_.getValue("add_decoy_peptides").toBool();
-    ScoreToTgtDecLabelPairs scores_labels;
-
-    //Warning: this assumes that there are no dangling identifier references in the PeptideIDs
-    // because this disables checking
-    if (cmap.getProteinIdentifications().size() == 1)
-    {
-      treat_runs_separately = false;
-    }
-
-    if (treat_runs_separately)
-    {
-      for (const auto& protID : cmap.getProteinIdentifications())
-      {
-        auto in_run = [&protID](const PeptideIdentification& id){return protID.getIdentifier() == id.getIdentifier();};
-        if (split_charge_variants)
+        std::vector<const ID::Match*> matches = entry.matches;
+        if (! all_hits)
         {
-          // first the FDRs of every charge from the unconverted PSMs, then each identification is converted once
-          FDRsByCharge fdrs_by_charge;
-          pair<int, int> chargeRange = protID.getSearchParameters().getChargeRange();
-          for (int c = chargeRange.first; c <= chargeRange.second; ++c)
-          {
-            if (c == 0) continue;
-            scores_labels.clear(); // the FDR of this run and charge from its scores only
-            IDScoreGetterSetter::getPeptideScoresFromMap_(scores_labels, cmap, include_unassigned_peptides, in_run, all_hits,
-             [&c](const PeptideHit& hit){return c == hit.getCharge();});
-            if (!scores_labels.empty()) calculateFDRBasic_(fdrs_by_charge[c], scores_labels, q_value, higher_score_better);
-          }
-          cmap.applyFunctionOnPeptideIDs([&](PeptideIdentification& id)
-          {
-            if (id.getIdentifier() == protID.getIdentifier())
-            {
-              convertHitsByCharge(id, fdrs_by_charge, higher_score_better, score_type, add_decoy_peptides);
-            }
-          }, include_unassigned_peptides);
+          const auto* best = entry.getBestMatch();
+          matches = best ? std::vector<const ID::Match*> {best} : std::vector<const ID::Match*> {};
         }
-        else
+        const auto group = group_of(*entry.run);
+        for (const auto* match : matches)
         {
-          scores_labels.clear(); // the FDR of this run from its scores only
-          IDScoreGetterSetter::getPeptideScoresFromMap_(scores_labels, cmap, include_unassigned_peptides, in_run, all_hits);
-          map<double, double> scores_to_fdr;
-          calculateFDRBasic_(scores_to_fdr, scores_labels, q_value, higher_score_better);
-          if (scores_to_fdr.empty()) continue; // no hits scored for this run: nothing to look up
-          IDScoreGetterSetter::setPeptideScoresForMap_(scores_to_fdr, cmap, include_unassigned_peptides, score_type, higher_score_better, add_decoy_peptides, protID.getIdentifier());
+          const std::pair<double, bool> label {primaryValue(*entry.run, *match), isTarget(*match)};
+          if (! split_charge_variants) labels[{group, all_charges}].push_back(label);
+          else if (in_range(*entry.run, match->charge)) labels[{group, match->charge}].push_back(label);
         }
       }
+      if (! labels.empty())
+      {
+        std::map<Key, std::map<double, double>> mappings;
+        const auto mapping = [&](const Key& key) -> const std::map<double, double>* {
+          const auto found = mappings.find(key);
+          if (found != mappings.end()) return &found->second;
+          const auto source = labels.find(key);
+          if (source == labels.end()) return nullptr;
+          auto& result = mappings[key];
+          calculateFDRBasic_(result, source->second, q_value, higher_score_better);
+          return &result;
+        };
+        IdentificationDataAdapter::replacePrimaryScore(data, fdrDefinition(score_type),
+          [&](const ID::Run& run, const ID::Match& match, double score) {
+            const auto* fdrs = mapping({group_of(run), split_charge_variants ? match.charge : all_charges});
+            return fdrs != nullptr ? fdrOfScore(*fdrs, score, higher_score_better) : 1.0;
+          },
+          "_score");
+        if (!add_decoy_peptides)
+        {
+          // Decoys (and PSMs without target/decoy annotation) are removed from the scope.
+          std::set<ID::MatchReference> in_scope;
+          for (const auto& entry : scope)
+            for (const auto* match : entry.matches)
+              in_scope.insert({entry.run->getUuid(), match->getId()});
+          cmap.eraseMatches([&](const ID::Run& run, const ID::Identification&, const ID::Match& match) {
+            return match.target_decoy != ID::TargetDecoy::TARGET && match.target_decoy != ID::TargetDecoy::BOTH
+                   && in_scope.contains({run.getUuid(), match.getId()});
+          });
+        }
+      }
     }
-    else
-    {
-      IDScoreGetterSetter::getPeptideScoresFromMap_(scores_labels, cmap, include_unassigned_peptides, all_hits);
-      map<double, double> scores_to_fdr;
-      calculateFDRBasic_(scores_to_fdr, scores_labels, q_value, higher_score_better);
-      IDScoreGetterSetter::setPeptideScoresForMap_(scores_to_fdr, cmap, include_unassigned_peptides, score_type, higher_score_better, add_decoy_peptides);
-    }
-
-    // FDRs and q-values are lower-is-better, whatever the search score was. Set this only after all
-    // scores are converted: the setters above need the search score's orientation (the charge-split
-    // path looks the scores up with it, once per charge).
-    cmap.applyFunctionOnPeptideIDs([&score_type](PeptideIdentification& id)
-    {
-      if (id.getScoreType() == score_type) { id.setHigherScoreBetter(false); }
-    }, include_unassigned_peptides);
   }
 
-  //TODO Add another overload that iterates over a vector. to be consistent with old interface
-  //TODO Make it return a double for the AUC or max FDR (i.e., without cutoff)
   void FalseDiscoveryRate::applyBasic(ProteinIdentification & id, bool groups_too)
   {
     bool add_decoy_proteins = param_.getValue("add_decoy_proteins").toBool();
@@ -1147,33 +1184,82 @@ namespace OpenMS
 
   void FalseDiscoveryRate::applyBasicPeptideLevel(ConsensusMap & map, bool include_unassigned)
   {
-    bool q_value = !param_.getValue("no_qvalues").toBool();
-    //TODO Check naming conventions. Ontology?
-    const string& score_type = q_value ? Constants::UserParam::PEPTIDE_Q_VALUE : "peptide FDR";
-    bool add_decoy_peptides = param_.getValue("add_decoy_peptides").toBool();
-    // since we do not support multiple runs here yet, we take the orientation of the first ID
-    // (the last feature with identifications decides; search from the end)
-    bool higher_better = true;
-    for (auto f = map.rbegin(); f != map.rend(); ++f)
+    auto& data = map.getIdentificationData();
+    const auto primary = data.getPrimaryScoreDefinition();
+    if (primary)
     {
-      if (!f->getPeptideIdentifications().empty())
+      bool q_value = !param_.getValue("no_qvalues").toBool();
+      //TODO Check naming conventions. Ontology?
+      const string& score_type = q_value ? Constants::UserParam::PEPTIDE_Q_VALUE : "peptide FDR";
+      bool add_decoy_peptides = param_.getValue("add_decoy_peptides").toBool();
+      const bool higher_better = primary->higher_better;
+
+      // The best match of each identification in the scope represents its (unmodified) peptide; the best of those
+      // counts (a target on ties).
+      const auto scope = fdrScope(map, include_unassigned);
+      unordered_map<std::string, ScoreToTgtDecLabelPair> seq_to_score_labels;
+      for (const auto& entry : scope)
       {
-        higher_better = f->getPeptideIdentifications()[0].isHigherScoreBetter();
-        break;
+        const auto* best = entry.getBestMatch();
+        if (best == nullptr) continue;
+        const double score = primaryValue(*entry.run, *best);
+        const bool is_target = best->target_decoy == ID::TargetDecoy::TARGET || best->target_decoy == ID::TargetDecoy::BOTH;
+        auto [it, inserted] = seq_to_score_labels.try_emplace(AASequence::fromString(best->representation).toUnmodifiedString(), score, is_target);
+        if (! inserted && (isFirstBetterScore(score, it->second.first, higher_better) || (score == it->second.first && is_target && ! it->second.second)))
+        {
+          it->second = {score, is_target};
+        }
+      }
+      if (! seq_to_score_labels.empty())
+      {
+        ScoreToTgtDecLabelPairs pairs;
+        for (auto const & seq_to_score_label : seq_to_score_labels)
+        {
+          pairs.push_back(seq_to_score_label.second);
+        }
+        std::map<double,double> score_to_fdr;
+        calculateFDRBasic_(score_to_fdr, pairs, q_value, higher_better);
+        // convert scores in unordered map to FDR/qvalues
+        for (auto & seq_to_score_label : seq_to_score_labels)
+        {
+          seq_to_score_label.second.first = fdrOfScore(score_to_fdr, seq_to_score_label.second.first, higher_better);
+        }
+        // In the scope, an identification keeps its best match and the matches tied with it whose peptide has an FDR:
+        // the others would keep their search score under the FDR score type. Without decoys, it keeps only targets, and
+        // nothing if its best match is not a target.
+        const auto target = [](const ID::Match& match) {
+          return match.target_decoy == ID::TargetDecoy::TARGET || match.target_decoy == ID::TargetDecoy::BOTH;
+        };
+        std::set<ID::MatchReference> removed;
+        for (const auto& entry : scope)
+        {
+          const auto* best = entry.getBestMatch();
+          if (best == nullptr) continue;
+          const bool keep_any = add_decoy_peptides || target(*best);
+          const double best_score = primaryValue(*entry.run, *best);
+          for (const auto* match : entry.matches)
+          {
+            const bool kept = keep_any && (match == best || (primaryValue(*entry.run, *match) == best_score
+              && (add_decoy_peptides || target(*match))
+              && seq_to_score_labels.contains(AASequence::fromString(match->representation).toUnmodifiedString())));
+            if (! kept) removed.insert({entry.run->getUuid(), match->getId()});
+          }
+        }
+        // Every PSM gets the FDR of its peptide; one of a peptide outside the scope gets that of its own score.
+        IdentificationDataAdapter::replacePrimaryScore(data, fdrDefinition(score_type),
+          [&](const ID::Run&, const ID::Match& match, double score) {
+            const auto found = seq_to_score_labels.find(AASequence::fromString(match.representation).toUnmodifiedString());
+            return found != seq_to_score_labels.end() ? found->second.first : fdrOfScore(score_to_fdr, score, higher_better);
+          },
+          "");
+        if (! removed.empty())
+        {
+          map.eraseMatches([&](const ID::Run& run, const ID::Identification&, const ID::Match& match) {
+            return removed.contains({run.getUuid(), match.getId()});
+          });
+        }
       }
     }
-
-    // The best hit of each identification is the one that is scored (and kept).
-    map.applyFunctionOnPeptideIDs([](PeptideIdentification& id) { id.sort(); }, include_unassigned);
-    unordered_map<std::string, ScoreToTgtDecLabelPair> seq_to_score_labels;
-    IDScoreGetterSetter::fillPeptideScoreMap_(seq_to_score_labels, map, include_unassigned);
-
-    replaceScoresByFDRs(seq_to_score_labels, higher_better, [&](std::map<double, double>& score_to_fdr, ScoreToTgtDecLabelPairs& pairs)
-    {
-      calculateFDRBasic_(score_to_fdr, pairs, q_value, higher_better);
-    });
-
-    IDScoreGetterSetter::setPeptideScoresFromMap_(seq_to_score_labels, map, score_type, add_decoy_peptides, include_unassigned);
   }
 
   void FalseDiscoveryRate::applyBasicPeptideLevel(PeptideIdentificationList & ids)

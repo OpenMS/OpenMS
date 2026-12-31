@@ -75,14 +75,7 @@ namespace OpenMS
       applyToFeature_(*fmit, trafo, store_original_rt);
     }
 
-    // adapt RT values of unassigned peptides:
-    if (!fmap.getUnassignedPeptideIdentifications().empty())
-    {
-      transformRetentionTimes(fmap.getUnassignedPeptideIdentifications(), trafo,
-                              store_original_rt);
-    }
-
-    // and of the identification data the features link to:
+    // adapt RT values of the identifications:
     if (!fmap.getIdentificationData().empty())
     {
       transformRetentionTimes(fmap.getIdentificationData(), trafo, store_original_rt);
@@ -98,13 +91,6 @@ namespace OpenMS
     double rt = feature.getRT();
     if (store_original_rt) storeOriginalRT_(feature, rt);
     feature.setRT(trafo.apply(rt));
-
-    // adapt RT values of annotated peptides:
-    if (!feature.getPeptideIdentifications().empty())
-    {
-      transformRetentionTimes(feature.getPeptideIdentifications(), trafo,
-                              store_original_rt);
-    }
   }
 
 
@@ -149,14 +135,7 @@ namespace OpenMS
       applyToConsensusFeature_(*cmit, trafo, store_original_rt);
     }
 
-    // adapt RT values of unassigned peptides:
-    if (!cmap.getUnassignedPeptideIdentifications().empty())
-    {
-      transformRetentionTimes(cmap.getUnassignedPeptideIdentifications(), trafo,
-                              store_original_rt);
-    }
-
-    // and of the identification data the features link to:
+    // adapt RT values of the identifications:
     if (!cmap.getIdentificationData().empty())
     {
       transformRetentionTimes(cmap.getIdentificationData(), trafo, store_original_rt);

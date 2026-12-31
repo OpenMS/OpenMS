@@ -7,7 +7,9 @@
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/FORMAT/IdXMLFile.h>
 #include <OpenMS/FORMAT/IdentificationDataFile.h>
+#include <OpenMS/KERNEL/ConsensusMap.h>
 #include <OpenMS/METADATA/ID/IdentificationDataAdapter.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <algorithm>
 #include <filesystem>
 #include <tuple>
@@ -281,6 +283,24 @@ START_SECTION([EXTRA] legacy export never attaches a run to the search settings 
   ABORT_IF(merged.peptides.size() != 2)
   TEST_EQUAL(merged.peptides[1].getIdentifier(), "pooled")
   TEST_EQUAL(merged.losses.size(), 1)
+
+  // Runs with different modifications share the legacy protein run in a "labeled_MS1" experiment only (the labels differ).
+  auto labels = close.getRun("B").getSettings();
+  labels.search.fixed_modifications.push_back("Label:13C(6) (K)");
+  close.getRun("B").setSettings(labels);
+  TEST_EQUAL(Adapter::toLegacy(close, options).proteins.size(), 2)
+  ConsensusMap map;
+  map.getIdentificationData() = close;
+  TEST_EQUAL(IdentificationDataConverter::exportMapIdentifications(map).proteins.size(), 2)
+  map.setExperimentType("labeled_MS1");
+  const auto labeled = IdentificationDataConverter::exportMapIdentifications(map);
+  ABORT_IF(labeled.proteins.size() != 1 || labeled.unassigned.size() != 2)
+  StringList files;
+  labeled.proteins[0].getPrimaryMSRunPath(files);
+  TEST_EQUAL(ListUtils::concatenate(files, ","), "a.mzML,b.mzML")
+  TEST_EQUAL(labeled.unassigned[0].getIdentifier(), labeled.proteins[0].getIdentifier())
+  TEST_EQUAL(labeled.unassigned[1].getIdentifier(), labeled.proteins[0].getIdentifier())
+  TEST_EQUAL(IdentificationDataConverter::proteinIdentifications(map).size(), 1)
 
   // Without primary MS files, the PSMs of the merged runs could not be told apart.
   ID unnamed;

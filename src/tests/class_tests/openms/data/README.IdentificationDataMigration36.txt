@@ -1,4 +1,5 @@
-Test data of IdentificationDataMigration_test: .oms test files converted by OpenMS 3.6.0
+Test data of IdentificationDataMigration_test: .oms test files converted by OpenMS 3.6.0, and
+feature and consensus maps of OpenMS 3.6.0
 
 The .oms files are those of OpenMS develop at commit f76c870e, which still has them:
 src/tests/topp/IDMerger_6_input1.oms, JSONExporter_RNA.oms and
@@ -43,3 +44,11 @@ IdentificationDataMigration36_MzTabMFile_input_1.featureXML
 The native fixtures src/tests/topp/IDMerger_6_input1.idparquet and
 MzTabMFile_input_1.featureparquet were converted from the same .oms files on another
 route; the test compares them.
+
+IdentificationDataMigration36_IDMapper_1_output.featureXML
+IdentificationDataMigration36_AccurateMassSearch_2_output.featureXML
+IdentificationDataMigration36_ProteinQuantifier_input.consensusXML
+  Unchanged copies of src/tests/topp/<name without the prefix> at the tag v3.6.0. Their
+  peptide identifications have hits but no score type, and the compounds of
+  AccurateMassSearch have no meta values "molecule_type" and "label". Do not add them:
+  the files stand for those that users have.

@@ -120,10 +120,12 @@ def test_java_info_can_run_without_verbosity_flag():
 def _identified_run(shift):
     """A FeatureMap and its PeptideIdentificationList: five peptides, RTs shifted by 'shift'."""
     fmap = oms.FeatureMap()
-    # every peptide identification needs its protein identification run (search run), which may have no protein hits
-    run = oms.ProteinIdentification()
-    run.setIdentifier("search")
-    fmap.setProteinIdentifications([run])
+    # the search run of the peptide identifications (needed to read them as identification data)
+    search = oms.ProteinIdentification()
+    search.setIdentifier("search")
+    search.setSearchEngine("SearchEngine")
+    ids = oms.MapPeptideIdentifications()
+    ids.proteins = [search]
     peptides = oms.PeptideIdentificationList()
     for i, sequence in enumerate(["PEPTIDEK", "ELVISLIVESK", "DLGEEHFK", "LVNELTEFAK", "YLYEIAR"]):
         rt = 100.0 * (i + 1) + shift
@@ -143,8 +145,9 @@ def _identified_run(shift):
         feature.setMZ(500.0 + i)
         feature_peptides = oms.PeptideIdentificationList()
         feature_peptides.push_back(pid)
-        feature.setPeptideIdentifications(feature_peptides)
+        ids.setFeature([fmap.size()], feature_peptides)
         fmap.push_back(feature)
+    oms.IdentificationDataConverter.importMapIdentifications(fmap, ids)
     return fmap, peptides
 
 

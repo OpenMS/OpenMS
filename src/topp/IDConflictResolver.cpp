@@ -104,14 +104,6 @@ protected:
     setValidStrings_("resolve_between_features", ListUtils::create<std::string>("off,highest_intensity"));
   }
 
-  /// The conflicts of native identifications are not resolved: do not write them as if they were.
-  ExitCodes rejectIdentificationData_(const std::string& in, const std::string& xml_format) const
-  {
-    writeLogError_("Error: '" + in + "' holds its identifications as identification data, which IDConflictResolver cannot resolve. "
-                   "Convert the file to " + xml_format + " with FileConverter first. Aborting!");
-    return INCOMPATIBLE_INPUT_DATA;
-  }
-
   ExitCodes main_(int, const char **) override
   {
     std::string in = getStringOption_("in"), out = getStringOption_("out");
@@ -124,7 +116,6 @@ protected:
     {
       FeatureMap features;
       FileHandler().loadFeatures(in, features, {FileTypes::FEATUREXML, FileTypes::FEATUREPARQUET});
-      if (!features.getIdentificationData().empty()) { return rejectIdentificationData_(in, "featureXML"); }
       
       if (resolve_method == "rank_aggregation")
       {
@@ -147,7 +138,6 @@ protected:
     {
       ConsensusMap consensus;
       FileHandler().loadConsensusFeatures(in, consensus, {FileTypes::CONSENSUSXML, FileTypes::CONSENSUSPARQUET});
-      if (!consensus.getIdentificationData().empty()) { return rejectIdentificationData_(in, "consensusXML"); }
       
       if (resolve_method == "rank_aggregation")
       {

@@ -7,6 +7,8 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/FORMAT/ProteinGroupArrowExport.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
+#include <optional>
 
 #include <OpenMS/ANALYSIS/ID/Scores.h>
 
@@ -204,10 +206,18 @@ std::shared_ptr<arrow::Table> ProteinGroupArrowExport::exportToArrow(const Conse
 std::shared_ptr<arrow::Table> ProteinGroupArrowExport::exportToArrow(const ConsensusMap& cmap,
                                                                     const ExperimentalDesign& design)
 {
-  // every peptide identification needs its protein identification run
-  ProteinRunReferences::check(cmap);
+  // the identifications as peptide identifications, which this format holds
+  return exportToArrow(cmap, IdentificationDataConverter::exportMapIdentifications(cmap), design);
+}
 
-  if (cmap.getProteinIdentifications().empty())
+std::shared_ptr<arrow::Table> ProteinGroupArrowExport::exportToArrow(const ConsensusMap& cmap,
+                                                                    const MapPeptideIdentifications& ids,
+                                                                    const ExperimentalDesign& design)
+{
+  // every peptide identification needs its protein identification run
+  ProteinRunReferences::check(ids.proteins, ids.peptides());
+
+  if (ids.proteins.empty())
   {
     OPENMS_LOG_WARN << "ProteinGroupArrowExport: No protein identifications found" << std::endl;
     return nullptr;
@@ -215,9 +225,9 @@ std::shared_ptr<arrow::Table> ProteinGroupArrowExport::exportToArrow(const Conse
 
   // Same contract as the feature view: the pg view records one peptide per feature, so a
   // feature whose identifications disagree cannot be counted. Preflight, single-threaded.
-  ConsensusMapArrowExport::requireUnambiguousIdentities(cmap);
+  ConsensusMapArrowExport::requireUnambiguousIdentities(ids);
 
-  const auto& prot_id = cmap.getProteinIdentifications()[0];
+  const auto& prot_id = ids.proteins[0];
   const auto& groups = prot_id.getIndistinguishableProteins();
   // the group probabilities are q-values only after a protein FDR (it sets the run's score type), otherwise they are the
   // proteins' scores (e.g. posterior probabilities), which global_qvalue must not report
@@ -265,7 +275,7 @@ std::shared_ptr<arrow::Table> ProteinGroupArrowExport::exportToArrow(const Conse
     (void)ArrowIOHelpers::qpxWarnOnRunNameCollisions("ProteinGroupArrowExport", header_paths);
 
     const IdentifierMSRunMapper run_mapper =
-      buildRunMapper(cmap.getProteinIdentifications(), "ProteinGroupArrowExport");
+      buildRunMapper(ids.proteins, "ProteinGroupArrowExport");
 
     const auto& headers = cmap.getColumnHeaders();
     for (Size fi = 0; fi < cmap.size(); ++fi)
@@ -281,7 +291,7 @@ std::shared_ptr<arrow::Table> ProteinGroupArrowExport::exportToArrow(const Conse
       }
       if (runs.empty()) { continue; }
 
-      for (const auto& pid : cf.getPeptideIdentifications())
+      for (const auto& pid : ids.at({fi}))
       {
         if (pid.getHits().empty()) { continue; }
         const auto& hit = pid.getHits()[0];
@@ -304,7 +314,7 @@ std::shared_ptr<arrow::Table> ProteinGroupArrowExport::exportToArrow(const Conse
       }
     }
 
-    indexEvidenceRuns(run_mapper, cmap.getUnassignedPeptideIdentifications(), acc_runs);
+    indexEvidenceRuns(run_mapper, ids.unassigned, acc_runs);
   }
 
   // -- Quantification units --
@@ -1021,7 +1031,17 @@ bool ProteinGroupArrowExport::exportToParquet(
   const std::string& filename,
   const ParquetWriteConfig& config)
 {
-  auto table = exportToArrow(cmap, design);
+  return exportToParquet(cmap, IdentificationDataConverter::exportMapIdentifications(cmap), design, filename, config);
+}
+
+bool ProteinGroupArrowExport::exportToParquet(
+  const ConsensusMap& cmap,
+  const MapPeptideIdentifications& ids,
+  const ExperimentalDesign& design,
+  const std::string& filename,
+  const ParquetWriteConfig& config)
+{
+  auto table = exportToArrow(cmap, ids, design);
   if (!table)
   {
     OPENMS_LOG_ERROR << "ProteinGroupArrowExport: Failed to create Arrow table" << std::endl;

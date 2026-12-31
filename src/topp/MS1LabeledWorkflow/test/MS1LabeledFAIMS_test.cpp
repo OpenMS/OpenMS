@@ -12,6 +12,10 @@
 #include <OpenMS/CONCEPT/ClassTest.h>
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
+#include <OpenMS/METADATA/ID/IdentificationDataAdapter.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
+
+#include <functional>
 
 using namespace OpenMS;
 
@@ -24,9 +28,12 @@ PeptideIdentification makeId(const std::string& reference, std::optional<double>
   id.setSpectrumReference(reference);
   id.setMZ(500.0);
   id.setRT(100.0);
+  id.setScoreType("q-value");
+  id.setHigherScoreBetter(false);
   PeptideHit hit;
   hit.setSequence(AASequence::fromString("PEPTIDEK"));
   hit.setCharge(2);
+  hit.setScore(0.01);
   id.insertHit(hit);
   if (cv) { id.setMetaValue(Constants::UserParam::FAIMS_CV, *cv); }
   return id;
@@ -52,6 +59,14 @@ MSExperiment makeSpectra()
   return spectra;
 }
 
+/// Edit the identifications of @p map as peptide and protein identifications
+void editIdentifications(ConsensusMap& map, const std::function<void(MapPeptideIdentifications&)>& edit)
+{
+  auto ids = IdentificationDataConverter::exportMapIdentifications(map);
+  edit(ids);
+  IdentificationDataConverter::importMapIdentifications(map, ids);
+}
+
 ConsensusMap makeMap(Size run)
 {
   ConsensusMap map;
@@ -66,7 +81,9 @@ ConsensusMap makeMap(Size run)
   ProteinIdentification protein;
   protein.setIdentifier("run" + std::to_string(run));
   protein.setPrimaryMSRunPath({"run" + std::to_string(run) + ".mzML"});
-  map.setProteinIdentifications({protein});
+  MapPeptideIdentifications ids;
+  ids.proteins = {protein};
+  IdentificationDataConverter::importMapIdentifications(map, ids);
   for (const double cv : {-45.0, -65.0})
   {
     ConsensusFeature feature;
@@ -91,6 +108,32 @@ ConsensusMap makeMap(Size run)
   }
   map.updateRanges();
   return map;
+}
+
+/// One channel feature per handle of @p map, as the workflow builds them: the handle's unique id and a convex hull
+/// around its elution region, at the CV of its multiplet.
+FeatureMap channelsOf(const ConsensusMap& map)
+{
+  FeatureMap channels;
+  for (const auto& multiplet : map)
+  {
+    for (const auto& handle : multiplet.getFeatures())
+    {
+      Feature channel;
+      channel.setUniqueId(handle.getUniqueId());
+      channel.setRT(handle.getRT());
+      channel.setMZ(handle.getMZ());
+      channel.setCharge(handle.getCharge());
+      channel.setIntensity(handle.getIntensity());
+      channel.setMetaValue(Constants::UserParam::FAIMS_CV, multiplet.getMetaValue(Constants::UserParam::FAIMS_CV));
+      ConvexHull2D hull;
+      hull.addPoint(DPosition<2>(handle.getRT() - 2.0, handle.getMZ() - 0.005));
+      hull.addPoint(DPosition<2>(handle.getRT() + 2.0, handle.getMZ() + 0.005));
+      channel.getConvexHulls().push_back(hull);
+      channels.push_back(channel);
+    }
+  }
+  return channels;
 }
 } // namespace
 
@@ -147,57 +190,64 @@ START_SECTION((static void annotateCompensationVoltages(const MSExperiment&, Pep
 }
 END_SECTION
 
-START_SECTION((static void annotate(IDMapper&, ConsensusMap&, const FeatureMap&, const PeptideIdentificationList&, const std::vector<ProteinIdentification>&)))
+START_SECTION((static void annotate(const IDMapper&, ConsensusMap&, const FeatureMap&, const IdentificationData&)))
 {
   auto map = makeMap(0);
-  const auto proteins = map.getProteinIdentifications();
-  map.getProteinIdentifications().clear();
-  // One channel feature per handle, as the workflow builds them: the handle's unique id and a convex hull
-  // around its elution region, at the CV of its multiplet.
-  FeatureMap channels;
-  for (const auto& multiplet : map)
-  {
-    for (const auto& handle : multiplet.getFeatures())
-    {
-      Feature channel;
-      channel.setUniqueId(handle.getUniqueId());
-      channel.setRT(handle.getRT());
-      channel.setMZ(handle.getMZ());
-      channel.setCharge(handle.getCharge());
-      channel.setIntensity(handle.getIntensity());
-      channel.setMetaValue(Constants::UserParam::FAIMS_CV, multiplet.getMetaValue(Constants::UserParam::FAIMS_CV));
-      ConvexHull2D hull;
-      hull.addPoint(DPosition<2>(handle.getRT() - 2.0, handle.getMZ() - 0.005));
-      hull.addPoint(DPosition<2>(handle.getRT() + 2.0, handle.getMZ() + 0.005));
-      channel.getConvexHulls().push_back(hull);
-      channels.push_back(channel);
-    }
-  }
+  const auto proteins = IdentificationDataConverter::proteinIdentifications(map);
+  map.clearIdentifications();
+  const FeatureMap channels = channelsOf(map);
   IDMapper mapper;
   // The wrong CV is an exact m/z match. It must never receive the identification.
   PeptideIdentificationList ids {makeId("scan=4", -65.0), makeId("scan=9", -85.0), makeId("scan=3", -45.0)};
   // The last ID is on the heavy channel of the -45 multiplet.
   ids[2].setMZ(504.0071);
-  MS1LabeledFAIMS::annotate(mapper, map, channels, ids, proteins);
+  MS1LabeledFAIMS::annotate(mapper, map, channels, IdentificationDataAdapter::fromLegacy(proteins, ids));
   TEST_EQUAL(map.size(), 2)
-  TEST_EQUAL(map[0].getPeptideIdentifications().size(), 1)
-  TEST_EQUAL(map[0].getPeptideIdentifications()[0].getSpectrumReference(), "scan=3")
-  TEST_EQUAL((int)map[0].getPeptideIdentifications()[0].getMetaValue("map_index"), 1)
-  TEST_EQUAL(map[1].getPeptideIdentifications().size(), 1)
-  TEST_EQUAL(map[1].getPeptideIdentifications()[0].getSpectrumReference(), "scan=4")
-  TEST_EQUAL((int)map[1].getPeptideIdentifications()[0].getMetaValue("map_index"), 0)
-  // The bookkeeping of the copies on several channels does not leak into the output.
-  TEST_FALSE(map[1].getPeptideIdentifications()[0].metaValueExists("MS1Label:id_index"))
-  TEST_EQUAL(map.getUnassignedPeptideIdentifications().size(), 1)
-  TEST_EQUAL(map.getUnassignedPeptideIdentifications()[0].getSpectrumReference(), "scan=9")
-  TEST_EQUAL(map.getProteinIdentifications().size(), 1)
+  const auto& data = map.getIdentificationData();
+  const auto heavy_linked = map[0].getLinkedIdentifications(data);
+  TEST_EQUAL(heavy_linked.size(), 1)
+  ABORT_IF(heavy_linked.size() != 1)
+  TEST_EQUAL(heavy_linked[0].query->data_id, "scan=3")
+  TEST_EQUAL((int)heavy_linked[0].query->getMetaValue("map_index"), 1)
+  TEST_EQUAL(heavy_linked[0].matches.size(), 1)
+  const auto linked = map[1].getLinkedIdentifications(data);
+  TEST_EQUAL(linked.size(), 1)
+  ABORT_IF(linked.size() != 1)
+  TEST_EQUAL(linked[0].query->data_id, "scan=4")
+  TEST_EQUAL((int)linked[0].query->getMetaValue("map_index"), 0)
+  const auto unassigned = map.getUnassignedIdentifications();
+  TEST_EQUAL(unassigned.size(), 1)
+  ABORT_IF(unassigned.size() != 1)
+  TEST_EQUAL(unassigned[0].query->data_id, "scan=9")
+  TEST_EQUAL(data.getRuns().size(), 1)
   TEST_EQUAL(map.getColumnHeaders().at(0).filename, "run0.mzML")
+  // the mapper given keeps its parameters
+  TEST_EQUAL(mapper.getParameters().getValue("match_meta_value").toString(), "")
+
+  // An ID matching both channels of a multiplet is attached to it once, with the first channel it matched.
+  IDMapper wide;
+  Param param = wide.getParameters();
+  param.setValue("mz_tolerance", 5.0);
+  param.setValue("mz_measure", "Da");
+  wide.setParameters(param);
+  auto both = makeMap(0);
+  both.clearIdentifications();
+  PeptideIdentificationList between {makeId("scan=3", -45.0)};
+  between[0].setMZ(502.0);
+  MS1LabeledFAIMS::annotate(wide, both, channelsOf(both), IdentificationDataAdapter::fromLegacy(proteins, between));
+  const auto once = both[0].getLinkedIdentifications(both.getIdentificationData());
+  TEST_EQUAL(once.size(), 1)
+  ABORT_IF(once.size() != 1)
+  TEST_EQUAL((int)once[0].query->getMetaValue("map_index"), 0)
+  TEST_EQUAL(both[1].getLinkedIdentifications(both.getIdentificationData()).size(), 0)
+  TEST_EQUAL(both.getUnassignedIdentifications().size(), 0)
+  TEST_EQUAL(both.getIdentificationData().getRuns().front().getNumberOfIdentifications(), 1)
 
   // A matched channel feature that belongs to no multiplet is a caller error (new map, new handle ids).
   auto other = makeMap(0);
-  other.getProteinIdentifications().clear();
+  other.clearIdentifications();
   PeptideIdentificationList heavy {ids[2]};
-  TEST_EXCEPTION(Exception::InvalidValue, MS1LabeledFAIMS::annotate(mapper, other, channels, heavy, proteins))
+  TEST_EXCEPTION(Exception::InvalidValue, MS1LabeledFAIMS::annotate(mapper, other, channels, IdentificationDataAdapter::fromLegacy(proteins, heavy)))
 }
 END_SECTION
 
@@ -217,13 +267,16 @@ START_SECTION((static void group(FeatureGroupingAlgorithmQT&, const std::vector<
     }
     feature.setFeatures(std::move(handles));
   }
-  for (auto& feature : maps[0])
-  {
-    auto id = makeId("scan=" + std::to_string(feature.getUniqueId()), (double)feature.getMetaValue(Constants::UserParam::FAIMS_CV));
-    id.setMetaValue("map_index", 0);
-    id.setMetaValue("old_map_index", 0);
-    feature.getPeptideIdentifications().push_back(id);
-  }
+  editIdentifications(maps[0], [&](MapPeptideIdentifications& ids) {
+    for (Size i = 0; i < maps[0].size(); ++i)
+    {
+      const auto& feature = maps[0][i];
+      auto id = makeId("scan=" + std::to_string(feature.getUniqueId()), (double)feature.getMetaValue(Constants::UserParam::FAIMS_CV));
+      id.setMetaValue("map_index", 0);
+      id.setMetaValue("old_map_index", 0);
+      ids.features[{i}].push_back(id);
+    }
+  });
   // Run 1 has no IDs: matching must transfer each ID only within its CV.
   FeatureGroupingAlgorithmQT linker;
   Param linking = linker.getParameters();
@@ -235,13 +288,17 @@ START_SECTION((static void group(FeatureGroupingAlgorithmQT&, const std::vector<
   TEST_EQUAL(result.getColumnHeaders().size(), 4)
   TEST_EQUAL(result.getColumnHeaders().at(0).filename, "run0.mzML")
   TEST_EQUAL(result.getColumnHeaders().at(2).filename, "run1.mzML")
-  TEST_EQUAL(result.getProteinIdentifications().size(), 2)
-  for (const auto& feature : result)
+  auto result_ids = IdentificationDataConverter::exportMapIdentifications(result);
+  TEST_EQUAL(result_ids.proteins.size(), 2)
+  for (Size i = 0; i < result.size(); ++i)
   {
+    const auto& feature = result[i];
     const double cv = feature.getMetaValue(Constants::UserParam::FAIMS_CV);
     TEST_EQUAL(feature.size(), 4)
-    TEST_EQUAL(feature.getPeptideIdentifications().size(), 1)
-    TEST_REAL_SIMILAR((double)feature.getPeptideIdentifications()[0].getMetaValue(Constants::UserParam::FAIMS_CV), cv)
+    const auto& peptides = result_ids.at({i});
+    TEST_EQUAL(peptides.size(), 1)
+    ABORT_IF(peptides.size() != 1)
+    TEST_REAL_SIMILAR((double)peptides[0].getMetaValue(Constants::UserParam::FAIMS_CV), cv)
     for (const auto& handle : feature.getFeatures())
     {
       TEST_REAL_SIMILAR(handle.getIntensity(), -cv * (handle.getMapIndex() / 2 + 1))
@@ -257,13 +314,51 @@ START_SECTION((static void group(FeatureGroupingAlgorithmQT&, const std::vector<
     TEST_EQUAL(feature.size(), (double)feature.getMetaValue(Constants::UserParam::FAIMS_CV) == -45.0 ? 4 : 2)
   }
   // A CV with IDs but no detected features retains its IDs once, without adding sample columns.
-  maps[0].getUnassignedPeptideIdentifications().push_back(makeId("scan=999", -85.0));
+  editIdentifications(maps[0], [](MapPeptideIdentifications& ids) { ids.unassigned.push_back(makeId("scan=999", -85.0)); });
   MS1LabeledFAIMS::group(linker, maps, result);
   TEST_EQUAL(result.size(), 2)
   TEST_EQUAL(result.getColumnHeaders().size(), 4)
-  TEST_EQUAL(result.getUnassignedPeptideIdentifications().size(), 1)
-  TEST_EQUAL(result.getUnassignedPeptideIdentifications()[0].getSpectrumReference(), "scan=999")
-  TEST_EQUAL(result.getProteinIdentifications().size(), 2)
+  result_ids = IdentificationDataConverter::exportMapIdentifications(result);
+  TEST_EQUAL(result_ids.unassigned.size(), 1)
+  ABORT_IF(result_ids.unassigned.size() != 1)
+  TEST_EQUAL(result_ids.unassigned[0].getSpectrumReference(), "scan=999")
+  TEST_EQUAL(result_ids.proteins.size(), 2)
+
+  // Identifications of the second channel: the result has the identifications of the input maps, linked within their CV.
+  std::vector<ConsensusMap> native {makeMap(0), makeMap(1)};
+  editIdentifications(native[0], [&](MapPeptideIdentifications& ids) {
+    for (Size i = 0; i < native[0].size(); ++i)
+    {
+      const auto& feature = native[0][i];
+      auto id = makeId("scan=" + std::to_string(feature.getUniqueId()), (double)feature.getMetaValue(Constants::UserParam::FAIMS_CV));
+      id.setMetaValue("map_index", 1);
+      id.setMetaValue("old_map_index", 1);
+      ids.features[{i}].push_back(id);
+    }
+    ids.unassigned.push_back(makeId("scan=999", -85.0));
+  });
+  MS1LabeledFAIMS::group(linker, native, result);
+  TEST_EQUAL(result.size(), 2)
+  TEST_EQUAL(result.getColumnHeaders().size(), 4)
+  TEST_EQUAL(result.getColumnHeaders().at(0).size, 2)
+  TEST_EQUAL(result.getColumnHeaders().at(3).size, 2)
+  const auto& data = result.getIdentificationData();
+  for (const auto& feature : result)
+  {
+    const double cv = feature.getMetaValue(Constants::UserParam::FAIMS_CV);
+    TEST_EQUAL(feature.size(), 4)
+    const auto identifications = feature.getLinkedIdentifications(data);
+    TEST_EQUAL(identifications.size(), 1)
+    ABORT_IF(identifications.size() != 1)
+    TEST_REAL_SIMILAR((double)identifications[0].query->getMetaValue(Constants::UserParam::FAIMS_CV), cv)
+    // the channel of the identification in its run's map, as column of the result
+    TEST_EQUAL((Size)identifications[0].query->getMetaValue("map_index"), 1)
+    TEST_EQUAL(identifications[0].query->metaValueExists("old_map_index"), false)
+  }
+  const auto unassigned = result.getUnassignedIdentifications();
+  TEST_EQUAL(unassigned.size(), 1)
+  ABORT_IF(unassigned.size() != 1)
+  TEST_EQUAL(unassigned[0].query->data_id, "scan=999")
 }
 END_SECTION
 

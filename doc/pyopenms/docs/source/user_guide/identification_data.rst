@@ -296,6 +296,33 @@ through ``identification_data_view()``::
 
     features.identification_data_view().run_view("search").setScore(match_id, score_id, 0.01)
 
+Up to OpenMS 3.6, feature and consensus maps and ``AnnotatedMSRun`` held peptide and protein
+identifications. These methods are gone; the identifications are the identification data of the map:
+
+.. list-table::
+   :header-rows: 1
+
+   * - OpenMS 3.6
+     - Now
+   * - ``feature.getPeptideIdentifications().size() > 0``
+     - ``bool(feature.getIDQueries() or feature.getIDMatches())``
+   * - ``feature.getPeptideIdentifications()`` of ``feature_map[i]``
+     - ``ids = IdentificationDataConverter.exportMapIdentifications(feature_map)``, then ``ids.at([i])``
+   * - ``feature_map.getUnassignedPeptideIdentifications()``, ``feature_map.getProteinIdentifications()``
+     - ``ids.unassigned``, ``ids.proteins``
+   * - ``feature.setPeptideIdentifications(peptides)``, ``feature_map.setUnassignedPeptideIdentifications(peptides)``,
+       ``feature_map.setProteinIdentifications(proteins)``
+     - ``ids.setFeature([i], peptides)``, ``ids.unassigned = peptides``, ``ids.proteins = proteins``, then
+       ``IdentificationDataConverter.importMapIdentifications(feature_map, ids)``
+   * - ``consensus_map.sortPeptideIdentificationsByMapIndex()`` before ``IDConflictResolverAlgorithm.resolve(consensus_map)``
+     - ``IDConflictResolverAlgorithm.resolve(consensus_map, by_map_index=True)``
+   * - ``run.getPeptideIdentifications()``, ``run.getProteinIdentifications()`` of an ``AnnotatedMSRun``
+     - ``run.getIdentificationData()``, and ``run.getSpectrumIDQueries(i)`` for the links of spectrum ``i``
+
+The exported identifications (``MapPeptideIdentifications``) are a copy: changes reach the map only with
+``importMapIdentifications``, which replaces its identification data. All peptide identifications of a
+map need the same score type.
+
 The native output is a fresh directory containing a manifest and typed Parquet
 tables. Existing destinations are rejected. Filtering does not renumber retained
 records or automatically rerun protein inference. Choose preservation or removal
@@ -315,6 +342,19 @@ and keeps all candidates and scores; each filter changes the whole dataset or no
     oms.IDFilter.filterObservationMatchesByScore(data, qvalue, 0.01)
     oms.IDFilter.removeDecoys(data)
     oms.MzTabFile().store("search.mzTab", oms.IdentificationDataConverter.exportMzTab(data))
+
+The filters of ``IDFilter`` for peptide identifications have counterparts with the same names for
+a dataset and for the identifications of a feature or consensus map (whose feature links stay
+consistent). A match stands for a peptide hit, an identification for a peptide identification.
+Any other filter is a predicate: ``removeMatches`` gets the run (a view), the identification and
+the match, ``removeIdentifications`` the run and the identification, and nothing is removed until
+the predicate has seen every record::
+
+    oms.IDFilter.filterPeptidesByCharge(data, 2, 4)
+    oms.IDFilter.sortMatchesByScore(data)  # best first, as the counterparts that sort hits do
+    oms.IDFilter.keepNBestPeptideHits(data, 1)
+    oms.IDFilter.removeMatches(consensus_map, lambda run, identification, match: run.getScores(match)[0] > 0.01)
+    oms.IDFilter.removeIdentifications(data, lambda run, identification: identification.rt is None)
 
 ``MapAlignmentAlgorithmIdentification.align`` takes a list of datasets (one per run), and
 ``MapAlignmentTransformer.transformRetentionTimes`` applies the result to a dataset.

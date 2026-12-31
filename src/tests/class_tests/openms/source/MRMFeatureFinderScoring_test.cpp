@@ -412,48 +412,119 @@ START_SECTION([EXTRA] compound assays are written as compound identifications)
   ff.pickExperiment(exp, features, transitions, trafo, *swath_map, transition_group_map);
 #endif
   Size hits = 0;
+  // the identifications of the assays: a compound run, whose identifications the features link
+  ABORT_IF(features.getIdentificationData().getRuns().size() != 1)
+  const auto& assay_run = features.getIdentificationData().getRuns()[0];
+  TEST_EQUAL(assay_run.getMoleculeKind() == IdentificationData::MoleculeKind::COMPOUND, true)
+  TEST_EQUAL(assay_run.getScoreDefinition(*assay_run.getPrimaryScore()).name, "xx_lda_prelim_score")
   for (const auto& feature : features)
   {
     const auto reference = feature.getMetaValue("PeptideRef").toString();
     const auto compound = std::find_if(transitions.compounds.begin(), transitions.compounds.end(), [&](const auto& c) { return c.id == reference; });
     ABORT_IF(compound == transitions.compounds.end())
-    for (const auto& id : feature.getPeptideIdentifications())
+    for (const auto& id : feature.getLinkedIdentifications(features.getIdentificationData()))
     {
-      TEST_EQUAL(id.getScoreType(), "xx_lda_prelim_score")
-      for (const auto& hit : id.getHits())
+      for (const auto* match : id.matches)
       {
         ++hits;
         const bool smiles = !compound->smiles.empty();
-        TEST_EQUAL(hit.getSequence().toString(), "")
-        TEST_EQUAL(hit.getMetaValue("molecule_type").toString(), "compound")
-        TEST_EQUAL(hit.getMetaValue("label").toString(), smiles ? compound->smiles : compound->id)
-        TEST_EQUAL(static_cast<int>(hit.getMetaValue("identification:encoding")),
+        TEST_EQUAL(match->representation, smiles ? compound->smiles : compound->id)
+        TEST_EQUAL(static_cast<int>(match->encoding),
                    static_cast<int>(smiles ? IdentificationData::Encoding::SMILES : IdentificationData::Encoding::DATABASE_ID))
-        TEST_EQUAL(hit.getMetaValue("identification:name").toString(), "compound " + compound->id)
-        TEST_EQUAL(hit.getMetaValue("identification:formula").toString(), "C6H12O6")
+        ABORT_IF(!match->details)
+        TEST_EQUAL(match->details->name, "compound " + compound->id)
+        TEST_EQUAL(*match->details->formula, "C6H12O6")
         // The assay's protein references are the compound's identifiers, not sequence evidence.
-        TEST_EQUAL(hit.getPeptideEvidences().size(), 0)
+        TEST_EQUAL(match->sequence_evidence.size(), 0)
         const auto references = std::count_if(compound->protein_refs.begin(), compound->protein_refs.end(), [](const auto& r) { return !r.empty(); });
-        TEST_EQUAL(hit.metaValueExists("identification:identifier_accessions") ? hit.getMetaValue("identification:identifier_accessions").toStringList().size() : 0,
-                   static_cast<Size>(references))
+        TEST_EQUAL(match->details->identifiers.size(), static_cast<Size>(references))
       }
     }
   }
   TEST_EQUAL(hits > 1, true)
-  // The features import into the owning identification model as compounds, also after a featureXML round trip.
+  // The features keep their compounds after a featureXML round trip (written with the conventions for compounds).
   std::string file;
   NEW_TMP_FILE(file)
   FeatureXMLFile().store(file, features);
   FeatureMap loaded;
   FeatureXMLFile().load(file, loaded);
-  for (auto* map : {&features, &loaded})
+  ABORT_IF(loaded.getIdentificationData().getRuns().size() != 1)
+  const auto& run = loaded.getIdentificationData().getRuns()[0];
+  TEST_EQUAL(run.getMoleculeKind() == IdentificationData::MoleculeKind::COMPOUND, true)
+  TEST_EQUAL(run.getNumberOfMatches(), hits)
+}
+END_SECTION
+
+START_SECTION([EXTRA] a transition list with peptides and compounds has a run of each)
+{
+  using ID = IdentificationData;
+  std::shared_ptr<PeakMap> exp(new PeakMap);
+  MzMLFile().load(OPENMS_GET_TEST_DATA_PATH("OpenSwath_generic_input.mzML"), *exp);
+  OpenSwath::LightTargetedExperiment transitions;
   {
-    IdentificationDataConverter::importFeatureIDs(*map);
-    ABORT_IF(map->getIdentificationData().getRuns().size() != 1)
-    const auto& run = map->getIdentificationData().getRuns()[0];
-    TEST_EQUAL(run.getMoleculeKind() == IdentificationData::MoleculeKind::COMPOUND, true)
-    TEST_EQUAL(run.getNumberOfMatches(), hits)
+    TargetedExperiment transition_exp;
+    TraMLFile().load(OPENMS_GET_TEST_DATA_PATH("OpenSwath_generic_input.TraML"), transition_exp);
+    OpenSwathDataAccessHelper::convertTargetedExp(transition_exp, transitions);
   }
+  // The first assay is a compound, the others are peptides.
+  ABORT_IF(transitions.compounds.size() < 2)
+  auto& compound = transitions.compounds[0];
+  compound.compound_name = "glucose";
+  compound.smiles = "OCC1OC(O)C(O)C(O)C1O";
+  const auto pick = [&](const OpenSwath::LightTargetedExperiment& list, FeatureMap& output) {
+    std::vector<OpenSwath::SwathMap> swath_maps(1);
+    swath_maps[0].sptr = SimpleOpenMSSpectraFactory::getSpectrumAccessOpenMSPtr(std::make_shared<PeakMap>());
+    TransitionGroupMapType groups;
+    MRMFeatureFinderScoring ff;
+    ff.pickExperiment(SimpleOpenMSSpectraFactory::getSpectrumAccessOpenMSPtr(exp), output, list, TransformationDescription(), swath_maps, groups);
+  };
+  // every feature links its assay, in the run of its kind
+  const auto check = [&](const FeatureMap& map) {
+    std::map<ID::MoleculeKind, Size> kinds;
+    for (const auto& feature : map)
+    {
+      const bool is_compound = feature.getMetaValue("PeptideRef").toString() == compound.id;
+      const auto ids = feature.getLinkedIdentifications(map.getIdentificationData());
+      TEST_EQUAL(ids.size(), 1)
+      if (ids.size() != 1 || ids[0].matches.size() != 1) continue;
+      ++kinds[ids[0].run->getMoleculeKind()];
+      TEST_TRUE(ids[0].run->getMoleculeKind() == (is_compound ? ID::MoleculeKind::COMPOUND : ID::MoleculeKind::PEPTIDE))
+      if (is_compound) TEST_EQUAL(ids[0].matches[0]->representation, compound.smiles)
+    }
+    TEST_EQUAL(kinds.size(), 2)
+    TEST_EQUAL(map.getIdentificationData().getRuns().size(), 2)
+  };
+  FeatureMap features;
+  pick(transitions, features);
+  check(features);
+  // the proteins belong to the run of the peptides
+  TEST_TRUE(features.getIdentificationData().getRuns()[0].getMoleculeKind() == ID::MoleculeKind::PEPTIDE)
+  const auto proteins = IdentificationDataConverter::proteinIdentifications(features);
+  ABORT_IF(proteins.size() != 1)
+  TEST_EQUAL(proteins[0].getHits().size(), transitions.getProteins().size())
+  // The features keep their assays after a featureXML round trip.
+  std::string file;
+  NEW_TMP_FILE(file)
+  FeatureXMLFile().store(file, features);
+  FeatureMap loaded;
+  FeatureXMLFile().load(file, loaded);
+  TEST_EQUAL(loaded.size(), features.size())
+  check(loaded);
+
+  // Parts of the list (as of single SWATH windows), one with only the compound, are appended to the same runs.
+  FeatureMap combined;
+  MRMFeatureFinderScoring::addProteinIdentificationRun(transitions, combined);
+  for (const bool compounds : {true, false})
+  {
+    auto part = transitions;
+    std::erase_if(part.compounds, [&](const auto& item) { return (item.id == compound.id) != compounds; });
+    std::erase_if(part.transitions, [&](const auto& item) { return (item.peptide_ref == compound.id) != compounds; });
+    FeatureMap output;
+    pick(part, output);
+    IdentificationDataConverter::appendFeatures(combined, output);
+  }
+  TEST_EQUAL(combined.size(), features.size())
+  check(combined);
 }
 END_SECTION
 

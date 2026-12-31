@@ -22,11 +22,11 @@
 #include <OpenMS/CHEMISTRY/ISOTOPEDISTRIBUTION/IsotopeDistribution.h>
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/MATH/StatisticFunctions.h>
 #include <OpenMS/PROCESSING/FEATURE/FeatureOverlapFilter.h>
-#include <OpenMS/PROCESSING/ID/IDFilter.h>
 
 #include <vector>
 #include <algorithm>
@@ -46,35 +46,28 @@ namespace
   constexpr double faims_merge_rt_tol = 5.0; // seconds
   constexpr double faims_merge_mz_tol = 0.05; // Da
 
-  // Sequence of the pseudo IDs of seeds and offset peptides. WARNING: Superhack! Use a mod that will never occur to
-  // make them truly unique and not be converted to an actual modification.
-  const AASequence& pseudoSequence()
+  // The order of `items` by keys that are computed once per item (instead of in every comparison). std::sort of the
+  // indices gives the same order as std::sort with the comparison applied to the items themselves.
+  template <typename Items, typename GetKey>
+  std::vector<Size> orderByKey(const Items& items, GetKey get_key)
   {
-    static const AASequence seq = AASequence::fromString("XXX[10000]");
-    return seq;
+    std::vector<decltype(get_key(items[0]))> keys;
+    keys.reserve(items.size());
+    for (const auto& item : items) keys.push_back(get_key(item));
+    std::vector<Size> order(items.size());
+    std::iota(order.begin(), order.end(), Size(0));
+    std::sort(order.begin(), order.end(), [&](Size i, Size j) { return keys[i] < keys[j]; });
+    return order;
   }
 
-  bool isPseudoSequence(const AASequence& seq)
+  // Put `items` in `order` (from orderByKey()), moving every item once
+  template <typename Items>
+  void applyOrder(Items& items, const std::vector<Size>& order)
   {
-    return StringUtils::hasPrefix(seq.toUnmodifiedString(), "XXX");
-  }
-
-  // Pseudo ID of a seed or offset peptide, marked by its "SeedFeatureID" (and "OffsetPeptide" for an offset peptide)
-  // Note: the meta values are set in this order because the order of their first registration (MetaInfoRegistry)
-  // determines the order in which they are written.
-  PeptideIdentification makePseudoID(Int charge, double rt, double mz, const std::string& seed_id, bool offset_peptide)
-  {
-    PeptideIdentification pid;
-    PeptideHit hit;
-    hit.setCharge(charge);
-    hit.setSequence(pseudoSequence());
-    pid.getHits().push_back(std::move(hit));
-    pid.setRT(rt);
-    pid.setMZ(mz);
-    pid.setMetaValue("FFId_category", "internal");
-    if (offset_peptide) pid.setMetaValue("OffsetPeptide", "true");
-    pid.setMetaValue("SeedFeatureID", seed_id);
-    return pid;
+    std::vector<std::decay_t<decltype(items[0])>> sorted;
+    sorted.reserve(items.size());
+    for (Size i : order) sorted.push_back(std::move(items[i]));
+    std::move(sorted.begin(), sorted.end(), items.begin());
   }
 } // namespace
 
@@ -260,29 +253,46 @@ namespace
   }
 
 
-  Size FeatureFinderIdentificationAlgorithm::addOffsetPeptides_(PeptideIdentificationList& peptides, double offset)
+  FeatureFinderIdentificationAlgorithm::IDEntry FeatureFinderIdentificationAlgorithm::makePseudoEntry_(
+    Int charge, double rt, double mz, const std::string& seed_id, bool offset_peptide) const
   {
-    PeptideIdentificationList offset_peptides;
-    offset_peptides.reserve(peptides.size());
-    Size n_added{};
-    for (const auto & p : peptides) // for every peptide (or seed) we add an offset peptide
-    {
-      // marked as offset peptide, and also as seed ("SeedFeatureID"), so we can indicate that we have a mass without sequence
-      offset_peptides.push_back(makePseudoID(p.getHits()[0].getCharge(), p.getRT(), p.getMZ() + offset,
-                                             StringUtils::toStr(UniqueIdGenerator::getUniqueId()), true));
-    }
+    IDEntry entry;
+    entry.run_uuid = pseudo_run_uuid_;
+    entry.source = pseudo_source_;
+    entry.sequence = pseudoSequence_();
+    entry.charge = charge;
+    entry.rt = rt;
+    entry.mz = mz;
+    entry.observation.rt = rt;
+    entry.observation.mz = mz;
+    // Note: the meta values are set in this order because the order of their first registration (MetaInfoRegistry)
+    // determines the order in which they are written.
+    entry.observation.setMetaValue("FFId_category", "internal");
+    if (offset_peptide) entry.observation.setMetaValue("OffsetPeptide", "true");
+    entry.observation.setMetaValue("SeedFeatureID", seed_id);
+    return entry;
+  }
 
-    for (auto & p : offset_peptides) // add offset peptides
+  Size FeatureFinderIdentificationAlgorithm::addOffsetPeptides_(double offset)
+  {
+    // for every identification (or seed) we add an offset peptide: a pseudo identification at the shifted m/z
+    const Size n_entries = entries_.size();
+    entries_.reserve(2 * n_entries);
+    Size n_added{};
+    for (Size i = 0; i < n_entries; ++i)
     {
-      peptides.push_back(std::move(p));
-      addPeptideToMap_(peptides.back(), peptide_map_);
+      if (!entries_[i].match && !isPseudoID_(entries_[i].observation)) continue; // an identification without match
+      // marked as offset peptide, and also as seed ("SeedFeatureID"), so we can indicate that we have a mass without sequence
+      entries_.push_back(makePseudoEntry_(entries_[i].charge, entries_[i].rt, entries_[i].mz + offset,
+                                          StringUtils::toStr(UniqueIdGenerator::getUniqueId()), true));
+      addPeptideToMap_(entries_.size() - 1, peptide_map_);
       n_added++;
     }
 
     return n_added;
   }
 
-  Size FeatureFinderIdentificationAlgorithm::addSeeds_(PeptideIdentificationList& peptides, const FeatureMap& seeds)
+  Size FeatureFinderIdentificationAlgorithm::addSeeds_(const FeatureMap& seeds)
   {
     size_t seeds_added{};
     for (const Feature& feat : seeds)
@@ -291,11 +301,11 @@ namespace
       const double seed_MZ = feat.getMZ();
       const double seed_charge = feat.getCharge();
       // does the seed overlap a peptide (or an earlier seed) in RT and m/z?
-      auto overlaps = [&](const PeptideIdentification& peptide)
+      auto overlaps = [&](const IDEntry& peptide)
       {
-        if (!(fabs(seed_RT - peptide.getRT()) <= seed_rt_window_ / 2.0)) return false;
+        if (!(fabs(seed_RT - peptide.rt) <= seed_rt_window_ / 2.0)) return false;
         // Consider up to 5th isotopic trace (e.g., because of seed misassignment)
-        const double peptide_MZ = peptide.getMZ();
+        const double peptide_MZ = peptide.mz;
         const double th_tolerance = mz_window_ppm_ ? mz_window_ * 1e-6 * peptide_MZ : mz_window_;
         if (fabs(seed_MZ - peptide_MZ) <= th_tolerance) return true;
         for (int isotope = 1; isotope <= 5; ++isotope)
@@ -306,34 +316,25 @@ namespace
       };
 
       // if so, don't add the seed
-      auto overlap = std::find_if(peptides.begin(), peptides.end(), overlaps);
-      if (overlap != peptides.end())
+      auto overlap = std::find_if(entries_.begin(), entries_.end(), overlaps);
+      if (overlap != entries_.end())
       {
-        std::string seq = "empty";
-        int chg = 0;
-        if (!overlap->getHits().empty())
-        {
-          seq = overlap->getHits()[0].getSequence().toString();
-          chg = overlap->getHits()[0].getCharge();
-        }
         OPENMS_LOG_DEBUG_NOFILE << "Skipping seed from FeatureID " << StringUtils::toStr(feat.getUniqueId()) << " with CHG: " << seed_charge << "; RT: " << seed_RT << "; MZ: " << seed_MZ <<
-        " due to overlap with " << seq << "/" << chg << " at MZ: " << overlap->getMZ() << "; RT: " << overlap->getRT() << endl;
+        " due to overlap with " << (overlap->match ? overlap->sequence.toString() : "empty") << "/" << overlap->charge << " at MZ: " << overlap->mz << "; RT: " << overlap->rt << endl;
       }
       else
       {
-        // WARNING: Superhack! Store ID generated from seed in the original input peptide
-        // vector to make sure that the pointers that will be added to peptide_map_
-        // stay valid for the duration of the function.
-        peptides.push_back(makePseudoID(feat.getCharge(), seed_RT, seed_MZ, StringUtils::toStr(feat.getUniqueId()), false));
+        IDEntry entry = makePseudoEntry_(feat.getCharge(), seed_RT, seed_MZ, StringUtils::toStr(feat.getUniqueId()), false);
 
         // Copy IM meta value from feature if present (some feature finders annotate IM)
         // If not present, the seed will be extracted across the full IM range
         if (feat.metaValueExists(Constants::UserParam::IM))
         {
-          peptides.back().setMetaValue(Constants::UserParam::IM, feat.getMetaValue(Constants::UserParam::IM));
+          entry.observation.setMetaValue(Constants::UserParam::IM, feat.getMetaValue(Constants::UserParam::IM));
         }
 
-        addPeptideToMap_(peptides.back(), peptide_map_);
+        entries_.push_back(std::move(entry));
+        addPeptideToMap_(entries_.size() - 1, peptide_map_);
         ++seeds_added;
       }
     }
@@ -402,46 +403,49 @@ namespace
     return calculated_window;
   }
 
-  bool FeatureFinderIdentificationAlgorithm::isSeedPseudoHit_(const PeptideHit& hit)
+  const AASequence& FeatureFinderIdentificationAlgorithm::pseudoSequence_()
   {
-    return isPseudoSequence(hit.getSequence());
+    // Use a mod that will never occur to make the sequence truly unique and not be converted to an actual modification.
+    static const AASequence pseudo = AASequence::fromString("XXX[" + StringUtils::toStr(10000) + "]");
+    return pseudo;
   }
 
-  bool FeatureFinderIdentificationAlgorithm::isPseudoID_(const PeptideIdentification& pid)
+  bool FeatureFinderIdentificationAlgorithm::isSeedPseudoMatch_(const IdentificationData::MatchData& match)
+  {
+    return StringUtils::hasPrefix(match.representation, "XXX");
+  }
+
+  bool FeatureFinderIdentificationAlgorithm::isPseudoID_(const IdentificationData::Observation& observation)
   {
     // set on the pseudo IDs of seeds and offset peptides (see addSeeds_() and addOffsetPeptides_())
-    return pid.metaValueExists("SeedFeatureID");
-  }
-
-  bool FeatureFinderIdentificationAlgorithm::isEmptyPseudoID_(const PeptideIdentification& pid)
-  {
-    // pseudo IDs carry the identifier of their protein identification run, so they are not
-    // PeptideIdentification::empty() without their hits
-    return pid.empty() || (pid.getHits().empty() && isPseudoID_(pid));
+    return observation.metaValueExists("SeedFeatureID");
   }
 
   void FeatureFinderIdentificationAlgorithm::removeSeedPseudoIDs_(FeatureMap& features)
   {
-    // Remove all hits with pseudo ids (seeds) from features
+    const IdentificationData& data = features.getIdentificationData();
+    if (data.empty())
+    {
+      return;
+    }
+    // if we have identifications assigned and all are annotated as OffsetPeptide,
+    // we mark the feature as also an OffsetPeptide
     for (Feature& f : features)
     {
-      PeptideIdentificationList& ids = f.getPeptideIdentifications();
-
-      // if we have peptide identifications assigned and all are annotated as OffsetPeptide,
-      // we mark the feature as also an OffsetPeptide
+      const auto ids = f.getLinkedIdentifications(data);
       if (!ids.empty() && std::all_of(ids.begin(), ids.end(),
-          [](const PeptideIdentification& pid) { return pid.metaValueExists("OffsetPeptide"); }))
+          [](const IdentificationData::QueryMatches& id) { return id.query->metaValueExists("OffsetPeptide"); }))
       {
         f.setMetaValue("OffsetPeptide", "true");
       }
     }
 
-    // remove all seed pseudo hits (PSM details), then the empty PeptideIdentifications, i.e. the pseudo IDs of seeds
-    // and offset peptides without their hits (of the features and the unassigned ones)
-    auto is_pseudo_hit = isSeedPseudoHit_;
-    IDFilter::removeMatchingPeptideHits(features, is_pseudo_hit);
-    auto is_empty_pseudo_ID = isEmptyPseudoID_;
-    IDFilter::removeMatchingPeptideIdentifications(features, is_empty_pseudo_ID);
+    // remove the pseudo matches of seeds and offset peptides (of feature candidates of former versions)
+    features.eraseMatches([](const IdentificationData::Run&, const IdentificationData::Identification&,
+                             const IdentificationData::Match& match) { return isSeedPseudoMatch_(match); });
+    // remove the pseudo identifications of seeds and offset peptides
+    features.eraseIdentifications([](const IdentificationData::Run&, const IdentificationData::Identification& id)
+                                  { return id.getMatches().empty() && isPseudoID_(id); });
   }
 
   std::pair<double, double> FeatureFinderIdentificationAlgorithm::calculateRTBounds_(
@@ -461,17 +465,8 @@ namespace
 
   // ===== End of helper functions =====
 
-  void FeatureFinderIdentificationAlgorithm::run(
-    PeptideIdentificationList peptides,
-    const vector<ProteinIdentification>& proteins,
-    FeatureMap& features,
-    const FeatureMap& seeds,
-    const std::string& spectra_file
-    )
+  void FeatureFinderIdentificationAlgorithm::checkMSData_() const
   {
-    chrom_data_.clear(true);
-    output_library_.clear(true);
-
     // Without spectra there is nothing to extract chromatograms from, and the
     // extraction below indexes the experiment unconditionally. Fail with a usable
     // message instead of reading out of bounds.
@@ -485,6 +480,33 @@ namespace
         "setFromMS1Data() before calling run(); note that an experiment consumed by another algorithm "
         "may have been left empty.");
     }
+  }
+
+  void FeatureFinderIdentificationAlgorithm::run(
+    const PeptideIdentificationList& peptides,
+    const vector<ProteinIdentification>& proteins,
+    FeatureMap& features,
+    const FeatureMap& seeds,
+    const std::string& spectra_file
+    )
+  {
+    checkMSData_();
+    IdentificationData identifications;
+    IdentificationDataConverter::importIDs(identifications, proteins, peptides);
+    run(std::move(identifications), features, seeds, spectra_file);
+  }
+
+  void FeatureFinderIdentificationAlgorithm::run(
+    IdentificationData identifications,
+    FeatureMap& features,
+    const FeatureMap& seeds,
+    const std::string& spectra_file
+    )
+  {
+    chrom_data_.clear(true);
+    output_library_.clear(true);
+
+    checkMSData_();
 
     // Check for FAIMS data
     auto faims_groups = IMDataConverter::splitByFAIMSCV(std::move(ms_data_));
@@ -494,7 +516,7 @@ namespace
     {
       // Non-FAIMS data: restore ms_data_ and run directly
       ms_data_ = std::move(faims_groups[0].second);
-      runSingleGroup_(std::move(peptides), proteins, features, seeds, spectra_file);
+      runSingleGroup_(std::move(identifications), features, seeds, spectra_file);
       return;
     }
 
@@ -504,22 +526,46 @@ namespace
     // Clear combined outputs
     features.clear(true);
     FeatureMap candidates; // of all groups, for candidates_out
-    bool first_group = true;
+    // the FAIMS CV of the features of a group and of its identifications that no feature links; the native IDs of the
+    // subordinates (mass traces) get the CV as suffix, as the chromatograms they come from, so that they stay unique
+    const auto annotateCV = [](FeatureMap& group, double group_cv)
+    {
+      const std::string cv_suffix = "_CV" + StringUtils::toStr(group_cv);
+      for (auto& feat : group)
+      {
+        feat.setMetaValue(Constants::UserParam::FAIMS_CV, group_cv);
+        for (Feature& sub : feat.getSubordinates())
+        {
+          if (sub.metaValueExists("native_id")) sub.setMetaValue("native_id", StringUtils::toStr(sub.getMetaValue("native_id")) + cv_suffix);
+        }
+      }
+      for (const auto& unassigned : group.getUnassignedIdentifications())
+      {
+        IdentificationData::Observation observation = unassigned.query->getObservation();
+        observation.setMetaValue(Constants::UserParam::FAIMS_CV, group_cv);
+        group.getIdentificationData().findRunByUuid(unassigned.run->getUuid())->replaceObservation(unassigned.query->getId(), observation);
+      }
+    };
 
     for (auto& [group_cv, faims_group] : faims_groups)
     {
       OPENMS_LOG_INFO << "Processing FAIMS CV group: " << group_cv << " V" << endl;
 
-      // Filter peptide IDs for this FAIMS CV
-      PeptideIdentificationList peptides_cv = FAIMSHelper::filterPeptidesByFAIMSCV(peptides, group_cv);
+      // Filter identifications for this FAIMS CV
+      IdentificationData identifications_cv = FAIMSHelper::filterIdentificationsByFAIMSCV(identifications, group_cv);
+      Size n_cv = 0;
+      for (const auto& id_run : identifications_cv.getRuns())
+      {
+        n_cv += id_run.getNumberOfIdentifications();
+      }
 
-      if (peptides_cv.empty())
+      if (n_cv == 0)
       {
         OPENMS_LOG_INFO << "No peptide IDs for FAIMS CV " << group_cv << " V. Skipping." << endl;
         continue;
       }
 
-      OPENMS_LOG_INFO << "  " << peptides_cv.size() << " peptide IDs" << endl;
+      OPENMS_LOG_INFO << "  " << n_cv << " peptide IDs" << endl;
 
       // Create algorithm instance for this group (use same parameters)
       FeatureFinderIdentificationAlgorithm ffid_group;
@@ -534,42 +580,26 @@ namespace
       // Run feature detection (the candidates of all groups are written together below)
       FeatureMap features_cv, candidates_cv;
       if (!candidates_out_.empty()) ffid_group.candidates_sink_ = &candidates_cv;
-      ffid_group.runSingleGroup_(std::move(peptides_cv), proteins, features_cv, seeds_cv, spectra_file);
-      const std::string cv_suffix = "_CV" + StringUtils::toStr(group_cv);
+      ffid_group.runSingleGroup_(std::move(identifications_cv), features_cv, seeds_cv, spectra_file);
 
-      // Annotate the features and unassigned IDs of this CV group with the FAIMS CV and move them to the combined
-      // results; the ProteinIdentifications are taken only from the first group. group_cv is captured by copy:
-      // Clang < 19 cannot capture a structured binding in OpenMP-enabled code.
-      auto add_group = [&, cv = group_cv](FeatureMap& group, FeatureMap& combined)
+      // Add the features with their identifications, annotated with the CV, to the results (the runs of the first
+      // group are kept), and the candidates likewise
+      annotateCV(features_cv, group_cv);
+      IdentificationDataConverter::appendFeatures(features, features_cv);
+      if (!candidates_out_.empty())
       {
-        for (auto& feat : group)
-        {
-          feat.setMetaValue(Constants::UserParam::FAIMS_CV, cv);
-          for (Feature& sub : feat.getSubordinates())
-          {
-            if (sub.metaValueExists("native_id")) sub.setMetaValue("native_id", StringUtils::toStr(sub.getMetaValue("native_id")) + cv_suffix);
-          }
-          combined.push_back(std::move(feat));
-        }
-        for (auto& pep_id : group.getUnassignedPeptideIdentifications())
-        {
-          pep_id.setMetaValue(Constants::UserParam::FAIMS_CV, cv);
-          combined.getUnassignedPeptideIdentifications().push_back(std::move(pep_id));
-        }
-        if (first_group) combined.getProteinIdentifications() = std::move(group.getProteinIdentifications());
-      };
-      if (!candidates_out_.empty()) add_group(candidates_cv, candidates);
-      add_group(features_cv, features);
+        annotateCV(candidates_cv, group_cv);
+        IdentificationDataConverter::appendFeatures(candidates, candidates_cv);
+      }
 
-      // Combine chromatograms
+      // Combine chromatograms (their native IDs with the CV as suffix, like the mass traces of the features)
+      const std::string cv_suffix = "_CV" + StringUtils::toStr(group_cv);
       for (auto& chrom : ffid_group.getChromatograms().getChromatograms())
       {
         chrom.setMetaValue(Constants::UserParam::FAIMS_CV, group_cv);
         chrom.setNativeID(chrom.getNativeID() + cv_suffix);
         chrom_data_.addChromatogram(std::move(chrom));
       }
-
-      first_group = false;
     }
 
     if (!candidates_out_.empty())
@@ -602,8 +632,7 @@ namespace
   }
 
   void FeatureFinderIdentificationAlgorithm::runSingleGroup_(
-    PeptideIdentificationList peptides,
-    const vector<ProteinIdentification>& proteins,
+    IdentificationData identifications,
     FeatureMap& features,
     const FeatureMap& seeds,
     const std::string& spectra_file
@@ -657,21 +686,30 @@ namespace
     //-------------------------------------------------------------
     OPENMS_LOG_INFO << "Preparing mapping of peptide data..." << endl;
     peptide_map_.clear();
+    unassignedIDs_.clear();
+    collectEntries_(std::move(identifications));
+
+    // Pseudo identifications (of seeds and offset peptides) are written with the feature candidates, so they need a
+    // run: the first one, which is added if there is none (and removed again with the pseudo identifications).
+    const bool add_pseudo_ids = !seeds.empty() || add_mass_offset_peptides_ > 0.0;
+    if (add_pseudo_ids)
+    {
+      addPseudoRun_();
+    }
 
     // Reserve enough space for all possible seeds
     {
-      Size max_size = peptides.size() + seeds.size();
+      Size max_size = entries_.size() + seeds.size();
       if (add_mass_offset_peptides_)
       {
         max_size *= 2;
       }
-      peptides.reserve(max_size);
+      entries_.reserve(max_size);
     }
 
-    for (auto& pep : peptides)
+    for (Size i = 0; i < entries_.size(); ++i)
     {
-      addPeptideToMap_(pep, peptide_map_); // stores pointer to pep in map
-      pep.setMetaValue("FFId_category", "internal");
+      addPeptideToMap_(i, peptide_map_);
     }
 
     // Calculate global IM statistics BEFORE adding seeds
@@ -681,32 +719,13 @@ namespace
 
     // TODO make sure that only assembled traces (more than one trace -> has a charge) if FFMetabo is used
     // see FeatureFindingMetabo: defaults_.setValue("remove_single_traces", "false", "Remove unassembled traces (single traces).");
-    const Size n_real_peptides = peptides.size();
-    Size seeds_added = addSeeds_(peptides, seeds);
+    Size seeds_added = addSeeds_(seeds);
     OPENMS_LOG_INFO << "#Seeds without RT and m/z overlap with identified peptides added: " << seeds_added << endl;
 
     if (add_mass_offset_peptides_ > 0.0)
     {
-      Size n_added = addOffsetPeptides_(peptides, add_mass_offset_peptides_);
+      Size n_added = addOffsetPeptides_(add_mass_offset_peptides_);
       OPENMS_LOG_INFO << "#Offset peptides without RT and m/z overlap with other peptides added: " << n_added << endl;
-    }
-
-    // Every peptide identification needs its protein identification run, including the pseudo IDs of seeds and
-    // offset peptides (they are written with the feature candidates): they use the first run, which is added if
-    // there is none (and removed again with the pseudo IDs).
-    vector<ProteinIdentification> runs = proteins;
-    const bool pseudo_ID_run_added = runs.empty() && peptides.size() > n_real_peptides;
-    if (peptides.size() > n_real_peptides)
-    {
-      if (pseudo_ID_run_added)
-      {
-        runs.emplace_back();
-        runs.back().setIdentifier("FeatureFinderIdentification_pseudo_IDs");
-      }
-      for (Size i = n_real_peptides; i < peptides.size(); ++i)
-      {
-        peptides[i].setIdentifier(runs.front().getIdentifier());
-      }
     }
 
     n_peptides_ = peptide_map_.size();
@@ -801,11 +820,6 @@ namespace
       // Accumulate library entries for output before clearing
       output_library_ += std::move(library_);
       library_.clear(true);
-      // since chrom_batch is just a container for the chromatograms and identifications will be empty,
-      // pickExperiment above will only add empty ProteinIdentification runs with colliding identifiers.
-      // Usually we could sanitize the identifiers or merge the runs, but since they are empty and we add the
-      // "real" proteins later -> just clear them
-      features.getProteinIdentifications().clear();
       getProgressLogger().setProgress(batch + 1);
     }
     getProgressLogger().endProgress();
@@ -819,27 +833,33 @@ namespace
                     << endl;
 
     // complete feature annotation:
-    annotateFeatures_(features, ref_rt_map);
+    vector<vector<Size>> feature_ids;
+    vector<Size> unassigned;
+    annotateFeatures_(features, ref_rt_map, feature_ids, unassigned);
 
-    sortFeatures_(features);
+    // sort everything (the features with the identifications assigned to them):
+    sortUnassigned_(unassigned);
+    sortFeatures_(features, &feature_ids);
 
-    // the identification runs of the peptide identifications, before the feature candidates are written
-    features.getProteinIdentifications() = std::move(runs);
+    // the identifications, before the feature candidates are written
+    setOutputIdentifications_(features, feature_ids, unassigned);
 
     postProcess_(features);
     statistics_(features);
 
-    // remove all hits with pseudo ids (seeds), and the run added for them
+    // remove all pseudo identifications (seeds and offset peptides), and the run added for them
     removeSeedPseudoIDs_(features);
-    if (pseudo_ID_run_added)
+    if (pseudo_run_added_)
     {
-      features.getProteinIdentifications().clear();
+      features.getIdentificationData().clear();
     }
 
     // add back ignored PSMs
-    features.getUnassignedPeptideIdentifications().insert(features.getUnassignedPeptideIdentifications().end(),
-                                                          std::move_iterator(unassignedIDs_.begin()),
-                                                          std::move_iterator(unassignedIDs_.end()));
+    for (Size index : unassignedIDs_)
+    {
+      addOutputIdentification_(features.getIdentificationData(), entries_[index], nullptr);
+    }
+    entries_.clear();
 
     features.ensureUniqueId();
   }
@@ -901,22 +921,27 @@ namespace
 
   void FeatureFinderIdentificationAlgorithm::runOnCandidates(FeatureMap & features)
   {
+    // candidates of a file (e.g. featureXML) have peptide identifications
+    const IdentificationData& data = features.getIdentificationData();
+
     // extract ID information for statistics:
-    peptide_map_.clear();
-    for (const PeptideIdentification& pep : features.getUnassignedPeptideIdentifications())
+    set<std::string> sequences;
+    for (const auto& id : features.getUnassignedIdentifications())
     {
-      peptide_map_[pep.getHits()[0].getSequence()];
+      sequences.insert(sequenceKey_(id));
     }
     for (const Feature& feat : features)
     {
-      if (feat.getPeptideIdentifications().empty())
+      const auto ids = feat.getLinkedIdentifications(data);
+      if (ids.empty())
       {
         continue;
       }
-      peptide_map_[feat.getPeptideIdentifications()[0].getHits()[0].getSequence()];
+      sequences.insert(sequenceKey_(ids[0]));
     }
-    n_peptides_ = peptide_map_.size();
+    n_peptides_ = sequences.size();
 
+    // sort the features (the unassigned identifications keep the order of the candidates):
     sortFeatures_(features);
 
     const bool faims = std::any_of(features.begin(), features.end(),
@@ -930,26 +955,38 @@ namespace
       // candidates of FAIMS data (annotated with their CV by run()): post-process the features of each CV separately,
       // as run() does - ElutionModelFitter takes its outlier limits and the imputation of failed fits from all
       // features it gets
+      // Each group gets the identification data of the candidates, so that its features keep their identifications;
+      // the features that no group keeps are then erased with the identifications that only they link.
       features.ensureUniqueId();
       if (!candidates_out_.empty()) storeCandidates_(features); // all CVs at once
       std::map<std::optional<double>, FeatureMap> cv_groups;
-      for (Feature& feat : features)
+      for (const Feature& feat : features)
       {
         std::optional<double> cv;
         if (feat.metaValueExists(Constants::UserParam::FAIMS_CV)) cv = double(feat.getMetaValue(Constants::UserParam::FAIMS_CV));
-        cv_groups[cv].push_back(std::move(feat));
+        auto [group, added] = cv_groups.try_emplace(cv);
+        if (added) group->second.getIdentificationData() = features.getIdentificationData();
+        group->second.push_back(feat);
       }
-      features.clear(false);
+      std::vector<Feature> kept;
+      std::set<UInt64> kept_ids;
       for (auto& [cv, group] : cv_groups)
       {
         postProcess_(group, false);
-        for (Feature& feat : group) features.push_back(std::move(feat));
+        for (Feature& feat : group)
+        {
+          kept_ids.insert(feat.getUniqueId());
+          kept.push_back(std::move(feat));
+        }
       }
+      features.eraseFeatures([&kept_ids](const Feature& feat) { return !kept_ids.contains(feat.getUniqueId()); });
+      features.clear(false);
+      for (Feature& feat : kept) features.push_back(std::move(feat));
     }
 
     statistics_(features);
 
-    // remove all hits with pseudo ids (seeds and offset peptides), which the candidates keep
+    // remove all pseudo identifications (seeds and offset peptides), which the candidates keep
     removeSeedPseudoIDs_(features);
 
     // candidates of FAIMS data (annotated with their CV by run()): merge across CVs as run() does
@@ -959,56 +996,44 @@ namespace
     }
   }
 
-  void FeatureFinderIdentificationAlgorithm::sortFeatures_(FeatureMap& features)
+  std::string FeatureFinderIdentificationAlgorithm::sequenceKey_(const IdentificationData::QueryMatches& id)
   {
-    // Sort `items` with `less` applied to keys that are computed once per item (instead of in every comparison), and
-    // move every item once. std::sort gives the same order as with the comparison applied to the items themselves.
-    auto sort_by_key = [](auto& items, auto get_key, auto less)
-    {
-      std::vector<decltype(get_key(items[0]))> keys;
-      keys.reserve(items.size());
-      for (const auto& item : items) keys.push_back(get_key(item));
-      std::vector<Size> order(items.size());
-      std::iota(order.begin(), order.end(), Size(0));
-      std::sort(order.begin(), order.end(), [&](Size i, Size j) { return less(keys[i], keys[j]); });
-      std::vector<std::decay_t<decltype(items[0])>> sorted;
-      sorted.reserve(items.size());
-      for (Size i : order) sorted.push_back(std::move(items[i]));
-      std::move(sorted.begin(), sorted.end(), items.begin());
-    };
+    // a pseudo identification (of a seed or offset peptide) has no match
+    return id.matches.empty() ? pseudoSequence_().toString() : id.matches[0]->representation;
+  }
 
-    // unassigned peptide IDs: by sequence, charge, RT
-    sort_by_key(features.getUnassignedPeptideIdentifications(),
-      [](const PeptideIdentification& pid)
-      {
-        const PeptideHit& hit = pid.getHits()[0];
-        return std::make_tuple(hit.getSequence().toString(), hit.getCharge(), pid.getRT());
-      },
-      [](const auto& a, const auto& b)
-      {
-        if (std::get<0>(a) != std::get<0>(b)) return std::get<0>(a) < std::get<0>(b);
-        if (std::get<1>(a) != std::get<1>(b)) return std::get<1>(a) < std::get<1>(b);
-        return std::get<2>(a) < std::get<2>(b);
-      });
+  void FeatureFinderIdentificationAlgorithm::sortFeatures_(FeatureMap& features, vector<vector<Size>>* feature_ids)
+  {
+    // by peptide reference, RT
+    const vector<Size> order = orderByKey(features,
+      [](const Feature& feat) { return std::make_pair(StringUtils::toStr(feat.getMetaValue("PeptideRef")), feat.getRT()); });
+    applyOrder(features, order);
+    if (feature_ids != nullptr) applyOrder(*feature_ids, order);
+  }
 
-    // features: by peptide reference, RT
-    sort_by_key(features,
-      [](const Feature& feat) { return std::make_pair(StringUtils::toStr(feat.getMetaValue("PeptideRef")), feat.getRT()); },
-      [](const auto& a, const auto& b)
+  void FeatureFinderIdentificationAlgorithm::sortUnassigned_(vector<Size>& unassigned) const
+  {
+    // by sequence, charge, RT
+    applyOrder(unassigned, orderByKey(unassigned, [this](Size index)
       {
-        if (a.first != b.first) return a.first < b.first;
-        return a.second < b.second;
-      });
+        const IDEntry& entry = entries_[index];
+        return std::make_tuple(entry.sequence.toString(), entry.charge, entry.rt);
+      }));
   }
 
   void FeatureFinderIdentificationAlgorithm::statistics_(FeatureMap const & features) const
   {
-    set<AASequence> quantified;
+    set<std::string> quantified;
+    const IdentificationData& data = features.getIdentificationData();
     for (const auto& f : features)
     {
       if (f.getIntensity() > 0.0)
       {
-        quantified.insert(f.getPeptideIdentifications()[0].getHits()[0].getSequence());
+        const auto ids = f.getLinkedIdentifications(data);
+        if (!ids.empty())
+        {
+          quantified.insert(sequenceKey_(ids[0]));
+        }
       }
     }
     const Size n_missing = n_peptides_ > quantified.size()
@@ -1055,8 +1080,8 @@ namespace
       {
         for (const auto& rt_pepid : charge_entry.second)
         {
-          const PeptideIdentification& pep_id = *rt_pepid.second;
-          const double im = (double)pep_id.getMetaValue(Constants::UserParam::IM, -1.0);
+          const IDEntry& pep_id = entries_[rt_pepid.second];
+          const double im = (double)pep_id.observation.getMetaValue(Constants::UserParam::IM, -1.0);
           if (im >= 0.0)  // Only collect valid IM values (>= 0.0 matches ChromatogramExtractor)
           {
             im_values_from_ids.push_back(im);
@@ -1089,7 +1114,7 @@ namespace
   }
 
   FeatureFinderIdentificationAlgorithm::IMStats
-  FeatureFinderIdentificationAlgorithm::getRTRegionIMStats_(const RTRegion& r)
+  FeatureFinderIdentificationAlgorithm::getRTRegionIMStats_(const RTRegion& r) const
   {
     IMStats stats;
     const ChargeMap& cm = r.ids;
@@ -1101,14 +1126,14 @@ namespace
     {
       for (const auto& rt_pepidptr : e.second)
       {
-        const PeptideIdentification& pep_id = *rt_pepidptr.second;
-        const double im = (double)pep_id.getMetaValue(Constants::UserParam::IM, -1.0);
+        const IDEntry& pep_id = entries_[rt_pepidptr.second];
+        const double im = (double)pep_id.observation.getMetaValue(Constants::UserParam::IM, -1.0);
 
         if (im < 0.0)
         {
           // ID without IM (negative value) - skip this ID but continue with others
           n_ids_without_im++;
-          OPENMS_LOG_DEBUG << "Identification at RT " << pep_id.getRT()
+          OPENMS_LOG_DEBUG << "Identification at RT " << pep_id.rt
                            << " lacks IM annotation - skipping for IM statistics" << endl;
         }
         else
@@ -1197,7 +1222,7 @@ namespace
       // for now, seeds are stored in the same PeptideRefMap, all
       // under the same fake sequence key entry
       // TODO add own data structure for them
-      if (isPseudoSequence(seq)) // seed
+      if (seq == pseudoSequence_()) // seeds (and offset peptides)
       {
         // This will force the SWATH scores to consider it like an unidentified peptide and e.g. use averagine isotopes
         peptide.sequence = "";
@@ -1213,9 +1238,10 @@ namespace
             // to not be combined
             seedcount++;
 
-            double mz = rt_pep.second->getMZ();
-            double rt = rt_pep.second->getRT();
-            std::string uid = StringUtils::toStr(rt_pep.second->getMetaValue("SeedFeatureID"));
+            const IDEntry& seed = entries_[rt_pep.second];
+            double mz = seed.mz;
+            double rt = seed.rt;
+            std::string uid = StringUtils::toStr(seed.observation.getMetaValue("SeedFeatureID"));
 
             // The seed count makes it unique. It comes first because the features are sorted by this reference,
             // and the UID is drawn at random (from a time-dependent seed, unless in test mode): a reference that
@@ -1243,7 +1269,7 @@ namespace
 
             // Use IM from seed if annotated (some feature finders provide IM) as median, min and max
             // If not annotated -> full IM range extraction
-            const double seed_im = rt_pep.second->getMetaValue(Constants::UserParam::IM, -1.0);
+            const double seed_im = seed.observation.getMetaValue(Constants::UserParam::IM, -1.0);
             set_drift_time(peptide, {seed_im, seed_im, seed_im});
 
             library_.addPeptide(peptide);
@@ -1258,9 +1284,8 @@ namespace
         // keep track of protein accessions:
         set<std::string> current_accessions;
         
-        // WARNING: This assumes that at least one hit is present.
-        const PeptideHit &hit = pm_it->second.begin()->second.begin()->second->getHits()[0];
-        current_accessions = hit.extractProteinAccessionsSet();
+        // the proteins of the (best) match of the first identification
+        current_accessions = entries_[pm_it->second.begin()->second.begin()->second].match->extractProteinAccessionsSet();
         protein_accessions.insert(current_accessions.begin(),
                                   current_accessions.end());
         // missing protein accession would crash OpenSWATH algorithms:
@@ -1275,7 +1300,7 @@ namespace
         std::vector<RTRegion> rt_regions;
         getRTRegions_(pm_it->second, rt_regions, clear_IDs);
 
-        // note: IM values are stored in the PeptideIdentifications* for the different
+        // note: IM values are stored in the identifications for the different
         // peptides, charges, and regions
         // IM statistics (median, min, max) of the peptide per region, over all charge states
         // (Note: because it is the same peptide the IM should not differ that much)
@@ -1437,10 +1462,10 @@ namespace
   }
 
   void FeatureFinderIdentificationAlgorithm::annotateFeaturesFinalizeAssay_(
-    FeatureMap& features, map<Size, vector<PeptideIdentification*> >& feat_ids,
-    RTMap& rt_ids)
+    FeatureMap& features, map<Size, vector<Size> >& feat_ids,
+    RTMap& rt_ids, vector<vector<Size>>& feature_ids, vector<Size>& unassigned)
   {
-    set<PeptideIdentification*> assigned_ids;
+    set<Size> assigned_ids;
     if (!feat_ids.empty())
     {
       // find the "best" feature (with the most IDs):
@@ -1462,13 +1487,9 @@ namespace
       if (best_count > 0)
       {
         // we define the (one) feature with most matching IDs as correct:
-        const vector<PeptideIdentification*>& best_ids = feat_ids[best_index];
+        const vector<Size>& best_ids = feat_ids[best_index];
         features[best_index].setMetaValue("feature_class", "positive");
-        features[best_index].getPeptideIdentifications().resize(best_count);
-        for (Size i = 0; i < best_count; ++i)
-        {
-          features[best_index].getPeptideIdentifications()[i] = *(best_ids[i]);
-        }
+        feature_ids[best_index] = best_ids;
         assigned_ids.insert(best_ids.begin(), best_ids.end());
       }
     }
@@ -1477,7 +1498,7 @@ namespace
     {
       if (!assigned_ids.contains(pep_id))
       {
-        features.getUnassignedPeptideIdentifications().push_back(*pep_id);
+        unassigned.push_back(pep_id);
       }
     }
     // clean-up:
@@ -1485,21 +1506,33 @@ namespace
     rt_ids.clear();
   }
 
-  void FeatureFinderIdentificationAlgorithm::annotateFeatures_(FeatureMap& features, PeptideRefRTMap& ref_rt_map)
+  void FeatureFinderIdentificationAlgorithm::annotateFeatures_(FeatureMap& features, PeptideRefRTMap& ref_rt_map,
+                                                               vector<vector<Size>>& feature_ids, vector<Size>& unassigned)
   {
     std::string previous_ref, peptide_ref;
     Size i = 0;
-    map<Size, vector<PeptideIdentification*> > feat_ids;
+    map<Size, vector<Size> > feat_ids;
+    feature_ids.assign(features.size(), {});
+    unassigned.clear();
+    // the identifications of the assays generated by OpenSWATH: the charge of a feature is that of its assay
+    const IdentificationData assays = std::move(features.getIdentificationData());
+    features.getIdentificationData().clear();
     for (Feature& feat : features)
     {
       feat.setMZ(feat.getMetaValue("PrecursorMZ"));
-      feat.setCharge(feat.getPeptideIdentifications()[0].getHits()[0].
-                         getCharge());
+      const auto identifications = feat.getLinkedIdentifications(assays);
+      if (!identifications.empty() && !identifications[0].matches.empty())
+      {
+        feat.setCharge(identifications[0].matches[0]->charge);
+      }
+      else // an assay without match (e.g. of an offset peptide without sequence): the charge of the assay
+      {
+        feat.setCharge(output_library_.getPeptideByRef(feat.getMetaValue("PeptideRef")).getChargeState());
+      }
       ensureConvexHulls_(feat);
-      // remove "fake" IDs generated by OpenSWATH (they would be removed with
-      // a warning when writing output, because of missing protein
-      // identification with corresponding identifier):
-      feat.getPeptideIdentifications().clear();
+      // remove the identifications of the assays (the feature gets the identifications that support it)
+      feat.getIDQueries().clear();
+      feat.getIDMatches().clear();
       // annotate subordinates with theoretical isotope intensities:
       for (Feature& sub : feat.getSubordinates())
       {
@@ -1532,7 +1565,7 @@ namespace
         if (!previous_ref.empty())
         {
           annotateFeaturesFinalizeAssay_(
-            features, feat_ids, ref_rt_map[previous_ref]);
+            features, feat_ids, ref_rt_map[previous_ref], feature_ids, unassigned);
         }
         previous_ref = peptide_ref;
       }
@@ -1579,7 +1612,7 @@ namespace
     }
     // set of features from the last assay:
     annotateFeaturesFinalizeAssay_(features, feat_ids,
-                                   ref_rt_map[peptide_ref]);
+                                   ref_rt_map[peptide_ref], feature_ids, unassigned);
     // store unassigned peptide IDs from assays that did not generate any
     // feature candidates:
     // (the IDs of the other assays were cleared by '...FinalizeAssay()')
@@ -1587,7 +1620,7 @@ namespace
     {
       for (const auto& [rt, pep_id] : rt_ids)
       {
-        features.getUnassignedPeptideIdentifications().push_back(*pep_id);
+        unassigned.push_back(pep_id);
       }
     }
   }
@@ -1615,52 +1648,56 @@ namespace
     }
   }
 
-  void FeatureFinderIdentificationAlgorithm::addPeptideToMap_(PeptideIdentification& peptide, PeptideMap& peptide_map)
+  void FeatureFinderIdentificationAlgorithm::addPeptideToMap_(Size index, PeptideMap& peptide_map)
   {
-    if (peptide.getHits().empty())
+    IDEntry& peptide = entries_[index];
+    const bool pseudo = isPseudoID_(peptide.observation);
+    if (!peptide.match && !pseudo) // an identification without match
     {
       return;
     }
-    peptide.sort();
-    PeptideHit& hit = peptide.getHits()[0];
-    peptide.getHits().resize(1);
-
-    // if we don't quantify decoys we don't add them to the peptide list
-    if (!quantify_decoys_)
+    // pseudo identifications are no PSMs: no decoys, no scores
+    if (!pseudo)
     {
-      if (hit.isDecoy())
+      // if we don't quantify decoys we don't add them to the peptide list
+      if (!quantify_decoys_)
       {
-        if (!isPseudoID_(peptide)) unassignedIDs_.push_back(peptide); // pseudo IDs are no PSMs to report
-        return;
+        if (peptide.match->target_decoy == IdentificationData::TargetDecoy::DECOY)
+        {
+          unassignedIDs_.push_back(index);
+          return;
+        }
       }
-    }
-    if (use_psm_cutoff_)
-    {
-      if ( (peptide.isHigherScoreBetter() && hit.getScore() < psm_score_cutoff_) ||
-           (!peptide.isHigherScoreBetter() && hit.getScore() > psm_score_cutoff_) )
+      if (use_psm_cutoff_)
       {
-        if (!isPseudoID_(peptide)) unassignedIDs_.push_back(peptide); // pseudo IDs are no PSMs to report
-        return;
+        const double score = peptide.score.value_or(std::numeric_limits<double>::quiet_NaN());
+        if ( (peptide.higher_better && score < psm_score_cutoff_) ||
+             (!peptide.higher_better && score > psm_score_cutoff_) )
+        {
+          unassignedIDs_.push_back(index);
+          return;
+        }
       }
+      peptide.observation.setMetaValue("FFId_category", "internal");
     }
 
-    Int charge = hit.getCharge();
+    Int charge = peptide.charge;
     // precursor information
-    double rt = peptide.getRT();
-    double mz = peptide.getMZ();
+    double rt = peptide.rt;
+    double mz = peptide.mz;
 
     // meta value to forcefully overwrite m/z value with external one
     // to quantify this kind of data, we need to introduce a modification that matches the mass difference
     // we just start at the N-term and look for the first unmodified AA
-    if (hit.metaValueExists("CalcMass"))
+    if (peptide.match && peptide.match->metaValueExists("CalcMass"))
     {
-      double diff_mz = (double)hit.getMetaValue("CalcMass") - hit.getSequence().getMZ(charge);
+      double diff_mz = (double)peptide.match->getMetaValue("CalcMass") - peptide.sequence.getMZ(charge);
       double diff_mass = diff_mz * charge;
       if (fabs(diff_mass) > 0.01)
       {
-        OPENMS_LOG_DEBUG_NOFILE << "Peptide m/z value and m/z of CalcMass meta value differ (" << hit.getSequence().getMZ(charge) << " / " << hit.getMetaValue("CalcMass")
+        OPENMS_LOG_DEBUG_NOFILE << "Peptide m/z value and m/z of CalcMass meta value differ (" << peptide.sequence.getMZ(charge) << " / " << peptide.match->getMetaValue("CalcMass")
                                 << "Assuming unspecified/unlocalized modification." << endl;
-        AASequence seq = hit.getSequence(); // TODO: add ref version to PeptideHit
+        AASequence seq = peptide.sequence;
         for (auto r = seq.begin(); r != seq.end(); ++r)
         {
           if (r->isModified()) continue;
@@ -1668,20 +1705,159 @@ namespace
           seq.setModificationByDiffMonoMass(residue_index, diff_mass);
           break;
         }
-        hit.setSequence(std::move(seq)); 
+        peptide.sequence = std::move(seq);
+        peptide.match->representation = peptide.sequence.toString();
       }
     }
     
-    if (isPseudoID_(peptide))
+    if (pseudo)
     {
-      OPENMS_LOG_DEBUG_NOFILE << "Adding seed from FeatureID " << peptide.getMetaValue("SeedFeatureID") << ": " << hit.getSequence() << "; CHG: " << charge << "; RT: " << rt << "; MZ: " << mz << endl;
+      OPENMS_LOG_DEBUG_NOFILE << "Adding seed from FeatureID " << peptide.observation.getMetaValue("SeedFeatureID") << ": " << peptide.sequence << "; CHG: " << charge << "; RT: " << rt << "; MZ: " << mz << endl;
     }
     else
     {
-      OPENMS_LOG_DEBUG_NOFILE << "Adding peptide " << hit.getSequence() << "; CHG: " << charge << "; RT: " << rt << "; MZ: " << mz << endl;
+      OPENMS_LOG_DEBUG_NOFILE << "Adding peptide " << peptide.sequence << "; CHG: " << charge << "; RT: " << rt << "; MZ: " << mz << endl;
     }
 
-    peptide_map[hit.getSequence()][charge].emplace(rt, &peptide); // place into multimap
+    peptide_map[peptide.sequence][charge].emplace(rt, index); // place into multimap
+  }
+
+  void FeatureFinderIdentificationAlgorithm::collectEntries_(IdentificationData&& data)
+  {
+    entries_.clear();
+    pseudo_run_uuid_.clear();
+    pseudo_source_ = {};
+    pseudo_run_added_ = false;
+    input_ = std::move(data);
+
+    // the identifications in the order of their export (the order of peptide identifications they were imported from):
+    // by ID across the runs, or run by run if runs share IDs
+    struct Position
+    {
+      Size run;
+      IdentificationData::SourceId source;
+      const IdentificationData::Identification* query;
+    };
+    vector<Position> order;
+    const auto& runs = input_.getRuns();
+    for (Size r = 0; r < runs.size(); ++r)
+    {
+      for (const auto& source : runs[r].getSources())
+      {
+        for (const auto& query : source.identifications)
+        {
+          order.push_back({r, source.id, &query});
+        }
+      }
+    }
+    stable_sort(order.begin(), order.end(), [](const Position& a, const Position& b) { return a.query->getId() < b.query->getId(); });
+    if (adjacent_find(order.begin(), order.end(), [](const Position& a, const Position& b) { return a.query->getId() == b.query->getId(); }) != order.end())
+    {
+      stable_sort(order.begin(), order.end(), [](const Position& a, const Position& b) { return a.run < b.run; });
+    }
+
+    entries_.reserve(order.size());
+    for (const Position& position : order)
+    {
+      const IdentificationData::Run& run = runs[position.run];
+      const IdentificationData::Identification& query = *position.query;
+      IDEntry entry;
+      entry.run_uuid = run.getUuid();
+      entry.source = position.source;
+      entry.observation = query.getObservation();
+      entry.rt = query.rt.value_or(std::numeric_limits<double>::quiet_NaN());
+      entry.mz = query.mz.value_or(std::numeric_limits<double>::quiet_NaN());
+      // the best match (the first of equally scoring ones)
+      IdentificationData::QueryMatches candidates{&run, &query, {}};
+      for (const auto& match : query.getMatches())
+      {
+        candidates.matches.push_back(&match);
+      }
+      const IdentificationData::Match* best = candidates.getBestMatch();
+      if (!best && !query.getMatches().empty()) // no scores
+      {
+        best = &query.getMatches().front();
+      }
+      std::optional<double> best_score;
+      if (const auto primary = run.getPrimaryScore(); primary && best)
+      {
+        entry.higher_better = run.getScoreDefinition(*primary).higher_better;
+        best_score = run.getScore(best->getId(), *primary);
+      }
+      if (best)
+      {
+        entry.match = best->getData();
+        entry.scores = run.getScores(*best);
+        entry.score = best_score;
+        entry.sequence = AASequence::fromString(best->representation);
+        entry.charge = best->charge;
+      }
+      entries_.push_back(std::move(entry));
+    }
+  }
+
+  void FeatureFinderIdentificationAlgorithm::addPseudoRun_()
+  {
+    if (input_.getRuns().empty())
+    {
+      input_.addRun("FeatureFinderIdentification_pseudo_IDs");
+      pseudo_run_added_ = true;
+    }
+    IdentificationData::Run& run = *input_.findRunByUuid(input_.getRuns().front().getUuid());
+    if (run.getSources().empty())
+    {
+      run.addSource(IdentificationData::SourceFile());
+    }
+    pseudo_run_uuid_ = run.getUuid();
+    pseudo_source_ = run.getSources().front().id;
+  }
+
+  void FeatureFinderIdentificationAlgorithm::addOutputIdentification_(IdentificationData& data, const IDEntry& entry, Feature* feature)
+  {
+    IdentificationData::Run& run = *data.findRunByUuid(entry.run_uuid);
+    const IdentificationData::QueryId query = run.importIdentification(entry.source, {next_query_id_++}, entry.observation);
+    if (entry.match)
+    {
+      const IdentificationData::MatchId match = run.importMatch(query, {next_match_id_++}, *entry.match, entry.scores);
+      if (feature)
+      {
+        feature->addIDMatch({run.getUuid(), match});
+      }
+    }
+    else if (feature)
+    {
+      feature->addIDQuery({run.getUuid(), query});
+    }
+  }
+
+  void FeatureFinderIdentificationAlgorithm::setOutputIdentifications_(FeatureMap& features, const vector<vector<Size>>& feature_ids,
+                                                                       const vector<Size>& unassigned)
+  {
+    // the runs of the input, with the identifications of the entries instead of their own
+    IdentificationData& data = features.getIdentificationData();
+    data = std::move(input_);
+    input_.clear();
+    data.eraseIdentifications([](const IdentificationData::Run&, const IdentificationData::Identification&) { return true; });
+    next_query_id_ = 0;
+    next_match_id_ = 0;
+    for (const auto& run : data.getRuns())
+    {
+      next_query_id_ = max(next_query_id_, run.getNextQueryId());
+      next_match_id_ = max(next_match_id_, run.getNextMatchId());
+    }
+    for (Size i = 0; i < features.size(); ++i)
+    {
+      features[i].getIDQueries().clear();
+      features[i].getIDMatches().clear();
+      for (Size index : feature_ids[i])
+      {
+        addOutputIdentification_(data, entries_[index], &features[i]);
+      }
+    }
+    for (Size index : unassigned)
+    {
+      addOutputIdentification_(data, entries_[index], nullptr);
+    }
   }
 
   void FeatureFinderIdentificationAlgorithm::updateMembers_()
@@ -1724,9 +1900,7 @@ namespace
   void FeatureFinderIdentificationAlgorithm::filterFeatures_(OpenMS::FeatureMap& features)
   {
     // remove features without ID (or pseudo ID from seeds)
-    features.erase(std::remove_if(features.begin(), features.end(),
-                                  [](const Feature& f) { return f.getPeptideIdentifications().empty(); }),
-                   features.end());
+    features.eraseFeatures([](const Feature& f) { return f.getIDQueries().empty() && f.getIDMatches().empty(); });
 
     // Filter seed-derived features whose detected apex RT deviates too far from
     // the original seed apex RT. Such features are typically picked from the wrong
@@ -1737,35 +1911,32 @@ namespace
       return;
     }
     const Size before_seed_rt_filter = features.size();
-    features.erase(std::remove_if(features.begin(), features.end(),
-      [rt_tol](const Feature& f)
+    const IdentificationData& data = features.getIdentificationData();
+    features.eraseFeatures([&](const Feature& f)
       {
         const double feature_rt = f.getRT();
-        for (const PeptideIdentification& pid : f.getPeptideIdentifications())
+        for (const auto& id : f.getLinkedIdentifications(data))
         {
-          // Skip offset-peptide pseudo IDs (added by addOffsetPeptides_): they reuse the
-          // same XXX pseudo-hit marker as seeds but serve as intentional mass-shifted decoys
+          // Skip offset-peptide pseudo IDs (added by addOffsetPeptides_): they are marked
+          // as seeds but serve as intentional mass-shifted decoys
           // for downstream MBR false-transfer rate estimation. Filtering them by seed apex
           // RT would bias that estimate.
-          if (pid.metaValueExists("OffsetPeptide"))
+          if (id.query->metaValueExists("OffsetPeptide"))
           {
             continue;
           }
-          for (const PeptideHit& hit : pid.getHits())
+          if (isPseudoID_(*id.query) || std::any_of(id.matches.begin(), id.matches.end(),
+                                                   [](const IdentificationData::Match* match) { return isSeedPseudoMatch_(*match); }))
           {
-            if (isSeedPseudoHit_(hit))
+            // seed apex RT was stored on the pseudo identification in addSeeds_()
+            if (std::fabs(id.query->rt.value_or(feature_rt) - feature_rt) > rt_tol)
             {
-              // seed apex RT was stored on the PeptideIdentification in addSeeds_()
-              if (std::fabs(pid.getRT() - feature_rt) > rt_tol)
-              {
-                return true; // detected apex too far from seed apex -> remove
-              }
-              break; // seed pseudo hit found in this pid; no need to check further hits
+              return true; // detected apex too far from seed apex -> remove
             }
           }
         }
         return false;
-      }), features.end());
+      });
     const Size removed_seed_rt = before_seed_rt_filter - features.size();
     if (removed_seed_rt > 0)
     {

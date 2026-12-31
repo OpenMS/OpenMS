@@ -22,6 +22,39 @@
 
 namespace OpenMS
 {
+
+  namespace
+  {
+    /// Replace the links of @p feature to erased matches by links to their identifications (see eraseMatches())
+    void relinkErased(BaseFeature& feature, const IdentificationData& data,
+                      const std::map<IdentificationData::MatchReference, IdentificationData::QueryReference>& erased)
+    {
+      std::set<IdentificationData::QueryReference> orphaned;
+      auto& matches = feature.getIDMatches();
+      for (auto it = matches.begin(); it != matches.end();)
+      {
+        const auto found = erased.find(*it);
+        if (found == erased.end())
+        {
+          ++it;
+          continue;
+        }
+        orphaned.insert(found->second);
+        it = matches.erase(it);
+      }
+      for (const auto& reference : matches)
+        orphaned.erase({reference.run_uuid, data.findRunByUuid(reference.run_uuid)->getIdentificationForMatch(reference.match).getId()});
+      feature.getIDQueries().insert(orphaned.begin(), orphaned.end());
+    }
+
+    /// Remove the links of @p feature to erased identifications and matches (see eraseIdentifications())
+    void unlinkErased(BaseFeature& feature, const std::pair<std::set<IdentificationData::QueryReference>, std::set<IdentificationData::MatchReference>>& erased)
+    {
+      std::erase_if(feature.getIDQueries(), [&](const auto& reference) { return erased.first.contains(reference); });
+      std::erase_if(feature.getIDMatches(), [&](const auto& reference) { return erased.second.contains(reference); });
+    }
+  } // namespace
+
   std::ostream& operator<<(std::ostream& os, const AnnotationStatistics& ann)
   {
     os << "Feature annotation with identifications:" << "\n";
@@ -78,8 +111,6 @@ namespace OpenMS
       ExposedVector<Feature>(source),
       UniqueIdInterface(source),
       UniqueIdIndexer<FeatureMap>(source),
-      protein_identifications_(source.protein_identifications_),
-      unassigned_peptide_identifications_(source.unassigned_peptide_identifications_),
       data_processing_(source.data_processing_),
       id_data_(source.id_data_)
   {
@@ -100,8 +131,6 @@ namespace OpenMS
     DocumentIdentifier::operator=(rhs);
     UniqueIdInterface::operator=(rhs);
     data_ = rhs.data_;
-    protein_identifications_ = rhs.protein_identifications_;
-    unassigned_peptide_identifications_ = rhs.unassigned_peptide_identifications_;
     data_processing_ = rhs.data_processing_;
 
     id_data_ = rhs.id_data_;
@@ -115,9 +144,7 @@ namespace OpenMS
   bool FeatureMap::operator==(const FeatureMap& rhs) const
   {
     return data_ == rhs.data_ && MetaInfoInterface::operator==(rhs) && RangeManagerType::operator==(rhs) && DocumentIdentifier::operator==(rhs)
-           && UniqueIdInterface::operator==(rhs) && protein_identifications_ == rhs.protein_identifications_
-           && unassigned_peptide_identifications_ == rhs.unassigned_peptide_identifications_ && data_processing_ == rhs.data_processing_
-           && id_data_ == rhs.id_data_;
+           && UniqueIdInterface::operator==(rhs) && data_processing_ == rhs.data_processing_ && id_data_ == rhs.id_data_;
   }
 
   bool FeatureMap::operator!=(const FeatureMap& rhs) const
@@ -149,8 +176,6 @@ namespace OpenMS
     clearUniqueId();
 
     // merge these:
-    protein_identifications_.insert(protein_identifications_.end(), rhs.protein_identifications_.begin(), rhs.protein_identifications_.end());
-    unassigned_peptide_identifications_.insert(unassigned_peptide_identifications_.end(), rhs.unassigned_peptide_identifications_.begin(), rhs.unassigned_peptide_identifications_.end());
     data_processing_.insert(data_processing_.end(), rhs.data_processing_.begin(), rhs.data_processing_.end());
 
     // append features:
@@ -284,58 +309,8 @@ namespace OpenMS
     UniqueIdIndexer<FeatureMap>::swap(from);
 
     // swap the remaining members
-    protein_identifications_.swap(from.protein_identifications_);
-    unassigned_peptide_identifications_.swap(from.unassigned_peptide_identifications_);
     data_processing_.swap(from.data_processing_);
     id_data_.swap(from.id_data_);
-  }
-
-  const std::vector<ProteinIdentification>& FeatureMap::getProteinIdentifications() const
-  {
-    return protein_identifications_;
-  }
-
-  std::vector<ProteinIdentification>& FeatureMap::getProteinIdentifications()
-  {
-    return protein_identifications_;
-  }
-
-  void FeatureMap::setProteinIdentifications(const std::vector<ProteinIdentification>& protein_identifications)
-  {
-    protein_identifications_ = protein_identifications;
-  }
-
-  const ProteinIdentification* FeatureMap::findProteinIdentification(const std::string& identifier) const
-  {
-    // plain loop: measured ~30% faster than std::find_if with a lambda here (GCC 13, -O3)
-    for (const auto& prot_id : protein_identifications_)
-    {
-      if (prot_id.getIdentifier() == identifier)
-      {
-        return &prot_id;
-      }
-    }
-    return nullptr;
-  }
-
-  ProteinIdentification* FeatureMap::findProteinIdentification(const std::string& identifier)
-  {
-    return const_cast<ProteinIdentification*>(std::as_const(*this).findProteinIdentification(identifier));
-  }
-
-  const PeptideIdentificationList& FeatureMap::getUnassignedPeptideIdentifications() const
-  {
-    return unassigned_peptide_identifications_;
-  }
-
-  PeptideIdentificationList& FeatureMap::getUnassignedPeptideIdentifications()
-  {
-    return unassigned_peptide_identifications_;
-  }
-
-  void FeatureMap::setUnassignedPeptideIdentifications(const PeptideIdentificationList& unassigned_peptide_identifications)
-  {
-    unassigned_peptide_identifications_ = unassigned_peptide_identifications;
   }
 
   const std::vector<DataProcessing>& FeatureMap::getDataProcessing() const
@@ -421,8 +396,6 @@ namespace OpenMS
       clearRanges();
       this->DocumentIdentifier::operator=(DocumentIdentifier()); // no "clear" method
       clearUniqueId();
-      protein_identifications_.clear();
-      unassigned_peptide_identifications_.clear();
       data_processing_.clear();
       id_data_.clear();
     }
@@ -456,6 +429,134 @@ namespace OpenMS
       collect(collect, feature);
     std::set_difference(all.begin(), all.end(), assigned.begin(), assigned.end(), std::inserter(result, result.end()));
     return result;
+  }
+
+  Size FeatureMap::eraseMatches(const std::function<bool(const IdentificationData::Run&, const IdentificationData::Identification&,
+                                                        const IdentificationData::Match&)>& remove)
+  {
+    const auto erased = id_data_.eraseMatches(remove);
+    if (erased.empty()) return 0;
+    const auto relink = [&](const auto& self, Feature& feature) -> void {
+      relinkErased(feature, id_data_, erased);
+      for (auto& subordinate : feature.getSubordinates())
+        self(self, subordinate);
+    };
+    for (auto& feature : *this)
+      relink(relink, feature);
+    return erased.size();
+  }
+
+  Size FeatureMap::eraseIdentifications(const std::function<bool(const IdentificationData::Run&, const IdentificationData::Identification&)>& remove)
+  {
+    const auto erased = id_data_.eraseIdentifications(remove);
+    if (erased.first.empty()) return 0;
+    const auto unlink = [&](const auto& self, Feature& feature) -> void {
+      unlinkErased(feature, erased);
+      for (auto& subordinate : feature.getSubordinates())
+        self(self, subordinate);
+    };
+    for (auto& feature : *this)
+      unlink(unlink, feature);
+    return erased.first.size();
+  }
+
+
+  namespace
+  {
+    /**
+      @brief Erase the features of @p map that @p erase flags, and from its identification data what only they link
+
+      @p links collects the query and match links of a feature (with its subordinates).
+    */
+    template<class Map, class Links>
+    Size eraseFlaggedFeatures(Map& map, const std::vector<bool>& erase, const Links& links)
+    {
+      const Size n_erased = std::count(erase.begin(), erase.end(), true);
+      if (n_erased == 0) return 0;
+      auto& data = map.getIdentificationData();
+      if (! data.empty())
+      {
+        std::set<IdentificationData::QueryReference> kept_queries, erased_queries;
+        std::set<IdentificationData::MatchReference> kept_matches, erased_matches;
+        for (Size i = 0; i < map.size(); ++i)
+        {
+          if (erase[i]) links(map[i], erased_queries, erased_matches);
+          else links(map[i], kept_queries, kept_matches);
+        }
+        for (const auto& match : kept_matches) erased_matches.erase(match);
+        for (const auto& query : kept_queries) erased_queries.erase(query);
+        data.eraseMatches([&](const IdentificationData::Run& run, const IdentificationData::Identification&, const IdentificationData::Match& match) {
+          return erased_matches.contains({run.getUuid(), match.getId()});
+        });
+        data.eraseIdentifications([&](const IdentificationData::Run& run, const IdentificationData::Identification& query) {
+          return query.getMatches().empty() && erased_queries.contains({run.getUuid(), query.getId()});
+        });
+      }
+      Size index = 0;
+      map.erase(std::remove_if(map.begin(), map.end(), [&](const auto&) { return erase[index++]; }), map.end());
+      return n_erased;
+    }
+  } // namespace
+
+  Size FeatureMap::eraseFeatures(const std::function<bool(const Feature&)>& remove)
+  {
+    std::vector<bool> erase;
+    erase.reserve(size());
+    for (const auto& feature : *this) erase.push_back(remove(feature));
+    const auto links = [&](const Feature& feature, std::set<IdentificationData::QueryReference>& queries,
+                           std::set<IdentificationData::MatchReference>& matches) {
+      const auto collect = [&](const auto& self, const Feature& item) -> void {
+        const auto linked = item.getLinkedIDQueries(id_data_);
+        queries.insert(linked.begin(), linked.end());
+        matches.insert(item.getIDMatches().begin(), item.getIDMatches().end());
+        for (const auto& subordinate : item.getSubordinates()) self(self, subordinate);
+      };
+      collect(collect, feature);
+    };
+    return eraseFlaggedFeatures(*this, erase, links);
+  }
+
+  void FeatureMap::clearIdentifications()
+  {
+    const auto clear = [](const auto& self, Feature& feature) -> void {
+      feature.getIDQueries().clear();
+      feature.getIDMatches().clear();
+      for (auto& subordinate : feature.getSubordinates()) self(self, subordinate);
+    };
+    for (auto& feature : *this) clear(clear, feature);
+    id_data_.clear();
+  }
+
+  Size FeatureMap::eraseUnassignedIdentifications()
+  {
+    using ID = IdentificationData;
+    std::set<ID::QueryReference> linked_queries;
+    std::set<ID::MatchReference> linked_matches;
+    const auto collect = [&](const auto& self, const Feature& feature) -> void {
+      linked_queries.insert(feature.getIDQueries().begin(), feature.getIDQueries().end());
+      linked_matches.insert(feature.getIDMatches().begin(), feature.getIDMatches().end());
+      for (const auto& subordinate : feature.getSubordinates())
+        self(self, subordinate);
+    };
+    for (const auto& feature : *this)
+      collect(collect, feature);
+    std::set<ID::QueryReference> queries;
+    std::set<ID::MatchReference> matches;
+    for (const auto& entry : id_data_.getUnlinked(linked_queries, linked_matches))
+    {
+      const ID::QueryReference reference {entry.run->getUuid(), entry.query->getId()};
+      // An identification that no feature links, with no linked match, is unassigned as a whole. Of one that a feature
+      // links (as a peptide identification without hits), or links through some of its matches, the other matches are.
+      if (! linked_queries.contains(reference) && entry.matches.size() == entry.query->getMatches().size()) queries.insert(reference);
+      else
+        for (const auto* match : entry.matches) matches.insert({reference.run_uuid, match->getId()});
+    }
+    const Size n_matches = eraseMatches([&](const ID::Run& run, const ID::Identification&, const ID::Match& match) {
+      return matches.contains({run.getUuid(), match.getId()});
+    });
+    return n_matches + eraseIdentifications([&](const ID::Run& run, const ID::Identification& query) {
+      return queries.contains({run.getUuid(), query.getId()});
+    });
   }
 
   std::vector<IdentificationData::QueryMatches> FeatureMap::getUnassignedIdentifications() const

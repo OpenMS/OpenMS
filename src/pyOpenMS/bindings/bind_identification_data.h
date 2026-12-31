@@ -7,6 +7,7 @@
 #pragma once
 
 #include "all_casters.h"
+#include "bind_identification_callbacks.h"
 
 #include <OpenMS/ANALYSIS/ID/IdentificationDataInference.h>
 #include <OpenMS/FORMAT/IdentificationDataFile.h>
@@ -88,14 +89,6 @@ inline void setMetadata(OpenMS::MetaInfoInterface& metadata, nb::handle values, 
       throw nb::type_error(("invalid value for metadata '" + name + "' in '" + keyword + "'").c_str());
     }
   }
-}
-
-/// Python truthiness of a callback result (accepts numpy.bool_, 0/1, None, ...).
-inline bool truthy(const nb::object& value)
-{
-  const int result = PyObject_IsTrue(value.ptr());
-  if (result < 0) throw nb::python_error();
-  return result != 0;
 }
 
 /// The match keys of a Python iterable of MatchReference; a key may appear once (as in IdentificationDataArrow::filter()).
@@ -336,20 +329,6 @@ inline std::string runSummary(const std::string& type, const ID::Run& run)
   return type + "('" + run.getIdentifier() + "', uuid='" + run.getUuid() + "', kind=MoleculeKind." + moleculeKindName(run.getMoleculeKind())
          + ", queries=" + std::to_string(run.getNumberOfIdentifications()) + ", matches=" + std::to_string(run.getNumberOfMatches()) + ")";
 }
-
-/// A run inside a dataset, addressed by UUID: it cannot dangle when the dataset's runs change,
-/// and every edit goes to the live run, so IDs are only ever allocated in one place.
-struct RunView
-{
-  nb::object owner; // the IdentificationData (an owned object or a view into a feature/consensus map)
-  std::string uuid;
-  ID::Run& run() const
-  {
-    auto* found = nb::cast<ID&>(owner).findRunByUuid(uuid);
-    if (! found) throw nb::key_error(("The run " + uuid + " is no longer part of the dataset").c_str());
-    return *found;
-  }
-};
 
 /// Run methods shared by owned runs (Run) and live runs (RunView); names follow the C++ API.
 template<typename Class, typename Get>
@@ -597,6 +576,8 @@ inline void bind(nb::module_& m)
     "Name, formula, identifiers and adduct as one record (None if the match has none); owned copy.");
   field(matchdata, "sequence_evidence", &ID::MatchData::sequence_evidence);
   field(matchdata, "peak_annotations", &ID::MatchData::peak_annotations);
+  matchdata.def("extractProteinAccessionsSet", &ID::MatchData::extractProteinAccessionsSet,
+                "The non-empty accessions of the sequence evidence (as PeptideHit.extractProteinAccessionsSet()).");
   auto inferenceinput = valueClass<ID::InferenceInput>(data, "InferenceInput");
   field(inferenceinput, "run_identifier", &ID::InferenceInput::run_identifier);
   field(inferenceinput, "run_uuid", &ID::InferenceInput::run_uuid);
@@ -928,6 +909,7 @@ inline void bind(nb::module_& m)
   field(adapter_exportoptions, "loss_policy", &Adapter::ExportOptions::loss_policy);
   field(adapter_exportoptions, "include_inference", &Adapter::ExportOptions::include_inference);
   field(adapter_exportoptions, "inference_result", &Adapter::ExportOptions::inference_result);
+  field(adapter_exportoptions, "include_peptides", &Adapter::ExportOptions::include_peptides);
   adapter.attr("QueryReference") = data.attr("QueryReference");
   auto adapter_importresult = valueClass<Adapter::ImportResult>(adapter, "ImportResult");
   field(adapter_importresult, "data", &Adapter::ImportResult::data);
@@ -960,11 +942,7 @@ inline void bind(nb::module_& m)
         const auto removed = Adapter::reconcileAssociations(values, associations, policy);
         return std::make_pair(std::move(associations), removed);
       },
-      nb::arg("data"), nb::arg("associations"), nb::arg("policy"), "Return (updated associations, removed link count).")
-    .def_static("applyToFeatureMap", &Adapter::applyToFeatureMap, nb::arg("data"), nb::arg("associations"), nb::arg("map"), nb::arg("options"),
-                nb::arg("policy"))
-    .def_static("applyToConsensusMap", &Adapter::applyToConsensusMap, nb::arg("data"), nb::arg("associations"), nb::arg("map"), nb::arg("options"),
-                nb::arg("policy"));
+      nb::arg("data"), nb::arg("associations"), nb::arg("policy"), "Return (updated associations, removed link count).");
 
   // --- IdentificationDataInference ---
   auto inference = valueClass<Inference>(m, "IdentificationDataInference");
@@ -994,6 +972,34 @@ inline void bind(nb::module_& m)
         Inference::retainProteins(result, {retained.begin(), retained.end()});
       },
       nb::arg("result"), nb::arg("retained"));
+  // --- MapPeptideIdentifications ---
+  using MapIDs = OpenMS::MapPeptideIdentifications;
+  nb::class_<MapIDs>(m, "MapPeptideIdentifications",
+                     "The identifications of a feature or consensus map as peptide and protein identifications, apart "
+                     "from the map (see IdentificationDataConverter.exportMapIdentifications()). A feature is given by its "
+                     "path: its index, then the indices of its subordinates. Getters return copies.")
+    .def(nb::init<>())
+    .def(nb::init<const MapIDs&>())
+    .def("__copy__", [](const MapIDs& self) { return MapIDs(self); })
+    .def("__deepcopy__", [](const MapIDs& self, nb::dict) { return MapIDs(self); }, nb::arg("memo"))
+    .def_prop_rw("proteins", [](const MapIDs& self) { return self.proteins; },
+                 [](MapIDs& self, const std::vector<OpenMS::ProteinIdentification>& proteins) { self.proteins = proteins; })
+    .def_prop_rw("unassigned", [](const MapIDs& self) { return self.unassigned; },
+                 [](MapIDs& self, const OpenMS::PeptideIdentificationList& unassigned) { self.unassigned = unassigned; })
+    .def("at", [](const MapIDs& self, const std::vector<OpenMS::Size>& path) { return OpenMS::PeptideIdentificationList(self.at(path)); },
+         nb::arg("path"), "The peptide identifications of the feature at path (none if it has none)")
+    .def("paths", [](const MapIDs& self) {
+           std::vector<std::vector<OpenMS::Size>> paths;
+           for (const auto& [path, peptides] : self.features) paths.push_back(path);
+           return paths;
+         }, "The paths of the features with peptide identifications, in order")
+    .def("setFeature", [](MapIDs& self, const std::vector<OpenMS::Size>& path, const OpenMS::PeptideIdentificationList& peptides) {
+           if (peptides.empty()) self.features.erase(path);
+           else self.features[path] = peptides;
+         }, nb::arg("path"), nb::arg("peptides"), "Set the peptide identifications of the feature at path")
+    .def("eraseFeature", &MapIDs::eraseFeature, nb::arg("path"),
+         "Remove the peptide identifications of the feature at path and of its subordinates")
+    .def("empty", &MapIDs::empty);
   // --- IdentificationDataConverter ---
   nb::class_<OpenMS::IdentificationDataConverter>(m, "IdentificationDataConverter",
                                                   "Conversions of IdentificationData that keep the RNA and compound conventions of mzTab")
@@ -1001,19 +1007,26 @@ inline void bind(nb::module_& m)
                 nb::arg("observation_meta_keys") = std::set<std::string> {}, nb::arg("match_meta_keys") = std::set<std::string> {},
                 "Return an mzTab document of the dataset (store it with MzTabFile().store); the metadata keys of queries and "
                 "matches that are named are exported as opt_global_<key> columns of oligonucleotide matches")
-    .def_static("importFeatureIDs", &OpenMS::IdentificationDataConverter::importFeatureIDs, nb::arg("features"),
-                nb::arg("clear_original") = true,
-                "Turn the PeptideIdentifications of the features (e.g. from IDMapper) into links to the map's IdentificationData; "
-                "with clear_original, the copies, unassigned identifications and protein runs are removed. Raises an error if "
-                "the map already has IdentificationData besides its PeptideIdentifications")
-    .def_static("exportFeatureIDs", &OpenMS::IdentificationDataConverter::exportFeatureIDs, nb::arg("features"),
-                nb::arg("clear_original") = true,
-                "Turn the links of the features into PeptideIdentifications; with clear_original, the links and the "
-                "IdentificationData are removed")
-    .def_static("importConsensusIDs", &OpenMS::IdentificationDataConverter::importConsensusIDs, nb::arg("consensus"),
-                nb::arg("clear_original") = true, "importFeatureIDs for a ConsensusMap")
-    .def_static("exportConsensusIDs", &OpenMS::IdentificationDataConverter::exportConsensusIDs, nb::arg("consensus"),
-                nb::arg("clear_original") = true, "exportFeatureIDs for a ConsensusMap");
+    .def_static("exportMapIdentifications",
+                nb::overload_cast<const OpenMS::FeatureMap&>(&OpenMS::IdentificationDataConverter::exportMapIdentifications),
+                nb::arg("map"), "The identifications of the map as peptide and protein identifications (MapPeptideIdentifications)")
+    .def_static("exportMapIdentifications",
+                nb::overload_cast<const OpenMS::ConsensusMap&>(&OpenMS::IdentificationDataConverter::exportMapIdentifications),
+                nb::arg("map"), "The identifications of the map as peptide and protein identifications (MapPeptideIdentifications)")
+    .def_static("importMapIdentifications",
+                nb::overload_cast<OpenMS::FeatureMap&, const OpenMS::MapPeptideIdentifications&>(&OpenMS::IdentificationDataConverter::importMapIdentifications),
+                nb::arg("map"), nb::arg("identifications"),
+                "Set the identification data of the map and the links of its features from peptide and protein identifications")
+    .def_static("importMapIdentifications",
+                nb::overload_cast<OpenMS::ConsensusMap&, const OpenMS::MapPeptideIdentifications&>(&OpenMS::IdentificationDataConverter::importMapIdentifications),
+                nb::arg("map"), nb::arg("identifications"),
+                "Set the identification data of the map and the links of its features from peptide and protein identifications")
+    .def_static("proteinIdentifications",
+                nb::overload_cast<const OpenMS::FeatureMap&>(&OpenMS::IdentificationDataConverter::proteinIdentifications),
+                nb::arg("map"), "The protein identifications of the map, as exportMapIdentifications() gives them")
+    .def_static("proteinIdentifications",
+                nb::overload_cast<const OpenMS::ConsensusMap&>(&OpenMS::IdentificationDataConverter::proteinIdentifications),
+                nb::arg("map"), "The protein identifications of the map, as exportMapIdentifications() gives them");
   finishFieldProtocols();
 }
 } // namespace pyopenms_identification

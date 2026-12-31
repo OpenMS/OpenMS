@@ -12,6 +12,7 @@
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/KERNEL/ConsensusMap.h>
+#include <OpenMS/KERNEL/ConversionHelper.h>
 
 #include <OpenMS/CONCEPT/Constants.h>
 
@@ -488,18 +489,8 @@ namespace OpenMS
       std::sort(selected.begin(), selected.end());
     }
 
-    // as MapConversion::convert(UInt64, const FeatureMap&, ConsensusMap&, Size)
-    output.clear(true);
-    output.reserve(n);
-    output.setUniqueId(map.getUniqueId());
-    for (Size index : selected)
-    {
-      output.push_back(ConsensusFeature(map_index, map[index]));
-    }
-    output.getColumnHeaders()[map_index].size = map.size();
-    output.setProteinIdentifications(map.getProteinIdentifications());
-    output.setUnassignedPeptideIdentifications(map.getUnassignedPeptideIdentifications());
-    output.updateRanges();
+    // the identifications of the selected features stay, so that the pair finder can use them
+    MapConversion::convert(map_index, map, output, selected);
   }
 
   void MapAlignmentAlgorithmPoseClustering::setReference(const FeatureMap& map)

@@ -93,7 +93,10 @@ namespace OpenMS
     */
     static OPENMS_DLLAPI bool importFeatures(::ArrowArrayStream* stream, FeatureMap& map);
     /**
-      @brief Add peptide identifications to a feature map.
+      @brief Add the PSMs to the identification data of a feature map.
+
+      They are added as peptide identifications are (see IdentificationDataConverter::importMapIdentifications()),
+      linked to the features they reference and to the protein identification runs they name.
 
       @param[in,out] stream Stream to consume
       @param[in,out] map Map containing the features referenced by the PSMs
@@ -109,7 +112,10 @@ namespace OpenMS
     */
     static OPENMS_DLLAPI bool importFeatures(::ArrowArrayStream* stream, ConsensusMap& map);
     /**
-      @brief Add peptide identifications and update protein identification runs in a consensus map.
+      @brief Add the PSMs to the identification data of a consensus map.
+
+      They are added as peptide identifications are (see IdentificationDataConverter::importMapIdentifications()),
+      linked to the consensus features they reference and to the protein identification runs they name.
 
       @param[in,out] stream Stream to consume
       @param[in,out] map Map containing the consensus features referenced by the PSMs

@@ -13,8 +13,6 @@
 #include <OpenMS/KERNEL/MSExperiment.h>
 
 #include <OpenMS/METADATA/DataProcessing.h>
-#include <OpenMS/METADATA/ProteinIdentification.h>
-#include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/METADATA/DataProcessingUtils.h>
 #include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/CONCEPT/Constants.h>
@@ -25,11 +23,81 @@
 
 namespace OpenMS
 {
+
   namespace
   {
+    /// Sort the fixed and variable modifications of every run and remove duplicates (as merging maps does for their
+    /// protein identifications)
+    void uniqueModifications(IdentificationData& data)
+    {
+      std::vector<std::string> identifiers;
+      for (const auto& run : data.getRuns()) identifiers.push_back(run.getIdentifier());
+      for (const auto& identifier : identifiers)
+      {
+        auto& run = data.getRun(identifier);
+        auto settings = run.getSettings();
+        for (auto* mods : {&settings.search.fixed_modifications, &settings.search.variable_modifications})
+        {
+          std::sort(mods->begin(), mods->end());
+          mods->erase(std::unique(mods->begin(), mods->end()), mods->end());
+        }
+        if (! (settings == run.getSettings())) run.setSettings(settings);
+      }
+      // (the protein runs of inference results carry search parameters as well, which export writes)
+      auto results = data.getInferenceResults();
+      bool changed = false;
+      for (auto& result : results)
+      {
+        auto& search = result.proteins.getSearchParameters();
+        for (auto* mods : {&search.fixed_modifications, &search.variable_modifications})
+        {
+          auto unique_mods = *mods;
+          std::sort(unique_mods.begin(), unique_mods.end());
+          unique_mods.erase(std::unique(unique_mods.begin(), unique_mods.end()), unique_mods.end());
+          if (unique_mods != *mods)
+          {
+            *mods = std::move(unique_mods);
+            changed = true;
+          }
+        }
+      }
+      if (! changed) return;
+      data.clearInferenceResults();
+      for (auto& result : results) data.addInferenceResult(std::move(result));
+    }
+
+    /// Replace the links of @p feature to erased matches by links to their identifications (see eraseMatches())
+    void relinkErased(BaseFeature& feature, const IdentificationData& data,
+                      const std::map<IdentificationData::MatchReference, IdentificationData::QueryReference>& erased)
+    {
+      std::set<IdentificationData::QueryReference> orphaned;
+      auto& matches = feature.getIDMatches();
+      for (auto it = matches.begin(); it != matches.end();)
+      {
+        const auto found = erased.find(*it);
+        if (found == erased.end())
+        {
+          ++it;
+          continue;
+        }
+        orphaned.insert(found->second);
+        it = matches.erase(it);
+      }
+      for (const auto& reference : matches)
+        orphaned.erase({reference.run_uuid, data.findRunByUuid(reference.run_uuid)->getIdentificationForMatch(reference.match).getId()});
+      feature.getIDQueries().insert(orphaned.begin(), orphaned.end());
+    }
+
+    /// Remove the links of @p feature to erased identifications and matches (see eraseIdentifications())
+    void unlinkErased(BaseFeature& feature, const std::pair<std::set<IdentificationData::QueryReference>, std::set<IdentificationData::MatchReference>>& erased)
+    {
+      std::erase_if(feature.getIDQueries(), [&](const auto& reference) { return erased.first.contains(reference); });
+      std::erase_if(feature.getIDMatches(), [&](const auto& reference) { return erased.second.contains(reference); });
+    }
+
     /// Shared part of ConsensusMap::appendRows() and appendColumns(): resets document id and unique id
-    /// (ranges are reset by the caller), appends data processing and protein identifications, and
-    /// removes redundant modification parameters.
+    /// (ranges are reset by the caller), appends data processing and removes redundant modification
+    /// parameters from the runs of the identification data (merged by the caller).
     void appendMetaData(ConsensusMap& lhs, const ConsensusMap& rhs)
     {
       if (!lhs.getIdentifier().empty() || !rhs.getIdentifier().empty())
@@ -42,20 +110,8 @@ namespace OpenMS
       auto& data_processing = lhs.getDataProcessing();
       data_processing.insert(data_processing.end(), rhs.getDataProcessing().begin(), rhs.getDataProcessing().end());
 
-      auto& protein_ids = lhs.getProteinIdentifications();
-      protein_ids.insert(protein_ids.end(), rhs.getProteinIdentifications().begin(), rhs.getProteinIdentifications().end());
-
       // ensure non-redundant modification parameters
-      auto sortUnique = [](std::vector<std::string>& mods)
-      {
-        std::sort(mods.begin(), mods.end());
-        mods.erase(std::unique(mods.begin(), mods.end()), mods.end());
-      };
-      for (auto& pi : protein_ids)
-      {
-        sortUnique(pi.getSearchParameters().variable_modifications);
-        sortUnique(pi.getSearchParameters().fixed_modifications);
-      }
+      uniqueModifications(lhs.getIdentificationData());
     }
 
     /// Updates the unique id index, assigning new unique ids to conflicting entries.
@@ -84,8 +140,6 @@ namespace OpenMS
       UniqueIdIndexer<ConsensusMap>(source),
       column_description_(source.column_description_),
       experiment_type_(source.experiment_type_),
-      protein_identifications_(source.protein_identifications_),
-      unassigned_peptide_identifications_(source.unassigned_peptide_identifications_),
       data_processing_(source.data_processing_),
       id_data_(source.id_data_)
   {
@@ -121,11 +175,6 @@ namespace OpenMS
       it->second.filename = "mergedConsensusXMLFile";
       it->second.size += it2->second.size;
     }
-
-    // append unassigned PeptideIdentifications
-    unassigned_peptide_identifications_.insert(unassigned_peptide_identifications_.end(),
-                                               rhs.unassigned_peptide_identifications_.begin(),
-                                               rhs.unassigned_peptide_identifications_.end());
 
     // append consensusElements to consensusElementList:
     this->insert(this->end(), rhs.begin(), rhs.end());
@@ -171,32 +220,9 @@ namespace OpenMS
       column_description_.insert(std::make_pair(lhs_map_size + rhsfd.first, rhsfd.second));
     }
 
-    auto shiftMapIndex = [lhs_map_size](PeptideIdentification& pid)
-    {
-      if (pid.metaValueExists("map_index"))
-      {
-        Size old_index = (Size)pid.getMetaValue("map_index");
-        pid.setMetaValue("map_index", lhs_map_size + old_index);
-      }
-    };
-
-    // append unassigned identifications and update map index:
-    for (PeptideIdentification pid : rhs.unassigned_peptide_identifications_)
-    {
-      shiftMapIndex(pid);
-      unassigned_peptide_identifications_.push_back(std::move(pid));
-    }
-
-    // combine IDs (new format):
-
     // append consensusElements to consensusElementList and update map index:
     for (ConsensusFeature cf : rhs)
     {
-      for (PeptideIdentification& pid : cf.getPeptideIdentifications())
-      {
-        shiftMapIndex(pid);
-      }
-
       // update map indices
       ConsensusFeature::HandleSetType new_handles;
       for (auto handle : cf) // OMS_CODING_TEST_EXCLUDE Note: std::set only provides const iterators, so we copy
@@ -239,8 +265,6 @@ namespace OpenMS
       clearUniqueId();
       column_description_.clear();
       experiment_type_ = "label-free";  // default
-      protein_identifications_.clear();
-      unassigned_peptide_identifications_.clear();
       data_processing_.clear();
       id_data_.clear();
     }
@@ -327,29 +351,6 @@ namespace OpenMS
     std::stable_sort(begin(), end(), ConsensusFeature::MapsLess());
   }
 
-  void ConsensusMap::sortPeptideIdentificationsByMapIndex()
-  {
-    // lambda predicate
-    auto mapIndexLess = [] (const PeptideIdentification & a, const PeptideIdentification & b) -> bool
-    {
-      const bool has_a = a.metaValueExists("map_index");
-      const bool has_b = b.metaValueExists("map_index");
-
-      // moves IDs without meta value to end
-      if (has_a != has_b)
-      {
-        return has_a;
-      }
-      return has_a && a.getMetaValue("map_index") < b.getMetaValue("map_index");
-    };
-
-    for (ConsensusFeature& c : *this)
-    {
-      auto& pids = c.getPeptideIdentifications();
-      std::stable_sort(pids.begin(), pids.end(), mapIndexLess);
-    }
-  }
-
   void ConsensusMap::swap(ConsensusMap& from)
   {
     //swap range information
@@ -372,77 +373,10 @@ namespace OpenMS
     // swap the remaining members
     std::swap(column_description_, from.column_description_);
     experiment_type_.swap(from.experiment_type_);
-    protein_identifications_.swap(from.protein_identifications_);
-    unassigned_peptide_identifications_.swap(from.unassigned_peptide_identifications_);
     data_processing_.swap(from.data_processing_);
     id_data_.swap(from.id_data_);
   }
 
-  /// non-mutable access to the protein identifications
-  const std::vector<ProteinIdentification>& ConsensusMap::getProteinIdentifications() const
-  {
-    return protein_identifications_;
-  }
-
-  /// mutable access to the protein identifications
-  std::vector<ProteinIdentification>& ConsensusMap::getProteinIdentifications()
-  {
-    return protein_identifications_;
-  }
-
-  /// sets the protein identifications
-  void ConsensusMap::setProteinIdentifications(const std::vector<ProteinIdentification>& protein_identifications)
-  {
-    protein_identifications_ = protein_identifications;
-  }
-
-  /// sets the protein identifications
-  void ConsensusMap::setProteinIdentifications(std::vector<ProteinIdentification>&& protein_identifications)
-  {
-    protein_identifications_ = std::move(protein_identifications);
-  }
-
-  const ProteinIdentification* ConsensusMap::findProteinIdentification(const std::string& identifier) const
-  {
-    for (const auto& prot_id : protein_identifications_)
-    {
-      if (prot_id.getIdentifier() == identifier)
-      {
-        return &prot_id;
-      }
-    }
-    return nullptr;
-  }
-
-  ProteinIdentification* ConsensusMap::findProteinIdentification(const std::string& identifier)
-  {
-    for (auto& prot_id : protein_identifications_)
-    {
-      if (prot_id.getIdentifier() == identifier)
-      {
-        return &prot_id;
-      }
-    }
-    return nullptr;
-  }
-
-  /// non-mutable access to the unassigned peptide identifications
-  const PeptideIdentificationList& ConsensusMap::getUnassignedPeptideIdentifications() const
-  {
-    return unassigned_peptide_identifications_;
-  }
-
-  /// mutable access to the unassigned peptide identifications
-  PeptideIdentificationList& ConsensusMap::getUnassignedPeptideIdentifications()
-  {
-    return unassigned_peptide_identifications_;
-  }
-
-  /// sets the unassigned peptide identifications
-  void ConsensusMap::setUnassignedPeptideIdentifications(const PeptideIdentificationList& unassigned_peptide_identifications)
-  {
-    unassigned_peptide_identifications_ = unassigned_peptide_identifications;
-  }
 
   /// returns a const reference to the description of the applied data processing
   const std::vector<DataProcessing>& ConsensusMap::getDataProcessing() const
@@ -546,9 +480,7 @@ namespace OpenMS
   {
     return data_ == rhs.data_ && MetaInfoInterface::operator==(rhs) && RangeManagerType::operator==(rhs) && DocumentIdentifier::operator==(rhs)
            && UniqueIdInterface::operator==(rhs) && column_description_ == rhs.column_description_ && experiment_type_ == rhs.experiment_type_
-           && protein_identifications_ == rhs.protein_identifications_
-           && unassigned_peptide_identifications_ == rhs.unassigned_peptide_identifications_ && data_processing_ == rhs.data_processing_
-           && id_data_ == rhs.id_data_;
+           && data_processing_ == rhs.data_processing_ && id_data_ == rhs.id_data_;
   }
 
   /// Equality operator
@@ -676,8 +608,6 @@ OPENMS_THREAD_CRITICAL(LOGSTREAM)
 
   std::vector<FeatureMap> ConsensusMap::split(ConsensusMap::SplitMeta mode) const
   {
-    // @TODO: handle IDs in new format (IdentificationData)
-
     // Column headers are keyed by map index, and the keys need not be contiguous (e.g. after
     // 'FileFilter -consensus:map 0 3', or for a consensusXML without <map id="0">). The result
     // vector is therefore addressed by the position of a map index among the column headers
@@ -698,17 +628,36 @@ OPENMS_THREAD_CRITICAL(LOGSTREAM)
       }
       return pos->second;
     };
+    auto mapIndexOf = [](const IdentificationData::Identification& query) -> UInt64
+    {
+      if (!query.metaValueExists("map_index"))
+      {
+        throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+            "File did not undergo IsobaricAnalyzer, but no map index was found at PeptideIdentifications. Check Input!");
+      }
+      return static_cast<UInt64>(query.getMetaValue("map_index"));
+    };
 
     std::vector<FeatureMap> fmaps(index_to_position.size());
+    // The identifications of each FeatureMap with the matches it takes of them: those that its features link and the
+    // unassigned ones (an identification without matches, e.g. a peptide identification without hits, as such).
+    std::vector<std::map<IdentificationData::QueryReference, std::set<IdentificationData::MatchId>>> parts(fmaps.size());
+    auto assign = [&parts](Size part, const IdentificationData::QueryMatches& identification)
+    {
+      auto& matches = parts[part][{identification.run->getUuid(), identification.query->getId()}];
+      for (const auto* match : identification.matches) matches.insert(match->getId());
+    };
 
     // Check for Isobaric Analyzer
     bool iso_analyze = DataProcessingUtils::hasIsobaricAnalyzer(getDataProcessing());
 
-    for (const auto& cf : *this)
+    for (Size cf_index = 0; cf_index < size(); ++cf_index)
     {
+      const ConsensusFeature& cf = (*this)[cf_index];
       UInt64 min_index = std::numeric_limits<UInt64>::max();
       // Create new Features from FeatureHandles
       std::map<UInt64, BaseFeature> new_feats;
+      std::map<UInt64, std::vector<IdentificationData::QueryMatches>> new_identifications;
       for (const FeatureHandle& fh : cf.getFeatures())
       {
         UInt64 index = fh.getMapIndex();
@@ -723,23 +672,13 @@ OPENMS_THREAD_CRITICAL(LOGSTREAM)
           "File seems to have gone through IsobaricAnalyzer, but there was no feature with map index 0 found. Check Input!");
       }
 
-      // Add PeptideIdentifications to ...
-      for (const PeptideIdentification& pep_id : cf.getPeptideIdentifications())
+      // Add the identifications to ...
+      for (auto& identification : cf.getLinkedIdentifications(id_data_))
       {
-        // ... the first Feature.
-        if (iso_analyze)
-        {
-          (*new_feats.begin()).second.getPeptideIdentifications().push_back(pep_id);
-          continue;
-        }
-
-        // ... the corresponding Feature by map_index.
-        if (!pep_id.metaValueExists("map_index"))
-        {
-          throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-              "File did not undergo IsobaricAnalyzer, but no map index was found at PeptideIdentifications. Check Input!");
-        }
-        new_feats[pep_id.getMetaValue("map_index")].getPeptideIdentifications().push_back(pep_id);
+        // ... the first Feature, or the corresponding Feature by map_index.
+        const UInt64 index = iso_analyze ? new_feats.begin()->first : mapIndexOf(*identification.query);
+        if (!new_feats.contains(index)) new_feats[index] = BaseFeature();
+        new_identifications[index].push_back(std::move(identification));
       }
 
       // handle MetaValues of current CF
@@ -765,54 +704,76 @@ OPENMS_THREAD_CRITICAL(LOGSTREAM)
           break;
       }
 
-      // Add new Features to corresponding FeatureMap.
+      // Add new Features (linking their identifications) to corresponding FeatureMap.
       for (auto& [index, feature] : new_feats)
       {
-        fmaps[positionOf(index)].emplace_back(std::move(feature));
+        const Size part = positionOf(index);
+        if (auto identifications = new_identifications.find(index); identifications != new_identifications.end())
+        {
+          for (const auto& identification : identifications->second)
+          {
+            assign(part, identification);
+            const auto& uuid = identification.run->getUuid();
+            feature.addIDQuery({uuid, identification.query->getId()});
+            for (const auto* match : identification.matches) feature.addIDMatch({uuid, match->getId()});
+          }
+        }
+        fmaps[part].emplace_back(std::move(feature));
       }
     }
 
-    // Add unassigned PeptideIdentifications to ...
-    if (iso_analyze)
+    // Add unassigned identifications to the first FeatureMap, i.e. the one of map index 0 (resolved like any other map
+    // index, so a missing column 0 is reported), or to the corresponding FeatureMap by map_index.
+    const std::optional<Size> first = iso_analyze ? std::optional<Size>(positionOf(0)) : std::nullopt;
+    for (const auto& identification : getUnassignedIdentifications())
     {
-      // ... the first FeatureMap, i.e. the one of map index 0. It is resolved like any other map
-      // index, so a missing column 0 (or no column at all) is reported instead of written out of bounds.
-      const Size first = positionOf(0);
-      fmaps[first].getUnassignedPeptideIdentifications() = this->getUnassignedPeptideIdentifications();
-      fmaps[first].getProteinIdentifications() = this->getProteinIdentifications(); // wrong! improve: only copy the ProtID which belongs to this FMap!
+      assign(first ? *first : positionOf(mapIndexOf(*identification.query)), identification);
     }
-    else
+
+    for (Size i = 0; i < fmaps.size(); ++i)
     {
-      // ... the corresponding FeatureMap by map_index.
-      for (const PeptideIdentification& upep_id : this->getUnassignedPeptideIdentifications())
+      // The runs of its identifications and those that an inference result pools with them (their protein run);
+      // for the IsobaricAnalyzer, the first FeatureMap takes all runs.
+      std::set<std::string> runs;
+      for (const auto& entry : parts[i]) runs.insert(entry.first.run_uuid);
+      if (first == i)
       {
-        if (!upep_id.metaValueExists("map_index"))
-        {
-          throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
-            "File did not undergo IsobaricAnalyzer, but no map index was found at PeptideIdentifications. Check Input!");
-        }
-        fmaps[positionOf(static_cast<UInt64>(upep_id.getMetaValue("map_index")))].getUnassignedPeptideIdentifications().push_back(upep_id);
+        for (const auto& run : id_data_.getRuns()) runs.insert(run.getUuid());
       }
-
-      // every peptide identification needs its protein identification run: copy the runs each FeatureMap refers to
-      for (auto& fm : fmaps)
+      std::vector<const IdentificationData::InferenceResult*> results;
+      for (bool grown = true; grown;)
       {
-        std::set<std::string> identifiers;
-        for (const Feature& f : fm)
+        grown = false;
+        results.clear();
+        for (const auto& result : id_data_.getInferenceResults())
         {
-          for (const PeptideIdentification& pep_id : f.getPeptideIdentifications()) identifiers.insert(pep_id.getIdentifier());
-        }
-        for (const PeptideIdentification& pep_id : fm.getUnassignedPeptideIdentifications()) identifiers.insert(pep_id.getIdentifier());
-        for (const ProteinIdentification& run : this->getProteinIdentifications())
-        {
-          if (identifiers.contains(run.getIdentifier())) fm.getProteinIdentifications().push_back(run);
+          if (std::none_of(result.inputs.begin(), result.inputs.end(), [&runs](const auto& input) { return runs.contains(input.run_uuid); })) continue;
+          results.push_back(&result);
+          for (const auto& input : result.inputs) grown = runs.insert(input.run_uuid).second || grown;
         }
       }
-    }
-
-    for (auto& fm : fmaps)
-    {
-      fm.getDataProcessing() = this->getDataProcessing();
+      if (!runs.empty())
+      {
+        IdentificationData data;
+        for (const auto& run : id_data_.getRuns())
+        {
+          if (!runs.contains(run.getUuid())) continue;
+          IdentificationData::Run copy(run);
+          std::set<IdentificationData::MatchId> matches;
+          copy.eraseIdentifications([&](const IdentificationData::Identification& query)
+          {
+            const auto entry = parts[i].find({run.getUuid(), query.getId()});
+            if (entry == parts[i].end()) return true;
+            matches.insert(entry->second.begin(), entry->second.end());
+            return false;
+          });
+          copy.eraseMatches([&matches](const IdentificationData::Match& match) { return !matches.contains(match.getId()); }, true);
+          data.addRun(std::move(copy));
+        }
+        for (const auto* result : results) data.addInferenceResult(*result);
+        fmaps[i].getIdentificationData() = std::move(data);
+      }
+      fmaps[i].getDataProcessing() = this->getDataProcessing();
     }
 
     return fmaps;
@@ -848,6 +809,115 @@ OPENMS_THREAD_CRITICAL(LOGSTREAM)
       assigned.insert(feature.getIDMatches().begin(), feature.getIDMatches().end());
     std::set_difference(all.begin(), all.end(), assigned.begin(), assigned.end(), std::inserter(result, result.end()));
     return result;
+  }
+
+  Size ConsensusMap::eraseMatches(const std::function<bool(const IdentificationData::Run&, const IdentificationData::Identification&,
+                                                          const IdentificationData::Match&)>& remove)
+  {
+    const auto erased = id_data_.eraseMatches(remove);
+    for (auto& feature : *this)
+      if (! erased.empty()) relinkErased(feature, id_data_, erased);
+    return erased.size();
+  }
+
+  Size ConsensusMap::eraseIdentifications(const std::function<bool(const IdentificationData::Run&, const IdentificationData::Identification&)>& remove)
+  {
+    const auto erased = id_data_.eraseIdentifications(remove);
+    if (erased.first.empty()) return 0;
+    for (auto& feature : *this)
+      unlinkErased(feature, erased);
+    return erased.first.size();
+  }
+
+
+  namespace
+  {
+    /**
+      @brief Erase the features of @p map that @p erase flags, and from its identification data what only they link
+
+      @p links collects the query and match links of a feature (with its subordinates).
+    */
+    template<class Map, class Links>
+    Size eraseFlaggedFeatures(Map& map, const std::vector<bool>& erase, const Links& links)
+    {
+      const Size n_erased = std::count(erase.begin(), erase.end(), true);
+      if (n_erased == 0) return 0;
+      auto& data = map.getIdentificationData();
+      if (! data.empty())
+      {
+        std::set<IdentificationData::QueryReference> kept_queries, erased_queries;
+        std::set<IdentificationData::MatchReference> kept_matches, erased_matches;
+        for (Size i = 0; i < map.size(); ++i)
+        {
+          if (erase[i]) links(map[i], erased_queries, erased_matches);
+          else links(map[i], kept_queries, kept_matches);
+        }
+        for (const auto& match : kept_matches) erased_matches.erase(match);
+        for (const auto& query : kept_queries) erased_queries.erase(query);
+        data.eraseMatches([&](const IdentificationData::Run& run, const IdentificationData::Identification&, const IdentificationData::Match& match) {
+          return erased_matches.contains({run.getUuid(), match.getId()});
+        });
+        data.eraseIdentifications([&](const IdentificationData::Run& run, const IdentificationData::Identification& query) {
+          return query.getMatches().empty() && erased_queries.contains({run.getUuid(), query.getId()});
+        });
+      }
+      Size index = 0;
+      map.erase(std::remove_if(map.begin(), map.end(), [&](const auto&) { return erase[index++]; }), map.end());
+      return n_erased;
+    }
+  } // namespace
+
+  Size ConsensusMap::eraseFeatures(const std::function<bool(const ConsensusFeature&)>& remove)
+  {
+    std::vector<bool> erase;
+    erase.reserve(size());
+    for (const auto& feature : *this) erase.push_back(remove(feature));
+    const auto links = [&](const ConsensusFeature& feature, std::set<IdentificationData::QueryReference>& queries,
+                           std::set<IdentificationData::MatchReference>& matches) {
+      const auto linked = feature.getLinkedIDQueries(id_data_);
+      queries.insert(linked.begin(), linked.end());
+      matches.insert(feature.getIDMatches().begin(), feature.getIDMatches().end());
+    };
+    return eraseFlaggedFeatures(*this, erase, links);
+  }
+
+  void ConsensusMap::clearIdentifications()
+  {
+    for (auto& feature : *this)
+    {
+      feature.getIDQueries().clear();
+      feature.getIDMatches().clear();
+    }
+    id_data_.clear();
+  }
+
+  Size ConsensusMap::eraseUnassignedIdentifications()
+  {
+    using ID = IdentificationData;
+    std::set<ID::QueryReference> linked_queries;
+    std::set<ID::MatchReference> linked_matches;
+    for (const auto& feature : *this)
+    {
+      linked_queries.insert(feature.getIDQueries().begin(), feature.getIDQueries().end());
+      linked_matches.insert(feature.getIDMatches().begin(), feature.getIDMatches().end());
+    }
+    std::set<ID::QueryReference> queries;
+    std::set<ID::MatchReference> matches;
+    for (const auto& entry : id_data_.getUnlinked(linked_queries, linked_matches))
+    {
+      const ID::QueryReference reference {entry.run->getUuid(), entry.query->getId()};
+      // An identification that no feature links, with no linked match, is unassigned as a whole. Of one that a feature
+      // links (as a peptide identification without hits), or links through some of its matches, the other matches are.
+      if (! linked_queries.contains(reference) && entry.matches.size() == entry.query->getMatches().size()) queries.insert(reference);
+      else
+        for (const auto* match : entry.matches) matches.insert({reference.run_uuid, match->getId()});
+    }
+    const Size n_matches = eraseMatches([&](const ID::Run& run, const ID::Identification&, const ID::Match& match) {
+      return matches.contains({run.getUuid(), match.getId()});
+    });
+    return n_matches + eraseIdentifications([&](const ID::Run& run, const ID::Identification& query) {
+      return queries.contains({run.getUuid(), query.getId()});
+    });
   }
 
   std::vector<IdentificationData::QueryMatches> ConsensusMap::getUnassignedIdentifications() const

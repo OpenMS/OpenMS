@@ -107,8 +107,9 @@ public:
   void generate_consensus_map(RunMap&, ConsensusMap&);
 
   /// With 'donor_max_q' < 1: record the precursors (sequence and charge) whose best identification over all runs
-  /// has a q-value <= donor_max_q; link_donors_and_acceptors() transfers only those.
-  void set_transferable_precursors(const RunMap&);
+  /// has a q-value <= donor_max_q; link_donors_and_acceptors() transfers only those. The identifications of a donor
+  /// are those of its feature in the map of its map index (see partition_features()).
+  void set_transferable_precursors(const std::vector<FeatureMap>&, const RunMap&);
 
 public:
   /// Max allowed m/z difference between donor and acceptor.

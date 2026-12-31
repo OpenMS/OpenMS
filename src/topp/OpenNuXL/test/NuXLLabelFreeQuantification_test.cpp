@@ -19,6 +19,7 @@
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
 
@@ -221,7 +222,8 @@ START_SECTION(static Quantifications quantify(const PeptideIdentificationList& p
   TEST_EQUAL(faims_features.size(), 1)
   ABORT_IF(faims_features.size() != 1 || faims_quant.size() != 2)
   std::set<double> seed_cvs;
-  for (const PeptideIdentification& pid : faims_features[0].getPeptideIdentifications())
+  const MapPeptideIdentifications faims_ids_out = IdentificationDataConverter::exportMapIdentifications(faims_features);
+  for (const PeptideIdentification& pid : faims_ids_out.at({0}))
   {
     if (pid.metaValueExists(Constants::UserParam::FAIMS_CV)) seed_cvs.insert(pid.getMetaValue(Constants::UserParam::FAIMS_CV));
   }

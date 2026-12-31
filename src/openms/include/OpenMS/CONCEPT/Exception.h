@@ -324,6 +324,26 @@ namespace OpenMS
     };
 
     /**
+      @brief Identifications with different scores where all need the same ones (see IdentificationData).
+
+      It is an InvalidValue. It has a type of its own because the scores come from the input: code that knows the origin of
+      the identifications catches it and adds e.g. the name of the file, and tools report incompatible input data.
+
+      @ingroup Exceptions
+    */
+    class OPENMS_DLLAPI IncompatibleScores : public InvalidValue
+    {
+    public:
+      IncompatibleScores(const char* file, int line, const char* function, const std::string& reason) noexcept;
+
+      /// The scores that differ and what to do, without the text that what() puts before it
+      const std::string& getReason() const noexcept;
+
+    private:
+      std::string reason_;
+    };
+
+    /**
       @brief Exception indicating that an invalid parameter was handed over to an algorithm.
 
       @ingroup Exceptions

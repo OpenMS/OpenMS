@@ -44,8 +44,6 @@ namespace OpenMS
 
     //run
     pm.run(input, out);
-
-    dropIdentificationLinks_(maps, out);
   }
 
 } //namespace

@@ -174,6 +174,7 @@ def test_value_types_accept_keyword_arguments_for_their_fields():
                                                                 before="K", after="T")])
     assert match.encoding == ID.Encoding.AA_SEQUENCE          # omitted fields keep their defaults
     assert match.sequence_evidence[0].accession == "P02769" and match.sequence_evidence[0].start == 65
+    assert match.extractProteinAccessionsSet() == {"P02769"}
     settings = ID.RunSettings(software="Comet", software_version="2024.01", metadata={"note": "test"})
     run.setSettings(settings)
     assert run.getSettings().software == "Comet" and run.getSettings().getMetaValue("note") == "test"
@@ -593,29 +594,52 @@ def test_converter_turns_feature_annotations_into_links_and_back():
     peptide.setRT(100.0)
     peptide.setMZ(500.0)
     peptide.setHits([oms.PeptideHit(7.0, 1, 2, oms.AASequence.fromString("PEPTIDE"))])
-    feature = oms.Feature()
-    feature.setPeptideIdentifications(oms.PeptideIdentificationList([peptide]))
     features = oms.FeatureMap()
-    features.push_back(feature)
-    features.setProteinIdentifications([run])
+    features.push_back(oms.Feature())
+    ids = oms.MapPeptideIdentifications()
+    ids.proteins = [run]
+    ids.setFeature([0], oms.PeptideIdentificationList([peptide]))
 
-    oms.IdentificationDataConverter.importFeatureIDs(features)
-    linked = features[0]
-    assert len(linked.getPeptideIdentifications()) == 0 and features.getProteinIdentifications() == []
-    (link,) = linked.getIDMatches()
+    oms.IdentificationDataConverter.importMapIdentifications(features, ids)
+    (link,) = features[0].getIDMatches()
     data = features.getIdentificationData()
     assert data.findRunByUuid(link.run_uuid).getMatch(link.match).representation == "PEPTIDE"
 
-    oms.IdentificationDataConverter.exportFeatureIDs(features)
-    restored = features[0]
-    assert len(restored.getIDMatches()) == 0 and features.getIdentificationData().empty()
-    assert restored.getPeptideIdentifications()[0].getHits()[0].getSequence().toString() == "PEPTIDE"
+    restored = oms.IdentificationDataConverter.exportMapIdentifications(features)
+    assert restored.at([0])[0].getHits()[0].getSequence().toString() == "PEPTIDE"
+    assert [p.getIdentifier() for p in restored.proteins] == ["search"]
 
-    # a map with peptide identifications and identification data is rejected, not emptied
-    features.setIdentificationData(data)
-    with pytest.raises(Exception, match="peptide identifications and identification data"):
-        oms.IdentificationDataConverter.importFeatureIDs(features)
-    assert len(features[0].getPeptideIdentifications()) == 1
+
+def test_id_mapper_links_features_to_identification_data():
+    run = oms.ProteinIdentification()
+    run.setIdentifier("search")
+    peptide = oms.PeptideIdentification()
+    peptide.setIdentifier("search")
+    peptide.setScoreType("hyperscore")
+    peptide.setRT(100.0)
+    peptide.setMZ(500.0)
+    peptide.setHits([oms.PeptideHit(7.0, 1, 2, oms.AASequence.fromString("PEPTIDE"))])
+    ids = oms.IdentificationDataAdapter.importLegacy([run], oms.PeptideIdentificationList([peptide])).data
+    features = oms.FeatureMap()
+    for mz in (500.0, 500.05):
+        feature = oms.Feature()
+        feature.setRT(100.0)
+        feature.setMZ(mz)
+        features.push_back(feature)
+    mapper = oms.IDMapper()
+    params = mapper.getParameters()
+    params.setValue("mz_tolerance", 0.1)
+    params.setValue("mz_measure", "Da")
+    params.setValue("ignore_charge", "true")
+    mapper.setParameters(params)
+
+    mapper.annotate(features, ids, True, True)
+    # one identification, linked by both features
+    (first,) = features[0].getIDMatches()
+    (second,) = features[1].getIDMatches()
+    assert first == second
+    assert features.getIdentificationData().findRunByUuid(first.run_uuid).getMatch(first.match).representation == "PEPTIDE"
+    assert len(oms.IdentificationDataConverter.exportMapIdentifications(features).at([0])) == 1
 
 
 @pytest.mark.parametrize("feature_class", [oms.BaseFeature, oms.Feature, oms.ConsensusFeature])
@@ -628,8 +652,6 @@ def test_feature_links_can_be_replaced_and_removed(feature_class):
     feature.addIDQuery(ID.QueryReference(run_uuid=uuid, query=query))
     feature.addIDMatch(ID.MatchReference(run_uuid=uuid, match=first))
     feature.addIDMatch(ID.MatchReference(run_uuid=uuid, match=second))
-    with pytest.raises(Exception):
-        feature.getAnnotationState()  # several matches are compared with their data only
     feature.getAnnotationState(data)
 
     # keep the links to the matches that remain after filtering
@@ -637,7 +659,7 @@ def test_feature_links_can_be_replaced_and_removed(feature_class):
     remaining.filterMatches(lambda match: match.getId() == first)
     feature.setIDMatches({link for link in feature.getIDMatches() if remaining.findMatch(link.match) is not None})
     assert feature.getIDMatches() == {ID.MatchReference(run_uuid=uuid, match=first)}
-    assert feature.getAnnotationState(data) == feature.getAnnotationState()
+    feature.getAnnotationState(data)  # raises an error for a link to a match that data does not have
     feature.setIDMatches(set())
     feature.setIDQueries(set())
     assert feature.getIDMatches() == set() and feature.getIDQueries() == set()
