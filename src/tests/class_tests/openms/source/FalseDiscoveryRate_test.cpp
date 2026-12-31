@@ -1318,6 +1318,76 @@ START_SECTION(([EXTRA] applyToObservationMatches without 'use_all_hits' scores t
 }
 END_SECTION
 
+START_SECTION(([EXTRA] applyToObservationMatches on several runs: one calculation, in place, all runs or none))
+{
+  using ID = IdentificationData;
+  ID::ScoreDefinition hyperscore;
+  hyperscore.name = "hyperscore";
+  ID data;
+  std::map<std::string, ID::MatchId> ids;
+  const auto add = [&](ID::Run& run, ID::QueryId query, const std::string& sequence, ID::TargetDecoy state, double value) {
+    ID::MatchData match;
+    match.representation = sequence;
+    match.target_decoy = state;
+    ids[sequence] = run.addMatch(query, match, {value});
+  };
+  auto& a = data.addRun("A");
+  a.setPrimaryScore(a.addScore(hyperscore));
+  const auto a1 = a.addIdentification(a.addSource({}), {});
+  const auto a2 = a.addIdentification(a.getSourceId(0), {});
+  // a run without scores (and with an identification without matches) in between
+  auto& empty = data.addRun("empty");
+  empty.addIdentification(empty.addSource({}), {});
+  auto& b = data.addRun("B");
+  b.setPrimaryScore(b.addScore(hyperscore));
+  const auto b1 = b.addIdentification(b.addSource({}), {});
+  const auto b2 = b.addIdentification(b.getSourceId(0), {});
+  // the matches of A are not added in the order of its identifications
+  add(a, a1, "AAK", ID::TargetDecoy::TARGET, 5.0);
+  add(a, a2, "CCK", ID::TargetDecoy::DECOY, 7.0);
+  add(a, a1, "DDK", ID::TargetDecoy::TARGET, 9.0);
+  add(b, b1, "EEK", ID::TargetDecoy::TARGET, 6.0);
+  add(b, b2, "FFK", ID::TargetDecoy::UNKNOWN, 8.0);
+  const ID before(data);
+  FalseDiscoveryRate fdr;
+  // the match without target/decoy annotation is in the last run
+  TEST_EXCEPTION(Exception::MissingInformation, fdr.applyToObservationMatches(data, hyperscore))
+  TEST_TRUE(data == before)
+  ID::ScoreDefinition unknown;
+  unknown.name = "unknown";
+  TEST_EXCEPTION(Exception::InvalidValue, fdr.applyToObservationMatches(data, unknown))
+  TEST_EXCEPTION(Exception::InvalidValue, IDFilter::keepBestMatchPerObservation(data, unknown))
+  TEST_EXCEPTION(Exception::InvalidValue, IDFilter::filterObservationMatchesByScore(data, unknown, 0.5))
+  TEST_TRUE(data == before)
+  auto payload = b.getMatch(ids["FFK"]).getData();
+  payload.target_decoy = ID::TargetDecoy::TARGET;
+  b.replaceMatch(ids["FFK"], payload);
+  // targets 9, 8, 6 and the decoy 7 (the match AAK is not the best of its spectrum)
+  const auto qvalue = fdr.applyToObservationMatches(data, hyperscore);
+  // the runs are changed in place: references to them stay valid
+  TEST_EQUAL(&data.getRuns()[0], &a)
+  TEST_EQUAL(&data.getRuns()[2], &b)
+  TEST_FALSE(a.getScore(ids["AAK"], a.findScore(qvalue)).has_value())
+  TEST_FALSE(a.getScore(ids["CCK"], a.findScore(qvalue)).has_value())
+  TEST_REAL_SIMILAR(*a.getScore(ids["DDK"], a.findScore(qvalue)), 0.0)
+  TEST_REAL_SIMILAR(*b.getScore(ids["EEK"], b.findScore(qvalue)), 1.0 / 3.0)
+  TEST_REAL_SIMILAR(*b.getScore(ids["FFK"], b.findScore(qvalue)), 0.0)
+  data.validate();
+  IDFilter::keepBestMatchPerObservation(data, hyperscore);
+  TEST_EQUAL(a.getNumberOfMatches(), 2)
+  TEST_EQUAL(b.getNumberOfMatches(), 2)
+  IDFilter::filterObservationMatchesByScore(data, qvalue, 0.1);
+  TEST_EQUAL(a.getNumberOfMatches(), 1)
+  TEST_TRUE(a.findMatch(ids["DDK"]) != nullptr)
+  TEST_EQUAL(a.getNumberOfIdentifications(), 1)
+  TEST_EQUAL(b.getNumberOfMatches(), 1)
+  TEST_TRUE(b.findMatch(ids["FFK"]) != nullptr)
+  // a run without scores stays as it is
+  TEST_TRUE(empty == before.getRun("empty"))
+  data.validate();
+}
+END_SECTION
+
 START_SECTION(([EXTRA] applyToObservationMatches overwrites the FDR scores of an earlier calculation))
 {
   using ID = IdentificationData;

@@ -724,6 +724,27 @@ void ID::Run::setScore(MatchId match, ScoreId score, std::optional<double> value
   score_table_->columns[score.value][match_(match).slot_] = value.value_or(std::numeric_limits<double>::quiet_NaN());
   revision_ = token();
 }
+void ID::Run::setScores(ScoreId score, const std::function<std::optional<double>(const Match&)>& value)
+{
+  checkMutation_();
+  checkScore_(score);
+  std::vector<double> column(match_count_, std::numeric_limits<double>::quiet_NaN());
+  {
+    CallbackGuard guard(callback_active_);
+    for (const auto& source : sources_)
+      for (const auto& query : source.identifications)
+        for (const auto& match : query.matches_)
+        {
+          const auto result = value(match);
+          validNumber(result);
+          if (! result && primary_ == score) invalid("Cannot clear a primary score");
+          if (result) column[match.slot_] = *result;
+        }
+  }
+  const UInt64 revision = token();
+  score_table_->columns[score.value].swap(column);
+  revision_ = revision;
+}
 void ID::Run::setSelectedMatch(QueryId query_id, std::optional<MatchId> selected)
 {
   checkMutation_();

@@ -731,14 +731,13 @@ namespace OpenMS
 
   void IDFilter::keepBestMatchPerObservation(IdentificationData& data, const IdentificationData::ScoreDefinition& score)
   {
+    // All runs with scores have the same score definitions, so an unknown score is found before anything changes.
     data.validate();
-    IdentificationData replacement(data);
-    for (const auto& current : replacement.getRuns())
+    for (const auto& current : data.getRuns())
     {
-      auto& run = replacement.getRun(current.getIdentifier());
+      auto& run = data.getRun(current.getIdentifier());
       if (! run.getScoreDefinitions().empty()) run.retainBest(run.findScore(score), false);
     }
-    data.swap(replacement);
   }
 
   void IDFilter::filterObservationMatchesByScore(IdentificationData& data, const IdentificationData::ScoreDefinition& score, double cutoff)
@@ -765,10 +764,9 @@ namespace OpenMS
             }
           }
     }
-    IdentificationData replacement(data);
-    for (const auto& current : replacement.getRuns())
+    for (const auto& current : data.getRuns())
     {
-      auto& run = replacement.getRun(current.getIdentifier());
+      auto& run = data.getRun(current.getIdentifier());
       if (run.getScoreDefinitions().empty()) continue;
       auto view = run.bindScore(run.findScore(score));
       run.filterMatches([&](const IdentificationData::Match& match) {
@@ -776,7 +774,6 @@ namespace OpenMS
         return value && (score.higher_better ? *value >= cutoff : *value <= cutoff);
       });
     }
-    data.swap(replacement);
   }
 
   void IDFilter::removeDecoys(IdentificationData& data)

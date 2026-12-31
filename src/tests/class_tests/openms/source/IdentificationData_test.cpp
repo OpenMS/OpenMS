@@ -276,6 +276,48 @@ START_SECTION((filtering is atomic, keeps stable IDs and clears removed selectio
 }
 END_SECTION
 
+START_SECTION((void Run::setScores(ScoreId score, const std::function<std::optional<double>(const Match&)>& value)))
+{
+  ID::Run run("search");
+  auto source = run.addSource({});
+  auto raw = run.addScore(score());
+  run.setPrimaryScore(raw);
+  auto q = run.addScore(score("q", false));
+  auto first = run.addIdentification(source, {});
+  auto second = run.addIdentification(source, {});
+  // the matches were not added in the order of their identifications
+  auto a = run.addMatch(first, peptide(), {1.0, 0.5});
+  auto b = run.addMatch(second, peptide(), {2.0});
+  auto c = run.addMatch(first, peptide("AGG"), {3.0, 0.25});
+  const auto view = run.bindScore(q);
+  const ID::Run copy(run);
+  run.setScores(q, [&](const ID::Match& match) { return match.getId() == a ? std::nullopt : std::optional<double>(match.getId() == b ? 0.1 : 0.2); });
+  TEST_FALSE(run.getScore(a, q).has_value())
+  TEST_REAL_SIMILAR(*run.getScore(b, q), 0.1)
+  TEST_REAL_SIMILAR(*run.getScore(c, q), 0.2)
+  TEST_REAL_SIMILAR(*run.getScore(c, raw), 3.0)
+  // like setScore(): bound views read the new values, copies keep theirs
+  TEST_REAL_SIMILAR(*view(run.getMatch(b)), 0.1)
+  TEST_REAL_SIMILAR(*copy.getScore(a, q), 0.5)
+  run.validate();
+  // all values or none
+  const ID::Run before(run);
+  Size calls = 0;
+  TEST_EXCEPTION(std::runtime_error, run.setScores(q, [&](const ID::Match&) -> std::optional<double> {
+    if (++calls == 2) throw std::runtime_error("stop");
+    return 0.9;
+  }))
+  TEST_EXCEPTION(Exception::InvalidValue, run.setScores(q, [](const ID::Match&) { return std::numeric_limits<double>::infinity(); }))
+  TEST_EXCEPTION(Exception::InvalidValue, run.setScores(raw, [&](const ID::Match& match) { return match.getId() == c ? std::nullopt : std::optional<double>(9.0); }))
+  TEST_EXCEPTION(Exception::InvalidValue, run.setScores(q, [&](const ID::Match& match) {
+    run.setScore(match.getId(), q, 0.9);
+    return 0.9;
+  }))
+  TEST_EXCEPTION(Exception::InvalidValue, run.setScores(copy.getScoreId(5), [](const ID::Match&) { return 0.9; }))
+  TEST_TRUE(run == before)
+}
+END_SECTION
+
 START_SECTION((Size Run::retainBest(ScoreId score, bool keep_ties = true, bool keep_empty_queries = false)))
 {
   // Without ties, exact score ties keep the same match whatever the order of the matches: the first in value order
