@@ -62,11 +62,12 @@ namespace OpenMS::OpenDIA
   class RunPool
   {
   public:
-    /// Threads per run for the automatic number of runs. A run keeps only part of its threads busy (one call, 16 runs
-    /// of timsTOF Ultra data: 74 % of 16 threads busy, 53 % of 48 and of 96 threads, and 96 threads slower than 48).
-    /// More runs with fewer threads each finish sooner: 12 Orbitrap Astral runs on 48 cores took 2:30 h with 16
-    /// threads per run, 2:10 h with 8 and 2:07 h with 4 (same results). 8 used the least CPU time and less memory than 4.
-    static constexpr int THREADS_PER_RUN = 8;
+    /// Threads per run for the automatic number of runs. Each run at the same time adds its own extraction peak to
+    /// the process. On 16 cores (4 benchmark sets, 6 runs each), 1 run with 16 threads had a 39 to 46 % lower peak
+    /// than 2 runs with 8 threads (Orbitrap Astral 34 against 62 GB, timsTOF 65 against 119 GB). With fewer threads per
+    /// run the runs finish sooner but use more memory: 12 Orbitrap Astral runs on 48 cores took 2:30 h with 16
+    /// threads per run and 2:10 h with 8 (same results). -parallel_runs selects more runs at the same time.
+    static constexpr int THREADS_PER_RUN = 16;
 
     struct Options
     {
