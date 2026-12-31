@@ -1469,6 +1469,81 @@ class TestConsensusMapColumnSelection:
         assert 'mz' in cols
         assert 'quality' in cols
 
+    @staticmethod
+    def _labeled_consensus_map():
+        cmap = pyopenms.ConsensusMap()
+        cmap.setExperimentType('labeled_MS2')
+        headers = {}
+        channels = [('f0.mzML', 'tmt126'), ('f0.mzML', 'tmt127'),
+                    ('f1.mzML', 'tmt126'), ('f1.mzML', 'tmt127')]
+        for i, (filename, label) in enumerate(channels):
+            header = pyopenms.ColumnHeader()
+            header.filename = filename
+            header.label = label
+            headers[i] = header
+        cmap.setColumnHeaders(headers)
+        for n in range(2):
+            cf = pyopenms.ConsensusFeature()
+            cf.setUniqueId(n + 1)
+            cf.setRT(100.0 + n)
+            cf.setMZ(500.0 + n)
+            for i in range(4):
+                fh = pyopenms.FeatureHandle()
+                fh.setMapIndex(i)
+                fh.setIntensity(10.0 * (i + 1))
+                cf.insert(fh)
+            cmap.push_back(cf)
+        return cmap
+
+    def test_to_df_labeled_multiple_files(self):
+        """to_df() joins metadata onto one row per feature and file for labelled data (#11374)."""
+        df = self._labeled_consensus_map().to_df()
+
+        assert len(df) == 4
+        assert list(df.index) == [1, 1, 2, 2]
+        assert list(df['rt']) == [100.0, 100.0, 101.0, 101.0]
+        assert list(df['mz']) == [500.0, 500.0, 501.0, 501.0]
+        assert list(df['file']) == ['f0.mzML', 'f1.mzML', 'f0.mzML', 'f1.mzML']
+        assert list(df['tmt126']) == [10.0, 30.0, 10.0, 30.0]
+        assert list(df['tmt127']) == [20.0, 40.0, 20.0, 40.0]
+
+    def test_to_df_selected_columns_labeled_multiple_files(self):
+        """to_df(columns=...) combines metadata and intensities for labelled data (#11374)."""
+        df = self._labeled_consensus_map().to_df(columns=['rt', 'mz', 'tmt126', 'tmt127', 'file'])
+
+        assert len(df) == 4
+        assert list(df.columns) == ['rt', 'mz', 'tmt126', 'tmt127', 'file']
+        assert list(df['rt']) == [100.0, 100.0, 101.0, 101.0]
+        assert list(df['tmt126']) == [10.0, 30.0, 10.0, 30.0]
+
+    def test_to_df_label_free_unchanged(self):
+        """to_df() keeps one row per feature for label-free data."""
+        cmap = pyopenms.ConsensusMap()
+        cmap.setExperimentType('label-free')
+        headers = {}
+        for i, filename in enumerate(['f0.mzML', 'f1.mzML']):
+            header = pyopenms.ColumnHeader()
+            header.filename = filename
+            headers[i] = header
+        cmap.setColumnHeaders(headers)
+        for n in range(2):
+            cf = pyopenms.ConsensusFeature()
+            cf.setUniqueId(n + 1)
+            cf.setRT(100.0 + n)
+            cf.setMZ(500.0 + n)
+            for i in range(2):
+                fh = pyopenms.FeatureHandle()
+                fh.setMapIndex(i)
+                fh.setIntensity(10.0 * (i + 1))
+                cf.insert(fh)
+            cmap.push_back(cf)
+
+        df = cmap.to_df()
+        assert list(df.index) == [1, 2]
+        assert list(df['rt']) == [100.0, 101.0]
+        assert list(df['f0.mzML']) == [10.0, 10.0]
+        assert list(df['f1.mzML']) == [20.0, 20.0]
+
 
 class TestMRMTransitionGroupCPColumnSelection:
     """Tests for MRMTransitionGroupCP column name methods."""

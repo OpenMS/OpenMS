@@ -127,8 +127,7 @@ def to_df(self, columns=None):
         raise ImportError("pandas is required for to_df(). Install with: pip install pandas")
 
     if columns is None:
-        df = pd.concat([self.get_metadata_df(), self.get_intensity_df()], axis=1)
-        return df
+        return self.get_metadata_df().join(self.get_intensity_df())
 
     requested = set(columns)
     metadata_cols = {'sequence', 'charge', 'rt', 'mz', 'quality'}
@@ -147,19 +146,14 @@ def to_df(self, columns=None):
     need_metadata = len(requested & metadata_cols) > 0
     need_intensity = len(requested & intensity_cols) > 0
 
-    dfs = []
-    if need_metadata:
-        dfs.append(self.get_metadata_df())
-    if need_intensity:
-        dfs.append(self.get_intensity_df())
-
-    if not dfs:
-        return pd.DataFrame(index=pd.Index([], name='id'))
-
-    if len(dfs) == 1:
-        df = dfs[0]
+    if need_metadata and need_intensity:
+        df = self.get_metadata_df().join(self.get_intensity_df())
+    elif need_metadata:
+        df = self.get_metadata_df()
+    elif need_intensity:
+        df = self.get_intensity_df()
     else:
-        df = pd.concat(dfs, axis=1)
+        return pd.DataFrame(index=pd.Index([], name='id'))
 
     available_cols = [c for c in columns if c in df.columns]
     return df[available_cols]
