@@ -197,7 +197,7 @@ namespace OpenMS::OpenDIA
     /// resolver (default 0.6; 1 = as calibrated). The written calibration JSON keeps the calibrated value.
     double im_tolerance_scale = 0.6;
     double trace_tolerance_ppm = 10.0;  ///< Trace-tensor fragment half width in ppm (default 10). Must be positive.
-    int gbm_rounds = 5;                 ///< GBM rescore rounds (default 5, fixed; only a degenerate round stops the chain early).
+    int gbm_rounds = 3;                 ///< GBM rescore rounds (default 3, fixed; only a degenerate round stops the chain early).
     double gbm_positive_q = 0.01;       ///< GBM positives, and the seed positives of the sibling rescoring: target winners at this per-fold q (default 0.01).
     std::size_t min_transitions = 1;
     std::size_t population_min_support = 3;     ///< Pairs whose best candidate has fewer supporting fragments are dropped.

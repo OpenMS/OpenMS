@@ -177,5 +177,5 @@ namespace OpenMS::OpenDIA
   */
   CrossFitScorer::Result gbmRescore(const CrossFitScorer::Input& input, const std::vector<float>& score, double hard_fraction,
                                     std::uint64_t seed, int threads, const std::function<void(const std::string&)>& log = {},
-                                    int rounds = 5, double positive_q = 0.01);
+                                    int rounds = 3, double positive_q = 0.01);
 }
