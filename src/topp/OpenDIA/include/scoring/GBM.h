@@ -150,7 +150,7 @@ namespace OpenMS::OpenDIA
   /**
     @brief Hard-negative GBM rescoring of CrossFitScorer windows.
 
-    `rounds` rounds (default 5) form one chain. Round k: positives are the target winners at q <= `positive_q`
+    `rounds` rounds (default 3) form one chain. Round k: positives are the target winners at q <= `positive_q`
     (default 0.01) of the paired competition inside each fold (CrossFitScorer::perFoldCompetition) under round k - 1,
     negatives all rows of the top `hard_fraction` decoy precursors of each fold ranked by their winner score
     (hardNegatives). Per fold a HistGBM is trained on the other folds (negatives subsampled to at most 1.5 M, positive

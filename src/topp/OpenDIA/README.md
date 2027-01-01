@@ -21,7 +21,8 @@ get the runs in input order.
 - `-parallel_runs 0` (default): automatic. The cores of the job (its CPU affinity and cgroup quota, at most `-threads`)
   give one run for each 16 threads. One run scales to about 16 threads (measured on 16 timsTOF Ultra runs: 74 % of 16
   threads busy, 53 % of 48 and of 96 threads). On 16 cores, 1 run with 16 threads had a 39 to 46 % lower peak memory
-  than 2 runs with 8 threads. The largest run (by input size) then runs first and alone. OpenDIA
+  than 2 runs with 8 threads. With fewer than 32 cores, the runs go one at a time in input order, and OpenDIA does
+  not measure the memory of a run. With 32 cores or more, the largest run (by input size) runs first and alone. OpenDIA
   measures its peak memory and the memory that it keeps, and starts only as many runs as the available memory holds.
   Before each run starts, the available memory must hold one more peak, else the run waits.
   The cross-run pass reuses this measurement, plus twice the largest feature matrix and the largest set of windows on
