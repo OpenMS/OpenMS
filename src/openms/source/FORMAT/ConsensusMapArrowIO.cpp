@@ -171,9 +171,6 @@ std::shared_ptr<arrow::Table> ConsensusMapArrowIO::exportFeaturesToArrow(
 
   #undef RESERVE_OR_RETURN
 
-  // Exclude FWHM from metavalues (it is already stored as the dedicated 'width' column)
-  static const std::unordered_set<std::string> excluded_mvs = {"FWHM"};
-
   for (const auto& cf : cmap)
   {
     (void)unique_id_builder.Append(static_cast<int64_t>(cf.getUniqueId()));
@@ -209,9 +206,9 @@ std::shared_ptr<arrow::Table> ConsensusMapArrowIO::exportFeaturesToArrow(
       (void)handle_width_b->Append(handle.getWidth());
     }
 
-    // metavalues
+    // metavalues (FWHM is stored here as well: the 'width' column is float and null for 0)
     (void)metavalues_builder.Append();
-    Internal::ArrowFileIO::appendMetaValues(cf, mv_name_b, mv_value_b, mv_type_b, mv_struct_b, excluded_mvs);
+    Internal::ArrowFileIO::appendMetaValues(cf, mv_name_b, mv_value_b, mv_type_b, mv_struct_b, {});
   }
 
   // Finalize arrays

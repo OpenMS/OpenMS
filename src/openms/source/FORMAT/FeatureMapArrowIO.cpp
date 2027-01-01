@@ -169,9 +169,6 @@ std::shared_ptr<arrow::Table> FeatureMapArrowIO::exportFeaturesToArrow(
 
   #undef RESERVE_OR_RETURN
 
-  // Exclude FWHM from metavalues (it is already stored as a dedicated column or derived from convex hulls)
-  static const std::unordered_set<std::string> excluded_mvs = {"FWHM"};
-
   // Recursive lambda to flatten features depth-first
   std::function<void(const Feature&, int64_t, int32_t)> appendFeature =
     [&](const Feature& feature, int64_t parent_id, int32_t depth)
@@ -224,9 +221,9 @@ std::shared_ptr<arrow::Table> FeatureMapArrowIO::exportFeaturesToArrow(
       (void)width_builder.Append(w);
     }
 
-    // === bounding box (nullable: null if no convex hulls) ===
+    // === bounding box (nullable: null if no, or only empty, convex hulls) ===
     const auto& hulls = feature.getConvexHulls();
-    if (hulls.empty())
+    if (feature.getConvexHull().getHullPoints().empty())
     {
       (void)rt_bb_min_builder.AppendNull();
       (void)rt_bb_max_builder.AppendNull();
@@ -260,9 +257,9 @@ std::shared_ptr<arrow::Table> FeatureMapArrowIO::exportFeaturesToArrow(
       }
     }
 
-    // === metavalues (not nullable) ===
+    // === metavalues (not nullable; FWHM is stored here as well: the 'width' column is float and null for 0) ===
     (void)metavalues_builder.Append();
-    Internal::ArrowFileIO::appendMetaValues(feature, mv_name_b, mv_value_b, mv_type_b, mv_struct_b, excluded_mvs);
+    Internal::ArrowFileIO::appendMetaValues(feature, mv_name_b, mv_value_b, mv_type_b, mv_struct_b, {});
 
     // Recurse into subordinates
     int64_t this_id = static_cast<int64_t>(feature.getUniqueId());

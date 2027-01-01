@@ -37,6 +37,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <iomanip>
 #include <iterator>
@@ -47,6 +48,7 @@
 #include <set>
 #include <sstream>
 #include <string_view>
+#include <thread>
 
 using namespace OpenMS;
 
@@ -322,7 +324,7 @@ protected:
     registerDoubleOption_("scoring:trace_tolerance_ppm", "<ppm>", 10.0, "Advanced: fragment m/z half width of the 6-fragment trace tensor in ppm "
                           "(default 10; +18 % IDs at 1 % true FDP on the r ~ 7 HeLa entrapment)", false, true);
     setMinFloat_("scoring:trace_tolerance_ppm", 0.0);
-    registerIntOption_("scoring:gbm_rounds", "<n>", 5, "Advanced, experimental: hard-negative GBM rescore rounds (fixed, not "
+    registerIntOption_("scoring:gbm_rounds", "<n>", 3, "Advanced, experimental: hard-negative GBM rescore rounds (fixed, not "
                        "chosen by the target count; a degenerate round stops early)", false, true);
     setMinInt_("scoring:gbm_rounds", 1);
     registerDoubleOption_("scoring:gbm_positive_q", "<q>", 0.01, "Advanced, experimental: GBM positives are target winners at this q (paired competition inside each fold; the q of a fold is at least 1 / its targets, so q 0.01 needs about 100 confident targets per fold). The seed positives of the sibling rescoring use the same q", false, true);
@@ -349,7 +351,7 @@ protected:
                           "run in free disk space", false, true);
     registerIntOption_("extraction:groups", "<n>", 0, "Advanced: with the spectrum cache, extract features in this many precursor m/z groups, "
                        "each replaying only the spectra that can isolate its precursors (outputs are identical; fewer windows are held at "
-                       "once). 0 = auto (16)", false, true);
+                       "once). 0 = auto (4 per group in flight, see extraction:parallel)", false, true);
     setMinInt_("extraction:groups", 0);
     registerIntOption_("extraction:parallel", "<n>", 0, "Advanced: extraction groups run concurrently, sharing -threads (0 = auto, threads / 2)", false, true);
     setMinInt_("extraction:parallel", 0);
@@ -930,13 +932,67 @@ protected:
     };
     // A run whose data cannot support the analysis (OpenDIA::RunDataError, for example too few calibration anchors) is
     // skipped. Every other error stops the job.
+    //
+    // The first raw read of a run writes its spectrum cache. That read keeps few cores busy (timsTOF: 145 s per run with
+    // 3.2 of 16 cores busy). After the extraction of a run, its peak memory is over. Then a thread of its own writes the
+    // cache of the next run in the start order that did not start, while the run scores. The next run then replays the
+    // cache, as a later stage of a run does (same spectra, same order, same results).
+    const bool prefetch = options.cache_store && !options.spectrum_cache_dir.empty() && run_count >= 2;
+    std::vector<std::size_t> start_order;
+    pool.start_order = prefetch ? &start_order : nullptr;
+    std::mutex prefetch_mutex;
+    std::vector<char> run_started(run_count, 0);
+    std::size_t prefetch_next = 0;  // the next position in start_order to examine
+    std::vector<std::thread> prefetches;
+    const auto joinPrefetches = [&prefetches]()
+    {
+      for (auto& thread : prefetches)
+        if (thread.joinable()) thread.join();
+      prefetches.clear();
+    };
+    // If the pool stops with an error, the threads end before their data.
+    struct JoinAtExit
+    {
+      std::function<void()> join;
+      ~JoinAtExit() { join(); }
+    } join_at_exit{joinPrefetches};
+    const auto prefetchNext = [&](int threads, std::uint64_t cache_bytes)
+    {
+      std::lock_guard<std::mutex> lock(prefetch_mutex);
+      while (prefetch_next < start_order.size() && run_started[start_order[prefetch_next]]) ++prefetch_next;
+      if (prefetch_next == start_order.size()) return;
+      const std::string path = inputs[start_order[prefetch_next++]];
+      const auto store = options.cache_store;
+      // All copies come before reserve(): a failed copy then leaves no reservation that no thread fulfils.
+      const std::string dir = options.spectrum_cache_dir;
+      // The cache of the current run estimates the next one. Without room for it, the next run writes its own cache
+      // when it starts, so the prefetch cannot take the space of a required output.
+      if (!store->roomForAnother(dir, cache_bytes)) return;
+      if (!store->reserve(path)) return;
+      try
+      {
+        prefetches.emplace_back([store, path, dir, threads]() { store->fulfil(path, OpenDIA::RunAnalysis::cacheRun(path, dir, threads)); });
+      }
+      catch (...)
+      {
+        // No thread: the run reads the raw file.
+        store->fulfil(path, nullptr);
+      }
+    };
     const auto failures = OpenDIA::RunPool::run(sizes, pool, pooled(
       [&](std::size_t r) { return "Run " + std::to_string(r + 1) + "/" + std::to_string(run_count) + ": " + file_name(r); },
       [&](std::size_t r, int threads, const Say& say)
       {
+        if (prefetch)
+        {
+          // From now on no thread starts a cache of this run: the run writes its own, or waits for the one in progress.
+          std::lock_guard<std::mutex> lock(prefetch_mutex);
+          run_started[r] = 1;
+        }
         const std::string name = stem_(inputs[r]);
         OpenDIA::RunOptions run_options = options;
         run_options.threads = threads;
+        if (prefetch) run_options.after_extraction = [&prefetchNext, threads](std::uint64_t cache_bytes) { prefetchNext(threads, cache_bytes); };
         run_options.peakmaps_path = peakmaps_out && !cross_pass ? out_dir + "/" + name + ".xipm" : "";
         // The final steps (IPF, peak maps) run on the final result: after the cross-run RT pass when there is one.
         run_options.ipf.enabled = options.ipf.enabled && !cross_pass;
@@ -978,6 +1034,9 @@ protected:
         slot_seconds[r] = seconds;
         return seconds;
       }), logLine);
+    // Every run that started took its cache, so all the threads ended.
+    joinPrefetches();
+    pool.start_order = nullptr;
     capture.reset(); // The console sinks are back for the cross-run steps.
     // The cross-run steps get the analysed runs in input order, whatever order they ran in.
     std::vector<std::size_t> analyzed_index;
@@ -1099,14 +1158,23 @@ protected:
     const auto& global_q = quantification.global_precursor_q;
     const std::string quantify_seconds = since(reporting_start);
     const auto qpx_start = std::chrono::steady_clock::now();
-    OpenDIA::writeQpxDataset(qpx_dir, library, results, quantification, genes, reporting);
-    const std::string qpx_seconds = since(qpx_start);
+    // The QPX dataset and the reports write different files from the same results, so they are written at the same
+    // time. Each keeps its own row order. The QPX thread gets the thread share of this thread.
+    const int share = SysInfo::ompThreadsOfThisThread();
+    auto qpx_future = std::async(std::launch::async, [&, share]
+    {
+      SysInfo::setOmpThreadsOfThisThread(share);
+      OpenDIA::writeQpxDataset(qpx_dir, library, results, quantification, genes, reporting);
+      return since(qpx_start);
+    });
     const auto reports_start = std::chrono::steady_clock::now();
     OpenDIA::writeReports(out_dir, library, results, quantification, genes, reporting, getStringOption_("report:output_format"));
     if (options.ipf.enabled)
       OpenDIA::IPF::writePeptidoforms(out_dir, library, results, options.ipf, q_cut, getStringOption_("report:output_format"), log_line);
+    const std::string reports_seconds = since(reports_start);
+    const std::string qpx_seconds = qpx_future.get();
     logInfo_("QPX and reports: seconds=" + since(reporting_start) + " quantify_s=" + quantify_seconds + " qpx_s=" + qpx_seconds +
-             " reports_s=" + since(reports_start));
+             " reports_s=" + reports_seconds);
 
     // Only a kept window of a paired target competes. Absent and discarded precursors keep q = 1 without a competition,
     // so they are excluded before the q cut (with -report:q 1 they would otherwise count).

@@ -427,29 +427,45 @@ namespace OpenMS::OpenDIA
           RunAnalysis analysis(lib, survey_options, [&](const std::string& line) { say("  " + line); });
           const RunAnalysis::Survey s = analysis.survey(runs[r]);
           for (std::size_t i = 0; i < lib.precursors.size(); ++i) stage1_best[pair_of[i]] = std::max(stage1_best[pair_of[i]], s.coelution[i]);
+          std::size_t row_count = 0;
+          for (std::size_t i = 0; i < lib.precursors.size(); ++i)
+            if (s.best[i].precursor != UINT32_MAX && s.secondPeak(i)) ++row_count;
+          const std::size_t first_row = learn_precursor.size();
+          learn_precursor.resize(first_row + row_count);
+          learn_s1.resize(first_row + row_count);
+          learn_x.resize((first_row + row_count) * SurveyModel::STAGE2_FEATURES);
+          std::vector<std::size_t> row_index(lib.precursors.size(), SIZE_MAX);
+          std::size_t row = 0;
+          for (std::size_t i = 0; i < lib.precursors.size(); ++i)
+            if (s.best[i].precursor != UINT32_MAX && s.secondPeak(i)) row_index[i] = row++;
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) num_threads(run_options.threads)
+#endif
+          for (std::ptrdiff_t pi = 0; pi < static_cast<std::ptrdiff_t>(lib.precursors.size()); ++pi)
+          {
+            const std::size_t i = static_cast<std::size_t>(pi);
+            if (row_index[i] == SIZE_MAX) continue;
+            const auto& c = s.best[i];
+            const auto* second = s.secondPeak(i);
+            const auto x = SurveyModel::stage2Features(lib, static_cast<std::uint32_t>(i), c, *second, s.rt_tolerance_s, pair_mass[pair_of[i]]);
+            const std::size_t out = first_row + row_index[i];
+            learn_precursor[out] = static_cast<std::uint32_t>(i);
+            learn_s1[out] = static_cast<float>(c.coelution);
+            std::copy(x.begin(), x.end(), learn_x.begin() + out * SurveyModel::STAGE2_FEATURES);
+          }
+          // Keep feature rows in precursor order to preserve the survey TSV bytes.
           for (std::size_t i = 0; i < lib.precursors.size(); ++i)
           {
-            const auto& c = s.best[i];
-            if (c.precursor == UINT32_MAX) continue;
-            if (const auto* second = s.secondPeak(i))
-            {
-              const auto x = SurveyModel::stage2Features(lib, static_cast<std::uint32_t>(i), c, *second, s.rt_tolerance_s, pair_mass[pair_of[i]]);
-              learn_precursor.push_back(static_cast<std::uint32_t>(i));
-              learn_x.insert(learn_x.end(), x.begin(), x.end());
-              learn_s1.push_back(static_cast<float>(c.coelution));
-            }
-            if (features.is_open())
-            {
-              const auto* measured = s.secondPeak(i);
-              features << r << '\t' << lib.precursors[i].id << '\t' << lib.precursors[i].decoy << '\t' << lib.precursors[i].charge << "\tstage2\t"
-                       << (measured ? measured->coelution : std::numeric_limits<double>::quiet_NaN()) << '\t'
-                       << (measured ? measured->transition_support : 0) << '\t' << (measured ? measured->matched_scans : 0) << '\t'
-                       << (measured ? measured->apex_rt_error_seconds : std::numeric_limits<double>::quiet_NaN()) << '\t'
-                       << (measured ? measured->fwhm_seconds : std::numeric_limits<double>::quiet_NaN()) << '\t'
-                       << (measured ? measured->apex_intensity : std::numeric_limits<double>::quiet_NaN()) << '\t'
-                       << (measured ? measured->area : std::numeric_limits<double>::quiet_NaN()) << '\t'
-                       << (measured ? measured->peaks_in_window : 0) << '\n';
-            }
+            if (s.best[i].precursor == UINT32_MAX || !features.is_open()) continue;
+            const auto* measured = s.secondPeak(i);
+            features << r << '\t' << lib.precursors[i].id << '\t' << lib.precursors[i].decoy << '\t' << lib.precursors[i].charge << "\tstage2\t"
+                     << (measured ? measured->coelution : std::numeric_limits<double>::quiet_NaN()) << '\t'
+                     << (measured ? measured->transition_support : 0) << '\t' << (measured ? measured->matched_scans : 0) << '\t'
+                     << (measured ? measured->apex_rt_error_seconds : std::numeric_limits<double>::quiet_NaN()) << '\t'
+                     << (measured ? measured->fwhm_seconds : std::numeric_limits<double>::quiet_NaN()) << '\t'
+                     << (measured ? measured->apex_intensity : std::numeric_limits<double>::quiet_NaN()) << '\t'
+                     << (measured ? measured->area : std::numeric_limits<double>::quiet_NaN()) << '\t'
+                     << (measured ? measured->peaks_in_window : 0) << '\n';
           }
         };
         std::size_t surveyed = surveyRuns(runs, options.survey_runs, survey_one,

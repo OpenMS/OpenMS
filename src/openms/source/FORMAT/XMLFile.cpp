@@ -653,6 +653,7 @@ private:
       const FileTypes::Type compression = FileNameUtils::compressionType(filename);
       const bool use_gzip = compression == FileTypes::GZ;
       const bool use_bzip2 = compression == FileTypes::BZ2;
+      bool written = false; // whether every write succeeded, including those on closing the file
 
       if (use_gzip)
       {
@@ -672,10 +673,15 @@ private:
             if (gz_) setp(buf_, buf_ + BUF_SIZE);
           }
 
-          ~GzipOStreambuf()
+          ~GzipOStreambuf() { close(); }
+
+          /// writes what is still buffered and closes the file; false if any of it failed
+          bool close()
           {
-            flush_buffer();
-            if (gz_) gzclose(gz_);
+            const bool flushed = flush_buffer();
+            const bool closed = gz_ && gzclose(gz_) == Z_OK;
+            gz_ = nullptr;
+            return flushed && closed;
           }
 
           bool is_open() const { return gz_ != nullptr; }
@@ -698,6 +704,7 @@ private:
         private:
           bool flush_buffer()
           {
+            if (!gz_) return false;
             int n = static_cast<int>(pptr() - pbase());
             if (n > 0)
             {
@@ -719,6 +726,7 @@ private:
         std::ostream os(&sbuf);
         os.precision(writtenDigits(double()));
         handler->writeTo(os);
+        written = sbuf.close() && os.good();
       }
       else if (use_bzip2)
       {
@@ -745,15 +753,25 @@ private:
             setp(buf_, buf_ + BUF_SIZE);
           }
 
-          ~Bzip2OStreambuf()
+          ~Bzip2OStreambuf() { close(); }
+
+          /// writes what is still buffered and closes the file; false if any of it failed
+          bool close()
           {
-            flush_buffer();
+            bool ok = flush_buffer();
             if (bz_)
             {
               int err = BZ_OK;
               BZ2_bzWriteClose(&err, bz_, 0, nullptr, nullptr);
+              ok = ok && err == BZ_OK;
+              bz_ = nullptr;
             }
-            if (file_) fclose(file_);
+            if (file_)
+            {
+              ok = fclose(file_) == 0 && ok;
+              file_ = nullptr;
+            }
+            return ok;
           }
 
           bool is_open() const { return bz_ != nullptr; }
@@ -801,6 +819,7 @@ private:
         std::ostream os(&sbuf);
         os.precision(writtenDigits(double()));
         handler->writeTo(os);
+        written = sbuf.close() && os.good();
       }
       else
       {
@@ -813,6 +832,12 @@ private:
         }
         handler->writeTo(os);
         os.close();
+        written = os.good();
+      }
+      if (!written)
+      {
+        throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, filename,
+                                            "writing the file failed (e.g. disk full or I/O error)");
       }
     }
 

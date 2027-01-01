@@ -536,6 +536,31 @@ namespace OpenMS
     }
   }
 
+  void ProSEAlgorithm::setNtermOptions_(bool decoys_lack_initial_met) const
+  {
+    terminal_features_ = param_.getValue("rescoring:terminal_features").toString() == "true";
+    stratum_q_values_ = param_.getValue("rescoring:stratum_q_values").toString() == "true";
+    const bool disable = decoys_lack_initial_met && (terminal_features_ || stratum_q_values_);
+    if (disable)
+    {
+      // With these decoys the features would tell targets from decoys (the mechanism of OpenMS issue #10726), so the
+      // requested options are switched off for this search rather than only warned about. The check is the share of
+      // decoys that start with M against the targets' (the asymmetry of whole-protein reversal); it does not prove
+      // that other decoys populate every N-terminal class like the targets.
+      if (!nterm_options_disabled_) // (not again for every search of a context)
+      {
+        OPENMS_LOG_WARN << "[ProSE] rescoring:terminal_features / rescoring:stratum_q_values with these decoys: the "
+                        << "Met-clipped (and protein N-terminal) peptides have (almost) no decoys, so the features would tell "
+                        << "targets from decoys and the stratum q-values would be too low. The requested option(s) are switched "
+                        << "off for this search (recorded in the output's search parameters); use '-Search:decoys generate "
+                        << "-Search:decoy_method keep_termini' for decoys that support them." << std::endl;
+      }
+      terminal_features_ = false;
+      stratum_q_values_ = false;
+    }
+    nterm_options_disabled_ = disable;
+  }
+
   // Build the searched database according to @p strategy: optionally strip
   // pre-existing decoys, optionally generate fresh decoys from the targets.
   // Produces FASTA entries only — does not build a FragmentIndex.
@@ -629,7 +654,8 @@ namespace OpenMS
                       << "as uppercase ones." << std::endl;
     }
     // Warn when the share of decoys that start with M is below half the share of targets that do.
-    if (check_met_symmetry && targets_with_met > 0 && 2 * decoys_with_met * targets < targets_with_met * decoys)
+    decoys_lack_initial_met_ = check_met_symmetry && targets_with_met > 0 && 2 * decoys_with_met * targets < targets_with_met * decoys;
+    if (decoys_lack_initial_met_)
     {
       OPENMS_LOG_WARN << "[ProSE] peptide:clip_nterm_methionine: " << targets_with_met << " of " << targets
                       << " target proteins but only " << decoys_with_met << " of " << decoys << " decoy proteins "
@@ -645,27 +671,10 @@ namespace OpenMS
                       << "(decoys 'auto'). Use '-Search:decoys generate' to replace them." << std::endl;
     }
     // The effective N-terminal rescoring options of the search whose database this builds: those requested, unless
-    // the decoys cannot support them (below). Re-derived at every database build, so a later search of the same object
+    // the decoys cannot support them. Re-derived at every database build, so a later search of the same object
     // starts from the requested values again. (One search at a time per object, as for the other search state.)
-    terminal_features_ = param_.getValue("rescoring:terminal_features").toString() == "true";
-    stratum_q_values_ = param_.getValue("rescoring:stratum_q_values").toString() == "true";
-    nterm_options_disabled_ = false;
-    if (check_met_symmetry && (terminal_features_ || stratum_q_values_)
-        && targets_with_met > 0 && 2 * decoys_with_met * targets < targets_with_met * decoys)
-    {
-      // With these decoys the features would tell targets from decoys (the mechanism of OpenMS issue #10726), so the
-      // requested options are switched off for this search rather than only warned about. The check is the share of
-      // decoys that start with M against the targets' (the asymmetry of whole-protein reversal); it does not prove
-      // that other decoys populate every N-terminal class like the targets.
-      OPENMS_LOG_WARN << "[ProSE] rescoring:terminal_features / rescoring:stratum_q_values with these decoys: the "
-                      << "Met-clipped (and protein N-terminal) peptides have (almost) no decoys, so the features would tell "
-                      << "targets from decoys and the stratum q-values would be too low. The requested option(s) are switched "
-                      << "off for this search (recorded in the output's search parameters); use '-Search:decoys generate "
-                      << "-Search:decoy_method keep_termini' for decoys that support them." << std::endl;
-      terminal_features_ = false;
-      stratum_q_values_ = false;
-      nterm_options_disabled_ = true;
-    }
+    nterm_options_disabled_ = false; // (warns for every database)
+    setNtermOptions_(decoys_lack_initial_met_);
 
     // 2. Generate decoys by reversing the (remaining) target proteins.
     if (strategy.generate)
@@ -887,6 +896,7 @@ namespace OpenMS
     ctx.decoy_string = strategy.decoy_string;
     ctx.decoy_is_prefix = strategy.is_prefix;
     ctx.have_decoys = strategy.have_decoys;
+    ctx.decoys_lack_initial_met = decoys_lack_initial_met_;
     endProgress();
 
     // build fragment index

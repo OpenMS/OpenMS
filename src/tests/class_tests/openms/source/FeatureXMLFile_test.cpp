@@ -901,4 +901,40 @@ START_SECTION([EXTRA] load - a meta value name with non-ASCII characters is repo
 }
 END_SECTION
 
+START_SECTION([EXTRA] load - the width is taken from FWHM without changing or rejecting the meta value)
+{
+  // FWHM values that a float cannot represent, or that are no number at all; on a feature and on its subordinate
+  FeatureMap map;
+  for (const DataValue& fwhm : {DataValue(0.1), DataValue("n/a")})
+  {
+    Feature sub;
+    sub.setUniqueId(map.size() + 101);
+    sub.setMetaValue("FWHM", fwhm);
+    Feature top;
+    top.setUniqueId(map.size() + 1);
+    top.setMetaValue("FWHM", fwhm);
+    top.getSubordinates().push_back(sub);
+    map.push_back(top);
+  }
+
+  std::string tmp;
+  NEW_TMP_FILE(tmp)
+  FeatureXMLFile().store(tmp, map);
+  FeatureMap loaded;
+  FeatureXMLFile().load(tmp, loaded);
+  TEST_EQUAL(loaded.size(), 2)
+  ABORT_IF(loaded.size() != 2 || loaded[0].getSubordinates().size() != 1 || loaded[1].getSubordinates().size() != 1)
+  for (const Feature& numeric : {loaded[0], loaded[0].getSubordinates()[0]})
+  {
+    TEST_REAL_SIMILAR(numeric.getWidth(), 0.1)
+    TEST_TRUE((double)numeric.getMetaValue("FWHM") == 0.1) // exact, not rounded to float (DataValue::operator== is tolerant)
+  }
+  for (const Feature& text : {loaded[1], loaded[1].getSubordinates()[0]})
+  {
+    TEST_REAL_SIMILAR(text.getWidth(), 0.0)
+    TEST_EQUAL(text.getMetaValue("FWHM"), "n/a")
+  }
+}
+END_SECTION
+
 END_TEST

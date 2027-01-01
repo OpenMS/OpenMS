@@ -12,12 +12,14 @@
 #include <OpenMS/KERNEL/MSSpectrum.h>
 
 #include <array>
+#include <condition_variable>
 #include <cstdint>
 #include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -114,22 +116,34 @@ namespace OpenMS::OpenDIA
 
     A cache is kept only while its disk keeps free space for @p reserve more caches of its size (the caches that the
     runs at the same time can write), otherwise it is removed. The kept caches are removed with the store.
+    A cache can also be prepared for a run before the run starts (reserve(), then fulfil()): take() for that run waits
+    until the preparation ends.
     Thread-safe.
   */
   class SpectrumCacheStore
   {
   public:
     explicit SpectrumCacheStore(std::size_t reserve = 1) : reserve_(reserve) {}
-    /// The kept cache of @p run, or null. The store gives it up.
+    /// The kept cache of @p run, or null. The store gives it up. While a cache of @p run is in preparation, waits for it.
     std::unique_ptr<SpectrumCache> take(const std::string& run);
     /// Keep @p cache of @p run if it is complete and its disk has the free space (see the class). Returns true if kept;
     /// otherwise the cache is removed.
     bool put(const std::string& run, std::unique_ptr<SpectrumCache> cache);
+    /// Start the preparation of a cache of @p run. Returns false (and nothing starts) if the store keeps a cache of
+    /// @p run or one is in preparation. Each true return needs one fulfil() call for the same run.
+    bool reserve(const std::string& run);
+    /// True if the disk of @p directory has free space for one more cache of @p bytes, plus the room that put() keeps
+    /// after it. A prepared cache is checked before its disk writes start. False for 0 bytes (no estimate).
+    bool roomForAnother(const std::string& directory, std::uint64_t bytes) const;
+    /// End the preparation of @p run: keep @p cache as put() does (null keeps nothing). Wakes a take() that waits.
+    bool fulfil(const std::string& run, std::unique_ptr<SpectrumCache> cache);
     std::size_t size() const;
 
   private:
     std::size_t reserve_;
     mutable std::mutex mutex_;
+    std::condition_variable prepared_;
     std::map<std::string, std::unique_ptr<SpectrumCache>> caches_;
+    std::set<std::string> preparing_;
   };
 }

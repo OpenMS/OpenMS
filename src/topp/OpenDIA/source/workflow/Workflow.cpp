@@ -341,6 +341,11 @@ namespace OpenMS::OpenDIA
   namespace
   {
     constexpr std::size_t K12 = FragmentGrid::FRAGMENTS;
+    /// Extraction groups per group in flight (automatic group count). With 8 threads per run (4 groups in flight) this
+    /// gives the earlier fixed count of 16. With 16 threads (8 in flight), 4 per group in flight extracted faster than 2,
+    /// with the same results (6 runs each). PXD028735 timsTOF: 359 s to 315 s per run. PXD049412 low FAIMS: 258 s to
+    /// 236 s and 11.5 to 12.9 busy cores, at its limit of 20 groups. 8 was not faster than 4.
+    constexpr std::size_t GROUPS_PER_SLOT = 4;
 
     [[noreturn]] void invalid(const std::string& message, const std::string& value)
     {
@@ -1142,6 +1147,33 @@ namespace OpenMS::OpenDIA
         say(std::string("Warning: spectrum cache disabled (") + e.what() + "). Passes read the raw file.");
       }
     }
+  }
+
+  std::unique_ptr<SpectrumCache> RunAnalysis::cacheRun(const std::string& path, const std::string& cache_dir, int threads)
+  {
+    // Takes the spectra and keeps none: the cache is the only output.
+    struct Discard final : Interfaces::IMSDataConsumer
+    {
+      void consumeSpectrum(MSSpectrum&) override {}
+      void consumeChromatogram(MSChromatogram&) override {}
+      void setExpectedSize(Size, Size) override {}
+      void setExperimentalSettings(const ExperimentalSettings&) override {}
+    };
+    try
+    {
+      // A new thread does not have the OpenMP threads of the run: the reader gets them here.
+      const ThreadsOfThisThread scope(std::max(1, threads));
+      auto cache = std::make_unique<SpectrumCache>(cache_dir + "/opendia_cache_" + File::getUniqueName(false));
+      Discard discard;
+      // The same write-through read as the first read of run(), but no spectrum goes on to a consumer.
+      readSpectra(path, discard, {}, cache.get(), {}, threads);
+      if (cache->complete() && cache->usable()) return cache;
+    }
+    catch (...)
+    {
+      // The cache is optional: run() then reads the raw file.
+    }
+    return nullptr;
   }
 
   RunAnalysis::Log RunAnalysis::logTo_(RunResult& result) const
@@ -2102,7 +2134,15 @@ namespace OpenMS::OpenDIA
       for (std::size_t l = 0; l < local_precursors.size(); ++l) mz[l] = lib.precursors[local_precursors[l]].mz;
       isolation_of = FragmentGridCollector::isolationIndices(isolation_keys, mz);
     }
-    std::size_t group_count = partition ? (options_.extraction_groups == 0 ? 16 : options_.extraction_groups) : 1;
+    // Groups in flight. The automatic count comes from the admitted thread share. More threads after rebalanceThreads_
+    // go to the groups, not to more groups: each group holds its own collectors, and the run pool measured the admitted
+    // share.
+    const int admitted = admitted_threads_ > 0 ? admitted_threads_ : threads;
+    std::size_t parallel = 1;
+    if (partition)
+      parallel = options_.extraction_parallel == 0 ? static_cast<std::size_t>(std::max(1, admitted / 2)) : options_.extraction_parallel;
+    // Automatic group count: GROUPS_PER_SLOT groups for each group in flight (see there).
+    std::size_t group_count = partition ? (options_.extraction_groups == 0 ? GROUPS_PER_SLOT * parallel : options_.extraction_groups) : 1;
     group_count = std::clamp<std::size_t>(group_count, 1, std::max<std::size_t>(1, local_precursors.size()));
     std::vector<std::vector<std::uint32_t>> group_members;      // global window indices, ascending
     std::vector<std::pair<double, double>> group_mz;            // precursor m/z range of each group
@@ -2159,15 +2199,7 @@ namespace OpenMS::OpenDIA
         r.second = std::max(r.second, lib.precursors[local_precursors[l]].mz);
       }
     }
-    std::size_t parallel = 1;
-    if (partition)
-    {
-      // The automatic group count comes from the admitted thread share. More threads after rebalanceThreads_ go to the
-      // groups, not to more groups: each group holds its own collectors, and the run pool measured the admitted share.
-      const int admitted = admitted_threads_ > 0 ? admitted_threads_ : threads;
-      parallel = options_.extraction_parallel == 0 ? static_cast<std::size_t>(std::max(1, admitted / 2)) : options_.extraction_parallel;
-      parallel = std::clamp<std::size_t>(parallel, 1, group_count);
-    }
+    parallel = std::clamp<std::size_t>(parallel, 1, group_count);
     const int group_threads = std::max(1, threads / static_cast<int>(parallel));
     const std::size_t group_tensor_bytes = (options_.trace_tensor_gb << 30) / parallel;
 
@@ -2241,93 +2273,97 @@ namespace OpenMS::OpenDIA
         precursor_of[j] = gw[j].precursor;
       }
       std::vector<std::uint32_t>().swap(group_local);
-      FragmentGridCollector grids(gp, gw, options_.grid_half_width_s, options_.grid_extraction_ppm);
-      // With a mobility calibration the 12-fragment grid (and with it the interference inputs) is extracted within the
-      // calibrated 1/K0 tolerance of each precursor, as the search is; without one it pools all points.
-      if (cal.has_im && cal.im_tolerance > 0.0) grids.enableIonMobility(cal.im_tolerance, options_.im_array_as_vssc);
-      grids.setThreads(group_threads);
-      TraceCollector::CloseCallback on_close = [&, group_threads](const std::vector<std::uint32_t>& closed, const TraceCollector& tc)
       {
-#pragma omp parallel num_threads(group_threads)
+        // The collectors end here: the interference step below does not read them, so their grids and tensors are free
+        // before it builds its own index.
+        FragmentGridCollector grids(gp, gw, options_.grid_half_width_s, options_.grid_extraction_ppm);
+        // With a mobility calibration the 12-fragment grid (and with it the interference inputs) is extracted within the
+        // calibrated 1/K0 tolerance of each precursor, as the search is; without one it pools all points.
+        if (cal.has_im && cal.im_tolerance > 0.0) grids.enableIonMobility(cal.im_tolerance, options_.im_array_as_vssc);
+        grids.setThreads(group_threads);
+        TraceCollector::CloseCallback on_close = [&, group_threads](const std::vector<std::uint32_t>& closed, const TraceCollector& tc)
         {
-          std::array<float, TraceCollector::SAMPLE_SIZE> view;
-#pragma omp for schedule(dynamic, 256)
-          for (std::ptrdiff_t c = 0; c < static_cast<std::ptrdiff_t>(closed.size()); ++c)
+  #pragma omp parallel num_threads(group_threads)
           {
-            const std::size_t j = closed[static_cast<std::size_t>(c)];
-            const std::size_t i = members[j];
-            const float* tensor = tc.windowTensor(j, view);
-            const auto b = boundaryFeatures(tensor, tc.libraryIntensities(j), tc.fragmentMZ(j), tc.evidence(j), feature_options);
-            for (std::size_t k = 0; k < BOUNDARY_FEATURES; ++k) boundary[i * BOUNDARY_FEATURES + k] = static_cast<float>(b[k]);
-            const auto x = evidenceFeatures(tensor, tc.libraryIntensities(j), tc.fragmentMZ(j), tc.evidence(j), feature_options);
-            for (std::size_t k = 0; k < EVIDENCE_FEATURES; ++k) evidence_block[i * EVIDENCE_FEATURES + k] = static_cast<float>(x[k]);
-            const auto m = matchedFilterFeatures(tensor, tc.libraryIntensities(j), tc.fragmentMZ(j), tc.evidence(j), feature_options);
-            for (std::size_t k = 0; k < MATCHED_FILTER_FEATURES; ++k) mf_block[i * MATCHED_FILTER_FEATURES + k] = static_cast<float>(m[k]);
+            std::array<float, TraceCollector::SAMPLE_SIZE> view;
+  #pragma omp for schedule(dynamic, 256)
+            for (std::ptrdiff_t c = 0; c < static_cast<std::ptrdiff_t>(closed.size()); ++c)
+            {
+              const std::size_t j = closed[static_cast<std::size_t>(c)];
+              const std::size_t i = members[j];
+              const float* tensor = tc.windowTensor(j, view);
+              const auto b = boundaryFeatures(tensor, tc.libraryIntensities(j), tc.fragmentMZ(j), tc.evidence(j), feature_options);
+              for (std::size_t k = 0; k < BOUNDARY_FEATURES; ++k) boundary[i * BOUNDARY_FEATURES + k] = static_cast<float>(b[k]);
+              const auto x = evidenceFeatures(tensor, tc.libraryIntensities(j), tc.fragmentMZ(j), tc.evidence(j), feature_options);
+              for (std::size_t k = 0; k < EVIDENCE_FEATURES; ++k) evidence_block[i * EVIDENCE_FEATURES + k] = static_cast<float>(x[k]);
+              const auto m = matchedFilterFeatures(tensor, tc.libraryIntensities(j), tc.fragmentMZ(j), tc.evidence(j), feature_options);
+              for (std::size_t k = 0; k < MATCHED_FILTER_FEATURES; ++k) mf_block[i * MATCHED_FILTER_FEATURES + k] = static_cast<float>(m[k]);
+            }
+          }
+        };
+        TraceCollector traces(apex, precursor_of, tp, 0.02, options_.grid_half_width_s, TRACE_IM_HALF_WIDTH, members.size(),
+                              group_tensor_bytes, on_close);
+        std::vector<double>().swap(apex);
+        std::vector<std::uint32_t>().swap(precursor_of);
+        std::vector<TracePrecursor>().swap(tp);
+        traces.setIonMobilityArrayAsVSSC(options_.im_array_as_vssc);
+        traces.setFragmentTolerancePpm(options_.trace_tolerance_ppm);
+        traces.setThreads(group_threads);
+        traces.enableEvidence(cal.ms1Tolerance(), options_.core_half_width_s, cal.ms1Offset());
+        {
+          // Sequence parsing reaches the shared residue and modification databases; set up one group at a time.
+          std::lock_guard<std::mutex> lock(byion_setup);
+          traces.enableByIonCounts([&](std::size_t j) -> const std::string& { return lib.precursors[windows[members[j]].precursor].sequence; },
+                                   [&](std::size_t j) -> std::uint64_t { return windows[members[j]].precursor; },
+                                   options_.byion_ppm);
+        }
+        {
+          TeeConsumer both(grids, traces);
+          if (partition)
+          {
+            // MS1 always; MS2 when one of its isolation windows (as the trace and grid collectors test them) overlaps
+            // the group's precursor m/z range.
+            const double lo = group_mz[gi].first, hi = group_mz[gi].second;
+            const auto& isolation = cache_->precursors();
+            TimedConsumer timed(both);
+            cache_->replay(timed, {1, 2}, 64, [&](const SpectrumCache::Entry& e)
+            {
+              if (e.level != 2) return true;
+              for (std::size_t k = e.precursor_begin; k < std::size_t{e.precursor_begin} + e.precursor_count; ++k)
+              {
+                const auto& v = isolation[k];
+                if (!(v[1] >= 0.0 && v[2] >= 0.0 && v[1] + v[2] > 0.0)) continue;
+                if (v[0] - v[1] <= hi && v[0] + v[2] >= lo) return true;
+              }
+              return false;
+            });
+            st.consume_s = timed.consume_s;
+            st.spectra = timed.spectra;
+            st.peaks = timed.peaks;
+          }
+          else
+          {
+            st.io = readSpectra(path, both, {1, 2}, cache_.get(), {}, options_.threads);
           }
         }
-      };
-      TraceCollector traces(apex, precursor_of, tp, 0.02, options_.grid_half_width_s, TRACE_IM_HALF_WIDTH, members.size(),
-                            group_tensor_bytes, on_close);
-      std::vector<double>().swap(apex);
-      std::vector<std::uint32_t>().swap(precursor_of);
-      std::vector<TracePrecursor>().swap(tp);
-      traces.setIonMobilityArrayAsVSSC(options_.im_array_as_vssc);
-      traces.setFragmentTolerancePpm(options_.trace_tolerance_ppm);
-      traces.setThreads(group_threads);
-      traces.enableEvidence(cal.ms1Tolerance(), options_.core_half_width_s, cal.ms1Offset());
-      {
-        // Sequence parsing reaches the shared residue and modification databases; set up one group at a time.
-        std::lock_guard<std::mutex> lock(byion_setup);
-        traces.enableByIonCounts([&](std::size_t j) -> const std::string& { return lib.precursors[windows[members[j]].precursor].sequence; },
-                                 [&](std::size_t j) -> std::uint64_t { return windows[members[j]].precursor; },
-                                 options_.byion_ppm);
-      }
-      {
-        TeeConsumer both(grids, traces);
-        if (partition)
+        traces.finish();
+        grids.finish();
+        for (std::size_t j = 0; j < members.size(); ++j)
         {
-          // MS1 always; MS2 when one of its isolation windows (as the trace and grid collectors test them) overlaps
-          // the group's precursor m/z range.
-          const double lo = group_mz[gi].first, hi = group_mz[gi].second;
-          const auto& isolation = cache_->precursors();
-          TimedConsumer timed(both);
-          cache_->replay(timed, {1, 2}, 64, [&](const SpectrumCache::Entry& e)
-          {
-            if (e.level != 2) return true;
-            for (std::size_t k = e.precursor_begin; k < std::size_t{e.precursor_begin} + e.precursor_count; ++k)
-            {
-              const auto& v = isolation[k];
-              if (!(v[1] >= 0.0 && v[2] >= 0.0 && v[1] + v[2] > 0.0)) continue;
-              if (v[0] - v[1] <= hi && v[0] + v[2] >= lo) return true;
-            }
-            return false;
-          });
-          st.consume_s = timed.consume_s;
-          st.spectra = timed.spectra;
-          st.peaks = timed.peaks;
+          const std::size_t i = members[j];
+          core_areas[i] = gw[j].core_area;
+          grid_evidence[i] = grids.evidence()[j];
+          byions[i] = traces.byIonCounts(j);
         }
-        else
+        st.peak_open = grids.peakOpenGrids();
+        st.peak_held = traces.peakHeldTensors();
+        if (!partition)
         {
-          st.io = readSpectra(path, both, {1, 2}, cache_.get(), {}, options_.threads);
+          // Single group: it saw every spectrum, so its collector knows the run's isolation windows.
+          st.isolation = grids.isolationKeys();
+          const auto isolation = grids.isolationIndices();
+          for (std::size_t k = 0; k < rp.size(); ++k) rp[k].isolation = isolation[k];
         }
-      }
-      traces.finish();
-      grids.finish();
-      for (std::size_t j = 0; j < members.size(); ++j)
-      {
-        const std::size_t i = members[j];
-        core_areas[i] = gw[j].core_area;
-        grid_evidence[i] = grids.evidence()[j];
-        byions[i] = traces.byIonCounts(j);
-      }
-      st.peak_open = grids.peakOpenGrids();
-      st.peak_held = traces.peakHeldTensors();
-      if (!partition)
-      {
-        // Single group: it saw every spectrum, so its collector knows the run's isolation windows.
-        st.isolation = grids.isolationKeys();
-        const auto isolation = grids.isolationIndices();
-        for (std::size_t k = 0; k < rp.size(); ++k) rp[k].isolation = isolation[k];
       }
       // Interference within the group: every window's partners share its isolation window, which lies in this group.
       // Window and precursor order are those of the run restricted to the group, so the features are unchanged. With claim
@@ -2521,6 +2557,13 @@ namespace OpenMS::OpenDIA
     std::vector<float>().swap(boundary);
     std::vector<float>().swap(evidence_block);
     std::vector<float>().swap(mf_block);
+    if (options_.after_extraction)
+    {
+      // Once per run: the cross-run pass of the run calls this function again.
+      const auto after_extraction = std::move(options_.after_extraction);
+      options_.after_extraction = nullptr;
+      after_extraction(cache_ ? cache_->bytes() : 0);
+    }
 
     // 6. Scorer.
     rebalanceThreads_("scoring of pass " + std::string(pass), say);
@@ -2543,6 +2586,8 @@ namespace OpenMS::OpenDIA
       input.pair_hash.push_back(p.pair_seed);
       input.unpaired.push_back(p.unpaired);
     }
+    std::vector<std::uint32_t>().swap(dense_precursor);
+    std::vector<std::uint32_t>().swap(dense_pair);
     // Seeds: the window nearest each used anchor (|apex - anchor run RT| <= anchor_apex_s) is positive; the decoy partner's
     // best search window (most supporting fragments, then most scans, then lowest row) and a sample of other decoy windows
     // are negative.
@@ -2597,6 +2642,10 @@ namespace OpenMS::OpenDIA
       }
     }
     say("Seeds: positives=" + std::to_string(positives) + " negatives=" + std::to_string(input.seeds.size() - positives));
+    std::vector<std::uint32_t>().swap(best_of);
+    std::vector<std::uint32_t>().swap(anchor_window);
+    negative_rows.clear();
+    negative_rows.rehash(0);
     // The scorer needs a second fold. A small population (for example of the narrow cross-run windows) can lack one: this
     // is a property of the run's data, not an invalid call, so the run fails (or keeps its earlier result) alone.
     if (std::none_of(input.fold.begin(), input.fold.end(), [](std::uint8_t f) { return f > 0; }))

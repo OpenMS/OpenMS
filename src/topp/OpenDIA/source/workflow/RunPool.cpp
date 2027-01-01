@@ -164,6 +164,7 @@ namespace OpenMS::OpenDIA
     int parallel = options.parallel_runs > 0 ? std::min<int>(options.parallel_runs, threads) : 0; // 0: automatic
     if (options.openmp_synchronization && parallel != 1 && !(options.parallel_runs == 0 && by_cores == 1))
       std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return sizes[a] > sizes[b]; });
+    if (options.start_order != nullptr) *options.start_order = order;
 
     std::mutex mutex;
     std::condition_variable ended;

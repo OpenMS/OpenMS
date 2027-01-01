@@ -197,7 +197,7 @@ namespace OpenMS::OpenDIA
     /// resolver (default 0.6; 1 = as calibrated). The written calibration JSON keeps the calibrated value.
     double im_tolerance_scale = 0.6;
     double trace_tolerance_ppm = 10.0;  ///< Trace-tensor fragment half width in ppm (default 10). Must be positive.
-    int gbm_rounds = 5;                 ///< GBM rescore rounds (default 5, fixed; only a degenerate round stops the chain early).
+    int gbm_rounds = 3;                 ///< GBM rescore rounds (default 3, fixed; only a degenerate round stops the chain early).
     double gbm_positive_q = 0.01;       ///< GBM positives, and the seed positives of the sibling rescoring: target winners at this per-fold q (default 0.01).
     std::size_t min_transitions = 1;
     std::size_t population_min_support = 3;     ///< Pairs whose best candidate has fewer supporting fragments are dropped.
@@ -227,9 +227,14 @@ namespace OpenMS::OpenDIA
     std::shared_ptr<SpectrumCacheStore> cache_store;
     /// Give the run's complete cache to cache_store at the end, for a later stage that reads the run again.
     bool keep_cache = false;
+    /// run() calls this function once, after the extraction of the windows (the peak memory of the run is then over).
+    /// The run pool uses it to start the spectrum cache of the next run (RunAnalysis::cacheRun). The argument is the
+    /// size of the run's own spectrum cache in bytes (0: no cache), an estimate of the next cache. Empty: no call.
+    std::function<void(std::uint64_t)> after_extraction;
     /// Extraction with a spectrum cache runs per group of precursors (contiguous in m/z, about equal windows each); each
     /// group replays only the cached spectra that can isolate its precursors. Per-window results are unchanged, and
-    /// extraction memory follows the groups in flight. 0 = auto (16). Without a cache extraction is one group.
+    /// extraction memory follows the groups in flight. 0 = auto (4 per group in flight: 16 with 8 threads). Without a cache
+    /// extraction is one group.
     std::size_t extraction_groups = 0;
     /// Groups extracted concurrently, each with threads / this many threads. 0 = auto (threads / 2, at least 1). With
     /// 16 threads on Astral runs, two threads per group extract about 20 % faster than four. One thread per group is not
@@ -373,6 +378,16 @@ namespace OpenMS::OpenDIA
 
     /// Analyse one run (raw, mzML, ...). The library is calibrated for each run on the fly (it is not changed).
     RunResult run(const std::string& path);
+
+    /**
+      @brief Read the run @p path into a new complete spectrum cache under @p cache_dir. The first raw read of run() writes
+      the same cache (the same spectra in the same order). Returns null if the cache cannot be made or written (run() then
+      reads the raw file).
+      @param[in] path Run file
+      @param[in] cache_dir Parent directory of the cache (RunOptions::spectrum_cache_dir)
+      @param[in] threads Threads of the reader
+    */
+    static std::unique_ptr<SpectrumCache> cacheRun(const std::string& path, const std::string& cache_dir, int threads);
 
     /**
       @brief Cross-run RT pass: search, extract and score the run of @p result again (same calibration).

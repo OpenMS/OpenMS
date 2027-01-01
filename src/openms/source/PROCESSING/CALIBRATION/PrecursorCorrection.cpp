@@ -339,8 +339,8 @@ namespace OpenMS
         // when every hull-less feature mismatches every precursor charge. Matching is unchanged:
         // such a feature is not literally skipped, it takes part in the sweep with a box normalised
         // to a degenerate interval at the numeric maximum that no real precursor m/z can reach.
-        // Note this counts features with *no* hull; one empty hull among several is not counted
-        // here and yields a full-numeric-range box that matches everything instead (see #9802).
+        // Note this counts features with *no* hull; a feature with only empty hulls is not counted
+        // here, but gets the same box. An empty hull among valid ones is ignored (see #9802).
         if (features_without_hull != 0)
         {
           OPENMS_LOG_WARN << "HighResPrecursorMassCorrector warning: " << features_without_hull
