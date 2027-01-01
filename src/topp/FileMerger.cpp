@@ -374,13 +374,13 @@ protected:
         const Size same_header = first_header.try_emplace({entry.identifier, entry.description}, i).first->second;
         if (same_header != i)
         {
-          std::cout << "Warning: Duplicate header, Number: " << i + 1 << ", ID: " << entry.identifier << " is same as Number: " << same_header << ", ID: " << entries[same_header].identifier << "\n";
+          std::cout << "Warning: Duplicate header, Number: " << i + 1 << ", ID: " << entry.identifier << " is same as Number: " << same_header + 1 << ", ID: " << entries[same_header].identifier << "\n";
         }
 
         const Size same_sequence = first_sequence.try_emplace(entry.sequence, i).first->second;
         if (same_sequence != i)
         {
-          std::cout << "Warning: Duplicate sequence, Number: " << i + 1 << ", ID: " << entry.identifier << " is same as Number: " << same_sequence << ", ID: " << entries[same_sequence].identifier << "\n";
+          std::cout << "Warning: Duplicate sequence, Number: " << i + 1 << ", ID: " << entry.identifier << " is same as Number: " << same_sequence + 1 << ", ID: " << entries[same_sequence].identifier << "\n";
         }
       }
 
