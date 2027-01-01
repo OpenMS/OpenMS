@@ -422,6 +422,63 @@ namespace
     }
     require(one == InterferenceResolver::compute(precursors, windows, 7.0, 30.0 / 32, 2, nullptr, 0.0), "mobility values without links change nothing");
   }
+
+  /// 128 nearer candidates of the fragment index that share no fragment (10 ppm off) and one farther claimant that
+  /// shares fragment 0. The limit counts only candidates that share a fragment, so the claimant keeps its place.
+  void testLimitAfterFragmentTest()
+  {
+    auto pa = precursor(1300.0, 0), pb = precursor(300.0, 0);
+    pa.fragment_mz[0] = pb.fragment_mz[0] = 500.0;
+    const auto prof = gaussian(15.5, 2.0);
+    std::vector<InterferenceResolver::Precursor> precursors{pa, pb};
+    std::vector<InterferenceResolver::Window> windows{window(0, pa, 10.0, prof, 100.0), window(1, pb, 100.0, prof, 101.0)};
+    const auto alone = InterferenceResolver::compute(precursors, windows, 7.0, 30.0 / 32);
+    require(alone[0] > 0.0f && near(alone[3], std::log1p(1.0)), "the claimant explains a part of a");
+    for (std::size_t i = 0; i < 128; ++i)
+    {
+      auto pc = precursor(5000.0 + 250.0 * static_cast<double>(i), 0);
+      pc.fragment_mz[0] = 500.005;
+      precursors.push_back(pc);
+      windows.push_back(window(static_cast<std::uint32_t>(2 + i), pc, 100.0, prof, 100.5));
+    }
+    const auto limited = InterferenceResolver::compute(precursors, windows, 7.0, 30.0 / 32);
+    require(std::equal(alone.begin(), alone.begin() + 4, limited.begin()), "the claimant keeps its place");
+  }
+
+  /// More than 128 claimant precursors: only the nearest 128 count, for any window order and thread count.
+  void testNearestClaimants()
+  {
+    const std::size_t n = 300;
+    std::vector<InterferenceResolver::Precursor> precursors;
+    std::vector<InterferenceResolver::Window> windows;
+    for (std::size_t i = 0; i <= n; ++i)
+    {
+      // Every precursor shares only fragment 0. Window 0 is the target, the apex of claimant i is 0.01 s x i away.
+      auto p = precursor(600.0 + 0.1 * static_cast<double>(i), 0);
+      p.fragment_mz[0] = 500.0;
+      precursors.push_back(p);
+      const double apex = 100.0 + (i % 2 ? 1.0 : -1.0) * 0.01 * static_cast<double>(i);
+      windows.push_back(window(static_cast<std::uint32_t>(i), p, i == 0 ? 1e6 : 1.0, gaussian(15.5, 2.0), apex));
+      windows.back().rt_start = 90.0;
+      windows.back().rt_end = 110.0;
+    }
+    const auto all = InterferenceResolver::compute(precursors, windows, 7.0, 30.0 / 32);
+    require(near(all[3], std::log1p(128.0)), "128 claimants count");
+    const auto nearest = InterferenceResolver::compute({precursors.begin(), precursors.begin() + 129}, {windows.begin(), windows.begin() + 129}, 7.0, 30.0 / 32);
+    require(std::equal(nearest.begin(), nearest.begin() + 4, all.begin()), "the nearest claimants count, not any 128");
+    std::mt19937_64 rng(3);
+    std::vector<std::size_t> order(n + 1);
+    for (std::size_t i = 0; i <= n; ++i) order[i] = i;
+    for (int threads : {1, 2, 4})
+    {
+      std::shuffle(order.begin(), order.end(), rng);
+      std::vector<InterferenceResolver::Window> shuffled;
+      for (const auto i : order) shuffled.push_back(windows[i]);
+      const auto got = InterferenceResolver::compute(precursors, shuffled, 7.0, 30.0 / 32, threads);
+      for (std::size_t j = 0; j <= n; ++j)
+        require(std::equal(got.begin() + 4 * j, got.begin() + 4 * j + 4, all.begin() + 4 * order[j]), "independent of window order and threads");
+    }
+  }
 }
 
 int main()
@@ -433,6 +490,8 @@ int main()
     testClaimFilter();
     testIndexEdgeCases();
     testRandomAgainstBruteForce();
+    testLimitAfterFragmentTest();
+    testNearestClaimants();
   }
   catch (const std::exception& error)
   {

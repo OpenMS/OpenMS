@@ -19,8 +19,13 @@ do not depend on the number of runs at the same time: each run has its own data 
 get the runs in input order.
 
 - `-parallel_runs 0` (default): automatic. The cores of the job (its CPU affinity and cgroup quota, at most `-threads`)
-  give one run for each 8 threads. One run scales to about 16 threads (measured on 16 timsTOF Ultra runs: 74 % of 16
-  threads busy, 53 % of 48 and of 96 threads). The largest run (by input size) then runs first and alone. OpenDIA
+  give one run for each 16 threads. One run scales to about 16 threads (measured on 16 timsTOF Ultra runs: 74 % of 16
+  threads busy, 53 % of 48 and of 96 threads). On 16 cores, 1 run with 16 threads had a 25 to 42 % lower peak memory
+  than 2 runs with 8 threads (4 benchmark sets). The 2 runs with 8 threads took 13 to 29 % less time. On 24 to 48
+  cores (Orbitrap Astral), 8 threads per run took 18 to 42 % less time than the default. Their peak memory was 1.9 to
+  2.5 times higher. Use `-parallel_runs` if the memory is sufficient and the time is more important. With fewer than
+  32 cores, the runs go one at a time in input order, and OpenDIA does not measure the memory of a run. With 32 cores
+  or more, the largest run (by input size) runs first and alone. OpenDIA
   measures its peak memory and the memory that it keeps, and starts only as many runs as the available memory holds.
   Before each run starts, the available memory must hold one more peak, else the run waits.
   The cross-run pass reuses this measurement, plus twice the largest feature matrix and the largest set of windows on
@@ -97,7 +102,7 @@ Per run:
      per precursor, decoy-tail calibrated scores and pooled paired target-decoy q-values.
    - Sibling rescoring: the sibling features are computed from those out-of-fold scores and the network scores again,
      with the first-run targets at `-scoring:gbm_positive_q` as the seed positives.
-   - Hard-negative GBM rescoring: up to five cross-fitted histogram gradient boosting rounds on the final features,
+   - Hard-negative GBM rescoring: up to three cross-fitted histogram gradient boosting rounds on the final features,
      trained on q ≤ 0.01 targets against all windows of the hardest 2 % of decoy precursors of each fold. Each fold has
      its own model, so targets and decoys compete inside each fold (q = (D + 1) / T per fold), not across folds, and the
      hard decoys are also selected inside each fold. The rounds form one chain with a fixed number of rounds: no round

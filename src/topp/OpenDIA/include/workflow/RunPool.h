@@ -62,11 +62,22 @@ namespace OpenMS::OpenDIA
   class RunPool
   {
   public:
-    /// Threads per run for the automatic number of runs. A run keeps only part of its threads busy (one call, 16 runs
-    /// of timsTOF Ultra data: 74 % of 16 threads busy, 53 % of 48 and of 96 threads, and 96 threads slower than 48).
-    /// More runs with fewer threads each finish sooner: 12 Orbitrap Astral runs on 48 cores took 2:30 h with 16
-    /// threads per run, 2:10 h with 8 and 2:07 h with 4 (same results). 8 used the least CPU time and less memory than 4.
-    static constexpr int THREADS_PER_RUN = 8;
+    /// Threads per run for the automatic number of runs. Each run at the same time adds its own extraction peak to
+    /// the process, so this value selects low memory over the shortest time. Run stage and peak memory, one
+    /// measurement each, 6 runs of each set:
+    ///
+    /// | Set, cores | 16 threads per run (default) | 8 threads per run |
+    /// |---|---|---|
+    /// | PXD046444 Orbitrap Astral, 16 | 2497 s, 35.6 GB | 1923 s, 60.4 GB |
+    /// | PXD046444 Orbitrap Astral, 24 | 2328 s, 35.3 GB | 1351 s, 87.6 GB |
+    /// | PXD046444 Orbitrap Astral, 32 | 1510 s, 58.3 GB | 1230 s, 118.7 GB |
+    /// | PXD046444 Orbitrap Astral, 48 | 1198 s, 88.1 GB | 872 s, 166.3 GB |
+    /// | PXD028735 timsTOF, 16 | 5020 s, 63.0 GB | 4266 s, 109.3 GB |
+    /// | PXD028735 timsTOF, 48 | 3081 s, 112.4 GB | stopped above 256 GB (6 runs at the same time) |
+    ///
+    /// On 16 cores, Exploris and low FAIMS gave the same trade (13 to 29 % less time, 1.3 to 1.7 times the peak with
+    /// 8 threads). -parallel_runs selects more runs at the same time.
+    static constexpr int THREADS_PER_RUN = 16;
 
     struct Options
     {

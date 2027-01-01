@@ -37,6 +37,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <iomanip>
 #include <iterator>
@@ -317,7 +318,7 @@ protected:
     registerDoubleOption_("scoring:trace_tolerance_ppm", "<ppm>", 10.0, "Advanced: fragment m/z half width of the 6-fragment trace tensor in ppm "
                           "(default 10; +18 % IDs at 1 % true FDP on the r ~ 7 HeLa entrapment)", false, true);
     setMinFloat_("scoring:trace_tolerance_ppm", 0.0);
-    registerIntOption_("scoring:gbm_rounds", "<n>", 5, "Advanced, experimental: hard-negative GBM rescore rounds (fixed, not "
+    registerIntOption_("scoring:gbm_rounds", "<n>", 3, "Advanced, experimental: hard-negative GBM rescore rounds (fixed, not "
                        "chosen by the target count; a degenerate round stops early)", false, true);
     setMinInt_("scoring:gbm_rounds", 1);
     registerDoubleOption_("scoring:gbm_positive_q", "<q>", 0.01, "Advanced, experimental: GBM positives are target winners at this q (paired competition inside each fold; the q of a fold is at least 1 / its targets, so q 0.01 needs about 100 confident targets per fold). The seed positives of the sibling rescoring use the same q", false, true);
@@ -1150,14 +1151,23 @@ protected:
     const auto& global_q = quantification.global_precursor_q;
     const std::string quantify_seconds = since(reporting_start);
     const auto qpx_start = std::chrono::steady_clock::now();
-    OpenDIA::writeQpxDataset(qpx_dir, library, results, quantification, genes, reporting);
-    const std::string qpx_seconds = since(qpx_start);
+    // The QPX dataset and the reports write different files from the same results, so they are written at the same
+    // time. Each keeps its own row order. The QPX thread gets the thread share of this thread.
+    const int share = SysInfo::ompThreadsOfThisThread();
+    auto qpx_future = std::async(std::launch::async, [&, share]
+    {
+      SysInfo::setOmpThreadsOfThisThread(share);
+      OpenDIA::writeQpxDataset(qpx_dir, library, results, quantification, genes, reporting);
+      return since(qpx_start);
+    });
     const auto reports_start = std::chrono::steady_clock::now();
     OpenDIA::writeReports(out_dir, library, results, quantification, genes, reporting, getStringOption_("report:output_format"));
     if (options.ipf.enabled)
       OpenDIA::IPF::writePeptidoforms(out_dir, library, results, options.ipf, q_cut, getStringOption_("report:output_format"), log_line);
+    const std::string reports_seconds = since(reports_start);
+    const std::string qpx_seconds = qpx_future.get();
     logInfo_("QPX and reports: seconds=" + since(reporting_start) + " quantify_s=" + quantify_seconds + " qpx_s=" + qpx_seconds +
-             " reports_s=" + since(reports_start));
+             " reports_s=" + reports_seconds);
 
     // Only a kept window of a paired target competes. Absent and discarded precursors keep q = 1 without a competition,
     // so they are excluded before the q cut (with -report:q 1 they would otherwise count).
