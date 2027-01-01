@@ -63,10 +63,20 @@ namespace OpenMS::OpenDIA
   {
   public:
     /// Threads per run for the automatic number of runs. Each run at the same time adds its own extraction peak to
-    /// the process. On 16 cores (4 benchmark sets, 6 runs each), 1 run with 16 threads had a 39 to 46 % lower peak
-    /// than 2 runs with 8 threads (Orbitrap Astral 34 against 62 GB, timsTOF 65 against 119 GB). With fewer threads per
-    /// run the runs finish sooner but use more memory: 12 Orbitrap Astral runs on 48 cores took 2:30 h with 16
-    /// threads per run and 2:10 h with 8 (same results). -parallel_runs selects more runs at the same time.
+    /// the process, so this value selects low memory over the shortest time. Run stage and peak memory, one
+    /// measurement each, 6 runs of each set:
+    ///
+    /// | Set, cores | 16 threads per run (default) | 8 threads per run |
+    /// |---|---|---|
+    /// | PXD046444 Orbitrap Astral, 16 | 2497 s, 35.6 GB | 1923 s, 60.4 GB |
+    /// | PXD046444 Orbitrap Astral, 24 | 2328 s, 35.3 GB | 1351 s, 87.6 GB |
+    /// | PXD046444 Orbitrap Astral, 32 | 1510 s, 58.3 GB | 1230 s, 118.7 GB |
+    /// | PXD046444 Orbitrap Astral, 48 | 1198 s, 88.1 GB | 872 s, 166.3 GB |
+    /// | PXD028735 timsTOF, 16 | 5020 s, 63.0 GB | 4266 s, 109.3 GB |
+    /// | PXD028735 timsTOF, 48 | 3081 s, 112.4 GB | stopped above 256 GB (6 runs at the same time) |
+    ///
+    /// On 16 cores, Exploris and low FAIMS gave the same trade (13 to 29 % less time, 1.3 to 1.7 times the peak with
+    /// 8 threads). -parallel_runs selects more runs at the same time.
     static constexpr int THREADS_PER_RUN = 16;
 
     struct Options
