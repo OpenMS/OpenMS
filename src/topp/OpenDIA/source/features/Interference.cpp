@@ -163,6 +163,7 @@ namespace OpenMS::OpenDIA
 
     struct Claim
     {
+      std::uint32_t precursor;  ///< The claimant precursor.
       std::uint32_t pos;  ///< Position of the claimant window in the isolation group (index into the packed data).
       std::array<std::int8_t, K> a_to_b;
       std::array<std::int8_t, K> b_to_a;
@@ -219,49 +220,56 @@ namespace OpenMS::OpenDIA
     };
 
     /// Claimant precursors that take part in the features of one window: the nearest ones (by distance, then window,
-    /// then precursor). Measured on PXD046444 (Exploris, Astral) and PXD049412 (low FAIMS), 6 runs each, precursors per
-    /// run at entrapment FDP 1 % against no limit: the nearest 64 lost 1.8 % (Exploris) and 4.4 % (low FAIMS), the
-    /// nearest 128 lost 0.7 % and 2.4 %, Astral changed by less than 0.2 %. With 128 the low FAIMS run stage took
-    /// 2108 s instead of 2669 s.
+    /// then precursor) that share a fragment with the window. Candidates of the fragment index that share no fragment
+    /// take no place. Measured on PXD046444 (Exploris, Astral), PXD049412 (low FAIMS) and PXD028735 (diaPASEF), 6 runs
+    /// each, precursors per run at entrapment FDP 1 %:
+    /// - A limit before the fragment test, against no limit: the nearest 64 candidates lost 1.8 % (Exploris) and 4.4 %
+    ///   (low FAIMS). The nearest 128 lost 0.7 % and 2.4 %. Astral changed by less than 0.2 %. With 128 the low FAIMS
+    ///   run stage took 2108 s instead of 2669 s.
+    /// - This limit, against the nearest 128 candidates: 128 gave +1.2 % (Exploris), +2.1 % (low FAIMS), -0.2 % (Astral)
+    ///   and -0.1 % (diaPASEF). In two measurements each, the run stage took 4 to 20 % longer on Exploris and 10 to 11 %
+    ///   longer on low FAIMS. 64 and 96 changed the precursors by less than 1 % on each set. No limit gave +0.7 %,
+    ///   +2.5 %, -0.1 % and -0.2 %, and the low FAIMS run stage took 2663 s.
     constexpr std::size_t MAX_CLAIMANTS = 128;
 
     /**
-      The four features of window a from its reduced partners: the MAX_CLAIMANTS nearest, sorted here by claimant
-      precursor (the order of the former sort, which fixes the summation order). Writes nothing when no partner shares a
-      fragment, so the row keeps its default (zeros and the plain library cosine).
+      The four features of window a from its reduced partners: the MAX_CLAIMANTS nearest that share a fragment with a,
+      sorted here by claimant precursor (the order of the former sort, which fixes the summation order). Writes nothing
+      when no partner shares a fragment, so the row keeps its default (zeros and the plain library cosine).
     */
     void resolveWindow(std::vector<Candidate>& best, const Resolver::Window& a, const Resolver::Precursor& pa, const SortedFragments& sa,
                        const std::vector<Packed>& packed, double tol, double rt_bin_seconds, std::vector<Claim>& claims, float* o, Counts& n)
     {
       claims.clear();
-      // The nearest claimants go to the front. best keeps all its entries: Reduction::clear() resets the slot of each.
-      const auto used = static_cast<std::ptrdiff_t>(std::min(best.size(), MAX_CLAIMANTS));
-      if (best.size() > MAX_CLAIMANTS)
+      // (distance, window, precursor) is a total order, so the nearest set does not depend on the input order.
+      const auto nearer = [](const Candidate& x, const Candidate& y)
       {
-        // (distance, window, precursor) is a total order, so the nearest set does not depend on the input order.
-        std::nth_element(best.begin(), best.begin() + (used - 1), best.end(), [](const Candidate& x, const Candidate& y)
-        {
-          if (x.distance != y.distance) return x.distance < y.distance;
-          if (x.window != y.window) return x.window < y.window;
-          return x.precursor < y.precursor;
-        });
-      }
-      std::sort(best.begin(), best.begin() + used, [](const Candidate& x, const Candidate& y) { return x.precursor < y.precursor; });
-      // Fragment sharing depends only on the two precursors, so it is tested once per claimant precursor; that
-      // precursor's nearest window is its claimant window.
-      for (auto it = best.begin(); it != best.begin() + used; ++it)
+        if (x.distance != y.distance) return x.distance < y.distance;
+        if (x.window != y.window) return x.window < y.window;
+        return x.precursor < y.precursor;
+      };
+      // In steps, the nearest untested candidates go to the front, one for each free place. Fragment sharing depends
+      // only on the two precursors, so the loop tests it once per claimant precursor. That precursor's nearest window
+      // is its claimant window. best keeps all its entries: Reduction::clear() resets the slot of each.
+      std::size_t tested = 0;
+      while (claims.size() < MAX_CLAIMANTS && tested < best.size())
       {
-        const Candidate& b = *it;
-        n.pairs += b.windows;
-        Claim claim;
-        if (sharedFragments(sa, packed[b.pos].fragments, tol, claim.a_to_b, claim.b_to_a))
+        const std::size_t end = std::min(best.size(), tested + (MAX_CLAIMANTS - claims.size()));
+        if (end < best.size()) std::nth_element(best.begin() + static_cast<std::ptrdiff_t>(tested), best.begin() + static_cast<std::ptrdiff_t>(end - 1), best.end(), nearer);
+        for (; tested < end; ++tested)
         {
+          const Candidate& b = best[tested];
+          n.pairs += b.windows;
+          Claim claim;
+          if (!sharedFragments(sa, packed[b.pos].fragments, tol, claim.a_to_b, claim.b_to_a)) continue;
           n.links += b.windows;
+          claim.precursor = b.precursor;
           claim.pos = b.pos;
           claims.push_back(claim);
         }
       }
       if (claims.empty()) return;
+      std::sort(claims.begin(), claims.end(), [](const Claim& x, const Claim& y) { return x.precursor < y.precursor; });
       ++n.with_claimant;
       std::array<double, K> contribution{};
       std::size_t claimants = 0;
