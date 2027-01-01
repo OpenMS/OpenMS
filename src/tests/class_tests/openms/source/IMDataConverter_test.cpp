@@ -235,6 +235,17 @@ START_SECTION([EXTRA] splitExperimentByIonMobility with overlapping bins)
   ABORT_IF(border_slices.size() != 2)
   TEST_EQUAL(border_slices[0][0].size(), 2)
   TEST_EQUAL(border_slices[1][0].size(), 1)
+
+  // the same, with a second frame that has no other peak in the second bin
+  MSExperiment e_sparse;
+  e_sparse.addSpectrum(border_frame);
+  border_frame.resize(2);
+  border_frame.getFloatDataArrays()[0].resize(2);
+  e_sparse.addSpectrum(border_frame);
+  const auto [sparse_slices, sparse_bins] = IMDataConverter::splitExperimentByIonMobility(std::move(e_sparse), 2, 0.0, 5.0, MZ_UNITS::PPM);
+  ABORT_IF(sparse_slices.size() != 2)
+  TEST_EQUAL(sparse_slices[0].size(), 2)
+  TEST_EQUAL(sparse_slices[1].size(), 1)
 }
 END_SECTION
 
