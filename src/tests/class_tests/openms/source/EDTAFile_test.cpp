@@ -127,14 +127,27 @@ START_SECTION((void store(const std::string& filename, const ConsensusMap& map) 
   sub.setUniqueId(1);
   cf.insert(1, sub); // map 1 only, nothing from map 0
   gap.push_back(cf);
+  ConsensusFeature cf2;
+  cf2.setRT(200.0);
+  cf2.setMZ(600.0);
+  cf2.setIntensity(1000.0f);
+  sub.setRT(201.0);
+  cf2.insert(0, sub);
+  sub.setRT(202.0);
+  cf2.insert(2, sub); // maps 0 and 2, nothing from map 1
+  gap.push_back(cf2);
   std::string gap_file;
   NEW_TMP_FILE(gap_file)
   f.store(gap_file, gap);
   ConsensusMap gap2;
   f.load(gap_file, gap2);
-  ABORT_IF(gap2.size() != 1 || gap2[0].getFeatures().size() != 1)
+  ABORT_IF(gap2.size() != 2 || gap2[0].getFeatures().size() != 1 || gap2[1].getFeatures().size() != 2)
   TEST_EQUAL(gap2[0].getFeatures().begin()->getMapIndex(), 1)
   TEST_REAL_SIMILAR(gap2[0].getFeatures().begin()->getRT(), 101.0)
+  TEST_EQUAL(gap2[1].getFeatures().begin()->getMapIndex(), 0)
+  TEST_REAL_SIMILAR(gap2[1].getFeatures().begin()->getRT(), 201.0)
+  TEST_EQUAL(gap2[1].getFeatures().rbegin()->getMapIndex(), 2)
+  TEST_REAL_SIMILAR(gap2[1].getFeatures().rbegin()->getRT(), 202.0)
 }
 END_SECTION
 
