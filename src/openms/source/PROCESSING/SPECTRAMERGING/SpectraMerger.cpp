@@ -9,6 +9,11 @@
 
 #include <OpenMS/PROCESSING/SPECTRAMERGING/SpectraMerger.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
+#include <OpenMS/ML/CLUSTERING/ClusterFunctor.h>
+
+#include <algorithm>
+#include <cmath>
+#include <numeric>
 
 using namespace std;
 namespace OpenMS
@@ -120,6 +125,92 @@ namespace OpenMS
       DefaultParamHandler::operator=(source);
     }
     return *this;
+  }
+
+  std::vector<std::vector<Size>> SpectraMerger::clusterPrecursors_(const std::vector<BaseFeature>& precursors) const
+  {
+    if (precursors.size() < 2)
+    {
+      throw ClusterFunctor::InsufficientInput(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "At least two spectra with a precursor are needed for clustering");
+    }
+
+    SpectraDistance_ similarity;
+    similarity.setParameters(param_.copy("precursor_method:", true));
+
+    // precursors sorted by one dimension, and for each of them the first one within the tolerance
+    struct Windows
+    {
+      std::vector<Size> order;
+      std::vector<Size> begin;
+      Size num_pairs = 0;
+    };
+    auto get_windows = [&precursors](auto get_position, double tolerance)
+    {
+      Windows windows;
+      for (Size i = 0; i < precursors.size(); ++i)
+      {
+        // NaN is not similar to anything
+        if (!std::isnan(get_position(precursors[i]))) windows.order.push_back(i);
+      }
+      std::sort(windows.order.begin(), windows.order.end(), [&](Size a, Size b) { return get_position(precursors[a]) < get_position(precursors[b]); });
+      Size first = 0;
+      for (Size i = 0; i < windows.order.size(); ++i)
+      {
+        while (first < i && get_position(precursors[windows.order[i]]) - get_position(precursors[windows.order[first]]) > tolerance)
+        {
+          ++first;
+        }
+        windows.begin.push_back(first);
+        windows.num_pairs += i - first;
+      }
+      return windows;
+    };
+    // use the dimension which leaves fewer pairs to compare
+    const Windows rt_windows = get_windows([](const BaseFeature& f) { return f.getRT(); }, param_.getValue("precursor_method:rt_tolerance"));
+    const Windows mz_windows = get_windows([](const BaseFeature& f) { return f.getMZ(); }, param_.getValue("precursor_method:mz_tolerance"));
+    const Windows& windows = rt_windows.num_pairs <= mz_windows.num_pairs ? rt_windows : mz_windows;
+
+    // link similar precursors; the root of a cluster is its smallest index
+    std::vector<Size> parent(precursors.size());
+    std::iota(parent.begin(), parent.end(), 0);
+    auto find_root = [&parent](Size i)
+    {
+      while (parent[i] != i)
+      {
+        parent[i] = parent[parent[i]];
+        i = parent[i];
+      }
+      return i;
+    };
+    for (Size i = 0; i < windows.order.size(); ++i)
+    {
+      for (Size j = windows.begin[i]; j < i; ++j)
+      {
+        const Size root1 = find_root(windows.order[i]);
+        const Size root2 = find_root(windows.order[j]);
+        if (root1 == root2) continue; // already in the same cluster
+
+        const float distance = 1 - similarity(precursors[windows.order[i]], precursors[windows.order[j]]);
+        if (distance < 1)
+        {
+          parent[std::max(root1, root2)] = std::min(root1, root2);
+        }
+      }
+    }
+
+    std::vector<std::vector<Size>> clusters;
+    std::vector<Size> cluster_index(precursors.size());
+    for (Size i = 0; i < precursors.size(); ++i)
+    {
+      const Size root = find_root(i);
+      if (root == i)
+      {
+        cluster_index[i] = clusters.size();
+        clusters.emplace_back();
+      }
+      clusters[cluster_index[root]].push_back(i);
+    }
+    return clusters;
   }
 
 }

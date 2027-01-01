@@ -14,6 +14,7 @@
 ///////////////////////////
 
 #include <OpenMS/PROCESSING/SPECTRAMERGING/SpectraMerger.h>
+#include <OpenMS/ML/CLUSTERING/ClusterFunctor.h>
 #include <OpenMS/KERNEL/StandardTypes.h>
 #include <OpenMS/FORMAT/MzMLFile.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
@@ -119,6 +120,57 @@ START_SECTION((template < typename MapType > void mergeSpectraPrecursors(MapType
     TEST_EQUAL(exp[i].getMSLevel (), exp2[i].getMSLevel ())
   }
 
+END_SECTION
+
+START_SECTION([EXTRA] mergeSpectraPrecursors merges chains of similar precursors)
+{
+  // RT and m/z of MS2 spectra; tolerances are 5 s and 0.01 Da, i.e. precursors are linked if d_rt / 5 + d_mz / 0.01 < 2
+  const vector<pair<double, double>> precursors =
+  {
+    {10.0, 500.0},
+    {11.0, 600.0},
+    {14.0, 500.005}, // linked to the first one
+    {18.0, 500.01},  // linked to the previous one, but not to the first one
+    {23.0, 500.02},  // both differences are as large as the tolerance: not linked
+    {100.0, 500.0},  // too late
+    {101.0, 500.02}  // m/z too different
+  };
+  auto create = [&precursors]()
+  {
+    PeakMap exp;
+    for (const auto& [rt, mz] : precursors)
+    {
+      MSSpectrum spectrum;
+      spectrum.setRT(rt);
+      spectrum.setMSLevel(2);
+      Precursor precursor;
+      precursor.setMZ(mz);
+      spectrum.setPrecursors({precursor});
+      spectrum.emplace_back(100.0, 1.0f);
+      exp.addSpectrum(spectrum);
+    }
+    return exp;
+  };
+  SpectraMerger merger;
+  Param p;
+  p.setValue("precursor_method:rt_tolerance", 5.0);
+  p.setValue("precursor_method:mz_tolerance", 0.01);
+  merger.setParameters(p);
+  PeakMap exp = create();
+  merger.mergeSpectraPrecursors(exp);
+
+  ABORT_IF(exp.size() != 5)
+  vector<float> intensities; // number of merged spectra
+  for (const MSSpectrum& spectrum : exp) intensities.push_back(spectrum[0].getIntensity());
+  sort(intensities.begin(), intensities.end());
+  TEST_REAL_SIMILAR(intensities[3], 1.0)
+  TEST_REAL_SIMILAR(intensities[4], 3.0)
+
+  // at least two MS2 spectra are needed
+  PeakMap single;
+  single.addSpectrum(create()[0]);
+  TEST_EXCEPTION(ClusterFunctor::InsufficientInput, merger.mergeSpectraPrecursors(single))
+}
 END_SECTION
 
 START_SECTION((bool areMassesMatched(double mz1, double mz2, double tol_ppm, int max_c)))
