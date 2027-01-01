@@ -622,7 +622,7 @@ START_SECTION([EXTRA] basic FDR: (D+1)/T if conservative; else (D+1)/(T+D); at m
 }
 END_SECTION
 
-START_SECTION([EXTRA] apply() raw FDR: D/T; at most 1; decoys get the FDR of the closest target)
+START_SECTION([EXTRA] apply() raw FDR: D/T; at most 1; decoys get the FDR of the closest target; ties)
 {
   // One PSM per score. apply() estimates D/T at each target, with T and D the targets and decoys at least as good, and
   // gives each decoy the value of the closest target:
@@ -638,9 +638,8 @@ START_SECTION([EXTRA] apply() raw FDR: D/T; at most 1; decoys get the FDR of the
   const vector<pair<double, string>> lower_better = {{0.01, "decoy"}, {0.02, "decoy"}, {0.10, "target"}, {0.20, "target"},
                                                      {0.30, "target"}, {0.32, "decoy"}, {0.40, "target"}, {0.50, "target"}};
   const vector<string> sequences = {"AAAAAAAK", "CCCCCCCK", "DDDDDDDK", "EEEEEEEK", "FFFFFFFK", "GGGGGGGK", "HHHHHHHK", "IIIIIIIK"};
-  auto run = [&](bool q_values, bool higher_score_better, bool add_decoys)
+  auto run = [&](const vector<pair<double, string>>& list, bool q_values, bool higher_score_better, bool add_decoys)
   {
-    const vector<pair<double, string>>& list = higher_score_better ? higher_better : lower_better;
     PeptideIdentificationList ids;
     for (Size i = 0; i < list.size(); ++i)
     {
@@ -680,10 +679,29 @@ START_SECTION([EXTRA] apply() raw FDR: D/T; at most 1; decoys get the FDR of the
 
   for (bool higher_score_better : {true, false})
   {
-    test_values(run(false, higher_score_better, false), {1.0, 1.0, 2.0 / 3, 3.0 / 4, 3.0 / 5});
-    test_values(run(false, higher_score_better, true), {1.0, 1.0, 1.0, 1.0, 2.0 / 3, 2.0 / 3, 3.0 / 4, 3.0 / 5});
-    test_values(run(true, higher_score_better, false), vector<double>(5, 3.0 / 5));
-    test_values(run(true, higher_score_better, true), vector<double>(8, 3.0 / 5));
+    const vector<pair<double, string>>& list = higher_score_better ? higher_better : lower_better;
+    test_values(run(list, false, higher_score_better, false), {1.0, 1.0, 2.0 / 3, 3.0 / 4, 3.0 / 5});
+    test_values(run(list, false, higher_score_better, true), {1.0, 1.0, 1.0, 1.0, 2.0 / 3, 2.0 / 3, 3.0 / 4, 3.0 / 5});
+    test_values(run(list, true, higher_score_better, false), vector<double>(5, 3.0 / 5));
+    test_values(run(list, true, higher_score_better, true), vector<double>(8, 3.0 / 5));
+  }
+
+  // Ties:
+  //   score (higher = better)  8    6    6    6    5    4    4    2
+  //   score (lower = better)   2    4    4    4    5    6    6    8
+  //   label                    T    T    T    D    D    T    D    T
+  // A decoy counts for the targets with the same score, and targets with the same score count together: 0/1, 1/3, 1/3,
+  // 3/4, 3/5. A decoy gets the FDR of the targets with the same score; the one halfway between two targets (5) gets that
+  // of the worse one. q-values: 0, 1/3, 1/3, 3/5, 3/5 for the targets
+  const vector<pair<double, string>> ties_higher_better = {{8, "target"}, {6, "target"}, {6, "target"}, {6, "decoy"},
+                                                           {5, "decoy"}, {4, "target"}, {4, "decoy"}, {2, "target"}};
+  const vector<pair<double, string>> ties_lower_better = {{2, "target"}, {4, "target"}, {4, "target"}, {4, "decoy"},
+                                                          {5, "decoy"}, {6, "target"}, {6, "decoy"}, {8, "target"}};
+  for (bool higher_score_better : {true, false})
+  {
+    const vector<pair<double, string>>& list = higher_score_better ? ties_higher_better : ties_lower_better;
+    test_values(run(list, false, higher_score_better, true), {0.0, 1.0 / 3, 1.0 / 3, 1.0 / 3, 3.0 / 4, 3.0 / 4, 3.0 / 4, 3.0 / 5});
+    test_values(run(list, true, higher_score_better, true), {0.0, 1.0 / 3, 1.0 / 3, 1.0 / 3, 3.0 / 5, 3.0 / 5, 3.0 / 5, 3.0 / 5});
   }
 }
 END_SECTION
