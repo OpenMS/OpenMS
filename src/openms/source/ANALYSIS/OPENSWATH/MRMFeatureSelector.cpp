@@ -172,7 +172,7 @@ namespace OpenMS
 
           const std::vector<Feature>& feature_row2 = feature_name_map.at(time_to_name[cnt2].second);
           const double locality_weight = parameters.locality_weight
-            ? 1.0 / (parameters.nn_threshold - std::abs(static_cast<Int>(start_iter + cnt2) - cnt1) + 1)
+            ? 1.0 / std::abs(static_cast<Int>(cnt2) - cnt1) // cnt1 != cnt2, see above
             : 1.0;
           const double tr_delta_expected = time_to_name[cnt1].first - time_to_name[cnt2].first;
 
