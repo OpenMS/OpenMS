@@ -382,7 +382,12 @@ public:
     /// output stream operator
     friend OPENMS_DLLAPI std::ostream& operator<<(std::ostream&, const DataValue&);
 
-    /// Equality comparator (exact, also for floating point values)
+    /**
+      @brief Equality comparator (exact, also for floating point values)
+
+      Floating point values can change slightly if they are written to a text file and read again.
+      Use a tolerance to compare such values.
+    */
     friend OPENMS_DLLAPI bool operator==(const DataValue&, const DataValue&);
 
     /// Smaller than comparator (for lists we use the size)

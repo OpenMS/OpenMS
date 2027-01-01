@@ -1016,6 +1016,10 @@ set_tests_properties("TOPP_FileFilter_23_out1" PROPERTIES DEPENDS "TOPP_FileFilt
 add_test("TOPP_FileFilter_24" ${TOPP_BIN_PATH}/FileFilter -test -in ${DATA_DIR_TOPP}/FileFilter_22_input.consensusXML -out ${TESTS_TEMP_DIR}/FileFilter_24.tmp.consensusXML -f_and_c:remove_meta DOESNOTEXIST lt "whatever")
 add_test("TOPP_FileFilter_24_out1" ${DIFF} -whitelist "id=" "href=" -in1 ${TESTS_TEMP_DIR}/FileFilter_24.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/FileFilter_24_output.consensusXML )
 set_tests_properties("TOPP_FileFilter_24_out1" PROPERTIES DEPENDS "TOPP_FileFilter_24")
+# a floating point value given by the user can be rounded (the value in the file is 7.11004114151001)
+add_test("TOPP_FileFilter_metavalue_rounded" ${TOPP_BIN_PATH}/FileFilter -test -in ${DATA_DIR_TOPP}/AccurateMassSearch_2_input.featureXML -out ${TESTS_TEMP_DIR}/FileFilter_metavalue_rounded.tmp.featureXML -f_and_c:remove_meta FWHM eq 7.110041)
+add_test("TOPP_FileFilter_metavalue_rounded_out1" ${DIFF} -whitelist "id=" "href=" -in1 ${TESTS_TEMP_DIR}/FileFilter_metavalue_rounded.tmp.featureXML -in2 ${DATA_DIR_TOPP}/FileFilter_metavalue_rounded_output.featureXML )
+set_tests_properties("TOPP_FileFilter_metavalue_rounded_out1" PROPERTIES DEPENDS "TOPP_FileFilter_metavalue_rounded")
 
 add_test("TOPP_FileFilter_25" ${TOPP_BIN_PATH}/FileFilter -test -in ${DATA_DIR_TOPP}/FileFilter_25_input.mzML.gz -id:blacklist ${DATA_DIR_TOPP}/FileFilter_25_input.idXML -out ${TESTS_TEMP_DIR}/FileFilter_25.tmp.mzML -id:mz 0.05 -id:rt 1 -id:blacklist_imperfect)
 add_test("TOPP_FileFilter_25_out1" ${DIFF} -whitelist "id=" "href=" -in1 ${TESTS_TEMP_DIR}/FileFilter_25.tmp.mzML -in2 ${DATA_DIR_TOPP}/FileFilter_25_output.mzML )
