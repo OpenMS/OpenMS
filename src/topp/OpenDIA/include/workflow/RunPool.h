@@ -46,8 +46,9 @@ namespace OpenMS::OpenDIA
 
     Automatic number of runs at the same time (parallel_runs = 0):
     - Cores: the cores the process may use (SysInfo::getAvailablePhysicalCores(), the job's affinity and cgroup
-      quota), at most @p threads, divided by THREADS_PER_RUN.
-    - Memory: the largest run (by input size) runs first and alone. The pool measures the peak memory of the process
+      quota), at most @p threads, divided by THREADS_PER_RUN. If this gives one run, the runs go one at a time in
+      input order and the memory is not measured.
+    - Memory: otherwise, the largest run (by input size) runs first and alone. The pool measures the peak memory of the process
       above the memory before that run (its transient peak) and the memory that the run keeps after it ends (its
       result for the cross-run reports). The other runs then share the memory that is still available
       (SysInfo::getAvailableMemory(), or memory_limit_gb): the kept memory of every remaining run is set aside first,

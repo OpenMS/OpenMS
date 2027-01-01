@@ -447,7 +447,7 @@ namespace TEST = OpenMS::Internal::ClassTest;
  registration needed.
 
  Schema validation of temporary files is explicit: tests that write XML call
- #VALIDATE_TMP_FILES (or #VALIDATE_FILE) from
+ @c VALIDATE_TMP_FILES (or @c VALIDATE_FILE) from
  <code>OpenMS/TestFileValidation.h</code> in the openms class-test project —
  it needs the FORMAT layer and therefore deliberately does not live in the
  framework.

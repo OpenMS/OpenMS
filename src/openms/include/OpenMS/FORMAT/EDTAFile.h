@@ -45,6 +45,8 @@ namespace OpenMS
     First quadruplet is the consensus. All following quadruplets describe the sub-features.
     This variant is discerned from variant #2 by the name of the fifth column, which is required to be RT1 (or rt1).
     All other column names for sub-features are faithfully ignored.
+    Sub-feature quadruplet n (n = 1, 2, ...) belongs to map index n - 1. A quadruplet whose RT or MZ is NA is skipped,
+    e.g. for a map without a sub-feature.
 
     Example:
     @code
@@ -88,7 +90,9 @@ public:
     /**
       @brief Stores a ConsensusMap as an enhanced DTA file.
 
-      NOT IMPLEMENTED
+      Creates the columns RT, m/z, intensity and charge of the consensus feature, followed by the same four columns for
+      each sub-feature. A sub-feature is written to the columns of its map index, as load() expects; the columns of maps
+      without a sub-feature are filled with NA. Meta values are not stored.
 
               @exception Exception::UnableToCreateFile is thrown if the file could not be created
     */

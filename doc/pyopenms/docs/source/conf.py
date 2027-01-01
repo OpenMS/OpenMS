@@ -53,6 +53,8 @@ nitpick_ignore_regex = [
         "py:class",
         r"(collections\.abc|typing|enum|os|pathlib|ctypes|numpy|pandas|pyarrow|matplotlib)\..*",
     ),
+    # private iterator types returned by the imaging experiments' iter_spectra(), not documented on purpose
+    ("py:class", r"pyopenms\._(OnDisc)?MSImagingSpectraIter"),
 ]
 
 autosummary_generate = True

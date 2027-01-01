@@ -84,7 +84,9 @@ namespace
         winners at q <= 0.2 are the claimants of the claim competition. The survey uses the spectrum cache of the run.</li>
     <li><b>Search candidate peaks.</b> The calibrated library is searched in the DIA data. Native-scan chromatograms
         are used to find candidate peaks, retaining the strongest candidate windows for each precursor and its decoy.
-        Candidate selection is performed using the calibrated m/z and mobility coordinates and the refined RT. This is
+        Candidate selection is performed using the calibrated m/z and mobility coordinates and the refined RT. With the
+        default @p -extraction:max_peaks (0), each precursor then keeps at most its 16 best windows by a pre-score that
+        is fitted per run and pass on the claimants of the claim competition; without a valid fit, all windows are kept. This is
         the only full search of the run before the cross-run pass.</li>
     <li><b>Collect scoring evidence.</b> A second spectrum pass extracts fragment traces, apex b/y-ion evidence,
         fragment-grid evidence, precursor evidence and shared-signal interference features for each candidate window.</li>
@@ -102,7 +104,10 @@ namespace
         @p -calibration:no_cross_run_rt to skip this pass.</li>
     <li><b>Infer peptides and proteins.</b> Precursor winners are mapped to modified peptide sequences and supplied
         proteins. Peptide and protein-group statistics are calculated in run-specific, experiment-wide and global
-        contexts, subject to their configured q-value thresholds.</li>
+        contexts, subject to their configured q-value thresholds. A peptide shared between protein groups counts for
+        only one of them (razor assignment). The protein score is the sum of the positive log-odds
+        log10((1 - PEP) / PEP) of the group's peptides; a group without a peptide of run PEP below 0.5 has its largest
+        peptide log-odds.</li>
   </ol>
 
   Across runs, a precursor's global q-value is based on its best run score. Target and decoy classes remain separate
@@ -132,8 +137,9 @@ namespace
   table. The long `precursors` report has one row per run winner of a precursor. Each run has a `<run>.calibration.parquet` sidecar.
   With @p -ipf:enable, the `peptidoforms` and `peptidoform_matrix` reports are written as well. `failed_runs.tsv` has one
   line per run that was skipped (only the header when every run was analysed).
-  With cross-run RT enabled, temporary feature matrices use an `opendia_feature_spill/` subdirectory under
-  @p -extraction:spectrum_cache_dir or @p -out_dir. Allow about one matrix size per run in free disk space.
+  With cross-run RT enabled, temporary feature matrices and candidate windows use an `opendia_feature_spill/`
+  subdirectory under @p -extraction:spectrum_cache_dir or @p -out_dir. Allow about 1.5 feature matrix sizes per run in
+  free disk space.
   The QPX Parquet views preserve final-scored candidate features, scores, q-values, quantities and provenance. Windows
   that the final scorer did not keep are omitted from the canonical feature view but remain in the linked diagnostic
   candidate views. The high-level reports apply @p -report:q, @p -report:peptide_q and @p -report:protein_q, while the
@@ -240,8 +246,9 @@ protected:
     registerIntOption_("parallel_runs", "<n>", 0,
                        "Runs analysed at the same time, each with an equal share of -threads. 0: automatic. The automatic "
                        "number uses the cores of the job (at most -threads, about " + std::to_string(OpenDIA::RunPool::THREADS_PER_RUN) +
-                       " threads per run) and its memory: the largest run runs first and alone, and its measured peak sets how "
-                       "many runs fit in the available memory (see -memory_limit). The spectrum cache needs room for one cache per concurrent run. "
+                       " threads per run) and its memory. If the cores allow only one run at a time, the runs go in input order. "
+                       "Otherwise the largest run runs first and alone, and its measured peak sets how many runs fit in the "
+                       "available memory (see -memory_limit). The spectrum cache needs room for one cache per concurrent run. "
                        "The results do not depend on this number.", false);
     setMinInt_("parallel_runs", 0);
     registerDoubleOption_("memory_limit", "<GB>", 0.0,
@@ -341,7 +348,8 @@ protected:
     registerStringOption_("extraction:spectrum_cache_dir", "<dir>", "", "Advanced: parent directory of the temporary spectrum cache (default: out_dir); "
                           "a fast local disk is best. The cache is removed after each run, unless a later stage reads the same run again "
                           "(FASTA survey to run stage, first pass to cross-run pass) and the disk has room to keep it. Cross-run feature "
-                          "matrices also use an opendia_feature_spill subdirectory and need about one matrix size per run in free disk space", false, true);
+                          "matrices and candidate windows also use an opendia_feature_spill subdirectory and need about 1.5 matrix sizes per "
+                          "run in free disk space", false, true);
     registerIntOption_("extraction:groups", "<n>", 0, "Advanced: with the spectrum cache, extract features in this many precursor m/z groups, "
                        "each replaying only the spectra that can isolate its precursors (outputs are identical; fewer windows are held at "
                        "once). 0 = auto (4 per group in flight, see extraction:parallel)", false, true);
