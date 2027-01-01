@@ -3540,11 +3540,7 @@ namespace OpenMS
         return;
       }
 
-      /// Bucket size chosen to approximate MSFragger's fixed ~0.02 Da fragment-bin density:
-      /// in the dense 500-1500 Da region a typical tryptic/immunopeptidomics index holds
-      /// ~4-8k fragments per 0.02 Da window, so a bucket covers roughly one query tolerance
-      /// window instead of the much wider sqrt(N) span.
-      bucketsize_ = 4096;
+      bucketsize_ = computeBucketSize_(fi_fragments_.size());
       OPENMS_LOG_INFO << "Creating DB with bucket_size " << bucketsize_ << endl;
 
       if (is_peptide_mass_mode_ && packed_entries_)
@@ -3942,7 +3938,7 @@ namespace OpenMS
         // peptide range, so a value-range counting sort is not applicable; instead we do a few
         // 8-bit passes — only as many bytes as the largest index in the bucket needs (3 for a
         // ~2M-peptide database). Stable, branch-free, and ~3-4x faster than std::sort on these
-        // dense 4096-element buckets. (Replaces the per-bucket std::sort.)
+        // dense buckets. (Replaces the per-bucket std::sort.)
         vector<Fragment>& scratch = radix_scratch[tid];
         scratch.resize(n);
 
@@ -3972,13 +3968,29 @@ namespace OpenMS
       }
   }
 
+  size_t FragmentIndex::computeBucketSize_(size_t num_fragments) const
+  {
+    // Larger buckets slow down searches with a wide precursor window (measured at +-20 to +-500 Da).
+    // The peptide-mass mode uses the buckets only to start its binary searches.
+    constexpr size_t min_size = 4096;
+    if (isOpenSearchMode_() || is_peptide_mass_mode_) return min_size;
+
+    // A peak visits every bucket its tolerance window reaches, and a visit reads the candidates' fragments
+    // of all m/z in the bucket: small buckets cost visits, large ones reads. Closed searches of 37 million
+    // to 17 billion fragments were fastest with about 5,000 to 33,000 buckets at 20 ppm and 2,500 at 0.5 Da.
+    const double tolerance = fragment_mz_tolerance_ / (fragment_mz_tolerance_unit_ppm_ ? 20.0 : 0.012); // 20 ppm at m/z 600
+    const double num_buckets = std::max(1.0, 16384 / std::sqrt(tolerance));
+    const double size = std::max<double>(min_size, num_fragments / num_buckets);
+    return size_t(1) << std::lround(std::log2(size)); // nearest power of two
+  }
+
   void FragmentIndex::buildSkipTables_()
   {
     // Sample the peptide_idx_ of every SKIP_STRIDE_-th fragment of each (peptide-sorted) bucket
     // and of its last fragment: sample k is the fragment at min(k * SKIP_STRIDE_, size - 1).
-    // queryPeaks() finds the start of the candidate ranges in these few cache-resident entries
-    // instead of binary-searching the 32 kB bucket itself. Costs 4 bytes per SKIP_STRIDE_
-    // fragments (< 1% of the index).
+    // queryPeaks() finds the start of the candidate ranges in these few entries instead of
+    // binary-searching the bucket itself. Costs 4 bytes per SKIP_STRIDE_ fragments (< 1% of the
+    // index).
     skip_per_bucket_ = (bucketsize_ + SKIP_STRIDE_ - 1) / SKIP_STRIDE_ + 1;
     auto sample = [this](const std::vector<Fragment>& fragments, std::vector<UInt32>& skip)
     {
@@ -4414,13 +4426,12 @@ namespace OpenMS
             const Fragment* slice_begin = fragments.data() + (j*bucketsize_);
             const Fragment* slice_end = fragments.data() + std::min((j+1) * bucketsize_, fragments.size());
 
-            // Where the candidate ranges start in the bucket is looked up in its skip table (a
-            // few cache-resident entries) instead of by a binary search over the 32 kB bucket.
+            // Where the candidate ranges start in the bucket is looked up in its skip table
+            // instead of by a binary search over the bucket.
             // The samples only steer: skipped buckets hold no fragment of a candidate, and scan
             // corrects the guess to the exact lower bound.
             const UInt32* samples = skip.data() + j * skip_per_bucket_;
-            UInt32 num_below = 0;
-            for (size_t k = 0; k < skip_per_bucket_; ++k) num_below += (samples[k] < lo);
+            const size_t num_below = std::lower_bound(samples, samples + skip_per_bucket_, lo) - samples;
             if (num_below == skip_per_bucket_) continue;   // last fragment of the bucket < lo
             const Fragment* guess = slice_begin;
             if (num_below == 0)
