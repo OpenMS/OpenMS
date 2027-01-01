@@ -162,49 +162,9 @@ namespace OpenMS
                                                                bool precursor_mass_tolerance_unit_ppm,
                                                                const std::string& output_file) const
   {
-    std::map<double, std::string, FuzzyDoubleComparator> mass_to_modification(FuzzyDoubleComparator(1e-9));
+    const auto mass_to_modification = buildModificationMassLookup_();
     std::map<std::string, ModificationPattern> modifications;
     std::map<double, std::string> histogram_found;
-
-    // Load modifications from the database
-    std::vector<std::string> modification_names;
-    const ModificationsDB* mod_db = ModificationsDB::getInstance();
-    mod_db->getAllSearchModifications(modification_names);
-
-    // Several entries in modification_names can be the same modification under different
-    // specificities (e.g. one per residue site), repeating the same full name and mass; collect
-    // the distinct names per mass first, so a repeat does not look like a second, different
-    // modification at that mass.
-    std::map<double, std::vector<std::string>, FuzzyDoubleComparator> mass_to_names(FuzzyDoubleComparator(1e-9));
-    for (const std::string& mod_name : modification_names)
-    {
-      const ResidueModification* residue = mod_db->getModification(mod_name);
-      std::string full_name = residue->getFullName();
-      double diff_mono_mass = residue->getDiffMonoMass();
-
-      if (!full_name.contains("substitution"))
-      {
-        std::vector<std::string>& names = mass_to_names[diff_mono_mass];
-        if (std::find(names.begin(), names.end(), full_name) == names.end())
-        {
-          names.push_back(full_name);
-        }
-      }
-    }
-    // Two distinct modifications at (effectively) the same mass, e.g. Phospho and the custom
-    // PhosphoDecoy entry (both 79.966331 Da), must both be named instead of one silently
-    // overwriting the other: join them with "//", the same convention joinedNames_() already
-    // uses below for distinct masses that are equally close to a cluster.
-    for (const auto& [mass, names] : mass_to_names)
-    {
-      std::string joined;
-      for (const std::string& name : names)
-      {
-        if (!joined.empty()) joined += "//";
-        joined += name;
-      }
-      mass_to_modification[mass] = joined;
-    }
 
     // Names of the single modifications, in the order in which they are combined below
     std::vector<std::string> single_mod_names;
@@ -1000,7 +960,7 @@ namespace OpenMS
   std::map<double, std::string, OpenSearchModificationAnalysis::FuzzyDoubleComparator>
   OpenSearchModificationAnalysis::buildModificationMassLookup_() const
   {
-    std::map<double, std::string, FuzzyDoubleComparator> mass_to_mod; // uses default epsilon (1e-9)
+    std::map<double, std::map<Int, std::string>, FuzzyDoubleComparator> mass_to_names; // the names by record id
 
     std::vector<std::string> modification_names;
     const ModificationsDB* mod_db = ModificationsDB::getInstance();
@@ -1015,7 +975,25 @@ namespace OpenMS
       // Skip substitutions
       if (!full_name.contains("substitution"))
       {
-        mass_to_mod[diff_mono_mass] = full_name;
+        mass_to_names[diff_mono_mass].emplace(residue->getUniModRecordId(), full_name);
+      }
+    }
+
+    constexpr Int first_custom_record_id = 99900; // see custom_mods.xml
+    std::map<double, std::string, FuzzyDoubleComparator> mass_to_mod; // uses default epsilon (1e-9)
+    for (const auto& [mass, names] : mass_to_names)
+    {
+      std::string& joined = mass_to_mod[mass];
+      for (const auto& [record_id, name] : names)
+      {
+        if (joined.empty())
+        {
+          joined = name;
+        }
+        else if (record_id < first_custom_record_id)
+        {
+          joined += "//" + name;
+        }
       }
     }
 
@@ -1024,27 +1002,14 @@ namespace OpenMS
 
   std::string OpenSearchModificationAnalysis::getTargetResidues_(const std::string& mod_name) const
   {
-    // Split compound names (e.g. "Oxidation//Deamidated" or "Oxidation+1Da") and resolve each part
+    // Strip the isotope suffix ("Oxidation+1Da"), split compound names ("Oxidation//Deamidated") and resolve each part
+    std::string base_name = mod_name;
+    while (StringUtils::hasSuffix(base_name, "+1Da"))
+    {
+      base_name.resize(base_name.size() - 4);
+    }
     std::vector<std::string> parts;
-    if (mod_name.contains("//"))
-    {
-      StringUtils::split(mod_name, "//", parts);
-    }
-    else
-    {
-      // Strip isotope suffixes like "+1Da", "+2Da" etc.
-      std::string base_name = mod_name;
-      auto pos = mod_name.find("+");
-      if (pos != std::string::npos && pos > 0)
-      {
-        std::string suffix = StringUtils::substr(mod_name, pos);
-        if (StringUtils::hasSuffix(suffix, "Da"))
-        {
-          base_name = StringUtils::substr(mod_name, 0, pos);
-        }
-      }
-      parts.push_back(base_name);
-    }
+    StringUtils::split(base_name, "//", parts);
 
     std::vector<std::string> residues;
     const ModificationsDB* mod_db = ModificationsDB::getInstance();
