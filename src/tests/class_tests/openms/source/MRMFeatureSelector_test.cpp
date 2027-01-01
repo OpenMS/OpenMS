@@ -184,6 +184,11 @@ START_SECTION([EXTRA] selection of components instead of component groups)
   TEST_EQUAL(selected[1].getSubordinates()[0].getUniqueId(), 1011)
   TEST_EQUAL(selected[2].getSubordinates().size(), 1)
   TEST_EQUAL(selected[2].getSubordinates()[0].getUniqueId(), 1030)
+
+  // no components at all
+  for (Feature& feature : feature_map) feature.setSubordinates({});
+  MRMFeatureSelectorScore().selectMRMFeature(feature_map, selected, parameters);
+  TEST_TRUE(selected.empty())
 }
 END_SECTION
 
