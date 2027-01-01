@@ -133,6 +133,60 @@ START_SECTION(constructTargTransList_())
 }
 END_SECTION
 
+START_SECTION([EXTRA] selection of components instead of component groups)
+{
+  // three components with two candidates each; the unique ids of features and subordinates differ
+  FeatureMap feature_map;
+  for (Size i = 0; i < 4; ++i)
+  {
+    Feature feature;
+    feature.setUniqueId(100 + i);
+    feature.setMetaValue("PeptideRef", i < 2 ? "group 1" : "group 2");
+    feature.setMetaValue("assay_rt", i < 2 ? 1.0 : 2.0);
+    vector<Feature> subordinates;
+    for (Size j = 0; j < (i < 2 ? 2 : 1); ++j)
+    {
+      Feature subordinate;
+      subordinate.setUniqueId(1000 + 10 * i + j);
+      subordinate.setMetaValue("native_id", (i < 2 ? "group 1.T" : "group 2.T") + StringUtils::toStr(j));
+      // the first component is best in the first feature, all others in the second feature of the group
+      const bool is_best = (i < 2 && j == 0) ? (i == 0) : (i % 2 == 1);
+      subordinate.setMetaValue("cost", is_best ? 1.0 : 10.0);
+      subordinates.push_back(subordinate);
+    }
+    feature.setSubordinates(subordinates);
+    feature_map.push_back(feature);
+  }
+
+  vector<pair<double, std::string>> time_to_name;
+  map<std::string, vector<Feature>> feature_name_map;
+  MRMFeatureSelector_test().constructTargTransList_(feature_map, time_to_name, feature_name_map, false);
+  TEST_EQUAL(time_to_name.size(), 3)
+  TEST_EQUAL(feature_name_map.size(), 3)
+  TEST_STRING_EQUAL(time_to_name[0].second, "group1.T0")
+  TEST_STRING_EQUAL(time_to_name[1].second, "group1.T1")
+  TEST_STRING_EQUAL(time_to_name[2].second, "group2.T0")
+  TEST_EQUAL(feature_name_map["group1.T0"].size(), 2)
+
+  MRMFeatureSelector::SelectorParameters parameters;
+  parameters.select_transition_group = false;
+  parameters.segment_window_length = -1;
+  parameters.segment_step_length = -1;
+  parameters.variable_type = MRMFeatureSelector::VariableType::INTEGER;
+  parameters.score_weights = {{"cost", MRMFeatureSelector::LambdaScore::LINEAR}};
+  FeatureMap selected;
+  MRMFeatureSelectorScore().selectMRMFeature(feature_map, selected, parameters);
+  // the best candidate of each component
+  ABORT_IF(selected.size() != 3)
+  TEST_EQUAL(selected[0].getSubordinates().size(), 1)
+  TEST_EQUAL(selected[0].getSubordinates()[0].getUniqueId(), 1000)
+  TEST_EQUAL(selected[1].getSubordinates().size(), 1)
+  TEST_EQUAL(selected[1].getSubordinates()[0].getUniqueId(), 1011)
+  TEST_EQUAL(selected[2].getSubordinates().size(), 1)
+  TEST_EQUAL(selected[2].getSubordinates()[0].getUniqueId(), 1030)
+}
+END_SECTION
+
 START_SECTION(weightScore_())
 {
   MRMFeatureSelector_test selector;
