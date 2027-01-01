@@ -39,6 +39,7 @@
 #include <exception>
 #include <future>
 #include <map>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <unordered_map>
@@ -806,7 +807,15 @@ namespace OpenMS::OpenDIA::Preparation
     {
       // The top count predicted fragments for every pair (same model and rule as the final library), in batches;
       // a pair whose member has none is dropped.
-      MS2Source model(settings, log);
+      // The prediction of chunk N + 1 and the progress line of chunk N can log at the same time. One lock keeps the
+      // lines apart (the log callback is not safe for concurrent use).
+      std::mutex log_mutex;
+      const Log chunk_log = [&log, &log_mutex](const std::string& line)
+      {
+        std::lock_guard<std::mutex> lock(log_mutex);
+        say(log, line);
+      };
+      MS2Source model(settings, chunk_log);
       constexpr std::size_t CHUNK = 50000;  // pairs
       std::vector<std::size_t> todo;
       for (std::size_t k = 0; k < candidates.pairs(); ++k)
@@ -855,7 +864,7 @@ namespace OpenMS::OpenDIA::Preparation
           }
           for (std::size_t m = 0; m < 2; ++m) add(2 * k + m, ions[m]);
         }
-        say(log, "FASTA survey library: predicted " + std::to_string(end) + "/" + std::to_string(todo.size()) + " pairs, seconds=" +
+        say(chunk_log, "FASTA survey library: predicted " + std::to_string(end) + "/" + std::to_string(todo.size()) + " pairs, seconds=" +
                  std::to_string(since(start)));
       }
     }
