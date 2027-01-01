@@ -187,6 +187,55 @@ START_SECTION([EXTRA] selection of components instead of component groups)
 }
 END_SECTION
 
+START_SECTION([EXTRA] locality_weight of MRMFeatureSelectorQMIP prefers near neighbors)
+{
+  // Ten components with an expected retention time (RT) of 0, 10, .., 90. The first or the last one has two candidates:
+  // the first fits to its direct neighbor, the second fits better to the two components after that, whose RTs are shifted by 6.
+  for (bool at_start : {true, false})
+  {
+    FeatureMap feature_map;
+    auto add_feature = [&feature_map](Size component, double rt, UInt64 id)
+    {
+      Feature feature;
+      feature.setUniqueId(id);
+      feature.setRT(rt);
+      feature.setMetaValue("PeptideRef", "component" + StringUtils::toStr(component));
+      feature.setMetaValue("assay_rt", 10.0 * component);
+      Feature subordinate;
+      subordinate.setMetaValue("native_id", "transition" + StringUtils::toStr(component));
+      feature.setSubordinates({subordinate});
+      feature_map.push_back(feature);
+    };
+    const double sign = at_start ? 1.0 : -1.0;
+    for (Size i = 0; i < 10; ++i)
+    {
+      const Size distance = at_start ? i : 9 - i;
+      add_feature(i, 10.0 * i + ((distance == 2 || distance == 3) ? sign * 6.0 : 0.0), 100 + i);
+    }
+    add_feature(at_start ? 0 : 9, at_start ? 5.0 : 85.0, 200);
+
+    MRMFeatureSelector::SelectorParameters parameters;
+    parameters.nn_threshold = 3;
+    parameters.segment_window_length = -1;
+    parameters.segment_step_length = -1;
+    parameters.variable_type = MRMFeatureSelector::VariableType::INTEGER;
+
+    for (bool locality_weight : {true, false})
+    {
+      parameters.locality_weight = locality_weight;
+      FeatureMap selected;
+      MRMFeatureSelectorQMIP().selectMRMFeature(feature_map, selected, parameters);
+      TEST_EQUAL(selected.size(), 10)
+      set<UInt64> ids;
+      for (const Feature& feature : selected) ids.insert(feature.getUniqueId());
+      // deviations of the candidates: 0, 6, 6 and 5, 1, 1 (sum: 12 and 7; weighted by 1, 1/2, 1/3: 5 and 5.83)
+      TEST_EQUAL(ids.contains(at_start ? 100 : 109), locality_weight)
+      TEST_EQUAL(ids.contains(200), !locality_weight)
+    }
+  }
+}
+END_SECTION
+
 START_SECTION(weightScore_())
 {
   MRMFeatureSelector_test selector;
