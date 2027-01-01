@@ -992,6 +992,7 @@ static void adopt_similar_meta_values_(MetaInfoInterface& target, const MetaInfo
     const DataValue& expected = reference.getMetaValue(key);
     const DataValue& value = target.getMetaValue(key);
     if (expected.valueType() == DataValue::DOUBLE_VALUE && value.valueType() == DataValue::DOUBLE_VALUE
+        && expected.getUnitType() == value.getUnitType() && expected.getUnit() == value.getUnit()
         && fabs(static_cast<double>(expected) - static_cast<double>(value)) < 1e-6)
     {
       target.setMetaValue(key, expected);
