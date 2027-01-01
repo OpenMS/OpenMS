@@ -1228,12 +1228,40 @@ set_tests_properties("TOPP_FileInfo_23_out1" PROPERTIES DEPENDS "TOPP_FileInfo_2
 add_test("TOPP_FileInfo_22" ${TOPP_BIN_PATH}/FileInfo -test -in ${DATA_DIR_TOPP}/FileInfo_22_input.idXML -no_progress -out ${TESTS_TEMP_DIR}/FileInfo_22.tmp.txt)
 add_test("TOPP_FileInfo_22_out1" ${DIFF} -whitelist "File name" -in1 ${TESTS_TEMP_DIR}/FileInfo_22.tmp.txt -in2 ${DATA_DIR_TOPP}/FileInfo_22_output.txt )
 set_tests_properties("TOPP_FileInfo_22_out1" PROPERTIES DEPENDS "TOPP_FileInfo_22")
-# failing input validation or loading must not truncate pre-existing -out / -out_tsv reports (issue #11393)
-add_test("TOPP_FileInfo_preserve_reports" ${CMAKE_COMMAND}
-  -DTOOL=${TOPP_BIN_PATH}/FileInfo
-  -DDATA_DIR=${DATA_DIR_TOPP}
-  -DWORK_DIR=${TESTS_TEMP_DIR}/FileInfo_preserve_reports
-  -P ${DATA_DIR_TOPP}/FileInfo_preserve_reports_test.cmake)
+# failing input lookup, type/flag checks, or loading must not truncate pre-existing -out / -out_tsv reports (issue #11393)
+add_test(NAME "TOPP_FileInfo_preserve_missing_prepare_txt" COMMAND ${CMAKE_COMMAND} -E copy "${DATA_DIR_TOPP}/FileInfo_1_output.txt" "${TESTS_TEMP_DIR}/FileInfo_preserve_missing.tmp.txt")
+set_tests_properties("TOPP_FileInfo_preserve_missing_prepare_txt" PROPERTIES FIXTURES_SETUP "FileInfo_preserve_missing_prep")
+add_test(NAME "TOPP_FileInfo_preserve_missing_prepare_tsv" COMMAND ${CMAKE_COMMAND} -E copy "${DATA_DIR_TOPP}/FileInfo_1_output.txt" "${TESTS_TEMP_DIR}/FileInfo_preserve_missing.tmp.tsv")
+set_tests_properties("TOPP_FileInfo_preserve_missing_prepare_tsv" PROPERTIES FIXTURES_SETUP "FileInfo_preserve_missing_prep")
+add_test("TOPP_FileInfo_preserve_missing" ${TOPP_BIN_PATH}/FileInfo -test -no_progress -in "${TESTS_TEMP_DIR}/FileInfo_missing_does_not_exist.mzML" -out "${TESTS_TEMP_DIR}/FileInfo_preserve_missing.tmp.txt" -out_tsv "${TESTS_TEMP_DIR}/FileInfo_preserve_missing.tmp.tsv")
+set_tests_properties("TOPP_FileInfo_preserve_missing" PROPERTIES WILL_FAIL 1 FIXTURES_REQUIRED "FileInfo_preserve_missing_prep" FIXTURES_SETUP "FileInfo_preserve_missing_run")
+add_test(NAME "TOPP_FileInfo_preserve_missing_check_txt" COMMAND ${CMAKE_COMMAND} -E compare_files "${TESTS_TEMP_DIR}/FileInfo_preserve_missing.tmp.txt" "${DATA_DIR_TOPP}/FileInfo_1_output.txt")
+set_tests_properties("TOPP_FileInfo_preserve_missing_check_txt" PROPERTIES FIXTURES_REQUIRED "FileInfo_preserve_missing_run")
+add_test(NAME "TOPP_FileInfo_preserve_missing_check_tsv" COMMAND ${CMAKE_COMMAND} -E compare_files "${TESTS_TEMP_DIR}/FileInfo_preserve_missing.tmp.tsv" "${DATA_DIR_TOPP}/FileInfo_1_output.txt")
+set_tests_properties("TOPP_FileInfo_preserve_missing_check_tsv" PROPERTIES FIXTURES_REQUIRED "FileInfo_preserve_missing_run")
+
+add_test(NAME "TOPP_FileInfo_preserve_unknown_prepare" COMMAND ${CMAKE_COMMAND} -E copy "${DATA_DIR_TOPP}/FileInfo_1_output.txt" "${TESTS_TEMP_DIR}/FileInfo_preserve_unknown.tmp.txt")
+set_tests_properties("TOPP_FileInfo_preserve_unknown_prepare" PROPERTIES FIXTURES_SETUP "FileInfo_preserve_unknown_prep")
+add_test("TOPP_FileInfo_preserve_unknown" ${TOPP_BIN_PATH}/FileInfo -test -no_progress -in "${DATA_DIR_TOPP}/FileInfo_1_output.txt" -out "${TESTS_TEMP_DIR}/FileInfo_preserve_unknown.tmp.txt")
+set_tests_properties("TOPP_FileInfo_preserve_unknown" PROPERTIES WILL_FAIL 1 FIXTURES_REQUIRED "FileInfo_preserve_unknown_prep" FIXTURES_SETUP "FileInfo_preserve_unknown_run")
+add_test(NAME "TOPP_FileInfo_preserve_unknown_check" COMMAND ${CMAKE_COMMAND} -E compare_files "${TESTS_TEMP_DIR}/FileInfo_preserve_unknown.tmp.txt" "${DATA_DIR_TOPP}/FileInfo_1_output.txt")
+set_tests_properties("TOPP_FileInfo_preserve_unknown_check" PROPERTIES FIXTURES_REQUIRED "FileInfo_preserve_unknown_run")
+
+add_test(NAME "TOPP_FileInfo_preserve_non_mzml_prepare" COMMAND ${CMAKE_COMMAND} -E copy "${DATA_DIR_TOPP}/FileInfo_1_output.txt" "${TESTS_TEMP_DIR}/FileInfo_preserve_non_mzml.tmp.tsv")
+set_tests_properties("TOPP_FileInfo_preserve_non_mzml_prepare" PROPERTIES FIXTURES_SETUP "FileInfo_preserve_non_mzml_prep")
+add_test("TOPP_FileInfo_preserve_non_mzml" ${TOPP_BIN_PATH}/FileInfo -test -no_progress -in "${DATA_DIR_TOPP}/FileInfo_10_input.idXML" -i -out_tsv "${TESTS_TEMP_DIR}/FileInfo_preserve_non_mzml.tmp.tsv")
+set_tests_properties("TOPP_FileInfo_preserve_non_mzml" PROPERTIES WILL_FAIL 1 FIXTURES_REQUIRED "FileInfo_preserve_non_mzml_prep" FIXTURES_SETUP "FileInfo_preserve_non_mzml_run")
+add_test(NAME "TOPP_FileInfo_preserve_non_mzml_check" COMMAND ${CMAKE_COMMAND} -E compare_files "${TESTS_TEMP_DIR}/FileInfo_preserve_non_mzml.tmp.tsv" "${DATA_DIR_TOPP}/FileInfo_1_output.txt")
+set_tests_properties("TOPP_FileInfo_preserve_non_mzml_check" PROPERTIES FIXTURES_REQUIRED "FileInfo_preserve_non_mzml_run")
+
+add_test(NAME "TOPP_FileInfo_preserve_corrupt_prepare_in" COMMAND ${CMAKE_COMMAND} -E copy "${DATA_DIR_TOPP}/FileInfo_1_output.txt" "${TESTS_TEMP_DIR}/FileInfo_preserve_corrupt.tmp.mzML")
+set_tests_properties("TOPP_FileInfo_preserve_corrupt_prepare_in" PROPERTIES FIXTURES_SETUP "FileInfo_preserve_corrupt_prep")
+add_test(NAME "TOPP_FileInfo_preserve_corrupt_prepare_out" COMMAND ${CMAKE_COMMAND} -E copy "${DATA_DIR_TOPP}/FileInfo_1_output.txt" "${TESTS_TEMP_DIR}/FileInfo_preserve_corrupt.tmp.txt")
+set_tests_properties("TOPP_FileInfo_preserve_corrupt_prepare_out" PROPERTIES FIXTURES_SETUP "FileInfo_preserve_corrupt_prep")
+add_test("TOPP_FileInfo_preserve_corrupt" ${TOPP_BIN_PATH}/FileInfo -test -no_progress -in "${TESTS_TEMP_DIR}/FileInfo_preserve_corrupt.tmp.mzML" -out "${TESTS_TEMP_DIR}/FileInfo_preserve_corrupt.tmp.txt")
+set_tests_properties("TOPP_FileInfo_preserve_corrupt" PROPERTIES WILL_FAIL 1 FIXTURES_REQUIRED "FileInfo_preserve_corrupt_prep" FIXTURES_SETUP "FileInfo_preserve_corrupt_run")
+add_test(NAME "TOPP_FileInfo_preserve_corrupt_check" COMMAND ${CMAKE_COMMAND} -E compare_files "${TESTS_TEMP_DIR}/FileInfo_preserve_corrupt.tmp.txt" "${DATA_DIR_TOPP}/FileInfo_1_output.txt")
+set_tests_properties("TOPP_FileInfo_preserve_corrupt_check" PROPERTIES FIXTURES_REQUIRED "FileInfo_preserve_corrupt_run")
 
 
 
