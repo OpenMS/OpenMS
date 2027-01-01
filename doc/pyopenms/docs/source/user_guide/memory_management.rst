@@ -42,9 +42,8 @@ by using
       if s.getNativeID().startswith("scan="):
           consumer.consumeSpectrum(s)
 
-  del consumer
+  consumer.finalize()
 
-Make sure you do not forget ``del consumer`` since otherwise the final part of
-the :term:`mzML` may not get written to disk (and the consumer is still waiting for new
-data).
-
+Call ``finalize()`` to write the final mzML tags and close the file. A write
+or close error raises an exception here rather than only being logged during
+destruction.

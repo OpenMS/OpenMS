@@ -830,6 +830,11 @@ if(UNIX)
     -DEXPECTED_CODE=5
     "-DEXPECTED_OUTPUT_REGEX=writing the file failed"
     -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+  add_test(NAME "TOPP_FileConverter_lowmemory_write_failure_mzXML" COMMAND ${CMAKE_COMMAND}
+    "-DCOMMAND=sh;-c;trap '' XFSZ && ulimit -f 8 && exec \"$0\" \"$@\";${TOPP_BIN_PATH}/FileConverter;-test;-in;${DATA_DIR_TOPP}/FileConverter_4_input.mzXML;-out;${TESTS_TEMP_DIR}/FileConverter_lowmemory_write_failure_mzXML.tmp.mzML;-process_lowmemory"
+    -DEXPECTED_CODE=5
+    "-DEXPECTED_OUTPUT_REGEX=writing the file failed"
+    -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
 endif()
 # Compressed Thermo .raw input that neither reader can read is rejected before a reader starts (#10645): gzip (by
 # TOPPBase, as FileTypes::supportsCompressedReading() allows ZIP only), and a ZIP archive with more than one .raw file

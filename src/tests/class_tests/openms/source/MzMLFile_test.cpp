@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/CONCEPT/ClassTest.h>
+#include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/DATASTRUCTURES/DataValue.h>
 #include <OpenMS/TestFileValidation.h>
 #include <OpenMS/test_config.h>
@@ -34,6 +35,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <locale>
+#include <sstream>
 #include <stdexcept>
 
 using namespace OpenMS;
@@ -1503,7 +1505,7 @@ START_SECTION([EXTRA] the streaming mzML writer refuses compressed file names)
 }
 END_SECTION
 
-START_SECTION([EXTRA] explicitly finishing a streaming mzML checks the result)
+START_SECTION([EXTRA] explicitly finalizing a streaming mzML checks the result)
 {
   std::string path;
   NEW_TMP_FILE(path);
@@ -1515,9 +1517,9 @@ START_SECTION([EXTRA] explicitly finishing a streaming mzML checks the result)
     s.setRT(1.0);
     s.push_back(Peak1D(111., 7.f));
     writer.consumeSpectrum(s);
-    writer.finish();
+    writer.finalize();
     const auto size = File::fileSize(path);
-    writer.finish();
+    writer.finalize();
     TEST_EQUAL(File::fileSize(path), size)
     OnDiscMSExperiment parsed;
     TEST_EQUAL(parsed.openFile(path), true)
@@ -1545,22 +1547,38 @@ START_SECTION([EXTRA] explicitly finishing a streaming mzML checks the result)
     writer.setExpectedSize(1, 0);
     writer.consumeSpectrum(s);
     writer.simulateWriteFailure();
-    TEST_EXCEPTION(Exception::UnableToCreateFile, writer.finish())
-    TEST_EXCEPTION(Exception::UnableToCreateFile, writer.finish())
+    TEST_EXCEPTION(Exception::UnableToCreateFile, writer.finalize())
+    TEST_EXCEPTION(Exception::UnableToCreateFile, writer.finalize())
   }
   // Do not schema-validate a deliberately incomplete file from this test.
   File::remove(failure);
+  // Without explicit finalization a write failure must be reported during destruction.
+  std::string implicit_failure;
+  NEW_TMP_FILE(implicit_failure);
+  std::ostringstream errors;
+  {
+    FailingWriter writer(implicit_failure);
+    MSSpectrum s;
+    s.setNativeID("scan=1");
+    writer.setExpectedSize(1, 0);
+    writer.consumeSpectrum(s);
+    writer.simulateWriteFailure();
+    OPENMS_LOG_ERROR.insert(errors);
+  }
+  OPENMS_LOG_ERROR.remove(errors);
+  TEST_EQUAL(errors.str().find("'" + implicit_failure + "' is incomplete") != std::string::npos, true)
+  File::remove(implicit_failure);
   // A regular file cannot be an output directory on any supported system.
   PlainMSDataWritingConsumer bad(path + "/child.mzML");
-  TEST_EXCEPTION(Exception::UnableToCreateFile, bad.finish())
-  TEST_EXCEPTION(Exception::UnableToCreateFile, bad.finish())
+  TEST_EXCEPTION(Exception::UnableToCreateFile, bad.finalize())
+  TEST_EXCEPTION(Exception::UnableToCreateFile, bad.finalize())
   // Existing users rely on an empty name for a consumer which writes nothing.
   NoopMSDataWritingConsumer noop("");
   MSSpectrum unused;
   MSDataWritingConsumer& sink = noop;
   sink.consumeSpectrum(unused);
-  sink.finish();
-  sink.finish();
+  sink.finalize();
+  sink.finalize();
 }
 END_SECTION
 

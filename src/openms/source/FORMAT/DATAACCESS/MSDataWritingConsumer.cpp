@@ -14,6 +14,7 @@
 #include <OpenMS/FORMAT/MzMLFile.h>
 #include <OpenMS/SYSTEM/PathUtils.h>
 
+#include <exception>
 #include <string>
 #include <utility>
 
@@ -41,20 +42,39 @@ namespace OpenMS
         "Remove the '" + filename.substr(filename.rfind('.')) + "' suffix, or compress the file afterwards.");
     }
 
-    validator_ = new Internal::MzMLValidator(this->mapping_, this->cv_);
+    validator_ = std::make_unique<Internal::MzMLValidator>(this->mapping_, this->cv_);
 
     // open file in binary mode to avoid any line ending conversions
     ofs_.open(to_path(filename), std::ios::out | std::ios::binary);
     ofs_.precision(writtenDigits(double()));
   }
 
-   MSDataWritingConsumer::~MSDataWritingConsumer()
+  MSDataWritingConsumer::~MSDataWritingConsumer()
   {
-    try { doCleanup_(); }
-    catch (...) { /* Best effort only. Explicit finish() reports finalization errors. */ }
+    if (!validator_) return; // An explicit finalize() has already reported the result.
+
+    const auto log_error = [this](const char* reason) noexcept
+    {
+      try
+      {
+        OPENMS_LOG_ERROR << "Error: the mzML file '" << file_ << "' is incomplete: " << reason << std::endl;
+      }
+      catch (...) {} // A failing log sink must not throw during destruction.
+    };
+    try
+    {
+      doCleanup_();
+      // An unused NoopMSDataWritingConsumer may have no output file at all.
+      if ((started_writing_ || settings_set_) && ofs_.fail())
+      {
+        log_error("writing the file failed (e.g. disk full or I/O error)");
+      }
+    }
+    catch (const std::exception& e) { log_error(e.what()); }
+    catch (...) { log_error("unknown exception during finalization"); }
   }
 
-   void MSDataWritingConsumer::finish()
+  void MSDataWritingConsumer::finalize()
   {
     try
     {
@@ -194,7 +214,7 @@ namespace OpenMS
 
    void MSDataWritingConsumer::doCleanup_()
   {
-    std::unique_ptr<Internal::MzMLValidator> validator(std::exchange(validator_, nullptr));
+    auto validator = std::move(validator_);
     if (!validator) return;
 
     //--------------------------------------------------------------------------------------------

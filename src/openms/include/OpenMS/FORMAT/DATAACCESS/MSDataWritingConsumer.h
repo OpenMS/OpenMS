@@ -43,7 +43,7 @@ namespace OpenMS
       consumer->consumeSpectrum(spec);
       consumer->consumeChromatogram(chrom);
       [...]
-      consumer->finish(); // report write or close errors before returning success
+      consumer->finalize(); // report write or close errors before returning success
       @endcode
 
       @note The first usage of consumeChromatogram or consumeSpectrum will start
@@ -155,6 +155,18 @@ namespace OpenMS
       */
       virtual Size getNrChromatogramsWritten();
 
+      /**
+        @brief Write the final mzML tags and close the output.
+
+        Call this before reporting success. Repeated calls do not write a second
+        footer, but still report an earlier failure. No further spectra or
+        chromatograms can be written. Without an explicit call the destructor
+        attempts cleanup and logs errors instead of throwing.
+
+        @throws Exception::UnableToCreateFile if the output stream reports a write or close error.
+      */
+      virtual void finalize();
+
     private:
 
       /// @name Data Processing using the template method pattern
@@ -175,22 +187,9 @@ namespace OpenMS
       //@}
 
       /**
-        @brief Cleanup function called by the destructor.
-
-        Will write the last tags to the file and close the file stream.
+        @brief Write the final tags and close the stream for finalize() or destructor cleanup.
       */
       virtual void doCleanup_();
-
-    public:
-      /**
-        @brief Write the final mzML tags and close the output.
-        Call explicitly when a successful return must mean that the stream reported no error.
-        It is safe to finish twice: successful finalization does not repeat the footer; an output
-        failure is reported again. Do not consume further spectra or chromatograms after finish().
-        Without an explicit call, the destructor still attempts cleanup but cannot report success.
-        @throws Exception::UnableToCreateFile when the output stream reports a write or close error.
-      */
-      virtual void finish();
 
     protected:
       /// Writes the count of the spectrumList tag and what follows it in the tag
@@ -222,8 +221,8 @@ namespace OpenMS
       /// Whether to add dataprocessing term to the data before writing
       bool add_dataprocessing_;
 
-      /// Validator that knows about CV terms
-      Internal::MzMLValidator * validator_;
+      /// Validator for CV terms. Null once finalization has begun.
+      std::unique_ptr<Internal::MzMLValidator> validator_;
 
       /// Experimental settings to use for the whole file
       ExperimentalSettings settings_;
@@ -266,7 +265,7 @@ namespace OpenMS
     public:
 
       explicit NoopMSDataWritingConsumer(std::string filename) : MSDataWritingConsumer(filename) {}
-      void finish() override {}
+      void finalize() override {}
       void setExperimentalSettings(const ExperimentalSettings& /* exp */) override {}
       void consumeSpectrum(SpectrumType & /* s */) override {}
       void consumeChromatogram(ChromatogramType & /* c */) override {}
