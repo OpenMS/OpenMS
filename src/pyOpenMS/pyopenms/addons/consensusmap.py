@@ -4,6 +4,32 @@ from collections import defaultdict as _defaultdict
 from . import addon, register_element_views, string_dtype
 
 
+def _concat_metadata_and_intensities(cmap):
+    """Concatenate metadata and intensities, matching features by position.
+
+    Unique ids cannot be used as the join key: they repeat when setUniqueIds()
+    was not called, for example after FeatureGroupingAlgorithmQT.group().
+    Positional concatenation also keeps overlapping column names.
+    """
+    import pandas as pd
+
+    metadata = cmap.get_metadata_df()
+    if cmap.getExperimentType() == "label-free":
+        rows_per_feature = [1] * len(metadata)
+    else:
+        filemeta = cmap.getColumnHeaders()
+        rows_per_feature = [
+            len({filemeta[fh.getMapIndex()].filename for fh in f.getFeatureList()})
+            for f in cmap.iter_consensus_feature_views()
+        ]
+    intensities = cmap.get_intensity_df()
+    intensities = intensities.set_axis(
+        np.repeat(np.arange(len(metadata)), rows_per_feature), axis=0
+    )
+    combined = pd.concat([metadata.reset_index(), intensities], axis=1)
+    return combined.set_index('id')
+
+
 @addon("ConsensusMap")
 def df_columns(self, columns='default'):
     """Returns a list of column names that to_df() would produce."""
@@ -127,7 +153,7 @@ def to_df(self, columns=None):
         raise ImportError("pandas is required for to_df(). Install with: pip install pandas")
 
     if columns is None:
-        return self.get_metadata_df().join(self.get_intensity_df())
+        return _concat_metadata_and_intensities(self)
 
     requested = set(columns)
     metadata_cols = {'sequence', 'charge', 'rt', 'mz', 'quality'}
@@ -147,7 +173,7 @@ def to_df(self, columns=None):
     need_intensity = len(requested & intensity_cols) > 0
 
     if need_metadata and need_intensity:
-        df = self.get_metadata_df().join(self.get_intensity_df())
+        df = _concat_metadata_and_intensities(self)
     elif need_metadata:
         df = self.get_metadata_df()
     elif need_intensity:

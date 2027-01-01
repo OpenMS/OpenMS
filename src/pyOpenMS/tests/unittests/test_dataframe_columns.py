@@ -1470,7 +1470,7 @@ class TestConsensusMapColumnSelection:
         assert 'quality' in cols
 
     @staticmethod
-    def _labeled_consensus_map():
+    def _labeled_consensus_map(unique_ids=(1, 2)):
         cmap = pyopenms.ConsensusMap()
         cmap.setExperimentType('labeled_MS2')
         headers = {}
@@ -1482,15 +1482,15 @@ class TestConsensusMapColumnSelection:
             header.label = label
             headers[i] = header
         cmap.setColumnHeaders(headers)
-        for n in range(2):
+        for n, unique_id in enumerate(unique_ids):
             cf = pyopenms.ConsensusFeature()
-            cf.setUniqueId(n + 1)
+            cf.setUniqueId(unique_id)
             cf.setRT(100.0 + n)
             cf.setMZ(500.0 + n)
             for i in range(4):
                 fh = pyopenms.FeatureHandle()
                 fh.setMapIndex(i)
-                fh.setIntensity(10.0 * (i + 1))
+                fh.setIntensity(10.0 * (i + 1) + n)
                 cf.insert(fh)
             cmap.push_back(cf)
         return cmap
@@ -1504,8 +1504,8 @@ class TestConsensusMapColumnSelection:
         assert list(df['rt']) == [100.0, 100.0, 101.0, 101.0]
         assert list(df['mz']) == [500.0, 500.0, 501.0, 501.0]
         assert list(df['file']) == ['f0.mzML', 'f1.mzML', 'f0.mzML', 'f1.mzML']
-        assert list(df['tmt126']) == [10.0, 30.0, 10.0, 30.0]
-        assert list(df['tmt127']) == [20.0, 40.0, 20.0, 40.0]
+        assert list(df['tmt126']) == [10.0, 30.0, 11.0, 31.0]
+        assert list(df['tmt127']) == [20.0, 40.0, 21.0, 41.0]
 
     def test_to_df_selected_columns_labeled_multiple_files(self):
         """to_df(columns=...) combines metadata and intensities for labelled data (#11374)."""
@@ -1514,7 +1514,33 @@ class TestConsensusMapColumnSelection:
         assert len(df) == 4
         assert list(df.columns) == ['rt', 'mz', 'tmt126', 'tmt127', 'file']
         assert list(df['rt']) == [100.0, 100.0, 101.0, 101.0]
-        assert list(df['tmt126']) == [10.0, 30.0, 10.0, 30.0]
+        assert list(df['tmt126']) == [10.0, 30.0, 11.0, 31.0]
+
+    @pytest.mark.parametrize('experiment_type, rows_per_feature',
+                             [('label-free', 1), ('labeled_MS2', 2)])
+    def test_to_df_repeated_unique_ids(self, experiment_type, rows_per_feature):
+        """to_df() matches features by position when ids repeat."""
+        cmap = self._labeled_consensus_map(unique_ids=(0, 0))
+        cmap.setExperimentType(experiment_type)
+
+        expected_rt = [rt for rt in (100.0, 101.0) for _ in range(rows_per_feature)]
+        intensity = 'f0.mzML' if experiment_type == 'label-free' else 'tmt126'
+        for df in (cmap.to_df(), cmap.to_df(columns=['rt', intensity])):
+            assert list(df['rt']) == expected_rt
+            assert list(df.index) == [0] * len(expected_rt)
+
+    def test_to_df_overlapping_column_names(self):
+        """to_df() keeps both columns when a channel label matches a metadata name."""
+        cmap = self._labeled_consensus_map()
+        headers = cmap.getColumnHeaders()
+        headers[0].label = 'rt'
+        headers[2].label = 'rt'
+        cmap.setColumnHeaders(headers)
+
+        df = cmap.to_df()
+        assert len(df) == 4
+        assert list(df.columns).count('rt') == 2
+        assert list(df.index) == [1, 1, 2, 2]
 
     def test_to_df_label_free_unchanged(self):
         """to_df() keeps one row per feature for label-free data."""
