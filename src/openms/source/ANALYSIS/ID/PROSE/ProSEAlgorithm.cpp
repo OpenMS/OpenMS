@@ -1250,6 +1250,7 @@ namespace OpenMS
       ctx.decoy_string = strategy.decoy_string;
       ctx.decoy_is_prefix = strategy.is_prefix;
       ctx.have_decoys = strategy.have_decoys;
+      ctx.decoys_lack_initial_met = decoys_lack_initial_met_;
       ctx.release_fragment_index_after_scoring = true; // single-use ctx (M1)
       startProgress(0, 1, "Building fragment index...");
       ctx.fragment_index.setParameters(fragmentIndexParameters_(electron_ions));
@@ -1282,6 +1283,7 @@ namespace OpenMS
     last_percolator_ = PercolatorRescoring{};
     pre_fdr_peptide_ids_ = PeptideIdentificationList();
     inference_only_peptide_ids_ = PeptideIdentificationList();
+    setNtermOptions_(ctx.decoys_lack_initial_met); // (the context may come from another object, or from before setParameters())
 
     // chimeric:enabled: find the precursors co-isolated with the selected one in the survey scans, which are not
     // searched themselves
@@ -2607,6 +2609,7 @@ namespace OpenMS
           ctx.decoy_string = strategy.decoy_string;
           ctx.decoy_is_prefix = strategy.is_prefix;
           ctx.have_decoys = strategy.have_decoys;
+          ctx.decoys_lack_initial_met = decoys_lack_initial_met_;
           startProgress(0, 1, "Building fragment index...");
           buildFragmentIndex_(ctx, fragmentIndexParameters_(electron_ions), searched_spectra);
           ctx.electron_ions = electron_ions;

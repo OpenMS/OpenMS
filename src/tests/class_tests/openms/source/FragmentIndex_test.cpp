@@ -25,18 +25,53 @@
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/KERNEL/Peak1D.h>
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <map>
+#include <new>
 #include <numeric>
 #include <random>
 #include <set>
 #include <tuple>
 #ifdef _OPENMP
   #include <omp.h>
+#endif
+
+#if defined(_OPENMP) && !defined(_WIN32)
+// Fault injection for the section on allocation failures: region_countdown n > 0 lets the n-th allocation from now on
+// that a thread makes inside an OpenMP region throw std::bad_alloc. Where the replacement does not receive the
+// allocations of libOpenMS, nothing fails and the section is skipped.
+namespace AllocFault
+{
+  std::atomic<long> region_countdown{0};
+}
+void* operator new(std::size_t size)
+{
+  if (AllocFault::region_countdown.load(std::memory_order_relaxed) > 0 && omp_in_parallel() && --AllocFault::region_countdown == 0) throw std::bad_alloc();
+  if (void* p = std::malloc(size == 0 ? 1 : size)) return p;
+  throw std::bad_alloc();
+}
+void* operator new[](std::size_t size) { return ::operator new(size); }
+// (nothrow, e.g. the buffer of std::stable_sort: from the same allocator as the delete below, which AddressSanitizer checks)
+void* operator new(std::size_t size, const std::nothrow_t&) noexcept
+{
+  try { return ::operator new(size); } catch (...) { return nullptr; }
+}
+void* operator new[](std::size_t size, const std::nothrow_t&) noexcept
+{
+  try { return ::operator new(size); } catch (...) { return nullptr; }
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+void operator delete(void* p, const std::nothrow_t&) noexcept { std::free(p); }
+void operator delete[](void* p, const std::nothrow_t&) noexcept { std::free(p); }
 #endif
 
 /*
@@ -4129,6 +4164,61 @@ START_SECTION(([EXTRA] peptidoform deduplication keeps the first entry of every 
   TEST_TRUE(span_repeats[1] > span_repeats[3])
   TEST_TRUE(span_repeats[3] > 0)
   TEST_EQUAL(span_repeats.back(), 0)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] build() - an allocation failure in an OpenMP region reaches the caller))
+{
+#if defined(_OPENMP) && !defined(_WIN32)
+  // An exception that leaves an OpenMP region ends the program: every allocation that build() makes inside one fails once
+  const vector<FASTAFile::FASTAEntry> db = {{"P0", "", "MSDEREKTHQPSANLDIKCMYKWTERNDSIQLHTAPKWEAGR"}, {"P1", "", "MSDEREKVLGFHQRMPNASTICYWDLKEGFVR"}};
+  const int threads = omp_get_max_threads();
+  omp_set_num_threads(2);
+  Size failed = 0;
+  // the general way; the repeated spans collapsed first; the comparison of rendered sequences (a modification that is
+  // fixed and variable); the peptide-mass mode
+  for (const string mode : {"default", "spans", "strings", "low_memory"})
+  {
+    FragmentIndex_test fi;
+    Param p = fi.getParameters();
+    p.setValue("peptide:min_size", 5);
+    p.setValue("peptide:deduplicate", "true");
+    p.setValue("modifications:fixed", vector<string>{});
+    p.setValue("modifications:variable", vector<string>{"Oxidation (M)"});
+    if (mode == "strings") p.setValue("modifications:fixed", vector<string>{"Oxidation (M)"});
+    if (mode == "low_memory")
+    {
+      p.setValue("peptide:enzyme_specificity", "none");
+      p.setValue("low_memory", "true");
+    }
+    fi.setParameters(p);
+    if (mode == "spans") fi.setSpanCollapseMinSubsets(0);
+    fi.build(db);
+    const Size peptides = fi.getPeptides().size();
+    TEST_TRUE(peptides > 0)
+    bool fired = true;
+    for (long n = 1; fired; ++n)
+    {
+      AllocFault::region_countdown = n;
+      bool thrown = false;
+      try
+      {
+        fi.build(db);
+      }
+      catch (const std::bad_alloc&)
+      {
+        thrown = true;
+      }
+      fired = AllocFault::region_countdown.exchange(0) <= 0;
+      failed += thrown;
+      if (!thrown && fi.getPeptides().size() != peptides) { TEST_EQUAL(fi.getPeptides().size(), peptides) } // (a buffer it can do without)
+    }
+  }
+  omp_set_num_threads(threads);
+  if (failed == 0) { STATUS("SKIPPED: the replacement of operator new does not receive the allocations of libOpenMS") }
+#else
+  STATUS("SKIPPED: needs OpenMP and a replacement of operator new that receives the allocations of libOpenMS")
+#endif
 }
 END_SECTION
 
