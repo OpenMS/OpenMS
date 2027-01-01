@@ -288,6 +288,9 @@ START_SECTION(([EXTRA] run() only searches an m/z window, but finds the same pai
         feature.setMZ(floor(random_value(400, max_mz) * 10) / 10);
         const double intensity = 1 + rng() % 1000;
         feature.setIntensity(round % 10 == 5 ? -intensity : intensity); // negative: the distance can become negative
+        // invalid m/z values: negative, or NaN (can only be a neighbor if m/z is not used)
+        if (round % 10 == 6 && j % 20 == 0) feature.setMZ(-feature.getMZ());
+        if (round % 10 == 7 && j % 20 == 0) feature.setMZ(numeric_limits<double>::quiet_NaN());
         feature.setCharge(rng() % 3);
         feature.setUniqueId(j);
         input[i].push_back(ConsensusFeature(i, feature));
@@ -301,6 +304,8 @@ START_SECTION(([EXTRA] run() only searches an m/z window, but finds the same pai
     param.setValue("distance_MZ:unit", (round % 3) ? "Da" : "ppm");
     param.setValue("distance_MZ:max_difference", (round % 3) ? 2.0 : 3000.0);
     param.setValue("distance_intensity:weight", (round % 5) ? 0.0 : 1.0);
+    if (round % 20 == 17) param.setValue("distance_MZ:exponent", 0.0);
+    if (round % 20 == 16) param.setValue("distance_MZ:exponent", 1.0);
     spf.setParameters(param);
     ConsensusMap result;
     spf.run(input, result);

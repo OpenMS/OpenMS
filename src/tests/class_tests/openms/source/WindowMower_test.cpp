@@ -94,6 +94,7 @@ START_SECTION([EXTRA] filterPeakSpectrumForTopNInJumpingWindow removes peaks wit
   spec.emplace_back(300.0, 2.0f);
   WindowMower().filterPeakSpectrumForTopNInJumpingWindow(spec);
   TEST_EQUAL(spec.size(), 1) // the last window is empty
+  ABORT_IF(spec.size() != 1)
   TEST_REAL_SIMILAR(spec[0].getMZ(), 200.0)
 }
 END_SECTION

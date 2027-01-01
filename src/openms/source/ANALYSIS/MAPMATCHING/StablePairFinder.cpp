@@ -69,8 +69,9 @@ namespace OpenMS
     {
     public:
       /// @param[in] params Parameters of FeatureDistance
+      /// @param[in] valid_mz Are all m/z values valid (not negative or NaN)? Otherwise, the window contains everything.
       /// @param[in] intensities_in_range Are all intensities between zero and the maximum intensity given to FeatureDistance?
-      DistanceWindow(const Param& params, const bool intensities_in_range)
+      DistanceWindow(const Param& params, const bool valid_mz, const bool intensities_in_range)
       {
         // a component with exponent zero is not used (see FeatureDistance)
         auto get_weight = [&params](const std::string& component)
@@ -87,7 +88,7 @@ namespace OpenMS
         ppm_ = params.getValue("distance_MZ:unit") == "ppm";
         relative_weight_ = weight_mz / total_weight;
         // for tiny exponents, the distance hardly depends on m/z
-        usable_ = (weight_mz > 0.0) && (exponent_ >= 0.01) && std::isfinite(total_weight);
+        usable_ = valid_mz && (weight_mz > 0.0) && (exponent_ >= 0.01) && std::isfinite(total_weight);
 
         // in a valid pair, no component can be larger than its weight
         max_valid_distance_ = 1.0 + 1e-6;
@@ -114,7 +115,7 @@ namespace OpenMS
       std::pair<double, double> get(const double mz, const double threshold, const bool is_left) const
       {
         const std::pair<double, double> everything(-FeatureDistance::infinity, FeatureDistance::infinity);
-        if (!usable_ || std::isnan(mz)) return everything;
+        if (!usable_) return everything;
 
         // maximum m/z difference, widened by more than the possible rounding error
         const double max_diff = max_difference_ * std::pow(threshold / relative_weight_, 1.0 / exponent_) * (1.0 + 1e-9);
@@ -223,6 +224,13 @@ namespace OpenMS
       }
     }
 
+    // The m/z window requires valid m/z values. Compare all elements if there are others (negative or NaN).
+    bool valid_mz = true;
+    for (const ConsensusMap& input_map : input_maps)
+    {
+      for (const ConsensusFeature& feature : input_map) valid_mz &= (feature.getMZ() >= 0.0);
+    }
+
     // for both maps: m/z and index of the elements, sorted by m/z
     vector<pair<double, UInt>> sorted_by_mz[2];
     bool intensities_in_range = true;
@@ -232,15 +240,12 @@ namespace OpenMS
       for (UInt index = 0; index < input_maps[input].size(); ++index)
       {
         const ConsensusFeature& feature = input_maps[input][index];
-        if (!std::isnan(feature.getMZ())) // the distance to these would be NaN, so they can't be neighbors
-        {
-          sorted_by_mz[input].emplace_back(feature.getMZ(), index);
-        }
+        sorted_by_mz[input].emplace_back(valid_mz ? feature.getMZ() : 0.0, index); // (NaN can't be sorted)
         intensities_in_range &= (feature.getIntensity() >= 0.0) && (feature.getIntensity() <= max_intensity);
       }
       std::sort(sorted_by_mz[input].begin(), sorted_by_mz[input].end());
     }
-    const DistanceWindow distance_window(distance_params, intensities_in_range);
+    const DistanceWindow distance_window(distance_params, valid_mz, intensities_in_range);
 
     // Find the nearest neighbors (in the other map) of element "index" in map "input".
     // The result is the same as for updating the neighbors with all elements of the other map (in order):
