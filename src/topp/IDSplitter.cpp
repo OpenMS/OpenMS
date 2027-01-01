@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/APPLICATIONS/TOPPBase.h>
+#include <OpenMS/CONCEPT/HashUtils.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 
 #include <OpenMS/FORMAT/FileHandler.h>
@@ -16,6 +17,9 @@
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 #include <OpenMS/METADATA/AnnotatedMSRun.h>
+
+#include <algorithm>
+#include <unordered_map>
 
 using namespace OpenMS;
 using namespace std;
@@ -54,26 +58,39 @@ public:
 
 protected:
 
+  /// Hash of some members of @p peptide that are equal if two peptide identifications are equal.
+  /// Meta values are not used (unlike in std::hash<PeptideIdentification>), since operator== allows for
+  /// a small difference between floating point values.
+  static Size hashPeptideID_(const PeptideIdentification& peptide)
+  {
+    Size seed = fnv1a_hash_string(peptide.getIdentifier());
+    // all NaNs are considered equal
+    hash_combine(seed, peptide.hasRT() ? hash_float(peptide.getRT()) : 0);
+    hash_combine(seed, peptide.hasMZ() ? hash_float(peptide.getMZ()) : 0);
+    for (const PeptideHit& hit : peptide.getHits())
+    {
+      hash_combine(seed, std::hash<AASequence>{}(hit.getSequence()));
+      hash_combine(seed, hash_float(hit.getScore()));
+      hash_combine(seed, hash_int(hit.getCharge()));
+    }
+    return seed;
+  }
+
+  /// Remove duplicates, keeping the first occurrence of each peptide identification (in the original order)
   void removeDuplicates_(PeptideIdentificationList & peptides)
   {
-    // there is no "PeptideIdentification::operator<", so we can't use a set
-    // or sort + unique to filter out duplicates...
-    // just use the naive O(n²) algorithm
     PeptideIdentificationList unique;
-    for (PeptideIdentificationList::iterator in_it = peptides.begin();
-         in_it != peptides.end(); ++in_it)
+    unordered_map<Size, vector<Size>> hash_to_index; // indices in 'unique'
+    for (PeptideIdentification& peptide : peptides)
     {
-      bool duplicate = false;
-      for (PeptideIdentificationList::iterator out_it = unique.begin();
-           out_it != unique.end(); ++out_it)
+      vector<Size>& candidates = hash_to_index[hashPeptideID_(peptide)];
+      const bool duplicate = any_of(candidates.begin(), candidates.end(),
+                                    [&](Size index) { return peptide == unique[index]; });
+      if (!duplicate)
       {
-        if (*in_it == *out_it)
-        {
-          duplicate = true;
-          break;
-        }
+        candidates.push_back(unique.size());
+        unique.push_back(std::move(peptide));
       }
-      if (!duplicate) unique.push_back(*in_it);
     }
     peptides.swap(unique);
   }
