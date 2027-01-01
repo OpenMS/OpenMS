@@ -187,7 +187,16 @@ START_SECTION([EXTRA] store/load: modified peptides keep residue and terminal mo
     "PEPTM(Oxidation)IDEK",
     "PEPTIDEK.(Amidated)",
     "M(Oxidation)PEPTIDEK",
-    "PEPTIDEC(Carbamidomethyl)"
+    "PEPTIDEC(Carbamidomethyl)",
+    // the modification could be mistaken for a terminal one
+    "C(Carbamidomethyl)PEPTIDEK",
+    "PEPTIDEM(Oxidation)",
+    // terminal and residue modification at the same position
+    ".(Acetyl)C(Carbamidomethyl)PEPTIDEK",
+    ".(TMT6plex)K(TMT6plex)PEPTIDEK(TMT6plex)",
+    "PEPTIDEM(Oxidation).(Amidated)",
+    // the first residue is also the last one
+    "K.(Amidated)"
   };
 
   AnnotatedMSRun run;
