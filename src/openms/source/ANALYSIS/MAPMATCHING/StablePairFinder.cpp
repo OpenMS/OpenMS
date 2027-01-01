@@ -90,7 +90,12 @@ namespace OpenMS
         usable_ = (weight_mz > 0.0) && (exponent_ >= 0.01) && std::isfinite(total_weight);
 
         // in a valid pair, no component can be larger than its weight
-        max_valid_distance_ = (weight_intensity > 0.0 && !intensities_in_range) ? FeatureDistance::infinity : 1.0 + 1e-6;
+        max_valid_distance_ = 1.0 + 1e-6;
+        if (weight_intensity > 0.0 && !intensities_in_range) // the component for the intensity can be negative or larger than its weight
+        {
+          usable_ = false;
+          max_valid_distance_ = FeatureDistance::infinity;
+        }
       }
 
       /// Upper limit for the distance of all pairs that fulfill the distance constraints

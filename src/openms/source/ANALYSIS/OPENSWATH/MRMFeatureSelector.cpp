@@ -283,6 +283,10 @@ namespace OpenMS
     std::vector<std::pair<double, std::string>> time_to_name;
     std::map<std::string, std::vector<Feature>> feature_name_map;
     constructTargTransList_(features, time_to_name, feature_name_map, parameters.select_transition_group);
+    if (time_to_name.empty()) // no components
+    {
+      return;
+    }
 
     sort(time_to_name.begin(), time_to_name.end());
     Int window_length = parameters.segment_window_length;

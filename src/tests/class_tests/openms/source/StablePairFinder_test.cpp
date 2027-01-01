@@ -286,7 +286,8 @@ START_SECTION(([EXTRA] run() only searches an m/z window, but finds the same pai
         Feature feature;
         feature.setRT(floor(random_value(0, max_rt))); // rounded to get ties
         feature.setMZ(floor(random_value(400, max_mz) * 10) / 10);
-        feature.setIntensity(1 + rng() % 1000);
+        const double intensity = 1 + rng() % 1000;
+        feature.setIntensity(round % 10 == 5 ? -intensity : intensity); // negative: the distance can become negative
         feature.setCharge(rng() % 3);
         feature.setUniqueId(j);
         input[i].push_back(ConsensusFeature(i, feature));
@@ -335,7 +336,7 @@ START_SECTION(([EXTRA] run() only searches an m/z window, but finds the same pai
       if (feature.size() != 2) continue;
       ++n_found;
       const auto it = expected.find({feature.begin()->getUniqueId(), feature.rbegin()->getUniqueId()});
-      all_correct = all_correct && it != expected.end() && fabs(it->second - feature.getQuality()) < 1e-6;
+      all_correct = all_correct && it != expected.end() && fabs(it->second - feature.getQuality()) < 1e-6 * max(1.0, fabs(it->second)); // stored as float
     }
     TEST_EQUAL(n_found, expected.size())
     TEST_TRUE(all_correct)

@@ -16,6 +16,8 @@
 #include <OpenMS/KERNEL/StandardTypes.h>
 #include <OpenMS/FORMAT/DTAFile.h>
 
+#include <limits>
+
 using namespace OpenMS;
 using namespace std;
 
@@ -82,6 +84,18 @@ START_SECTION((template<typename SpectrumType> void filterPeakSpectrumForTopNInJ
 	e_ptr->setParameters(p);
 	e_ptr->filterPeakSpectrumForTopNInJumpingWindow(spec);
 	TEST_EQUAL(spec.size(), 30)	
+END_SECTION
+
+START_SECTION([EXTRA] filterPeakSpectrumForTopNInJumpingWindow removes peaks with an intensity of NaN)
+{
+  PeakSpectrum spec;
+  spec.emplace_back(100.0, std::numeric_limits<float>::quiet_NaN());
+  spec.emplace_back(200.0, 1.0f);
+  spec.emplace_back(300.0, 2.0f);
+  WindowMower().filterPeakSpectrumForTopNInJumpingWindow(spec);
+  TEST_EQUAL(spec.size(), 1) // the last window is empty
+  TEST_REAL_SIMILAR(spec[0].getMZ(), 200.0)
+}
 END_SECTION
 
 START_SECTION((void filterPeakMap(PeakMap& exp)))

@@ -14,6 +14,7 @@
 #include <OpenMS/KERNEL/MSExperiment.h>
 
 #include <algorithm>
+#include <cmath>
 #include <set>
 #include <utility>
 #include <vector>
@@ -175,19 +176,20 @@ public:
         }
       }
 
-      // select peaks that were retained (or are identical to a retained one)
+      // select peaks that were retained (or are identical to a retained one); NaN is not identical to anything
+      auto has_nan = [](const auto& peak) { return std::isnan(peak.getMZ()) || std::isnan(peak.getIntensity()); };
       std::vector<std::pair<double, double>> retained; // m/z and intensity
       retained.reserve(out.size());
       for (const auto& peak : out)
       {
-        retained.emplace_back(peak.getMZ(), peak.getIntensity());
+        if (!has_nan(peak)) retained.emplace_back(peak.getMZ(), peak.getIntensity());
       }
       std::sort(retained.begin(), retained.end());
 
       std::vector<Size> indices;
       for (typename SpectrumType::ConstIterator it = spectrum.begin(); it != spectrum.end(); ++it)
       {
-        if (std::binary_search(retained.begin(), retained.end(), std::pair<double, double>(it->getMZ(), it->getIntensity())))
+        if (!has_nan(*it) && std::binary_search(retained.begin(), retained.end(), std::pair<double, double>(it->getMZ(), it->getIntensity())))
         {
           Size index(it - spectrum.begin());
           indices.push_back(index);
