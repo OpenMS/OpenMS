@@ -7,6 +7,7 @@ variable (a .wiff file with its .wiff.scan next to it; set by CMake when the
 configure-time path was given), mirroring the C++ ``SciexWiffFile_test``.
 """
 import os
+import types
 
 import pytest
 import pyopenms
@@ -124,6 +125,23 @@ def test_transform_real_data():
     assert counter.settings
     assert counter.spectra > 0
     assert counter.expected == counter.spectra
+
+
+@needs_wiff_data
+@pytest.mark.parametrize("callback", ["setExpectedSize", "setExperimentalSettings", "consumeSpectrum"])
+def test_transform_keeps_the_exception_of_the_consumer(callback):
+    """What the consumer raises reaches the caller as it was raised (#10953)."""
+    error = ValueError("a distinctive message")
+
+    def raise_error(*args):
+        raise error
+
+    names = ("setExpectedSize", "setExperimentalSettings", "consumeSpectrum", "consumeChromatogram")
+    consumer = types.SimpleNamespace(**{name: lambda *args: None for name in names})
+    setattr(consumer, callback, raise_error)
+    with pytest.raises(ValueError) as excinfo:
+        pyopenms.SciexWiffFile().transform(os.environ["SCIEX_WIFF_TEST_DATA"], consumer)
+    assert excinfo.value is error
 
 
 @needs_wiff_data
