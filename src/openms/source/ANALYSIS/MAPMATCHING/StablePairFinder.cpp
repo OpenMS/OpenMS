@@ -11,6 +11,12 @@
 #include <OpenMS/KERNEL/FeatureMap.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <map>
+#include <utility>
+
 #ifdef Debug_StablePairFinder
 #define V_(bla) std::cout << __FILE__ ":" << __LINE__ << ": " << bla << std::endl;
 #else
@@ -22,6 +28,116 @@ using namespace std;
 
 namespace OpenMS
 {
+  namespace
+  {
+    /// Nearest neighbor of a feature, and distances to the nearest and second-nearest neighbors
+    struct Neighbors
+    {
+      UInt index = UInt(-1);
+      double nearest = FeatureDistance::infinity;
+      double second = FeatureDistance::infinity;
+
+      // we only care if distance constraints are satisfied for "best
+      // matches", not for second-best; this means that second-best distances
+      // can become smaller than best distances
+      // (e.g. the RT is larger than allowed (->invalid pair), but m/z is perfect and has the most weight --> better score!)
+      // Note that the result depends on the order of the updates.
+      void update(const UInt neighbor, const double distance, const bool valid)
+      {
+        if (distance < second)
+        {
+          if (valid && (distance < nearest))
+          {
+            second = nearest;
+            nearest = distance;
+            index = neighbor;
+          }
+          else
+          {
+            second = distance;
+          }
+        }
+      }
+    };
+
+    /**
+      @brief Computes the m/z window outside of which all features are further away (see FeatureDistance) than a threshold
+
+      The m/z difference is one of several non-negative components of the distance. It thus gives a lower bound.
+    */
+    class DistanceWindow
+    {
+    public:
+      /// @param[in] params Parameters of FeatureDistance
+      /// @param[in] intensities_in_range Are all intensities between zero and the maximum intensity given to FeatureDistance?
+      DistanceWindow(const Param& params, const bool intensities_in_range)
+      {
+        // a component with exponent zero is not used (see FeatureDistance)
+        auto get_weight = [&params](const std::string& component)
+        {
+          return double(params.getValue(component + ":exponent")) == 0.0 ? 0.0 : double(params.getValue(component + ":weight"));
+        };
+        const double weight_rt = get_weight("distance_RT");
+        const double weight_mz = get_weight("distance_MZ");
+        const double weight_intensity = get_weight("distance_intensity");
+        const double total_weight = weight_rt + weight_mz + weight_intensity;
+
+        exponent_ = params.getValue("distance_MZ:exponent");
+        max_difference_ = params.getValue("distance_MZ:max_difference");
+        ppm_ = params.getValue("distance_MZ:unit") == "ppm";
+        relative_weight_ = weight_mz / total_weight;
+        // for tiny exponents, the distance hardly depends on m/z
+        usable_ = (weight_mz > 0.0) && (exponent_ >= 0.01) && std::isfinite(total_weight);
+
+        // in a valid pair, no component can be larger than its weight
+        max_valid_distance_ = (weight_intensity > 0.0 && !intensities_in_range) ? FeatureDistance::infinity : 1.0 + 1e-6;
+      }
+
+      /// Upper limit for the distance of all pairs that fulfill the distance constraints
+      double getMaxValidDistance() const
+      {
+        return max_valid_distance_;
+      }
+
+      /**
+        @brief Get the m/z window that contains all features closer than @p threshold
+
+        @param[in] mz Position of the feature
+        @param[in] threshold Distance threshold
+        @param[in] is_left Is the feature the first ("left") argument of FeatureDistance? (Its m/z defines the ppm tolerance.)
+      */
+      std::pair<double, double> get(const double mz, const double threshold, const bool is_left) const
+      {
+        const std::pair<double, double> everything(-FeatureDistance::infinity, FeatureDistance::infinity);
+        if (!usable_ || std::isnan(mz)) return everything;
+
+        // maximum m/z difference, widened by more than the possible rounding error
+        const double max_diff = max_difference_ * std::pow(threshold / relative_weight_, 1.0 / exponent_) * (1.0 + 1e-9);
+        double low = mz - max_diff;
+        double high = mz + max_diff;
+        if (ppm_)
+        {
+          const double factor = max_diff * 1e-6;
+          if (!(mz > 0.0) || !(factor < 1.0)) return everything;
+          low = is_left ? mz * (1.0 - factor) : mz / (1.0 + factor);
+          high = is_left ? mz * (1.0 + factor) : mz / (1.0 - factor);
+        }
+        const double padding = 1e-12 * std::fabs(mz);
+        low -= padding;
+        high += padding;
+        if (std::isnan(low) || std::isnan(high)) return everything;
+        return {low, high};
+      }
+
+    private:
+      double exponent_;
+      double max_difference_;
+      double relative_weight_;
+      double max_valid_distance_;
+      bool ppm_;
+      bool usable_;
+    };
+  } // namespace
 
   StablePairFinder::StablePairFinder() :
     Base()
@@ -87,98 +203,110 @@ namespace OpenMS
     is_singleton[0].resize(input_maps[0].size(), true);
     is_singleton[1].resize(input_maps[1].size(), true);
 
-    typedef pair<double, double> DoublePair;
-    DoublePair init = make_pair(FeatureDistance::infinity,
-                                FeatureDistance::infinity);
-
-    // for every element in map 0:
-    // - index of nearest neighbor in map 1:
-    vector<UInt> nn_index_0(input_maps[0].size(), UInt(-1));
-    // - distances to nearest and second-nearest neighbors in map 1:
-    vector<DoublePair> nn_distance_0(input_maps[0].size(), init);
-
-    // for every element in map 1:
-    // - index of nearest neighbor in map 0:
-    vector<UInt> nn_index_1(input_maps[1].size(), UInt(-1));
-    // - distances to nearest and second-nearest neighbors in map 0:
-    vector<DoublePair> nn_distance_1(input_maps[1].size(), init);
-
-    // iterate over all feature pairs, find nearest neighbors:
-    // TODO: iterate over SENSIBLE RT (and m/z) window -- sort the maps beforehand
-    //       to save a lot of processing time...
-    //       Once done, remove the warning in the description of the 'use_identifications' parameter
-    for (UInt fi0 = 0; fi0 < input_maps[0].size(); ++fi0)
+    // for every element in both maps: label of its peptide IDs (if needed)
+    vector<Int> id_labels[2];
+    if (use_IDs_)
     {
-      const ConsensusFeature& feat0 = input_maps[0][fi0];
-
-      for (UInt fi1 = 0; fi1 < input_maps[1].size(); ++fi1)
+      std::map<std::set<std::string>, Int> known_labels;
+      for (UInt input = 0; input <= 1; ++input)
       {
-        const ConsensusFeature& feat1 = input_maps[1][fi1];
-
-        if (use_IDs_ && !compatibleIDs_(feat0, feat1)) // check peptide IDs
+        id_labels[input].reserve(input_maps[input].size());
+        for (const ConsensusFeature& feature : input_maps[input])
         {
-          continue; // mismatch
-        }
-
-        pair<bool, double> result = feature_distance(feat0, feat1);
-        double distance = result.second;
-        // we only care if distance constraints are satisfied for "best
-        // matches", not for second-best; this means that second-best distances
-        // can become smaller than best distances
-        // (e.g. the RT is larger than allowed (->invalid pair), but m/z is perfect and has the most weight --> better score!)
-        bool valid = result.first;
-
-        // update entries for map 0:
-        if (distance < nn_distance_0[fi0].second)
-        {
-          if (valid && (distance < nn_distance_0[fi0].first))
-          {
-            nn_distance_0[fi0].second = nn_distance_0[fi0].first;
-            nn_distance_0[fi0].first = distance;
-            nn_index_0[fi0] = fi1;
-          }
-          else
-          {
-            nn_distance_0[fi0].second = distance;
-          }
-        }
-        // update entries for map 1:
-        if (distance < nn_distance_1[fi1].second)
-        {
-          if (valid && (distance < nn_distance_1[fi1].first))
-          {
-            nn_distance_1[fi1].second = nn_distance_1[fi1].first;
-            nn_distance_1[fi1].first = distance;
-            nn_index_1[fi1] = fi0;
-          }
-          else
-          {
-            nn_distance_1[fi1].second = distance;
-          }
+          id_labels[input].push_back(getIDLabel_(feature, known_labels));
         }
       }
     }
+
+    // for both maps: m/z and index of the elements, sorted by m/z
+    vector<pair<double, UInt>> sorted_by_mz[2];
+    bool intensities_in_range = true;
+    for (UInt input = 0; input <= 1; ++input)
+    {
+      sorted_by_mz[input].reserve(input_maps[input].size());
+      for (UInt index = 0; index < input_maps[input].size(); ++index)
+      {
+        const ConsensusFeature& feature = input_maps[input][index];
+        if (!std::isnan(feature.getMZ())) // the distance to these would be NaN, so they can't be neighbors
+        {
+          sorted_by_mz[input].emplace_back(feature.getMZ(), index);
+        }
+        intensities_in_range &= (feature.getIntensity() >= 0.0) && (feature.getIntensity() <= max_intensity);
+      }
+      std::sort(sorted_by_mz[input].begin(), sorted_by_mz[input].end());
+    }
+    const DistanceWindow distance_window(distance_params, intensities_in_range);
+
+    // Find the nearest neighbors (in the other map) of element "index" in map "input".
+    // The result is the same as for updating the neighbors with all elements of the other map (in order):
+    // Elements at or above a distance threshold can only replace values that are not below the threshold themselves.
+    // So, once both distances are below the threshold, they don't depend on the elements that were left out.
+    vector<UInt> candidates;
+    auto find_neighbors = [&](const UInt input, const UInt index)
+    {
+      const UInt other = 1 - input;
+      const ConsensusFeature& feature = input_maps[input][index];
+      const double max_valid_distance = distance_window.getMaxValidDistance();
+
+      for (double threshold = 1.0 + 1e-6; ; threshold *= 4)
+      {
+        const auto [low, high] = distance_window.get(feature.getMZ(), threshold, input == 0);
+        const auto begin = std::lower_bound(sorted_by_mz[other].begin(), sorted_by_mz[other].end(), make_pair(low, UInt(0)));
+        const auto end = std::upper_bound(begin, sorted_by_mz[other].end(), make_pair(high, UInt(-1)));
+        const bool is_complete = (Size(end - begin) == sorted_by_mz[other].size());
+
+        candidates.clear();
+        for (auto it = begin; it != end; ++it)
+        {
+          if (use_IDs_) // check peptide IDs (features without IDs always match)
+          {
+            const Int label = id_labels[input][index], label_other = id_labels[other][it->second];
+            if (label >= 0 && label_other >= 0 && label != label_other) continue; // mismatch
+          }
+          candidates.push_back(it->second);
+        }
+        std::sort(candidates.begin(), candidates.end()); // the order of updates matters
+
+        Neighbors neighbors;
+        for (const UInt candidate : candidates)
+        {
+          const ConsensusFeature& feature_other = input_maps[other][candidate];
+          const pair<bool, double> result = (input == 0) ? feature_distance(feature, feature_other) : feature_distance(feature_other, feature);
+          neighbors.update(candidate, result.second, result.first);
+        }
+
+        if (is_complete ||
+            (neighbors.nearest < threshold && neighbors.second < threshold) ||
+            (neighbors.nearest == FeatureDistance::infinity && threshold >= max_valid_distance)) // no valid neighbor at all
+        {
+          return neighbors;
+        }
+      }
+    };
+
+    // neighbors of elements in map 1, computed on demand:
+    std::map<UInt, Neighbors> neighbors_1;
 
     // if features from the two maps are nearest neighbors of each other, they
     // can become a pair:
     for (UInt fi0 = 0; fi0 < input_maps[0].size(); ++fi0)
     {
-      UInt fi1 = nn_index_0[fi0]; // nearest neighbor of "fi0" in map 1
-      // cout << "index: " << fi0 << ", RT: " << input_maps[0][fi0].getRT()
-      //         << ", MZ: " << input_maps[0][fi0].getMZ() << endl
-      //         << "neighbor: " << fi1 << ", RT: " << input_maps[1][fi1].getRT()
-      //         << ", MZ: " << input_maps[1][fi1].getMZ() << endl
-      //         << "d(i,j): " << nn_distance_0[fi0].first << endl
-      //         << "d2(i): " << nn_distance_0[fi0].second << endl
-      //         << "d2(j): " << nn_distance_1[fi1].second << endl;
+      const Neighbors nn_0 = find_neighbors(0, fi0);
 
       // criteria set by the parameters must be fulfilled:
-      if ((nn_distance_0[fi0].first < FeatureDistance::infinity) &&
-          (nn_distance_0[fi0].first * second_nearest_gap_ <= nn_distance_0[fi0].second))
+      if ((nn_0.nearest < FeatureDistance::infinity) &&
+          (nn_0.nearest * second_nearest_gap_ <= nn_0.second))
       {
         // "fi0" satisfies constraints...
-        if ((nn_index_1[fi1] == fi0) &&
-            (nn_distance_1[fi1].first * second_nearest_gap_ <= nn_distance_1[fi1].second))
+        const UInt fi1 = nn_0.index; // nearest neighbor of "fi0" in map 1
+        auto nn_1_it = neighbors_1.find(fi1);
+        if (nn_1_it == neighbors_1.end())
+        {
+          nn_1_it = neighbors_1.emplace(fi1, find_neighbors(1, fi1)).first;
+        }
+        const Neighbors& nn_1 = nn_1_it->second;
+        if ((nn_1.index == fi0) &&
+            (nn_1.nearest * second_nearest_gap_ <= nn_1.second))
         {
           // ...nearest neighbor of "fi0" also satisfies constraints (yay!)
           // cout << "match!" << endl;
@@ -189,9 +317,9 @@ namespace OpenMS
           f.insert(input_maps[1][fi1]);
 
           f.computeConsensus();
-          double quality = 1.0 - nn_distance_0[fi0].first;
-          double quality0 = 1.0 - nn_distance_0[fi0].first * second_nearest_gap_ / nn_distance_0[fi0].second;
-          double quality1 = 1.0 - nn_distance_1[fi1].first * second_nearest_gap_ / nn_distance_1[fi1].second;
+          double quality = 1.0 - nn_0.nearest;
+          double quality0 = 1.0 - nn_0.nearest * second_nearest_gap_ / nn_0.second;
+          double quality1 = 1.0 - nn_1.nearest * second_nearest_gap_ / nn_1.second;
           quality = quality * quality0 * quality1; // TODO other formula?
 
           // incorporate existing quality values:
@@ -232,31 +360,20 @@ namespace OpenMS
     // FeatureGroupingAlgorithm!
   }
 
-  bool StablePairFinder::compatibleIDs_(const ConsensusFeature& feat1, const ConsensusFeature& feat2) const
+  Int StablePairFinder::getIDLabel_(const ConsensusFeature& feature, std::map<std::set<std::string>, Int>& known_labels) const
   {
     // a feature without identifications always matches:
-    if (feat1.getPeptideIdentifications().empty() || feat2.getPeptideIdentifications().empty())
-      return true;
+    if (feature.getPeptideIdentifications().empty()) return -1;
 
-    const PeptideIdentificationList& pep1 = feat1.getPeptideIdentifications();
-    const PeptideIdentificationList& pep2 = feat2.getPeptideIdentifications();
-
-    set<std::string> best1, best2;
-    for (PeptideIdentificationList::const_iterator pep_it = pep1.begin(); pep_it != pep1.end(); ++pep_it)
+    set<std::string> best;
+    for (const PeptideIdentification& pep : feature.getPeptideIdentifications())
     {
-      if (pep_it->getHits().empty())
+      if (pep.getHits().empty())
         continue; // shouldn't be the case
 
-      best1.insert(getBestHitSequence_(*pep_it).toString());
+      best.insert(getBestHitSequence_(pep).toString());
     }
-    for (PeptideIdentificationList::const_iterator pep_it = pep2.begin(); pep_it != pep2.end(); ++pep_it)
-    {
-      if (pep_it->getHits().empty())
-        continue; // shouldn't be the case
-
-      best2.insert(getBestHitSequence_(*pep_it).toString());
-    }
-    return best1 == best2;
+    return known_labels.try_emplace(best, Int(known_labels.size())).first->second;
   }
 
   const AASequence& StablePairFinder::getBestHitSequence_(const PeptideIdentification& peptideIdentification) const

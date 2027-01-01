@@ -358,7 +358,7 @@ namespace OpenMS
 
       // Generate features
       int k = 0;
-      std::vector<std::string> group_id_index;
+      std::unordered_map<std::string, size_t> group_id_index; // group id -> index, in order of first occurrence
       std::string tmp;
       while (sqlite3_column_type( stmt, 0 ) != SQLITE_NULL)
       {
@@ -377,16 +377,7 @@ namespace OpenMS
           if (strcmp(sqlite3_column_name(stmt, i), "GROUP_ID") == 0)
           {
             std::string group_id(reinterpret_cast<const char*>(sqlite3_column_text(stmt, i)));
-            auto it = std::find(group_id_index.begin(), group_id_index.end(), group_id);
-            if (it != group_id_index.end())
-            {
-              scan_id = it - group_id_index.begin();
-            }
-            else
-            {
-              scan_id = group_id_index.size();
-              group_id_index.emplace_back(group_id);
-            }
+            scan_id = group_id_index.try_emplace(group_id, group_id_index.size()).first->second;
           }
           if (strcmp(sqlite3_column_name(stmt, i), "DECOY") == 0)
           {

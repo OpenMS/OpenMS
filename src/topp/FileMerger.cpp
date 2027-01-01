@@ -22,6 +22,9 @@
 #include <OpenMS/APPLICATIONS/TOPPBase.h>
 
 #include <map>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 
 #include <boost/regex.hpp>
@@ -354,8 +357,6 @@ protected:
       FASTAFile outfile;
       vector <FASTAFile::FASTAEntry> entries;
       vector <FASTAFile::FASTAEntry> temp_entries;
-      vector <FASTAFile::FASTAEntry>::iterator loopiter;
-      vector <FASTAFile::FASTAEntry>::iterator iter;
 
       for (Size i = 0; i < file_list.size(); ++i)
       {
@@ -363,21 +364,23 @@ protected:
         entries.insert(entries.end(), temp_entries.begin(), temp_entries.end());
       }
 
-      for (loopiter = entries.begin(); loopiter != entries.end(); loopiter = std::next(loopiter))
+      // report duplicates, together with the first entry that has the same header or sequence
+      std::map<std::pair<std::string_view, std::string_view>, Size> first_header; // (identifier, description) -> index of first entry
+      std::unordered_map<std::string_view, Size> first_sequence; // sequence -> index of first entry
+      for (Size i = 0; i < entries.size(); ++i)
       {
+        const FASTAFile::FASTAEntry& entry = entries[i];
 
-        iter = find_if(entries.begin(), loopiter, [&loopiter](const FASTAFile::FASTAEntry& entry) { return entry.headerMatches(*loopiter); });
-
-        if (iter != loopiter)
+        const Size same_header = first_header.try_emplace({entry.identifier, entry.description}, i).first->second;
+        if (same_header != i)
         {
-          std::cout << "Warning: Duplicate header, Number: " << std::distance(entries.begin(), loopiter) + 1 << ", ID: " << loopiter->identifier << " is same as Number: " << std::distance(entries.begin(), iter) << ", ID: " << iter->identifier << "\n";
+          std::cout << "Warning: Duplicate header, Number: " << i + 1 << ", ID: " << entry.identifier << " is same as Number: " << same_header << ", ID: " << entries[same_header].identifier << "\n";
         }
 
-        iter = find_if(entries.begin(), loopiter, [&loopiter](const FASTAFile::FASTAEntry& entry) { return entry.sequenceMatches(*loopiter); });
-
-        if (iter != loopiter && iter != entries.end())
+        const Size same_sequence = first_sequence.try_emplace(entry.sequence, i).first->second;
+        if (same_sequence != i)
         {
-          std::cout << "Warning: Duplicate sequence, Number: " << std::distance(entries.begin(), loopiter) + 1 << ", ID: " << loopiter->identifier << " is same as Number: " << std::distance(entries.begin(), iter) << ", ID: " << iter->identifier << "\n";
+          std::cout << "Warning: Duplicate sequence, Number: " << i + 1 << ", ID: " << entry.identifier << " is same as Number: " << same_sequence << ", ID: " << entries[same_sequence].identifier << "\n";
         }
       }
 

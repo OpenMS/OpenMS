@@ -77,7 +77,6 @@ protected:
     vector<Size> counts;
     vector<Size> peptidoform_counts;
     vector<Size> mod_counts;
-    vector<PeptideHit> temp_hits;
 
     protein_identifications.push_back(ProteinIdentification());
     //-------------------------------------------------------------
@@ -102,6 +101,8 @@ protected:
     unordered_set<std::string> unique_peptide_sequences_overall;
     unordered_set<std::string> unique_peptidoforms_overall;
     unordered_set<std::string> unique_modified_peptidoforms_overall;
+    // peptide hits referencing a protein (by accession), in order of the identifications
+    unordered_map<std::string, vector<const PeptideHit*>> protein_to_hits;
     for (const auto& pid : identifications)
     {
       const auto& hits = pid.getHits();
@@ -125,6 +126,10 @@ protected:
       {
         unique_modified_peptidoforms_overall.emplace(seq.toString());
       }
+      for (const std::string& accession : hits[0].extractProteinAccessionsSet())
+      {
+        protein_to_hits[accession].push_back(&hits[0]);
+      }
     }
     //-------------------------------------------------------------
     // calculations
@@ -134,25 +139,18 @@ protected:
     os << "proteinID\tcoverage (%)\tunique_peptide_sequences\tunique_peptidoforms\tunique_modified_peptidoforms\n";
     for (Size j = 0; j < proteins.size(); ++j)
     {
-      const set<std::string> accession {proteins[j].identifier};
       AASequence protein_seq = AASequence::fromString(proteins[j].sequence);
       std::vector<AASequence> peptides;
       unordered_set<std::string> unique_peptide_sequences;
       unordered_set<std::string> unique_peptidoforms;
       unordered_set<std::string> unique_modified_peptidoforms;
 
-      for (Size i = 0; i < identifications.size(); ++i)
+      const auto hits_it = protein_to_hits.find(proteins[j].identifier);
+      if (hits_it != protein_to_hits.end())
       {
-        const auto& hits = identifications[i].getHits();
-        if (hits.empty())
+        for (const PeptideHit* hit : hits_it->second)
         {
-          continue;
-        }
-        temp_hits = PeptideIdentification::getReferencingHits(hits, accession);
-
-        if (temp_hits.size() == 1)
-        {
-          const AASequence& seq = temp_hits[0].getSequence();
+          const AASequence& seq = hit->getSequence();
           peptides.push_back(seq);
           unique_peptide_sequences.emplace(seq.toUnmodifiedString());
           unique_peptidoforms.emplace(seq.toString());
@@ -217,27 +215,21 @@ protected:
     os << "Number of unique peptidoforms: " << unique_peptidoforms_overall.size() << "\n";
     os << "Number of unique modified peptidoforms: " << unique_modified_peptidoforms_overall.size() << "\n";
 
-    vector<double>::iterator it = statistics.begin();
-    vector<Size>::iterator it2 = counts.begin();
-    vector<Size>::iterator it_pf = peptidoform_counts.begin();
-    vector<Size>::iterator it3 = mod_counts.begin();
-    while (it != statistics.end())
+    // keep only the proteins that were found
+    Size found = 0;
+    for (Size j = 0; j < statistics.size(); ++j)
     {
-      if (*it == 0.)
-      {
-        it = statistics.erase(it);
-        it2 = counts.erase(it2);
-        it_pf = peptidoform_counts.erase(it_pf);
-        it3 = mod_counts.erase(it3);
-      }
-      else
-      {
-        ++it;
-        ++it2;
-        ++it_pf;
-        ++it3;
-      }
+      if (statistics[j] == 0.) continue;
+      statistics[found] = statistics[j];
+      counts[found] = counts[j];
+      peptidoform_counts[found] = peptidoform_counts[j];
+      mod_counts[found] = mod_counts[j];
+      ++found;
     }
+    statistics.resize(found);
+    counts.resize(found);
+    peptidoform_counts.resize(found);
+    mod_counts.resize(found);
     os << "Average coverage per found protein (" << statistics.size() << ") is " << safe_avg_double(statistics) * 100 << "\n";
     os << "Average number of unique peptide sequences per found protein is " << safe_avg_size(counts) << "\n";
     os << "Average number of unique peptidoforms per found protein is " << safe_avg_size(peptidoform_counts) << "\n";
