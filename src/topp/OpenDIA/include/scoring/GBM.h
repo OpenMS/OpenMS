@@ -70,6 +70,14 @@ namespace OpenMS::OpenDIA
     void fit(const float* x, std::size_t d, const std::vector<std::uint32_t>& train, const std::vector<std::uint32_t>& valid,
              const std::vector<std::uint8_t>& label, const std::vector<double>& weight, const Options& options);
 
+    /**
+      @brief Fit as above with class weights: a row with label 1 has weight `positive_weight`, a row with label 0 has
+      weight `negative_weight`. The model is the same as from fit() with a weight vector that holds these values. Several
+      models can thus train at the same time on one shared label vector (no per-model weight vector).
+    */
+    void fit(const float* x, std::size_t d, const std::vector<std::uint32_t>& train, const std::vector<std::uint32_t>& valid,
+             const std::vector<std::uint8_t>& label, double positive_weight, double negative_weight, const Options& options);
+
     /// Raw margin (log-odds) of one row.
     double predict(const float* row) const;
 
@@ -89,6 +97,11 @@ namespace OpenMS::OpenDIA
     std::vector<std::uint32_t> predict_bases_;
     std::vector<std::uint8_t> predict_depths_;
     std::vector<double> predict_values_;
+
+    /// The body of both fit() overloads. weight(r) gives the weight of row r.
+    template <class Weight>
+    void fitWith_(const float* x, std::size_t d, const std::vector<std::uint32_t>& train, const std::vector<std::uint32_t>& valid,
+                  const std::vector<std::uint8_t>& label, const Weight& weight, const Options& options);
 
     void clearPredictCache();
     /// Builds the compact copy of the trees for d features. Leaves it empty if the trees do not fit the compact nodes.

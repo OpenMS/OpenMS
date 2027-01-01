@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <exception>
 #include <iostream>
@@ -123,6 +124,25 @@ int main()
       }
     }
     check(same, "identical tree nodes for threads 1 and 4");
+    // Class weights (label 1: 2.5, label 0: 1.0) give the model of the equal weight vector.
+    HistGBM c;
+    o.threads = 3;
+    c.fit(p.x.data(), p.d, tr, va, p.y, 2.5, 1.0, o);
+    same = a.trees().size() == c.trees().size() && a.init == c.init;
+    for (std::size_t t = 0; same && t < a.trees().size(); ++t)
+    {
+      same = a.trees()[t].size() == c.trees()[t].size();
+      for (std::size_t k = 0; same && k < a.trees()[t].size(); ++k)
+      {
+        const auto& x = a.trees()[t][k];
+        const auto& y = c.trees()[t][k];
+        same = x.feature == y.feature && x.threshold == y.threshold && x.left == y.left && x.right == y.right && x.value == y.value;
+      }
+    }
+    check(same, "class weights give the tree nodes of the equal weight vector");
+    for (std::size_t i = 0; same && i < n; i += 97)
+      same = a.predict(p.x.data() + i * p.d) == c.predict(p.x.data() + i * p.d);
+    check(same, "class weights give the margins of the equal weight vector");
   }
 
   // (c) End-to-end gbmRescore on synthetic windows.
@@ -180,6 +200,20 @@ int main()
       std::size_t kept = 0;
       for (float v : res.score) kept += v > -1e29f;
       check(kept == 2 * pairs, "one kept window per precursor");
+    }
+    // The folds train at the same time on a share of the threads: every thread count gives the same scores, q-values and
+    // log lines (also fewer threads than folds, and a count that the folds do not divide).
+    {
+      std::vector<std::string> base_log;
+      const auto base = gbmRescore(in, weak, 0.02, 1, 1, [&](const std::string& l) { base_log.push_back(l); });
+      for (int t : {2, 3, 7})
+      {
+        std::vector<std::string> log;
+        const auto res = gbmRescore(in, weak, 0.02, 1, t, [&](const std::string& l) { log.push_back(l); });
+        bool same = log == base_log && res.score.size() == base.score.size() && res.q_value == base.q_value;
+        for (std::size_t r = 0; same && r < res.score.size(); ++r) same = res.score[r] == base.score[r] || (std::isnan(res.score[r]) && std::isnan(base.score[r]));
+        check(same, "gbmRescore with " + std::to_string(t) + " threads gives the result of 1 thread");
+      }
     }
   }
 
