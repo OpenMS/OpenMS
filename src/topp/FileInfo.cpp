@@ -6,8 +6,6 @@
 // $Authors: Marc Sturm, Clemens Groepl, Lars Nilse, Chris Bielow $
 // --------------------------------------------------------------------------
 
-#include <boost/iostreams/device/null.hpp>
-#include <boost/iostreams/filtering_stream.hpp>
 #include <OpenMS/config.h>
 
 #include <OpenMS/APPLICATIONS/TOPPBase.h>
@@ -103,8 +101,24 @@ protected:
     registerFlag_("i", "Check whether a given mzML file contains valid indices (conforming to the indexedmzML standard)");
   }
 
-  ExitCodes outputTo_(ostream& os, ostream& os_tsv)
+  void writeReport_(const std::string& path, const std::string& content) const
   {
+    ofstream os(to_path(path));
+    if (!os)
+    {
+      throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path);
+    }
+    os << content;
+    os.close();
+    if (!os)
+    {
+      throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, path);
+    }
+  }
+
+  ExitCodes main_(int, const char **) override
+  {
+    // Validate input and output options before opening or truncating any report file.
     const std::string in = getStringOption_("in");
 
     // Resolve the file type up-front so we can reproduce the historical CLI-specific
@@ -127,6 +141,9 @@ protected:
       return ILLEGAL_PARAMETERS;
     }
 
+    const std::string out = getStringOption_("out");
+    const std::string out_tsv = getStringOption_("out_tsv");
+
     // Map the CLI flags onto the library options. All actual work (loading, computing
     // and rendering the human-readable / TSV report) lives in OpenMS::FileInfo now.
     FileInfo::Options opt;
@@ -143,56 +160,28 @@ protected:
     FileInfo fi;
     FileInfo::Result r = fi.run(in, opt);
 
-    os << FileInfo::toText(r);
-    os_tsv << FileInfo::toTSV(r);
+    const std::string text_report = FileInfo::toText(r);
+    const std::string tsv_report = FileInfo::toTSV(r);
+
+    if (out.empty())
+    {
+      getGlobalLogInfo() << text_report;
+    }
+    else
+    {
+      writeReport_(out, text_report);
+    }
+
+    if (!out_tsv.empty())
+    {
+      writeReport_(out_tsv, tsv_report);
+    }
 
     if (opt.check_index && r.validation.index_checked && !r.validation.index_valid)
     {
       return ILLEGAL_PARAMETERS;
     }
     return EXECUTION_OK;
-  }
-
-  ExitCodes main_(int, const char **) override
-  {
-    std::string out = getStringOption_("out");
-    std::string out_tsv = getStringOption_("out_tsv");
-
-    ofstream os;
-    ofstream os_tsv;
-    boost::iostreams::filtering_ostream os_filt;
-    boost::iostreams::filtering_ostream os_tsv_filt;
-
-
-    if (out.empty())
-    {
-      os_filt.push(getGlobalLogInfo());
-    }
-    else
-    {
-      os.open(to_path(out));
-      if (!os)
-      {
-        throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, out);
-      }
-      os_filt.push(os);
-    }
-
-    if (out_tsv.empty())
-    {
-      os_tsv_filt.push(boost::iostreams::null_sink());
-    }
-    else
-    {
-      os_tsv.open(to_path(out_tsv));
-      if (!os_tsv)
-      {
-        throw Exception::FileNotWritable(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, out_tsv);
-      }
-      os_tsv_filt.push(os_tsv);
-    }
-
-    return outputTo_(os_filt, os_tsv_filt);
   }
 };
 

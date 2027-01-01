@@ -1228,6 +1228,12 @@ set_tests_properties("TOPP_FileInfo_23_out1" PROPERTIES DEPENDS "TOPP_FileInfo_2
 add_test("TOPP_FileInfo_22" ${TOPP_BIN_PATH}/FileInfo -test -in ${DATA_DIR_TOPP}/FileInfo_22_input.idXML -no_progress -out ${TESTS_TEMP_DIR}/FileInfo_22.tmp.txt)
 add_test("TOPP_FileInfo_22_out1" ${DIFF} -whitelist "File name" -in1 ${TESTS_TEMP_DIR}/FileInfo_22.tmp.txt -in2 ${DATA_DIR_TOPP}/FileInfo_22_output.txt )
 set_tests_properties("TOPP_FileInfo_22_out1" PROPERTIES DEPENDS "TOPP_FileInfo_22")
+# failing input validation or loading must not truncate pre-existing -out / -out_tsv reports (issue #11393)
+add_test("TOPP_FileInfo_preserve_reports" ${CMAKE_COMMAND}
+  -DTOOL=${TOPP_BIN_PATH}/FileInfo
+  -DDATA_DIR=${DATA_DIR_TOPP}
+  -DWORK_DIR=${TESTS_TEMP_DIR}/FileInfo_preserve_reports
+  -P ${DATA_DIR_TOPP}/FileInfo_preserve_reports_test.cmake)
 
 
 
