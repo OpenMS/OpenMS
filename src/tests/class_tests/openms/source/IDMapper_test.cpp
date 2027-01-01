@@ -697,6 +697,62 @@ START_SECTION(([EXTRA] annotate(ConsensusMap& map, ...) with TMT/iTRAQ spectrum 
 }
 END_SECTION
 
+START_SECTION((static PeptideIdentificationListState mapPrecursorsToIdentifications(const PeakMap& spectra, const PeptideIdentificationList& ids, double mz_tol=0.001, double rt_tol=0.001)))
+{
+  PeptideIdentificationList ids;
+  auto add_id = [&ids](double rt, double mz, bool has_hit)
+  {
+    PeptideIdentification id;
+    id.setRT(rt);
+    id.setMZ(mz);
+    if (has_hit) id.insertHit(PeptideHit());
+    ids.push_back(id);
+  };
+  add_id(30.0, 500.0, true); // not sorted by RT
+  add_id(10.0, 400.0, true);
+  add_id(10.0, 600.0, true); // same RT, different m/z
+  add_id(20.0, 400.0, false); // no hits: does not count as identification
+  PeptideIdentification no_position; // no RT and m/z
+  no_position.insertHit(PeptideHit());
+  ids.push_back(no_position);
+
+  PeakMap spectra;
+  auto add_spectrum = [&spectra](double rt, const vector<double>& precursor_mzs)
+  {
+    MSSpectrum spectrum;
+    spectrum.setRT(rt);
+    vector<Precursor> precursors;
+    for (double mz : precursor_mzs)
+    {
+      precursors.emplace_back();
+      precursors.back().setMZ(mz);
+    }
+    spectrum.setPrecursors(precursors);
+    spectra.addSpectrum(spectrum);
+  };
+  add_spectrum(10.0, {}); // 0: no precursor
+  add_spectrum(10.0, {600.0005}); // 1: identified (within tolerance)
+  add_spectrum(10.0005, {300.0, 400.0}); // 2: second precursor identified
+  add_spectrum(20.0, {400.0}); // 3: only an empty ID
+  add_spectrum(30.0, {500.002}); // 4: m/z too different
+  add_spectrum(30.002, {500.0}); // 5: RT too different
+  add_spectrum(30.0, {500.0}); // 6: identified
+
+  IDMapper::PeptideIdentificationListState state = IDMapper::mapPrecursorsToIdentifications(spectra, ids);
+  TEST_TRUE(state.no_precursors == vector<Size>({0}))
+  TEST_TRUE(state.identified == vector<Size>({1, 2, 6}))
+  TEST_TRUE(state.unidentified == vector<Size>({3, 4, 5}))
+
+  state = IDMapper::mapPrecursorsToIdentifications(spectra, ids, 0.01, 0.01);
+  TEST_TRUE(state.identified == vector<Size>({1, 2, 4, 5, 6}))
+  TEST_TRUE(state.unidentified == vector<Size>({3}))
+
+  state = IDMapper::mapPrecursorsToIdentifications(spectra, PeptideIdentificationList());
+  TEST_EQUAL(state.identified.size(), 0)
+  TEST_EQUAL(state.unidentified.size(), 6)
+}
+END_SECTION
+
 START_SECTION([EXTRA] bool isMatch_(const double rt_distance, const double mz_theoretical, const double mz_observed) const)
   IDMapper2 mapper;
   TEST_EQUAL(mapper.isMatch2_(1, 1000, 1000.001), true)

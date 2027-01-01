@@ -11,6 +11,9 @@
 #include <OpenMS/KERNEL/StandardTypes.h>
 #include <OpenMS/KERNEL/ConsensusMap.h>
 #include <OpenMS/KERNEL/Feature.h>
+#include <OpenMS/ANALYSIS/MAPMATCHING/FeatureDistance.h>
+
+#include <random>
 
 ///////////////////////////
 #include <OpenMS/ANALYSIS/MAPMATCHING/StablePairFinder.h>
@@ -238,6 +241,107 @@ START_SECTION(([EXTRA] void run(const std::vector<ConsensusMap>& input_maps, Con
 	ConsensusFeature cons4 = result[0];
 	// quality(feat1, feat3) < quality(feat1, feat2), feat3):
 	TEST_EQUAL(cons4.getQuality() < cons2.getQuality(), true);
+}
+END_SECTION
+
+START_SECTION(([EXTRA] run() only searches an m/z window, but finds the same pairs as a comparison of all features))
+{
+  // nearest and second-nearest neighbors from a comparison with all features (in order)
+  struct Neighbors
+  {
+    Size index = Size(-1);
+    double nearest = FeatureDistance::infinity;
+    double second = FeatureDistance::infinity;
+    void update(Size neighbor, const pair<bool, double>& result)
+    {
+      if (result.second >= second) return;
+      if (result.first && result.second < nearest)
+      {
+        second = nearest;
+        nearest = result.second;
+        index = neighbor;
+      }
+      else
+      {
+        second = result.second;
+      }
+    }
+  };
+
+  mt19937 rng(42);
+  auto random_value = [&rng](double min, double max) { return min + (max - min) * (rng() / 4294967296.0); };
+  Size n_pairs = 0;
+
+  for (Size round = 0; round < 40; ++round)
+  {
+    // few features in a large area (distant neighbors) up to many in a small area
+    const double max_rt = (round % 2) ? 300.0 : 3000.0;
+    const double max_mz = (round % 4 < 2) ? 420.0 : 1400.0;
+    vector<ConsensusMap> input(2);
+    for (Size i = 0; i < 2; ++i)
+    {
+      const Size size = 1 + rng() % 80;
+      for (Size j = 0; j < size; ++j)
+      {
+        Feature feature;
+        feature.setRT(floor(random_value(0, max_rt))); // rounded to get ties
+        feature.setMZ(floor(random_value(400, max_mz) * 10) / 10);
+        feature.setIntensity(1 + rng() % 1000);
+        feature.setCharge(rng() % 3);
+        feature.setUniqueId(j);
+        input[i].push_back(ConsensusFeature(i, feature));
+      }
+      input[i].updateRanges();
+    }
+
+    StablePairFinder spf;
+    Param param = spf.getParameters();
+    param.setValue("second_nearest_gap", 1.5);
+    param.setValue("distance_MZ:unit", (round % 3) ? "Da" : "ppm");
+    param.setValue("distance_MZ:max_difference", (round % 3) ? 2.0 : 3000.0);
+    param.setValue("distance_intensity:weight", (round % 5) ? 0.0 : 1.0);
+    spf.setParameters(param);
+    ConsensusMap result;
+    spf.run(input, result);
+
+    param.remove("second_nearest_gap");
+    param.remove("use_identifications");
+    FeatureDistance distance(max(input[0].getMaxIntensity(), input[1].getMaxIntensity()), false);
+    distance.setParameters(param);
+    vector<Neighbors> neighbors[2] = {vector<Neighbors>(input[0].size()), vector<Neighbors>(input[1].size())};
+    for (Size i = 0; i < input[0].size(); ++i)
+    {
+      for (Size j = 0; j < input[1].size(); ++j)
+      {
+        const pair<bool, double> dist = distance(input[0][i], input[1][j]);
+        neighbors[0][i].update(j, dist);
+        neighbors[1][j].update(i, dist);
+      }
+    }
+    map<pair<Size, Size>, double> expected; // pair of features -> quality
+    for (Size i = 0; i < input[0].size(); ++i)
+    {
+      const Neighbors& first = neighbors[0][i];
+      if (first.nearest == FeatureDistance::infinity || first.nearest * 1.5 > first.second) continue;
+      const Neighbors& second = neighbors[1][first.index];
+      if (second.index != i || second.nearest * 1.5 > second.second) continue;
+      expected[{i, first.index}] = (1.0 - first.nearest) * (1.0 - first.nearest * 1.5 / first.second) * (1.0 - second.nearest * 1.5 / second.second);
+    }
+
+    Size n_found = 0;
+    bool all_correct = true;
+    for (const ConsensusFeature& feature : result)
+    {
+      if (feature.size() != 2) continue;
+      ++n_found;
+      const auto it = expected.find({feature.begin()->getUniqueId(), feature.rbegin()->getUniqueId()});
+      all_correct = all_correct && it != expected.end() && fabs(it->second - feature.getQuality()) < 1e-6;
+    }
+    TEST_EQUAL(n_found, expected.size())
+    TEST_TRUE(all_correct)
+    n_pairs += n_found;
+  }
+  TEST_TRUE(n_pairs > 100) // the comparison is meaningful
 }
 END_SECTION
 
