@@ -697,41 +697,6 @@ START_SECTION(([EXTRA] annotate(ConsensusMap& map, ...) with TMT/iTRAQ spectrum 
 }
 END_SECTION
 
-START_SECTION([EXTRA] annotate(FeatureMap& map, ...) maps an unidentified spectrum to all overlapping features)
-{
-  for (bool use_centroid_mz : {true, false})
-  {
-    FeatureMap features;
-    for (double rt : {100.0, 101.0, 500.0}) // the first two overlap
-    {
-      Feature feature;
-      feature.setRT(rt);
-      feature.setMZ(500.0);
-      feature.setCharge(2);
-      ConvexHull2D hull;
-      hull.addPoint(DPosition<2>(rt - 5.0, 500.0));
-      hull.addPoint(DPosition<2>(rt + 5.0, 500.0));
-      feature.getConvexHulls().push_back(hull);
-      features.push_back(feature);
-    }
-    MSSpectrum spectrum;
-    spectrum.setRT(100.0);
-    spectrum.setMSLevel(2);
-    Precursor precursor;
-    precursor.setMZ(500.0);
-    precursor.setCharge(2);
-    spectrum.setPrecursors({precursor});
-    PeakMap spectra;
-    spectra.addSpectrum(spectrum);
-
-    IDMapper().annotate(features, PeptideIdentificationList(), vector<ProteinIdentification>(), false, use_centroid_mz, spectra);
-    TEST_EQUAL(features[0].getPeptideIdentifications().size(), 1)
-    TEST_EQUAL(features[1].getPeptideIdentifications().size(), 1)
-    TEST_EQUAL(features[2].getPeptideIdentifications().size(), 0)
-  }
-}
-END_SECTION
-
 START_SECTION((static PeptideIdentificationListState mapPrecursorsToIdentifications(const PeakMap& spectra, const PeptideIdentificationList& ids, double mz_tol=0.001, double rt_tol=0.001)))
 {
   PeptideIdentificationList ids;

@@ -99,7 +99,7 @@ public:
         score_weights(sw) {}
 
       Int    nn_threshold            = 4; ///< Nearest neighbor threshold: the number of components or component groups to the left and right to include in the optimization problem (i.e. number of nearest compounds by Tr to include in network)
-      bool   locality_weight         = false; ///< Weight compounds with a nearer Tr greater than compounds with a further Tr (the n-th nearest neighbor on each side is weighted by 1/n)
+      bool   locality_weight         = false; ///< Weight compounds with a nearer Tr greater than compounds with a further Tr
       bool   select_transition_group = true; ///< Use components groups instead of components for retention time optimization
       Int    segment_window_length   = 8; ///< Number of components or component groups to include in the network
       Int    segment_step_length     = 4; ///< Number of components or component groups to shift the `segment_window_length` at each loop

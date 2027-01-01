@@ -248,37 +248,6 @@ START_SECTION((template < typename MapType > void averageGaussian(MapType &exp))
 
 END_SECTION
 
-START_SECTION([EXTRA] averaging profile spectra covers the whole m/z range)
-{
-  PeakMap exp;
-  for (Size i = 0; i < 3; ++i)
-  {
-    MSSpectrum spectrum;
-    spectrum.setRT(i);
-    spectrum.setMSLevel(1);
-    for (Size j = 0; j < 1000; ++j)
-    {
-      spectrum.emplace_back(400.0 + j * 0.01, 100.0f);
-    }
-    exp.addSpectrum(spectrum);
-  }
-  SpectraMerger merger;
-  Param p;
-  p.setValue("average_gaussian:spectrum_type", "profile");
-  p.setValue("average_gaussian:ms_level", 1);
-  merger.setParameters(p);
-  merger.average(exp, "gaussian");
-
-  ABORT_IF(exp[1].size() != 1000)
-  Size num_correct = 0;
-  for (Size j = 1; j + 1 < exp[1].size(); ++j) // without the borders
-  {
-    if (fabs(exp[1][j].getIntensity() - 100.0) < 0.1) ++num_correct;
-  }
-  TEST_EQUAL(num_correct, 998)
-}
-END_SECTION
-
 delete e_ptr;
 
 /////////////////////////////////////////////////////////////

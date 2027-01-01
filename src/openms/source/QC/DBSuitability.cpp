@@ -535,12 +535,10 @@ namespace OpenMS
 
   void DBSuitability::appendDecoys_(std::vector<FASTAFile::FASTAEntry>& fasta) const
   {
-    const Size num_targets = fasta.size();
-    fasta.reserve(num_targets * 2); // keeps the reference to the entry valid
+    fasta.reserve(fasta.size() * 2);
 
-    for (Size i = 0; i < num_targets; ++i) // not range-based, since the decoys are added to the same vector
+    for (auto& entry : fasta)
     {
-      const FASTAFile::FASTAEntry& entry = fasta[i];
       ProteaseDigestion digestion;
       digestion.setEnzyme("Trypsin");
       std::vector<AASequence> peptides;
