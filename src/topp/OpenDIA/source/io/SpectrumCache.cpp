@@ -342,6 +342,14 @@ namespace OpenMS::OpenDIA
     return true;
   }
 
+  bool SpectrumCacheStore::roomForAnother(const std::string& directory, std::uint64_t bytes) const
+  {
+    if (bytes == 0) return false;
+    std::error_code ec;
+    const auto space = std::filesystem::space(to_path(directory), ec);
+    return !ec && space.available / bytes > reserve_;
+  }
+
   bool SpectrumCacheStore::fulfil(const std::string& run, std::unique_ptr<SpectrumCache> cache)
   {
     bool kept = false;

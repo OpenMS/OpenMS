@@ -948,7 +948,7 @@ protected:
       std::function<void()> join;
       ~JoinAtExit() { join(); }
     } join_at_exit{joinPrefetches};
-    const auto prefetchNext = [&](int threads)
+    const auto prefetchNext = [&](int threads, std::uint64_t cache_bytes)
     {
       std::lock_guard<std::mutex> lock(prefetch_mutex);
       while (prefetch_next < start_order.size() && run_started[start_order[prefetch_next]]) ++prefetch_next;
@@ -957,6 +957,9 @@ protected:
       const auto store = options.cache_store;
       // All copies come before reserve(): a failed copy then leaves no reservation that no thread fulfils.
       const std::string dir = options.spectrum_cache_dir;
+      // The cache of the current run estimates the next one. Without room for it, the next run writes its own cache
+      // when it starts, so the prefetch cannot take the space of a required output.
+      if (!store->roomForAnother(dir, cache_bytes)) return;
       if (!store->reserve(path)) return;
       try
       {
@@ -981,7 +984,7 @@ protected:
         const std::string name = stem_(inputs[r]);
         OpenDIA::RunOptions run_options = options;
         run_options.threads = threads;
-        if (prefetch) run_options.after_extraction = [&prefetchNext, threads]() { prefetchNext(threads); };
+        if (prefetch) run_options.after_extraction = [&prefetchNext, threads](std::uint64_t cache_bytes) { prefetchNext(threads, cache_bytes); };
         run_options.peakmaps_path = peakmaps_out && !cross_pass ? out_dir + "/" + name + ".xipm" : "";
         // The final steps (IPF, peak maps) run on the final result: after the cross-run RT pass when there is one.
         run_options.ipf.enabled = options.ipf.enabled && !cross_pass;

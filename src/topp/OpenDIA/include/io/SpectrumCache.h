@@ -132,6 +132,9 @@ namespace OpenMS::OpenDIA
     /// Start the preparation of a cache of @p run. Returns false (and nothing starts) if the store keeps a cache of
     /// @p run or one is in preparation. Each true return needs one fulfil() call for the same run.
     bool reserve(const std::string& run);
+    /// True if the disk of @p directory has free space for one more cache of @p bytes, plus the room that put() keeps
+    /// after it. A prepared cache is checked before its disk writes start. False for 0 bytes (no estimate).
+    bool roomForAnother(const std::string& directory, std::uint64_t bytes) const;
     /// End the preparation of @p run: keep @p cache as put() does (null keeps nothing). Wakes a take() that waits.
     bool fulfil(const std::string& run, std::unique_ptr<SpectrumCache> cache);
     std::size_t size() const;

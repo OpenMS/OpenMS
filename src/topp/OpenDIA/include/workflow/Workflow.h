@@ -228,8 +228,9 @@ namespace OpenMS::OpenDIA
     /// Give the run's complete cache to cache_store at the end, for a later stage that reads the run again.
     bool keep_cache = false;
     /// run() calls this function once, after the extraction of the windows (the peak memory of the run is then over).
-    /// The run pool uses it to start the spectrum cache of the next run (RunAnalysis::cacheRun). Empty: no call.
-    std::function<void()> after_extraction;
+    /// The run pool uses it to start the spectrum cache of the next run (RunAnalysis::cacheRun). The argument is the
+    /// size of the run's own spectrum cache in bytes (0: no cache), an estimate of the next cache. Empty: no call.
+    std::function<void(std::uint64_t)> after_extraction;
     /// Extraction with a spectrum cache runs per group of precursors (contiguous in m/z, about equal windows each); each
     /// group replays only the cached spectra that can isolate its precursors. Per-window results are unchanged, and
     /// extraction memory follows the groups in flight. 0 = auto (4 per group in flight: 16 with 8 threads). Without a cache

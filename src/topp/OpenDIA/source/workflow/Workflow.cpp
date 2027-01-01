@@ -2562,7 +2562,7 @@ namespace OpenMS::OpenDIA
       // Once per run: the cross-run pass of the run calls this function again.
       const auto after_extraction = std::move(options_.after_extraction);
       options_.after_extraction = nullptr;
-      after_extraction();
+      after_extraction(cache_ ? cache_->bytes() : 0);
     }
 
     // 6. Scorer.

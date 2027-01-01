@@ -270,6 +270,10 @@ int main()
     require(store.reserve("run.mzML"), "a taken run can be reserved again");
     require(!store.fulfil("run.mzML", nullptr) && store.take("run.mzML") == nullptr, "a failed preparation keeps nothing");
     require(store.put("other.mzML", std::move(prepared)) && !store.reserve("other.mzML"), "a kept cache is not prepared again");
+    // The check before a prepared cache: no estimate, or no room for one more cache plus the reserve, starts nothing.
+    require(store.roomForAnother(base.string(), 1), "room for a small cache");
+    require(!store.roomForAnother(base.string(), 0), "no estimate: no room");
+    require(!store.roomForAnother(base.string(), std::numeric_limits<std::uint64_t>::max() / 2), "no room for a very large cache");
   }
   std::filesystem::remove_all(base);
   std::cout << "OpenDIASpectrumCache_test passed\n";
