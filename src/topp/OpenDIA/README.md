@@ -99,7 +99,7 @@ Per run:
      per precursor, decoy-tail calibrated scores and pooled paired target-decoy q-values.
    - Sibling rescoring: the sibling features are computed from those out-of-fold scores and the network scores again,
      with the first-run targets at `-scoring:gbm_positive_q` as the seed positives.
-   - Hard-negative GBM rescoring: up to five cross-fitted histogram gradient boosting rounds on the final features,
+   - Hard-negative GBM rescoring: up to three cross-fitted histogram gradient boosting rounds on the final features,
      trained on q ≤ 0.01 targets against all windows of the hardest 2 % of decoy precursors of each fold. Each fold has
      its own model, so targets and decoys compete inside each fold (q = (D + 1) / T per fold), not across folds, and the
      hard decoys are also selected inside each fold. The rounds form one chain with a fixed number of rounds: no round
