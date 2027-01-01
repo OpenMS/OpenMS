@@ -839,7 +839,7 @@ protected:
         {
           if (checkMetaOk(*it, meta_info)) exp_tmp.addSpectrum(*it);
         }
-        exp.clear(false);
+        exp.getSpectra().clear();
         exp.getSpectra().insert(exp.begin(), exp_tmp.begin(), exp_tmp.end());
       }
 
@@ -1436,7 +1436,7 @@ protected:
 
 
     PeakMap exp2 = exp;
-    exp2.clear(false);
+    exp2.getSpectra().clear();
 
     for (Size i = 0; i != exp.size(); ++i)
     {
@@ -1502,8 +1502,8 @@ protected:
     }
 
     // create new experiment
-    PeakMap exp2;
-    exp2.getExperimentalSettings() = (ExperimentalSettings)exp.getExperimentalSettings(); // copy meta data
+    PeakMap exp2 = exp; // copy meta data
+    exp2.getSpectra().clear();
 
     for (Size i = 0; i != exp.size(); ++i)
     {
@@ -1591,7 +1591,7 @@ protected:
 
     // create new experiment
     PeakMap exp2 = exp; // copy meta data
-    exp2.clear(false); // clear spectra
+    exp2.getSpectra().clear();
 
     for (Size i = 0; i != exp.size(); ++i)
     {

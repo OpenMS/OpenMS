@@ -1135,6 +1135,17 @@ add_test("TOPP_FileFilter_53" ${TOPP_BIN_PATH}/FileFilter -test -in ${DATA_DIR_T
 add_test("TOPP_FileFilter_53_out1" ${DIFF} -whitelist "id=" "href=" -in1 ${TESTS_TEMP_DIR}/FileFilter_53.tmp.mzML -in2 ${DATA_DIR_TOPP}/FileFilter_53_output.mzML )
 set_tests_properties("TOPP_FileFilter_53_out1" PROPERTIES DEPENDS "TOPP_FileFilter_53")
 
+# filters for spectra keep the chromatograms
+add_test("TOPP_FileFilter_54" ${TOPP_BIN_PATH}/FileFilter -test -in ${DATA_DIR_TOPP}/FileFilter_12_input.mzML -out ${TESTS_TEMP_DIR}/FileFilter_54.tmp.mzML -f_and_c:remove_meta DOESNOTEXIST gt 1)
+add_test("TOPP_FileFilter_54_out1" ${CMAKE_COMMAND} -DINPUT_FILE=${TESTS_TEMP_DIR}/FileFilter_54.tmp.mzML "-DEXPECTED=<chromatogram id=\"tic native\" index=\"0\" defaultArrayLength=\"15\"" -P ${CMAKE_CURRENT_SOURCE_DIR}/check_file_contains.cmake)
+set_tests_properties("TOPP_FileFilter_54_out1" PROPERTIES DEPENDS "TOPP_FileFilter_54")
+add_test("TOPP_FileFilter_55" ${TOPP_BIN_PATH}/FileFilter -test -in ${DATA_DIR_TOPP}/THIRDPARTY/LuciphorAdapter_1_input.mzML -out ${TESTS_TEMP_DIR}/FileFilter_55.tmp.mzML -id:blacklist ${DATA_DIR_TOPP}/THIRDPARTY/LuciphorAdapter_1_input.idXML)
+add_test("TOPP_FileFilter_55_out1" ${CMAKE_COMMAND} -DINPUT_FILE=${TESTS_TEMP_DIR}/FileFilter_55.tmp.mzML "-DEXPECTED=<chromatogram id=\"TIC\" index=\"0\" defaultArrayLength=\"31997\"" -P ${CMAKE_CURRENT_SOURCE_DIR}/check_file_contains.cmake)
+set_tests_properties("TOPP_FileFilter_55_out1" PROPERTIES DEPENDS "TOPP_FileFilter_55")
+add_test("TOPP_FileFilter_56" ${TOPP_BIN_PATH}/FileFilter -test -in ${DATA_DIR_TOPP}/GNPSExport_mzml1.mzML -out ${TESTS_TEMP_DIR}/FileFilter_56.tmp.mzML -consensus:blackorwhitelist:file ${DATA_DIR_TOPP}/GNPSExport_cons1.consensusXML)
+add_test("TOPP_FileFilter_56_out1" ${CMAKE_COMMAND} -DINPUT_FILE=${TESTS_TEMP_DIR}/FileFilter_56.tmp.mzML "-DEXPECTED=<spectrumList count=\"170\";<chromatogram id=\"TIC\" index=\"0\" defaultArrayLength=\"1778\"" -P ${CMAKE_CURRENT_SOURCE_DIR}/check_file_contains.cmake)
+set_tests_properties("TOPP_FileFilter_56_out1" PROPERTIES DEPENDS "TOPP_FileFilter_56")
+
 
 #------------------------------------------------------------------------------
 # FileInfo tests
