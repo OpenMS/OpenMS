@@ -214,6 +214,16 @@ START_SECTION(([EXTRA] getConvexHull() ignores empty mass trace hulls))
   TEST_REAL_SIMILAR(bb.maxX(), 1010.0)
   TEST_REAL_SIMILAR(bb.minY(), 699.995)
   TEST_REAL_SIMILAR(bb.maxY(), 700.005)
+
+  // a point with NaN RT must not contribute its m/z
+  ConvexHull2D nan_rt;
+  nan_rt.setHullPoints({DPosition<2>(1000.0, 700.0), DPosition<2>(std::numeric_limits<double>::quiet_NaN(), 750.0)});
+  with_nan.setConvexHulls({trace, nan_rt});
+  bb = with_nan.getConvexHull().getBoundingBox();
+  TEST_REAL_SIMILAR(bb.minX(), 990.0)
+  TEST_REAL_SIMILAR(bb.maxX(), 1010.0)
+  TEST_REAL_SIMILAR(bb.minY(), 699.995)
+  TEST_REAL_SIMILAR(bb.maxY(), 700.005)
 }
 END_SECTION
 

@@ -14,6 +14,7 @@
 
 #include <OpenMS/DATASTRUCTURES/ConvexHull2D.h>
 
+#include <limits>
 #include <unordered_set>
 #include <unordered_map>
 
@@ -215,6 +216,22 @@ START_SECTION((DBoundingBox<2> getBoundingBox() const))
 	TEST_REAL_SIMILAR(bb.minPosition()[1],2.0)
 	TEST_REAL_SIMILAR(bb.maxPosition()[0],3.0)
 	TEST_REAL_SIMILAR(bb.maxPosition()[1],4.0)
+
+	// a point with NaN RT has no position: its m/z must not widen the box, wherever it is in the list
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	const DPosition<2> nan_rt(nan, 100.0);
+	for (const vector<DPosition<2> >& points : {vector<DPosition<2> >{nan_rt, p1, p2}, {p1, nan_rt, p2}, {p1, p2, nan_rt}})
+	{
+		tmp.setHullPoints(points);
+		TEST_TRUE(tmp.getBoundingBox() == DBoundingBox<2>(p1, p2))
+		TEST_EQUAL(tmp.getHullPoints().size(), 3) // the points themselves are kept as given
+	}
+	// nothing but NaN RTs: same as an empty hull
+	tmp.setHullPoints({nan_rt});
+	TEST_TRUE(tmp.getBoundingBox() == DBoundingBox<2>())
+	// a NaN in the second dimension still leaves a usable RT
+	tmp.setHullPoints({p1, p2, DPosition<2>(7.0, nan)});
+	TEST_TRUE(tmp.getBoundingBox() == DBoundingBox<2>(p1, DPosition<2>(7.0, 4.0)))
 END_SECTION
 
 START_SECTION((bool addPoint(const PointType& point)))
@@ -228,6 +245,22 @@ START_SECTION((bool addPoint(const PointType& point)))
 	TEST_EQUAL(tmp.addPoint(DPosition<2>(3.0,2.5)),false)
 	TEST_EQUAL(tmp.addPoint(DPosition<2>(3.0,2.0)),false)
 	TEST_EQUAL(tmp.addPoint(DPosition<2>(0.5,0.5)),true)	
+
+	// points with NaN RT are ignored, wherever they are added
+	const DPosition<2> nan_rt(std::numeric_limits<double>::quiet_NaN(), 100.0);
+	ConvexHull2D expected;
+	expected.addPoints({p1, p2});
+	for (const vector<DPosition<2> >& points : {vector<DPosition<2> >{nan_rt, p1, p2}, {p1, nan_rt, p2}, {p1, p2, nan_rt}})
+	{
+		ConvexHull2D with_nan;
+		with_nan.addPoints(points);
+		TEST_TRUE(with_nan == expected)
+		TEST_TRUE(with_nan.getBoundingBox() == DBoundingBox<2>(p1, p2))
+	}
+	TEST_EQUAL(tmp.addPoint(nan_rt), false)
+	tmp.setHullPoints(vec);
+	TEST_EQUAL(tmp.addPoint(nan_rt), false)
+	TEST_TRUE(tmp.getHullPoints() == vec)
 END_SECTION
 
 START_SECTION((Size compress()))

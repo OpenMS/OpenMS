@@ -8,6 +8,8 @@
 
 #include <OpenMS/DATASTRUCTURES/ConvexHull2D.h>
 
+#include <cmath>
+
 namespace OpenMS
 {
 
@@ -85,6 +87,11 @@ namespace OpenMS
     {
       for (const auto& point : outer_points_)
       {
+        // enlarge() ignores the NaN itself, but would still use the m/z of the point
+        if (std::isnan(point[0]))
+        {
+          continue;
+        }
         bb.enlarge(point);
       }
     }
@@ -94,6 +101,12 @@ namespace OpenMS
 
   bool ConvexHull2D::addPoint(const PointType& point)
   {
+    // NaN has no place in the order of map_points_: it would be merged with the m/z range of an unrelated scan
+    if (std::isnan(point[0]))
+    {
+      return false;
+    }
+
     outer_points_.clear();
 
     auto [it, inserted] = map_points_.try_emplace(point[0], DBoundingBox<1>(point[1], point[1]));
