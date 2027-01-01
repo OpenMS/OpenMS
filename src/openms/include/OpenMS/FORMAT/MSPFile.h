@@ -22,6 +22,10 @@ namespace OpenMS
   /**
       @brief File adapter for MSP files (NIST spectra library)
 
+      An entry of the 'Mods=' comment (position, residue, name) does not say whether a modification of the first or last
+      residue is a terminal one. load() reads it as a terminal modification if ModificationsDB has one of this name for
+      this terminus and residue and the terminus is not modified yet, otherwise as a modification of the residue.
+      The exception is Carbamidomethyl at an unmodified cysteine, which is read as a modification of the residue.
 
       @htmlinclude OpenMS_MSPFile.parameters
 

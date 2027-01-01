@@ -246,8 +246,9 @@ protected:
     registerIntOption_("parallel_runs", "<n>", 0,
                        "Runs analysed at the same time, each with an equal share of -threads. 0: automatic. The automatic "
                        "number uses the cores of the job (at most -threads, about " + std::to_string(OpenDIA::RunPool::THREADS_PER_RUN) +
-                       " threads per run) and its memory: the largest run runs first and alone, and its measured peak sets how "
-                       "many runs fit in the available memory (see -memory_limit). The spectrum cache needs room for one cache per concurrent run. "
+                       " threads per run) and its memory. If the cores allow only one run at a time, the runs go in input order. "
+                       "Otherwise the largest run runs first and alone, and its measured peak sets how many runs fit in the "
+                       "available memory (see -memory_limit). The spectrum cache needs room for one cache per concurrent run. "
                        "The results do not depend on this number.", false);
     setMinInt_("parallel_runs", 0);
     registerDoubleOption_("memory_limit", "<GB>", 0.0,

@@ -82,6 +82,50 @@ MSExperiment
    "0",	"1501.41394",	"300.089765",	"3431.026123",	"1"
    "1",	"1501.41394",	"300.181327",	"1181.808960",	"1"
 
+MSSpectrum and MSChromatogram
+*****************************
+
+**pyopenms.MSSpectrum.to_df(** *columns=None*, *export_meta_values=True* **)**
+
+**pyopenms.MSChromatogram.to_df(** *columns=None*, *export_meta_values=True* **)**
+        Generates a pandas DataFrame with one row per peak. Each meta value is a column with the same value in every row.
+
+        **Parameters:**
+
+        **columns :** default None
+
+        columns to export; None exports the default columns. ``df_columns()`` returns their names, and
+        ``df_columns(columns="all")`` also those of the optional columns
+
+        **export_meta_values :** default True
+
+        export the meta values if *columns* is None
+
+        **Returns:**
+
+        **pandas.DataFrame**
+
+        peaks and meta values stored in a DataFrame
+
+A meta value with the name of a built-in column, for example ``intensity``, does not replace that column. It is exported
+with the prefix ``meta_``:
+
+.. code-block:: python
+    :linenos:
+
+    spectrum = oms.MSSpectrum()
+    spectrum.set_peaks(([100.0, 200.0], [10.0, 20.0]))
+    spectrum.setMetaValue("intensity", "high")
+
+    df = spectrum.to_df()
+    print(df[["mz", "intensity", "meta_intensity"]])
+
+.. code-block:: output
+
+          mz  intensity meta_intensity
+    0  100.0       10.0           high
+    1  200.0       20.0           high
+
 PeptideIdentification
 *********************
 

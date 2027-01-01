@@ -36,6 +36,8 @@ get the runs in input order.
 - The spectrum cache uses one cache for each concurrent run. Make sure that the cache directory has room for the selected number of runs.
   A complete cache stays for a later stage that reads the same run again (FASTA survey to run stage, run stage to
   cross-run pass), but only while the disk has room for one more cache per concurrent run.
+  With two or more runs, the cache of the next run is written while the current run scores, if the disk has room for it
+  in addition. Otherwise, the next run writes its own cache when it starts. The results are the same.
 - With cross-run RT (two or more runs), the feature matrix and the candidate windows of each run wait for the cross-run
   pass on disk, in `opendia_feature_spill/` under `-extraction:spectrum_cache_dir` (`-out_dir` if that is not set, or
   with `-extraction:no_spectrum_cache`). This needs about 1.5 matrix sizes per run in free disk space (the windows are
