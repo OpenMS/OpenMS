@@ -244,33 +244,23 @@ namespace OpenMS
     std::set<std::string> names;
     for (const Feature& feature : features)
     {
-      const std::string component_group_name = removeSpaces_(feature.getMetaValue("PeptideRef").toString());
       const double assay_retention_time = (double)feature.getMetaValue("assay_rt");
-      if (!names.contains(component_group_name))
-      {
-        time_to_name.emplace_back(assay_retention_time, component_group_name);
-        names.insert(component_group_name);
-      }
-      if (!feature_name_map.contains(component_group_name))
-      {
-        feature_name_map[component_group_name] = std::vector<Feature>();
-      }
-      feature_name_map[component_group_name].push_back(feature);
       if (select_transition_group)
       {
+        const std::string component_group_name = removeSpaces_(feature.getMetaValue("PeptideRef").toString());
+        if (names.insert(component_group_name).second)
+        {
+          time_to_name.emplace_back(assay_retention_time, component_group_name);
+        }
+        feature_name_map[component_group_name].push_back(feature);
         continue;
       }
       for (const Feature& subordinate : feature.getSubordinates())
       {
         const std::string component_name = removeSpaces_(subordinate.getMetaValue("native_id").toString());
-        if (names.contains(component_name))
+        if (names.insert(component_name).second)
         {
           time_to_name.emplace_back(assay_retention_time, component_name);
-          names.insert(component_name);
-        }
-        if (!feature_name_map.contains(component_name))
-        {
-          feature_name_map[component_name] = std::vector<Feature>();
         }
         feature_name_map[component_name].push_back(subordinate);
       }
@@ -325,7 +315,7 @@ namespace OpenMS
       {
         const std::string feature_name = parameters.select_transition_group
           ? removeSpaces_(feature.getMetaValue("PeptideRef").toString()) + "_" + StringUtils::toStr(feature.getUniqueId())
-          : removeSpaces_(subordinate.getMetaValue("native_id").toString()) + "_" + StringUtils::toStr(feature.getUniqueId());
+          : removeSpaces_(subordinate.getMetaValue("native_id").toString()) + "_" + StringUtils::toStr(subordinate.getUniqueId());
 
         if (result_names_set.contains(feature_name))
         {
