@@ -955,8 +955,9 @@ protected:
       if (prefetch_next == start_order.size()) return;
       const std::string path = inputs[start_order[prefetch_next++]];
       const auto store = options.cache_store;
-      if (!store->reserve(path)) return;
+      // All copies come before reserve(): a failed copy then leaves no reservation that no thread fulfils.
       const std::string dir = options.spectrum_cache_dir;
+      if (!store->reserve(path)) return;
       try
       {
         prefetches.emplace_back([store, path, dir, threads]() { store->fulfil(path, OpenDIA::RunAnalysis::cacheRun(path, dir, threads)); });
