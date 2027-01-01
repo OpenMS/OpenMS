@@ -31,13 +31,26 @@ namespace OpenMS
     {
       const Int zmin = 1;
       const Int zmax = 2;
-      if (tg.getParameters().exists("add_metainfo") && !tg.getParameters().getValue("add_metainfo").toBool())
+      const Param& tg_params = tg.getParameters();
+      const bool add_metainfo = tg_params.exists("add_metainfo") && !tg_params.getValue("add_metainfo").toBool();
+      // c- and x-ions are undefined for peptides with fewer than two residues and make
+      // TheoreticalSpectrumGenerator throw InvalidSize; disable them on a local copy of the
+      // generator so a one-residue hit is annotated with the remaining ion types instead.
+      const bool disable_cx = ph.getSequence().size() < 2 &&
+                              ((tg_params.exists("add_c_ions") && tg_params.getValue("add_c_ions").toBool()) ||
+                               (tg_params.exists("add_x_ions") && tg_params.getValue("add_x_ions").toBool()));
+      if (add_metainfo || disable_cx)
       {
-        TheoreticalSpectrumGenerator tg_with_metainfo(tg);
-        Param tg_param(tg_with_metainfo.getParameters());
-        tg_param.setValue("add_metainfo", "true");
-        tg_with_metainfo.setParameters(tg_param);
-        tg_with_metainfo.getSpectrum(theoretical_spec, ph.getSequence(), zmin, min(ph.getCharge(), zmax));
+        TheoreticalSpectrumGenerator tg_copy(tg);
+        Param tg_param(tg_copy.getParameters());
+        if (add_metainfo) { tg_param.setValue("add_metainfo", "true"); }
+        if (disable_cx)
+        {
+          tg_param.setValue("add_c_ions", "false");
+          tg_param.setValue("add_x_ions", "false");
+        }
+        tg_copy.setParameters(tg_param);
+        tg_copy.getSpectrum(theoretical_spec, ph.getSequence(), zmin, min(ph.getCharge(), zmax));
       }
       else
       {
