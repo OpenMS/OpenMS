@@ -59,8 +59,7 @@ public:
 protected:
 
   /// Hash of some members of @p peptide that are equal if two peptide identifications are equal.
-  /// Meta values are not used (unlike in std::hash<PeptideIdentification>), since operator== allows for
-  /// a small difference between floating point values.
+  /// Meta values are not used (unlike in std::hash<PeptideIdentification>), equal hashes are resolved by operator==.
   static Size hashPeptideID_(const PeptideIdentification& peptide)
   {
     Size seed = fnv1a_hash_string(peptide.getIdentifier());
