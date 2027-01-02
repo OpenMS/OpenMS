@@ -1,5 +1,6 @@
 furo
-linkify-it-py
+# linkify-it-py 3 removed LinkifyIt.pretest(), which markdown-it-py 4.4 (myst-parser) still calls
+linkify-it-py<3
 myst-parser
 pygments
 readthedocs-sphinx-search
