@@ -183,7 +183,34 @@ private:
           // same spectrum, and addIonMatchStatistics mutates it, so passing the
           // shared reference from expmap across OpenMP threads is a data race
           MSSpectrum spec = expmap[index];
-          annot.addIonMatchStatistics(peptide_identifications[i], spec, tg, sa);
+          // annotate hit by hit: addIonMatchStatistics loops over all hits of an
+          // identification, so one hit that throws (e.g. on an ambiguous one-letter
+          // code) would otherwise also skip the valid hits ranked after it.
+          // SpectrumAnnotator has no per-hit overload, so annotate a single-hit
+          // copy of the identification (keeping id/RT/MZ and the hit itself).
+          for (PeptideHit& hit : peptide_identifications[i].getHits())
+          {
+            try
+            {
+              PeptideIdentification single_hit = peptide_identifications[i];
+              single_hit.setHits({hit});
+              annot.addIonMatchStatistics(single_hit, spec, tg, sa);
+              hit = single_hit.getHits()[0];
+              if (single_hit.metaValueExists("fragment_match_tolerance"))
+              {
+                peptide_identifications[i].setMetaValue("fragment_match_tolerance",
+                                                        single_hit.getMetaValue("fragment_match_tolerance"));
+              }
+            }
+            catch (Exception::BaseException& e)
+            {
+#pragma omp critical (IDFileConverter_ERROR)
+              {
+                OPENMS_LOG_ERROR << "Error: Failed to annotate ion matches for peptide hit " << hit.getSequence().toString() << ": " << e.what() << endl;
+                ret = false;
+              }
+            }
+          }
         }
         catch (Exception::ElementNotFound&)
         {

@@ -27,5 +27,13 @@
 			<PeptideHit score="0.01" sequence="SHZIAEVEK" charge="2" protein_refs="PH_0" >
 			</PeptideHit>
 		</PeptideIdentification>
+		<!-- mixed multi-hit identification: the ambiguous first hit (X) throws and must be
+		     logged and skipped, the valid second hit must still be annotated -->
+		<PeptideIdentification score_type="expect" higher_score_better="false" significance_threshold="0" MZ="500.0" RT="2521.4367" >
+			<PeptideHit score="0.01" sequence="SHXIAEVEK" charge="2" protein_refs="PH_0" >
+			</PeptideHit>
+			<PeptideHit score="0.02" sequence="SHMIAEVEK" charge="2" protein_refs="PH_0" >
+			</PeptideHit>
+		</PeptideIdentification>
 	</IdentificationRun>
 </IdXML>
