@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet type="text/xsl" href="https://www.openms.de/xml-stylesheet/IdXML.xsl" ?>
+<IdXML version="1.5" xsi:noNamespaceSchemaLocation="https://www.openms.de/xml-schema/IdXML_1_5.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<SearchParameters id="SP_0" db="MSDB" db_version="1.0" taxonomy="" mass_type="monoisotopic" charges="+2, +3" enzyme="trypsin" missed_cleavages="0" precursor_peak_tolerance="0.05" precursor_peak_tolerance_ppm="false" peak_mass_tolerance="0.3" peak_mass_tolerance_ppm="false" >
+	</SearchParameters>
+	<IdentificationRun date="2025-01-01T00:00:00" search_engine="OMSSA" search_engine_version="2.1.4" search_parameters_ref="SP_0" >
+		<ProteinIdentification score_type="expect" higher_score_better="false" significance_threshold="0.0" >
+			<ProteinHit id="PH_0" accession="PROT1" score="0.0" sequence="" >
+			</ProteinHit>
+			<UserParam type="stringList" name="spectra_data" value="[file:///root/openms/src/tests/topp/IDMapper_4_input.mzML]"/>
+		</ProteinIdentification>
+		<PeptideIdentification score_type="expect" higher_score_better="false" significance_threshold="0.0" MZ="500.0" RT="2521.436700000000201" spectrum_reference="controllerType=0 controllerNumber=1 scan=6089" >
+			<PeptideHit score="0.01" sequence="SHMIAEVEK" charge="2" protein_refs="PH_0" >
+				<UserParam type="string" name="matched_ions" value="b8-H2O1++,x6-H3N1++,x5-H3N1+,a8++,b6-H2O1+,x5-H2O1++,y4+,x6+,y8-H3N1+,y7-H3N1+,a3+,x5-H2O1+,x4+,y6-H3N1++,a7-H2O1+,x5++,x3-H3N1+,y7-H2O1++,b5-H2O1+,x6-H2O1+,y8-H3N1++,a5-H2O1+,x4-H2O1+,y5-H3N1+,b8-H2O1+,x6-H3N1+,a6-H2O1++,b4+,a7+,x8-H2O1+,x5+,y8-H2O1+,x8+"/>
+				<UserParam type="float" name="matched_intensity" value="354.875895500183105"/>
+				<UserParam type="int" name="matched_ion_number" value="33"/>
+				<UserParam type="int" name="peak_number" value="752"/>
+				<UserParam type="float" name="sum_intensity" value="2.4338412001609802e04"/>
+				<UserParam type="float" name="NTermIonCurrentRatio" value="0.122885818213292"/>
+				<UserParam type="float" name="CTermIonCurrentRatio" value="0.250099648804995"/>
+				<UserParam type="float" name="median_fragment_error" value="0.063060417771339"/>
+				<UserParam type="float" name="IQR_fragment_error" value="0.086421594023705"/>
+				<UserParam type="float" name="topN_meanfragmenterror" value="0.089570350545858"/>
+				<UserParam type="float" name="topN_MSEfragmenterror" value="0.014104626421417"/>
+				<UserParam type="float" name="topN_stddevfragmenterror" value="0.084234247856366"/>
+				<UserParam type="string" name="max_series_type" value="y"/>
+				<UserParam type="int" name="max_series_size" value="5"/>
+				<UserParam type="float" name="sn_by_matched_intensity" value="0.322387516498566"/>
+				<UserParam type="float" name="sn_by_median_intensity" value="8.878310203552246"/>
+				<UserParam type="int" name="precursor_in_ms2" value="0"/>
+			</PeptideHit>
+			<UserParam type="float" name="fragment_match_tolerance" value="0.3"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="expect" higher_score_better="false" significance_threshold="0.0" MZ="500.0" RT="2521.436700000000201" spectrum_reference="controllerType=0 controllerNumber=1 scan=6089" >
+			<PeptideHit score="0.01" sequence="SHXIAEVEK" charge="2" protein_refs="PH_0" >
+			</PeptideHit>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="expect" higher_score_better="false" significance_threshold="0.0" MZ="500.0" RT="2521.436700000000201" spectrum_reference="controllerType=0 controllerNumber=1 scan=6089" >
+			<PeptideHit score="0.01" sequence="SHBIAEVEK" charge="2" protein_refs="PH_0" >
+			</PeptideHit>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="expect" higher_score_better="false" significance_threshold="0.0" MZ="500.0" RT="2521.436700000000201" spectrum_reference="controllerType=0 controllerNumber=1 scan=6089" >
+			<PeptideHit score="0.01" sequence="SHZIAEVEK" charge="2" protein_refs="PH_0" >
+			</PeptideHit>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="expect" higher_score_better="false" significance_threshold="0.0" MZ="500.0" RT="2521.436700000000201" spectrum_reference="controllerType=0 controllerNumber=1 scan=6089" >
+			<PeptideHit score="0.01" sequence="SHXIAEVEK" charge="2" protein_refs="PH_0" >
+			</PeptideHit>
+			<PeptideHit score="0.02" sequence="SHMIAEVEK" charge="2" protein_refs="PH_0" >
+				<UserParam type="string" name="matched_ions" value="b8-H2O1++,x6-H3N1++,x5-H3N1+,a8++,b6-H2O1+,x5-H2O1++,y4+,x6+,y8-H3N1+,y7-H3N1+,a3+,x5-H2O1+,x4+,y6-H3N1++,a7-H2O1+,x5++,x3-H3N1+,y7-H2O1++,b5-H2O1+,x6-H2O1+,y8-H3N1++,a5-H2O1+,x4-H2O1+,y5-H3N1+,b8-H2O1+,x6-H3N1+,a6-H2O1++,b4+,a7+,x8-H2O1+,x5+,y8-H2O1+,x8+"/>
+				<UserParam type="float" name="matched_intensity" value="354.875895500183105"/>
+				<UserParam type="int" name="matched_ion_number" value="33"/>
+				<UserParam type="int" name="peak_number" value="752"/>
+				<UserParam type="float" name="sum_intensity" value="2.4338412001609802e04"/>
+				<UserParam type="float" name="NTermIonCurrentRatio" value="0.122885818213292"/>
+				<UserParam type="float" name="CTermIonCurrentRatio" value="0.250099648804995"/>
+				<UserParam type="float" name="median_fragment_error" value="0.063060417771339"/>
+				<UserParam type="float" name="IQR_fragment_error" value="0.086421594023705"/>
+				<UserParam type="float" name="topN_meanfragmenterror" value="0.089570350545858"/>
+				<UserParam type="float" name="topN_MSEfragmenterror" value="0.014104626421417"/>
+				<UserParam type="float" name="topN_stddevfragmenterror" value="0.084234247856366"/>
+				<UserParam type="string" name="max_series_type" value="y"/>
+				<UserParam type="int" name="max_series_size" value="5"/>
+				<UserParam type="float" name="sn_by_matched_intensity" value="0.322387516498566"/>
+				<UserParam type="float" name="sn_by_median_intensity" value="8.878310203552246"/>
+				<UserParam type="int" name="precursor_in_ms2" value="0"/>
+			</PeptideHit>
+			<UserParam type="float" name="fragment_match_tolerance" value="0.3"/>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="expect" higher_score_better="false" significance_threshold="0.0" MZ="500.0" RT="2521.436700000000201" spectrum_reference="controllerType=0 controllerNumber=1 scan=6089" >
+			<PeptideHit score="0.01" sequence="SHXIAEVEK" charge="2" protein_refs="PH_0" >
+			</PeptideHit>
+			<PeptideHit score="0.02" sequence="SHMIAEVEK" charge="2" protein_refs="PH_0" >
+				<UserParam type="string" name="matched_ions" value="b8-H2O1++,x6-H3N1++,x5-H3N1+,a8++,b6-H2O1+,x5-H2O1++,y4+,x6+,y8-H3N1+,y7-H3N1+,a3+,x5-H2O1+,x4+,y6-H3N1++,a7-H2O1+,x5++,x3-H3N1+,y7-H2O1++,b5-H2O1+,x6-H2O1+,y8-H3N1++,a5-H2O1+,x4-H2O1+,y5-H3N1+,b8-H2O1+,x6-H3N1+,a6-H2O1++,b4+,a7+,x8-H2O1+,x5+,y8-H2O1+,x8+"/>
+				<UserParam type="float" name="matched_intensity" value="354.875895500183105"/>
+				<UserParam type="int" name="matched_ion_number" value="33"/>
+				<UserParam type="int" name="peak_number" value="752"/>
+				<UserParam type="float" name="sum_intensity" value="2.4338412001609802e04"/>
+				<UserParam type="float" name="NTermIonCurrentRatio" value="0.122885818213292"/>
+				<UserParam type="float" name="CTermIonCurrentRatio" value="0.250099648804995"/>
+				<UserParam type="float" name="median_fragment_error" value="0.063060417771339"/>
+				<UserParam type="float" name="IQR_fragment_error" value="0.086421594023705"/>
+				<UserParam type="float" name="topN_meanfragmenterror" value="0.089570350545858"/>
+				<UserParam type="float" name="topN_MSEfragmenterror" value="0.014104626421417"/>
+				<UserParam type="float" name="topN_stddevfragmenterror" value="0.084234247856366"/>
+				<UserParam type="string" name="max_series_type" value="y"/>
+				<UserParam type="int" name="max_series_size" value="5"/>
+				<UserParam type="float" name="sn_by_matched_intensity" value="0.322387516498566"/>
+				<UserParam type="float" name="sn_by_median_intensity" value="8.878310203552246"/>
+				<UserParam type="int" name="precursor_in_ms2" value="0"/>
+			</PeptideHit>
+			<PeptideHit score="0.03" sequence="BHMIAEVEK" charge="2" protein_refs="PH_0" >
+			</PeptideHit>
+			<UserParam type="float" name="fragment_match_tolerance" value="0.3"/>
+		</PeptideIdentification>
+	</IdentificationRun>
+</IdXML>

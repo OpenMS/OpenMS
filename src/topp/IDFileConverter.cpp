@@ -37,6 +37,7 @@
 #include <OpenMS/FORMAT/MzMLFile.h>
 #include <OpenMS/SYSTEM/File.h>
 
+#include <algorithm>
 #include <climits>
 
 #ifdef _OPENMP
@@ -177,9 +178,41 @@ private:
       {
         try
         {
-          std::string ref = peptide_identifications[i].getSpectrumReference();
+          PeptideIdentification& pid = peptide_identifications[i];
+          const std::string ref = pid.getSpectrumReference();
           Size index = lookup.findByNativeID(ref);
-          annot.addIonMatchStatistics(peptide_identifications[i], expmap[index], tg, sa);
+          // copy the spectrum: several peptide identifications may refer to the
+          // same spectrum, and addIonMatchStatistics mutates it, so passing the
+          // shared reference from expmap across OpenMP threads is a data race
+          MSSpectrum spec = expmap[index];
+          // annotate hit by hit: addIonMatchStatistics loops over all hits of an
+          // identification, so one hit that throws (e.g. on an ambiguous one-letter
+          // code) would otherwise also skip the valid hits ranked after it.
+          vector<PeptideHit> hits = pid.getHits();
+          for (PeptideHit& hit : hits)
+          {
+            try
+            {
+              // B, Z and X have no mass: the theoretical spectrum would be wrong
+              const AASequence& seq = hit.getSequence();
+              if (std::any_of(seq.begin(), seq.end(), [](const Residue& r) { return r.getMonoWeight(Residue::Internal) <= 0; }))
+              {
+                throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "residue without a defined mass (B, X or Z)", seq.toString());
+              }
+              pid.setHits({hit});
+              annot.addIonMatchStatistics(pid, spec, tg, sa);
+              hit = pid.getHits().front();
+            }
+            catch (Exception::BaseException& e)
+            {
+#pragma omp critical (IDFileConverter_ERROR)
+              {
+                OPENMS_LOG_ERROR << "Error: Failed to annotate ion matches of " << hit.getSequence().toString() << " in spectrum '" << ref << "': " << e.what() << endl;
+                ret = false;
+              }
+            }
+          }
+          pid.setHits(hits);
         }
         catch (Exception::ElementNotFound&)
         {
