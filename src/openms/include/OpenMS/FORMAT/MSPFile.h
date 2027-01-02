@@ -24,7 +24,8 @@ namespace OpenMS
 
       The entry "MW:" is the m/z of the precursor times its charge, as in the libraries of NIST and SpectraST.
       Up to version 3.6.0, OpenMS wrote the mass of the uncharged peptide instead. The precursor m/z of such files is
-      loaded 1.007 too low, so they should be written again.
+      loaded 1.007 too low. To correct such a file, add charge * 1.007276 to each "MW:" (the charge follows the "/" in
+      "Name:"). Do not do this for libraries of NIST or SpectraST.
 
       @htmlinclude OpenMS_MSPFile.parameters
 
