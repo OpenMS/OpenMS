@@ -17,7 +17,7 @@ namespace OpenMS
   enum class FeatureOverlapMode
   {
     CONVEX_HULL,     ///< Use convex hull bounding boxes (default)
-    TRACE_LEVEL,     ///< Check overlap at trace level
+    TRACE_LEVEL,     ///< Check overlap at trace level (like CONVEX_HULL, if one of the features has no mass traces with signal)
     CENTROID_BASED   ///< Check overlap based on centroid distances
   };
 
@@ -62,6 +62,12 @@ namespace OpenMS
               in form of a callable.
               If the FeatureOverlapCallback returns false, the overlapping feature will be treated as not overlapping with best_in_cluster (and not removed).
               Default: function that just returns true.
+
+        @param[in] check_overlap_at_trace_level If true, features whose convex hull bounding boxes overlap are only considered overlapping
+               if at least one pair of their mass traces (subordinates) overlaps as well.
+               If one of the two features has no subordinates, or none with signal, the overlap of the convex hull bounding boxes is sufficient.
+               If false, only the convex hull bounding boxes are compared.
+               Default: true.
 
         @ingroup Datareduction
     */

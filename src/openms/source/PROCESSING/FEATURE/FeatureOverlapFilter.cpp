@@ -126,10 +126,17 @@ namespace OpenMS
     return sequences;
   }
 
+  /// Check if the mass traces of two features overlap, given that the bounding boxes of their convex hulls do
   bool tracesOverlap(const Feature& a, const Feature& b, const FeatureBoundsMap& feature_bounds)
   {
     auto fbm_it1 = feature_bounds.find(a.getUniqueId());
     auto fbm_it2 = feature_bounds.find(b.getUniqueId());
+    // a feature without subordinates, or without signal in any of them, has no trace bounds:
+    // there are no traces to compare, so the overlap of the convex hulls decides
+    if (fbm_it1 == feature_bounds.end() || fbm_it2 == feature_bounds.end())
+    {
+      return true;
+    }
     return hasOverlappingBounds(fbm_it1->second, fbm_it2->second);
   }
 
