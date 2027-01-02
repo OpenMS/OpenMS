@@ -331,6 +331,9 @@ namespace OpenMS
                 for (auto& str : splitstr)
                 {
                   std::string splitstrprefix = StringUtils::prefix(str, '/');
+                  // SpectraST, e.g. "[y5^2/0.01]": the closing bracket is already cut off, unless there is no mass difference
+                  const bool in_brackets = StringUtils::hasPrefix(splitstrprefix, "[");
+                  if (in_brackets && StringUtils::hasSuffix(splitstrprefix, "]")) splitstrprefix.pop_back();
                   int charge = 1;
                   StringList splitstr2;
                   StringUtils::split(splitstrprefix, '^', splitstr2);
@@ -343,8 +346,7 @@ namespace OpenMS
                     }
                     charge = StringUtils::toInt32(splitstr2[1]);
                   }
-                  // SpectraST, e.g. "[y5/0.01]": the bracket after the mass difference was cut off above
-                  if (StringUtils::hasPrefix(splitstr2[0], "[")) splitstr2[0] += ']';
+                  if (in_brackets) splitstr2[0] += ']';
                   annots.push_back(PeptideHit::PeakAnnotation{splitstr2[0], charge, mz, ity});
                   if (parse_firstpeakinfo_only) break;
                 }

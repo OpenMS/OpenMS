@@ -177,13 +177,15 @@ START_SECTION([EXTRA] load: library written by SpectraST (#11406))
     {
       os << "Name: " << name << "/2\n"
          << "Comment: Mods=" << mods << " Inst=0\n"
-         << "NumPeaks: 7\n"
+         << "NumPeaks: 9\n"
          // annotations without quotes
          << "100.1\t10.0\ty1-18/-0.001,a4^2/0.017\t2/2 0.0000|0.48\n"
          << "200.1\t10.0\ty9-98^2/0.010\t\n"
          << "200.6\t10.0\ty9-98^2i/0.010\t\n"
          << "300.1\t10.0\ty3i/0.010\t\n"
          << "400.1\t10.0\t[b6+18^2/-0.986]\t\n"
+         << "400.2\t10.0\t[y5]\t\n"
+         << "400.3\t10.0\t[y5^2]\t\n"
          << "500.1\t10.0\tIKB/0.001\t\n"
          << "600.1\t10.0\t?\t3/2 0.0000|0.05\n\n";
     }
@@ -198,7 +200,7 @@ START_SECTION([EXTRA] load: library written by SpectraST (#11406))
     TEST_STRING_EQUAL(ids[i].getHits()[0].getSequence().toString(), entries[i][2])
   }
 
-  const std::vector<std::pair<std::string, int>> annotations = {{"y1-18", 1}, {"y9-98", 2}, {"y9-98i", 2}, {"y3i", 1}, {"[b6+18]", 2}, {"IKB", 1}, {"?", 0}};
+  const std::vector<std::pair<std::string, int>> annotations = {{"y1-18", 1}, {"y9-98", 2}, {"y9-98i", 2}, {"y3i", 1}, {"[b6+18]", 2}, {"[y5]", 1}, {"[y5]", 2}, {"IKB", 1}, {"?", 0}};
   const std::vector<PeptideHit::PeakAnnotation> loaded = ids[0].getHits()[0].getPeakAnnotations();
   TEST_EQUAL(exp[0].size(), annotations.size())
   ABORT_IF(loaded.size() != annotations.size())
