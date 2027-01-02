@@ -17,6 +17,8 @@
 #include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/SYSTEM/PathUtils.h>
 
+#include <cctype>
+#include <cmath>
 #include <fstream>
 #include <regex>
 #include <map>
@@ -206,6 +208,22 @@ namespace OpenMS
             break;
           }
 
+          // NIST, SpectraST, MS2PIP and Oktoberfest all write the m/z to "Parent=", but "MW:" is not always m/z times charge:
+          // MS2PIP writes the mass of the uncharged peptide, Oktoberfest the m/z. If both agree, keep "MW:", it can have
+          // more digits.
+          if (StringUtils::hasPrefix(*it, "Parent="))
+          {
+            const std::string parent = StringUtils::suffix(*it, '=');
+            const char* begin = parent.data();
+            double parent_mz(0);
+            if (StringUtils::extractDouble(begin, parent.data() + parent.size(), parent_mz) && // ignore it if it is not a number
+                (spec.getPrecursors().empty() || std::fabs(spec.getPrecursors()[0].getMZ() - parent_mz) > 0.01))
+            {
+              spec.getPrecursors().resize(1);
+              spec.getPrecursors()[0].setMZ(parent_mz);
+            }
+          }
+
           if (StringUtils::hasPrefix(*it, "Mods=") && *it != "Mods=0")
           {
             std::string mods = StringUtils::suffix(*it, '=');
@@ -300,18 +318,22 @@ namespace OpenMS
           spectrast_format = true;
         }
 
+        // Read only the lines of the peaks. The next line can be the "Name:" of the next entry, since not every program
+        // writes a blank line between the entries (e.g. Oktoberfest).
         if (!inst_type_correct)
         {
-          while (getline(is, line) && ++line_number && !line.empty() && isdigit(line[0]))
+          while (isdigit(is.peek()) && getline(is, line))
           {
+            ++line_number;
           }
         }
         else
         {
           PeptideHit& hitToAnnotate = ids.back().getHits()[0];
           vector<PeptideHit::PeakAnnotation> annots;
-          while (getline(is, line) && ++line_number && !line.empty() && isdigit(line[0]))
+          while (isdigit(is.peek()) && getline(is, line))
           {
+            ++line_number;
             std::sregex_token_iterator iter(line.begin(),
                                             line.end(),
                                             ws_rex,

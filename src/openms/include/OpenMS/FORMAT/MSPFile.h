@@ -23,9 +23,13 @@ namespace OpenMS
       @brief File adapter for MSP files (NIST spectra library)
 
       The entry "MW:" is the m/z of the precursor times its charge, as in the libraries of NIST and SpectraST.
-      Up to version 3.6.0, OpenMS wrote the mass of the uncharged peptide instead. The precursor m/z of such files is
-      loaded 1.007 too low. To correct such a file, add charge * 1.007276 to each "MW:" (the charge follows the "/" in
-      "Name:"). Do not do this for libraries of NIST or SpectraST.
+      Other programs write other values, e.g. MS2PIP the mass of the uncharged peptide. Therefore, load() uses the m/z in
+      "Parent=" of the comment if "MW:" does not agree with it.
+
+      Up to version 3.6.0, OpenMS also wrote the mass of the uncharged peptide, but no "Parent=". The precursor m/z of such
+      files is loaded 1.007 too low. To correct such a file, add charge * 1.007276 to each "MW:" (the charge follows the
+      "/" in "Name:"). Do not do this for libraries of NIST or SpectraST, unless OpenMS up to version 3.6.0 has stored them
+      again.
 
       @htmlinclude OpenMS_MSPFile.parameters
 
