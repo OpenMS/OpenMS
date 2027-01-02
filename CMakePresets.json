@@ -387,6 +387,9 @@
         {
             "name": "test-base-ci",
             "hidden": true,
+            "environment": {
+                "OPENMS_DISABLE_UPDATE_CHECK": "ON"
+            },
             "execution": {
                 "jobs": 4
             }
