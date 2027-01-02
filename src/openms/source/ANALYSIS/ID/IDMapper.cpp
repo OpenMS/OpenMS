@@ -1043,10 +1043,9 @@ namespace OpenMS
               // into the overall bounding box -> success!
               feat.getPeptideIdentifications().push_back(precursor_empty_id);
               ++matching_features;
-              break; // "mz_it" loop
+              continue; // next feature
             }
             // else: check all the mass traces
-            bool found_match = false;
             for (vector<ConvexHull2D>::iterator ch_it =
                   feat.getConvexHulls().begin(); ch_it !=
                   feat.getConvexHulls().end(); ++ch_it)
@@ -1062,12 +1061,9 @@ namespace OpenMS
               {
                 feat.getPeptideIdentifications().push_back(precursor_empty_id);
                 ++matching_features;
-                found_match = true;
                 break; // "ch_it" loop
               }
             }
-
-            if (found_match) break; // "mz_it" loop
           }
         }
 
