@@ -382,7 +382,12 @@ public:
     /// output stream operator
     friend OPENMS_DLLAPI std::ostream& operator<<(std::ostream&, const DataValue&);
 
-    /// Equality comparator
+    /**
+      @brief Equality comparator (exact, also for floating point values)
+
+      Floating point values can change slightly if they are written to a text file and read again.
+      Use a tolerance to compare such values.
+    */
     friend OPENMS_DLLAPI bool operator==(const DataValue&, const DataValue&);
 
     /// Smaller than comparator (for lists we use the size)
@@ -432,9 +437,8 @@ namespace std
    * Hashes based on the value type, value content, and unit information.
    * This ensures consistency with operator== which compares all these fields.
    *
-   * @note For DOUBLE_VALUE, operator== uses epsilon comparison (fabs < 1e-6),
-   *       so we round to 6 decimal places before hashing to maintain consistency.
-   *       For DOUBLE_LIST, we use toString() since list comparison is exact.
+   * @note Floating point values are compared exactly by operator==. They are hashed with hash_float(),
+   *       since 0.0 and -0.0 are equal, but have a different string representation.
    */
   template<>
   struct hash<OpenMS::DataValue>
@@ -452,17 +456,16 @@ namespace std
         switch (dv.valueType())
         {
           case OpenMS::DataValue::DOUBLE_VALUE:
-          {
-            // operator== uses fabs(a - b) < 1e-6 for doubles, so we round to 6 decimal places
-            // to ensure equal values (per operator==) produce identical hashes
-            double val = static_cast<double>(dv);
-            // Round to 6 decimal places: multiply by 1e6, round, then hash as int64
-            int64_t rounded = static_cast<int64_t>(std::round(val * 1e6));
-            OpenMS::hash_combine(seed, OpenMS::hash_int(rounded));
+            OpenMS::hash_combine(seed, OpenMS::hash_float(static_cast<double>(dv)));
             break;
-          }
+          case OpenMS::DataValue::DOUBLE_LIST:
+            for (double value : dv.toDoubleList())
+            {
+              OpenMS::hash_combine(seed, OpenMS::hash_float(value));
+            }
+            break;
           default:
-            // For all other types (string, int, lists), use toString() which is consistent with operator==
+            // For all other types (string, int, other lists), use toString() which is consistent with operator==
             OpenMS::hash_combine(seed, OpenMS::fnv1a_hash_string(dv.toString()));
             break;
         }

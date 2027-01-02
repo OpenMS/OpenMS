@@ -982,6 +982,47 @@ static Size ambiguousSpanLookups(const string& protein, const std::set<Size>& le
 }
 
 
+// Adopt the floating point meta values of 'reference' that differ by less than 1e-6, i.e. ignore rounding errors.
+static void adopt_similar_meta_values_(MetaInfoInterface& target, const MetaInfoInterface& reference)
+{
+  std::vector<UInt> keys;
+  reference.getKeys(keys);
+  for (const UInt key : keys)
+  {
+    const DataValue& expected = reference.getMetaValue(key);
+    const DataValue& value = target.getMetaValue(key);
+    if (expected.valueType() == DataValue::DOUBLE_VALUE && value.valueType() == DataValue::DOUBLE_VALUE
+        && expected.getUnitType() == value.getUnitType() && expected.getUnit() == value.getUnit()
+        && fabs(static_cast<double>(expected) - static_cast<double>(value)) < 1e-6)
+    {
+      target.setMetaValue(key, expected);
+    }
+  }
+}
+
+// Equality of hits, except for rounding errors of meta values
+static bool similar_(std::vector<PeptideHit> hits, const std::vector<PeptideHit>& reference)
+{
+  for (Size i = 0; i < std::min(hits.size(), reference.size()); ++i)
+  {
+    adopt_similar_meta_values_(hits[i], reference[i]);
+  }
+  return hits == reference;
+}
+
+static bool similar_(PeptideIdentificationList ids, const PeptideIdentificationList& reference)
+{
+  for (Size i = 0; i < std::min(ids.size(), reference.size()); ++i)
+  {
+    adopt_similar_meta_values_(ids[i], reference[i]);
+    for (Size j = 0; j < std::min(ids[i].getHits().size(), reference[i].getHits().size()); ++j)
+    {
+      adopt_similar_meta_values_(ids[i].getHits()[j], reference[i].getHits()[j]);
+    }
+  }
+  return ids == reference;
+}
+
 START_TEST(ProSEAlgorithm, "$Id$")
 
 #if FAULT_INJECTION_TESTS
@@ -4644,6 +4685,43 @@ START_SECTION(([EXTRA] calibration:recalibrate corrects the precursor m/z and th
 }
 END_SECTION
 
+START_SECTION(([EXTRA] calibration:recalibrate offset in Da finds highly charged precursors in the index of a single run))
+{
+  // Precursors measured 0.018 m/z too high, tolerance 0.02 Da. The correction moves the precursor mass at charge 4 by
+  // 0.072 Da, further than the windows of the calibration pass (0.04 Da) and of the search (0.02 Da) add up to: the
+  // index, which holds the peptides that the spectra can reach, must hold this one.
+  const auto fasta_db = calibration_fasta_db_();
+  const auto search_shifted = [&](double mz_shift)
+  {
+    PeakMap spectra = build_calibration_spectra_(vector<double>(12, 0.0));
+    Precursor& last = spectra[spectra.size() - 1].getPrecursors()[0];
+    last.setMZ((last.getMZ() + Constants::PROTON_MASS_U) / 2.0); // charge 2 -> 4
+    last.setCharge(4);
+    for (MSSpectrum& spec : spectra) { spec.getPrecursors()[0].setMZ(spec.getPrecursors()[0].getMZ() + mz_shift); }
+
+    ProSEAlgorithm_test algo;
+    configure_calibration_params_(algo, 20.0, 20.0, /*min_psms*/ 3);
+    Param p = algo.getParameters();
+    p.setValue("precursor:mass_tolerance_unit", "Da");
+    p.setValue("precursor:mass_tolerance_lower", 0.02);
+    p.setValue("precursor:mass_tolerance_upper", 0.02);
+    p.setValue("calibration:recalibrate", "offset");
+    p.setValue("calibration:precursor_sigma_factor", 0.0);
+    algo.setParameters(p);
+    vector<ProteinIdentification> prot_ids;
+    PeptideIdentificationList pep_ids;
+    TEST_TRUE(algo.search(spectra, fasta_db, prot_ids, pep_ids) == ProSEAlgorithm::ExitCodes::EXECUTION_OK)
+    TEST_TRUE(algo.last_calibration_result_.recalibrated())
+    std::map<std::string, std::string> sequences;
+    for (const auto& [reference, hit] : top_hits_by_spectrum_(pep_ids)) { sequences[reference] = hit.getSequence().toString(); }
+    return sequences;
+  };
+  const auto expected = search_shifted(0.0);
+  TEST_EQUAL(expected.count("spectrum=11"), 1) // the one of charge 4
+  TEST_TRUE(search_shifted(0.018) == expected)
+}
+END_SECTION
+
 START_SECTION(([EXTRA] calibration:recalibrate corrects the co-isolated precursors by the precursor model, keeping their observed m/z))
 {
   ProSEAlgorithm_test algo;
@@ -4906,6 +4984,33 @@ START_SECTION(([EXTRA] collectRunStatistics_: the MS2 spectra recorded as profil
   TEST_EQUAL(stats.ms2_spectra, 4)
   TEST_EQUAL(stats.profile_spectra, 1)
   TEST_EQUAL(stats.charge_out_of_range_spectra, 2)
+}
+END_SECTION
+
+START_SECTION(([EXTRA] rescore_reuse joint: a file rescored after all searches keeps the spectra counts of its search))
+{
+  // three MS2 spectra: one recorded as profile spectrum, one of a precursor charge outside precursor:min_charge..max_charge
+  PeakMap spectra;
+  MzMLFile().load(OPENMS_GET_TEST_DATA_PATH("../../../topp/SimpleSearchEngine_1.mzML"), spectra);
+  ABORT_IF(spectra.size() != 3)
+  spectra[0].setType(SpectrumSettings::SpectrumType::PROFILE);
+  spectra[1].getPrecursors()[0].setCharge(6);
+  std::string file;
+  NEW_TMP_FILE_EXT(file, ".mzML");
+  MzMLFile().store(file, spectra);
+  ProSEAlgorithm algo;
+  Param p = algo.getParameters();
+  p.setValue("rescore_reuse:mode", "joint");
+  algo.setParameters(p);
+  const auto results = algo.searchWithModificationAnalysis(StringList{file, file},
+                                                           OPENMS_GET_TEST_DATA_PATH("../../../topp/SimpleSearchEngine_1.fasta"));
+  TEST_EQUAL(results.per_file.size(), 2)
+  for (const auto& result : results.per_file)
+  {
+    TEST_EQUAL(result.stats.ms2_spectra, 3)
+    TEST_EQUAL(result.stats.profile_spectra, 1)
+    TEST_EQUAL(result.stats.charge_out_of_range_spectra, 1)
+  }
 }
 END_SECTION
 
@@ -5403,7 +5508,7 @@ START_SECTION(([EXTRA] peptidoform deduplication preserves protein evidence and 
     for (const auto& file : multi.per_file)
     {
       ABORT_IF(file.peptide_ids.size() != 1)
-      TEST_TRUE(file.peptide_ids[0].getHits() == reference)
+      TEST_TRUE(similar_(file.peptide_ids[0].getHits(), reference))
     }
   }
   // More distinct matches than the cap. Put the best peptide in a later partition.
@@ -5432,7 +5537,7 @@ START_SECTION(([EXTRA] peptidoform deduplication preserves protein evidence and 
       for (const auto& file : multi.per_file)
       {
         ABORT_IF(file.peptide_ids.size() != 1)
-        TEST_TRUE(file.peptide_ids[0].getHits() == reference)
+        TEST_TRUE(similar_(file.peptide_ids[0].getHits(), reference))
       }
     }
   }
@@ -6855,6 +6960,47 @@ START_SECTION(([EXTRA] decoys=auto warns when the supplied decoys do not start w
 }
 END_SECTION
 
+START_SECTION(([EXTRA] rescoring:terminal_features is off for every search of a context whose decoys rarely start with M))
+{
+  // The decoys of the database are reversed proteins, which lose the initial Met: the N-terminal rescoring options are
+  // switched off whichever object built the context, and whatever its own options were.
+  std::vector<FASTAFile::FASTAEntry> db;
+  FASTAFile().load(OPENMS_GET_TEST_DATA_PATH("../../../topp/ProSE_reversed_decoys.fasta"), db);
+  for (const std::string builder_option : {"true", "false"})
+  {
+    ProSEAlgorithm builder, other;
+    Param p = builder.getParameters();
+    p.setValue("decoys", "auto");
+    p.setValue("rescore", "false");
+    p.setValue("rescoring:terminal_features", builder_option);
+    builder.setParameters(p);
+    ProSEAlgorithm::SearchContext ctx = builder.prepareContext(db);
+    p.setValue("rescoring:terminal_features", "true");
+    other.setParameters(p);
+    PeakMap spectra;
+    MzMLFile().load(OPENMS_GET_TEST_DATA_PATH("../../../topp/SimpleSearchEngine_1.mzML"), spectra);
+    std::vector<ProteinIdentification> proteins;
+    PeptideIdentificationList peptides;
+    TEST_TRUE(other.search(spectra, ctx, proteins, peptides) == ProSEAlgorithm::ExitCodes::EXECUTION_OK)
+    ABORT_IF(proteins.empty())
+    const auto& sp = proteins[0].getSearchParameters();
+    TEST_EQUAL(sp.getMetaValue("rescoring:terminal_features").toString(), "false")
+    TEST_TRUE(sp.metaValueExists("rescoring:nterm_options_disabled"))
+    Size hits = 0, with_feature = 0;
+    for (const PeptideIdentification& id : peptides)
+    {
+      for (const PeptideHit& hit : id.getHits())
+      {
+        ++hits;
+        with_feature += hit.metaValueExists("met_clipped");
+      }
+    }
+    TEST_TRUE(hits > 0)
+    TEST_EQUAL(with_feature, 0)
+  }
+}
+END_SECTION
+
 START_SECTION(([EXTRA] mass accuracy scoring retains its kernel during calibration))
 {
   ProSEAlgorithm_test algo;
@@ -7483,7 +7629,7 @@ START_SECTION((static PercolatorRescoring rescoreWithPercolator(std::vector<Prot
       TEST_TRUE(reuse.rescoreWithReuseModel_(model_proteins, model_peptides, 0, *model, false, 2, nullptr).applied)
       return model_peptides;
     };
-    TEST_TRUE(rescored_by_model_of(with_twins) == rescored_by_model_of(percolator_search_peptides))
+    TEST_TRUE(similar_(rescored_by_model_of(with_twins), rescored_by_model_of(percolator_search_peptides)))
   }
 
   // A run that is not rescored keeps these decoys: if there are no other decoys, and if Percolator fails.
@@ -8741,8 +8887,8 @@ START_SECTION(([EXTRA] a file rescored with the other files gets the tolerance e
       };
       const PeptideIdentificationList without = rescored(false, false);
       TEST_FALSE(without.empty())
-      TEST_TRUE(rescored(true, false) == without)
-      TEST_TRUE(rescored(false, true) == without)
+      TEST_TRUE(similar_(rescored(true, false), without))
+      TEST_TRUE(similar_(rescored(false, true), without))
     }
   }
   // rescore_reuse joint (closed searches only): every file is rescored after all are searched

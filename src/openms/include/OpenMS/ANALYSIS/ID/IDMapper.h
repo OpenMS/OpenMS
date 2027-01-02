@@ -89,7 +89,7 @@ public:
     /**
       @brief Mapping method for feature maps
 
-      If @em all features have at least one convex hull, peptide positions are matched against the bounding boxes of the convex hulls by default. If not, the positions of the feature centroids are used. The respective coordinates of the centroids are also used for matching (in place of the corresponding ranges from the bounding boxes) if @p use_centroid_rt or @p use_centroid_mz are true.
+      If @em all features have at least one non-empty convex hull, peptide positions are matched against the bounding boxes of the convex hulls by default. If not, the positions of the feature centroids are used. The respective coordinates of the centroids are also used for matching (in place of the corresponding ranges from the bounding boxes) if @p use_centroid_rt or @p use_centroid_mz are true.
 
       In any case, tolerance in RT and m/z dimension is applied according to the global parameters @p rt_tolerance and @p mz_tolerance. Tolerance is understood as "plus or minus x", so the matching range is actually increased by twice the tolerance value.
 
@@ -158,58 +158,7 @@ public:
     static PeptideIdentificationListState mapPrecursorsToIdentifications(const PeakMap& spectra, 
                                                                      const PeptideIdentificationList& ids, 
                                                                      double mz_tol = 0.001, 
-                                                                     double rt_tol = 0.001)
-    {
-      PeptideIdentificationListState ret;
-      for (Size spectrum_index = 0; spectrum_index < spectra.size(); ++spectrum_index)
-      {
-        const MSSpectrum& spectrum = spectra[spectrum_index];
-        if (!spectrum.getPrecursors().empty())
-        {
-          bool identified(false);
-          const std::vector<Precursor>& precursors = spectrum.getPrecursors();
-
-          // check if precursor has been identified
-          for (Size i_p = 0; i_p < precursors.size(); ++i_p)
-          {
-            // check by precursor mass and spectrum RT
-            double mz_p = precursors[i_p].getMZ();
-            double rt_s = spectrum.getRT();
-          
-            for (Size i_id = 0; i_id != ids.size(); ++i_id)
-            {
-              const PeptideIdentification& pid = ids[i_id];
-
-              // do not count empty ids as identification of a spectrum
-              if (pid.getHits().empty()) continue;
-
-              double mz_id = pid.getMZ();
-              double rt_id = pid.getRT();
-
-              if ( fabs(mz_id - mz_p) < mz_tol && fabs(rt_s - rt_id) < rt_tol )
-              {
-                identified = true;
-                break; 
-              }
-            }
-          }   
-          if (!identified) 
-          {
-            ret.unidentified.push_back(spectrum_index);
-          }
-          else
-          {
-            ret.identified.push_back(spectrum_index);
-          }
-        }
-        else
-        {
-          ret.no_precursors.push_back(spectrum_index);
-        }
-      }
-      return ret;
-    }
-
+                                                                     double rt_tol = 0.001);
 
 protected:
     void updateMembers_() override;

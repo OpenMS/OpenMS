@@ -827,6 +827,19 @@ set_tests_properties("TOPP_FileConverter_41_out1" PROPERTIES DEPENDS "TOPP_FileC
 add_test("TOPP_FileConverter_42" ${TOPP_BIN_PATH}/FileConverter -test -in ${DATA_DIR_TOPP}/FeatureLinkerUnlabeledQT_1_output.consensusXML -no_progress -out ${TESTS_TEMP_DIR}/FileConverter_42.tmp.consensusXML -out_type consensusXML)
 add_test("TOPP_FileConverter_42_out1" ${DIFF} -whitelist "id=" "href=" -in1 ${TESTS_TEMP_DIR}/FileConverter_42.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/FileConverter_42_output.consensusXML)
 set_tests_properties("TOPP_FileConverter_42_out1" PROPERTIES DEPENDS "TOPP_FileConverter_42")
+# Limit the output size and ignore SIGXFSZ so the writer sees an I/O error.
+if(UNIX)
+  add_test(NAME "TOPP_FileConverter_lowmemory_write_failure" COMMAND ${CMAKE_COMMAND}
+    "-DCOMMAND=sh;-c;trap '' XFSZ && ulimit -f 8 && exec \"$0\" \"$@\";${TOPP_BIN_PATH}/FileConverter;-test;-in;${DATA_DIR_TOPP}/FileFilter_1_input.mzML;-out;${TESTS_TEMP_DIR}/FileConverter_lowmemory_write_failure.tmp.mzML;-process_lowmemory"
+    -DEXPECTED_CODE=5
+    "-DEXPECTED_OUTPUT_REGEX=writing the file failed"
+    -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+  add_test(NAME "TOPP_FileConverter_lowmemory_write_failure_mzXML" COMMAND ${CMAKE_COMMAND}
+    "-DCOMMAND=sh;-c;trap '' XFSZ && ulimit -f 8 && exec \"$0\" \"$@\";${TOPP_BIN_PATH}/FileConverter;-test;-in;${DATA_DIR_TOPP}/FileConverter_4_input.mzXML;-out;${TESTS_TEMP_DIR}/FileConverter_lowmemory_write_failure_mzXML.tmp.mzML;-process_lowmemory"
+    -DEXPECTED_CODE=5
+    "-DEXPECTED_OUTPUT_REGEX=writing the file failed"
+    -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+endif()
 # Compressed Thermo .raw input that neither reader can read is rejected before a reader starts (#10645): gzip (by
 # TOPPBase, as FileTypes::supportsCompressedReading() allows ZIP only), and a ZIP archive with more than one .raw file
 # (by FileConverter). No RAW data or .NET runtime needed.
@@ -1020,6 +1033,10 @@ set_tests_properties("TOPP_FileFilter_23_out1" PROPERTIES DEPENDS "TOPP_FileFilt
 add_test("TOPP_FileFilter_24" ${TOPP_BIN_PATH}/FileFilter -test -in ${DATA_DIR_TOPP}/FileFilter_22_input.consensusXML -out ${TESTS_TEMP_DIR}/FileFilter_24.tmp.consensusXML -f_and_c:remove_meta DOESNOTEXIST lt "whatever")
 add_test("TOPP_FileFilter_24_out1" ${DIFF} -whitelist "id=" "href=" -in1 ${TESTS_TEMP_DIR}/FileFilter_24.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/FileFilter_24_output.consensusXML )
 set_tests_properties("TOPP_FileFilter_24_out1" PROPERTIES DEPENDS "TOPP_FileFilter_24")
+# a floating point value given by the user can be rounded (the value in the file is 7.11004114151001)
+add_test("TOPP_FileFilter_metavalue_rounded" ${TOPP_BIN_PATH}/FileFilter -test -in ${DATA_DIR_TOPP}/AccurateMassSearch_2_input.featureXML -out ${TESTS_TEMP_DIR}/FileFilter_metavalue_rounded.tmp.featureXML -f_and_c:remove_meta FWHM eq 7.110041)
+add_test("TOPP_FileFilter_metavalue_rounded_out1" ${DIFF} -whitelist "id=" "href=" -in1 ${TESTS_TEMP_DIR}/FileFilter_metavalue_rounded.tmp.featureXML -in2 ${DATA_DIR_TOPP}/FileFilter_metavalue_rounded_output.featureXML )
+set_tests_properties("TOPP_FileFilter_metavalue_rounded_out1" PROPERTIES DEPENDS "TOPP_FileFilter_metavalue_rounded")
 
 add_test("TOPP_FileFilter_25" ${TOPP_BIN_PATH}/FileFilter -test -in ${DATA_DIR_TOPP}/FileFilter_25_input.mzML.gz -id:blacklist ${DATA_DIR_TOPP}/FileFilter_25_input.idXML -out ${TESTS_TEMP_DIR}/FileFilter_25.tmp.mzML -id:mz 0.05 -id:rt 1 -id:blacklist_imperfect)
 add_test("TOPP_FileFilter_25_out1" ${DIFF} -whitelist "id=" "href=" -in1 ${TESTS_TEMP_DIR}/FileFilter_25.tmp.mzML -in2 ${DATA_DIR_TOPP}/FileFilter_25_output.mzML )
@@ -1138,6 +1155,17 @@ set_tests_properties("TOPP_FileFilter_52_out1" PROPERTIES DEPENDS "TOPP_FileFilt
 add_test("TOPP_FileFilter_53" ${TOPP_BIN_PATH}/FileFilter -test -in ${DATA_DIR_TOPP}/FileFilter_1_input.mzML -out ${TESTS_TEMP_DIR}/FileFilter_53.tmp.mzML -rt 28:40 -rt_block_mode shrink_to_preserve_full_cycle -in_type mzML -out_type mzML)
 add_test("TOPP_FileFilter_53_out1" ${DIFF} -whitelist "id=" "href=" -in1 ${TESTS_TEMP_DIR}/FileFilter_53.tmp.mzML -in2 ${DATA_DIR_TOPP}/FileFilter_53_output.mzML )
 set_tests_properties("TOPP_FileFilter_53_out1" PROPERTIES DEPENDS "TOPP_FileFilter_53")
+
+# filters for spectra keep the chromatograms
+add_test("TOPP_FileFilter_54" ${TOPP_BIN_PATH}/FileFilter -test -in ${DATA_DIR_TOPP}/FileFilter_12_input.mzML -out ${TESTS_TEMP_DIR}/FileFilter_54.tmp.mzML -f_and_c:remove_meta DOESNOTEXIST gt 1)
+add_test("TOPP_FileFilter_54_out1" ${CMAKE_COMMAND} -DINPUT_FILE=${TESTS_TEMP_DIR}/FileFilter_54.tmp.mzML "-DEXPECTED=<chromatogram id=\"tic native\" index=\"0\" defaultArrayLength=\"15\"" -P ${CMAKE_CURRENT_SOURCE_DIR}/check_file_contains.cmake)
+set_tests_properties("TOPP_FileFilter_54_out1" PROPERTIES DEPENDS "TOPP_FileFilter_54")
+add_test("TOPP_FileFilter_55" ${TOPP_BIN_PATH}/FileFilter -test -in ${DATA_DIR_TOPP}/THIRDPARTY/LuciphorAdapter_1_input.mzML -out ${TESTS_TEMP_DIR}/FileFilter_55.tmp.mzML -id:blacklist ${DATA_DIR_TOPP}/THIRDPARTY/LuciphorAdapter_1_input.idXML)
+add_test("TOPP_FileFilter_55_out1" ${CMAKE_COMMAND} -DINPUT_FILE=${TESTS_TEMP_DIR}/FileFilter_55.tmp.mzML "-DEXPECTED=<chromatogram id=\"TIC\" index=\"0\" defaultArrayLength=\"31997\"" -P ${CMAKE_CURRENT_SOURCE_DIR}/check_file_contains.cmake)
+set_tests_properties("TOPP_FileFilter_55_out1" PROPERTIES DEPENDS "TOPP_FileFilter_55")
+add_test("TOPP_FileFilter_56" ${TOPP_BIN_PATH}/FileFilter -test -in ${DATA_DIR_TOPP}/GNPSExport_mzml1.mzML -out ${TESTS_TEMP_DIR}/FileFilter_56.tmp.mzML -consensus:blackorwhitelist:file ${DATA_DIR_TOPP}/GNPSExport_cons1.consensusXML)
+add_test("TOPP_FileFilter_56_out1" ${CMAKE_COMMAND} -DINPUT_FILE=${TESTS_TEMP_DIR}/FileFilter_56.tmp.mzML "-DEXPECTED=<spectrumList count=\"170\";<chromatogram id=\"TIC\" index=\"0\" defaultArrayLength=\"1778\"" -P ${CMAKE_CURRENT_SOURCE_DIR}/check_file_contains.cmake)
+set_tests_properties("TOPP_FileFilter_56_out1" PROPERTIES DEPENDS "TOPP_FileFilter_56")
 
 
 #------------------------------------------------------------------------------
@@ -2329,6 +2357,11 @@ set_tests_properties("TOPP_IDFilter_21_out1" PROPERTIES DEPENDS "TOPP_IDFilter_2
 add_test("TOPP_IDFilter_22" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_16_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_22_output.tmp.idXML -remove_peptide_hits_by_metavalue "end" "ne" "23")
 add_test("TOPP_IDFilter_22_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_22_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFilter_22_output.idXML)
 set_tests_properties("TOPP_IDFilter_22_out1" PROPERTIES DEPENDS "TOPP_IDFilter_22")
+
+# a floating point value given by the user can be rounded (the value in the file is 1063.20935058594)
+add_test("TOPP_IDFilter_metavalue_rounded" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_16_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_metavalue_rounded_output.tmp.idXML -remove_peptide_hits_by_metavalue "calcMZ" "ne" "1063.2093506")
+add_test("TOPP_IDFilter_metavalue_rounded_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_metavalue_rounded_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFilter_metavalue_rounded_output.idXML)
+set_tests_properties("TOPP_IDFilter_metavalue_rounded_out1" PROPERTIES DEPENDS "TOPP_IDFilter_metavalue_rounded")
 
 #consensusXML
 add_test("TOPP_IDFilter_23" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDMapper_2_output.consensusXML -out ${TESTS_TEMP_DIR}/IDFilter_23_output.tmp.consensusXML -whitelist:protein_accessions "Q9HP81")
@@ -6948,6 +6981,14 @@ add_test("TOPP_ProSE_7_merged_info_out" ${DIFF}
   -in2 ${DATA_DIR_TOPP}/ProSE_7_merged_info.tsv
   -whitelist "file name" "database" "search engine")
 set_tests_properties("TOPP_ProSE_7_merged_info_out" PROPERTIES DEPENDS "TOPP_ProSE_7_merged_info")
+# The pooled output cannot be written after the pooling (a file stands where the .idparquet directory goes): the run
+# fails, and the message says that the per-input outputs, which have the pooled protein FDR, are not affected.
+add_test(NAME "TOPP_ProSE_7_merged_fails_prepare" COMMAND ${CMAKE_COMMAND} -E touch ${TESTS_TEMP_DIR}/ProSE_7_merged_fails.tmp.idparquet)
+add_test(NAME "TOPP_ProSE_7_merged_fails" COMMAND ${CMAKE_COMMAND}
+  "-DCOMMAND=${TOPP_BIN_PATH}/ProSE;-test;-Search:rescore;false;-ini;${DATA_DIR_TOPP}/ProSE_6_fdr.ini;-in;${DATA_DIR_TOPP}/THIRDPARTY/DatabaseSuitability_in_spec.mzML;${DATA_DIR_TOPP}/THIRDPARTY/DatabaseSuitability_in_spec.mzML;-database;${DATA_DIR_TOPP}/THIRDPARTY/DatabaseSuitability_database.fasta;-out_idxml;${TESTS_TEMP_DIR}/ProSE_7_merged_fails_a.tmp.idXML;${TESTS_TEMP_DIR}/ProSE_7_merged_fails_b.tmp.idXML;-out_merged;${TESTS_TEMP_DIR}/ProSE_7_merged_fails.tmp.idparquet"
+  -DEXPECTED_CODE=5 "-DEXPECTED_OUTPUT_REGEX=not affected; only the pooled outputs are missing or incomplete"
+  "-DABSENT_OUTPUT_REGEX=not its final result" -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+set_tests_properties("TOPP_ProSE_7_merged_fails" PROPERTIES DEPENDS "TOPP_ProSE_7_merged_fails_prepare")
 
 # Test 8: decoys=auto (ProSEAlgorithm's default; the ProSE tool's default is 'generate') end-to-end, UNCONDITIONAL. The
 # other auto tests live in the WITH_OPENTIMS block below, so without this the auto mode has no standard-CI golden coverage.

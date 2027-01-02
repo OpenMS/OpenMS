@@ -8,6 +8,8 @@
 
 #include <OpenMS/CONCEPT/ClassTest.h>
 #include <OpenMS/test_config.h>
+#include <OpenMS/SYSTEM/File.h>
+#include <OpenMS/openms_data_path.h>
 
 ///////////////////////////
 #include <OpenMS/APPLICATIONS/ToolHandler.h>
@@ -53,25 +55,51 @@ END_SECTION
 START_SECTION((static ToolListType getTOPPToolList()))
 {
   ToolListType list = ToolHandler::getTOPPToolList();
-  TEST_TRUE(list.find("DecoyDatabase") != list.end())
-  TEST_TRUE(list.size() > 30)  // assume we have over 30 tools in there
-  // the registry comes from the registry files of the share directory; an empty list means they
-  // were not found, which would let every check below pass vacuously
+
+#if OPENMS_TEST_BUILD_TOPP_TOOLS
+  // A tools-enabled build must provide its tool registry.
+  TEST_TRUE(list.size() > 30)
   TEST_TRUE(!list.empty())
-  // the key and the description's own name are the same thing: the name the registry entry declares
-  TEST_EQUAL(list.find("DecoyDatabase")->second.name, "DecoyDatabase")
-  TEST_EQUAL(list.find("QCCalculator")->second.name, "QCCalculator")
-  // the TOPP tools of the GUI layer (ImageCreator, ExecutePipeline) are built and registered by
-  // OpenMS-TOPP-GUI in a registry file of its own, never by this build
-  TEST_TRUE(list.find("ImageCreator") == list.end())
-  TEST_TRUE(list.find("ExecutePipeline") == list.end())
-  // a tool behind a build option is listed only by a build that has the option: the
-  // openms_topp_tool() declaration is inside that option's if(), so a build without it
-  // neither builds the tool nor writes it to the generated registry
+// The key and the description's own name are the same thing:
+// the name the registry entry declares.
+  auto decoy = list.find("DecoyDatabase");
+  TEST_TRUE(decoy != list.end())
+  if (decoy != list.end())
+  {
+    TEST_EQUAL(decoy->second.name, "DecoyDatabase")
+  }
+
+  auto qc = list.find("QCCalculator");
+  TEST_TRUE(qc != list.end())
+  if (qc != list.end())
+  {
+    TEST_EQUAL(qc->second.name, "QCCalculator")
+  }
+
+ // The TOPP tools of the GUI layer (ImageCreator, ExecutePipeline)
+// are built and registered by OpenMS-TOPP-GUI in a registry file
+// of its own, never by this build.
+TEST_TRUE(list.find("ImageCreator") == list.end())
+TEST_TRUE(list.find("ExecutePipeline") == list.end())
+// A tool behind a build option is listed only by a build
+// that has the option enabled.
 #ifdef WITH_WNETALIGN
   TEST_TRUE(list.find("FeatureLinkerWNet") != list.end())
 #else
   TEST_TRUE(list.find("FeatureLinkerWNet") == list.end())
+#endif
+
+#else
+  // This build must not generate a TOPP registry, but an
+  // existing installation may still provide one.
+  TEST_TRUE(!File::exists(
+    std::string(OPENMS_BUILD_TOOL_REGISTRY_PATH) + "/OpenMS.tsv"))
+
+  for (const auto& [name, description] : list)
+  {
+    TEST_EQUAL(name, description.name)
+    TEST_TRUE(!description.category.empty())
+  }
 #endif
 }
 END_SECTION
@@ -79,9 +107,14 @@ END_SECTION
 START_SECTION((static const ToolListType& getTOPPToolListRef()))
 {
   const ToolListType& list = ToolHandler::getTOPPToolListRef();
+
   TEST_EQUAL(list.size(), ToolHandler::getTOPPToolList().size())
+
+#if OPENMS_TEST_BUILD_TOPP_TOOLS
   TEST_TRUE(list.find("DecoyDatabase") != list.end())
-  // served from the process-wide cache, so the reference is the same one every time
+#endif
+
+  // The registry is served from the process-wide cache.
   TEST_EQUAL(&list, &ToolHandler::getTOPPToolListRef())
 }
 END_SECTION
@@ -105,7 +138,19 @@ END_SECTION
 
 START_SECTION((static std::string getCategory(const std::string &toolname)))
 {
-  TEST_EQUAL(ToolHandler::getCategory("IDFilter"), "File Filtering, Extraction and Merging")
+#if OPENMS_TEST_BUILD_TOPP_TOOLS
+  TEST_EQUAL(ToolHandler::getCategory("IDFilter"),
+             "File Filtering, Extraction and Merging")
+#else
+  const auto& list = ToolHandler::getTOPPToolListRef();
+  auto it = list.find("IDFilter");
+
+  const std::string expected_category =
+    it == list.end() ? std::string{} : it->second.category;
+
+  TEST_EQUAL(ToolHandler::getCategory("IDFilter"), expected_category)
+#endif
+
   TEST_EQUAL(ToolHandler::getCategory("DOESNOTEXIST"), "")
 }
 END_SECTION

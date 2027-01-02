@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="ISO-8859-1"?>
-<featureMap version="1.9" id="fm_8984402899352117479" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/OpenMS/OpenMS/develop/share/OpenMS/SCHEMAS/FeatureXML_1_9.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<featureMap version="1.9" id="fm_7444998229116103684" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/OpenMS/OpenMS/develop/share/OpenMS/SCHEMAS/FeatureXML_1_9.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 	<UserParam type="stringList" name="spectra_data" value="[/home/user/OpenMS/src/tests/topp/FeatureFinderIdentification_1_input.mzML]"/>
 	<dataProcessing completion_time="1999-12-31T23:59:59">
 		<software name="FeatureFinderIdentification" version="version_string" />
@@ -297,15 +297,15 @@
 			<UserParam type="int" name="n_total_ids" value="2"/>
 			<UserParam type="int" name="n_matching_ids" value="2"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
-			<UserParam type="float" name="model_height" value="1.1053091886157608e07"/>
-			<UserParam type="float" name="model_FWHM" value="13.320684007094094"/>
-			<UserParam type="float" name="model_center" value="2024.035446305806545"/>
-			<UserParam type="float" name="model_lower" value="2009.893511882905841"/>
-			<UserParam type="float" name="model_upper" value="2038.177380728707249"/>
-			<UserParam type="float" name="model_Gauss_sigma" value="5.656773769160315"/>
-			<UserParam type="float" name="model_width" value="5.656773769160315"/>
-			<UserParam type="float" name="model_error" value="0.726753319829448"/>
-			<UserParam type="float" name="model_area" value="1.567265152655129e08"/>
+			<UserParam type="float" name="model_height" value="1.1053091886162318e07"/>
+			<UserParam type="float" name="model_FWHM" value="13.320684007083885"/>
+			<UserParam type="float" name="model_center" value="2024.035446305804953"/>
+			<UserParam type="float" name="model_lower" value="2009.893511882914936"/>
+			<UserParam type="float" name="model_upper" value="2038.17738072869497"/>
+			<UserParam type="float" name="model_Gauss_sigma" value="5.65677376915598"/>
+			<UserParam type="float" name="model_width" value="5.65677376915598"/>
+			<UserParam type="float" name="model_error" value="0.726753319832358"/>
+			<UserParam type="float" name="model_area" value="1.567265152654596e08"/>
 			<UserParam type="string" name="model_status" value="0 (valid)"/>
 			<UserParam type="float" name="raw_intensity" value="7.7993288e07"/>
 		</feature>
@@ -507,15 +507,15 @@
 			<UserParam type="int" name="n_total_ids" value="1"/>
 			<UserParam type="int" name="n_matching_ids" value="1"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
-			<UserParam type="float" name="model_height" value="2.7286912467524116e06"/>
-			<UserParam type="float" name="model_FWHM" value="16.679451392078313"/>
+			<UserParam type="float" name="model_height" value="2.7286912467523958e06"/>
+			<UserParam type="float" name="model_FWHM" value="16.679451392072249"/>
 			<UserParam type="float" name="model_center" value="2072.61776632229612"/>
-			<UserParam type="float" name="model_lower" value="2054.909988878501736"/>
-			<UserParam type="float" name="model_upper" value="2090.325543766090505"/>
-			<UserParam type="float" name="model_Gauss_sigma" value="7.083110977517735"/>
-			<UserParam type="float" name="model_width" value="7.083110977517735"/>
-			<UserParam type="float" name="model_error" value="0.36816996250968"/>
-			<UserParam type="float" name="model_area" value="4.844716079506253e07"/>
+			<UserParam type="float" name="model_lower" value="2054.909988878508102"/>
+			<UserParam type="float" name="model_upper" value="2090.325543766084138"/>
+			<UserParam type="float" name="model_Gauss_sigma" value="7.08311097751516"/>
+			<UserParam type="float" name="model_width" value="7.08311097751516"/>
+			<UserParam type="float" name="model_error" value="0.368169962510174"/>
+			<UserParam type="float" name="model_area" value="4.844716079504464e07"/>
 			<UserParam type="string" name="model_status" value="0 (valid)"/>
 			<UserParam type="float" name="raw_intensity" value="2.3995122e07"/>
 		</feature>
@@ -733,15 +733,15 @@
 			<UserParam type="int" name="n_total_ids" value="1"/>
 			<UserParam type="int" name="n_matching_ids" value="1"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
-			<UserParam type="float" name="model_height" value="4.3912915034252766e05"/>
-			<UserParam type="float" name="model_FWHM" value="21.392732343911263"/>
-			<UserParam type="float" name="model_center" value="2124.056622377245731"/>
-			<UserParam type="float" name="model_lower" value="2101.344979508670349"/>
-			<UserParam type="float" name="model_upper" value="2146.768265245821112"/>
-			<UserParam type="float" name="model_Gauss_sigma" value="9.084657147430063"/>
-			<UserParam type="float" name="model_width" value="9.084657147430063"/>
-			<UserParam type="float" name="model_error" value="0.482119764803692"/>
-			<UserParam type="float" name="model_area" value="9.999785766528426e06"/>
+			<UserParam type="float" name="model_height" value="4.3912915034239175e05"/>
+			<UserParam type="float" name="model_FWHM" value="21.392732343918439"/>
+			<UserParam type="float" name="model_center" value="2124.056622377248004"/>
+			<UserParam type="float" name="model_lower" value="2101.344979508665347"/>
+			<UserParam type="float" name="model_upper" value="2146.768265245830662"/>
+			<UserParam type="float" name="model_Gauss_sigma" value="9.084657147433111"/>
+			<UserParam type="float" name="model_width" value="9.084657147433111"/>
+			<UserParam type="float" name="model_error" value="0.482119764802911"/>
+			<UserParam type="float" name="model_area" value="9.999785766528685e06"/>
 			<UserParam type="string" name="model_status" value="0 (valid)"/>
 			<UserParam type="float" name="raw_intensity" value="5.9248695e06"/>
 		</feature>
@@ -934,15 +934,15 @@
 			<UserParam type="int" name="n_total_ids" value="2"/>
 			<UserParam type="int" name="n_matching_ids" value="2"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
-			<UserParam type="float" name="model_height" value="2.0849281124465642e06"/>
-			<UserParam type="float" name="model_FWHM" value="9.295632095811001"/>
-			<UserParam type="float" name="model_center" value="1759.736518372261344"/>
-			<UserParam type="float" name="model_lower" value="1749.86778945050628"/>
-			<UserParam type="float" name="model_upper" value="1769.605247294016408"/>
-			<UserParam type="float" name="model_Gauss_sigma" value="3.947491568702067"/>
-			<UserParam type="float" name="model_width" value="3.947491568702067"/>
-			<UserParam type="float" name="model_error" value="0.242184343547108"/>
-			<UserParam type="float" name="model_area" value="2.063014036825242e07"/>
+			<UserParam type="float" name="model_height" value="2.0849281124466015e06"/>
+			<UserParam type="float" name="model_FWHM" value="9.295632095811657"/>
+			<UserParam type="float" name="model_center" value="1759.736518372261116"/>
+			<UserParam type="float" name="model_lower" value="1749.867789450505143"/>
+			<UserParam type="float" name="model_upper" value="1769.60524729401709"/>
+			<UserParam type="float" name="model_Gauss_sigma" value="3.947491568702345"/>
+			<UserParam type="float" name="model_width" value="3.947491568702345"/>
+			<UserParam type="float" name="model_error" value="0.242184343547075"/>
+			<UserParam type="float" name="model_area" value="2.0630140368254244e07"/>
 			<UserParam type="string" name="model_status" value="0 (valid)"/>
 			<UserParam type="float" name="raw_intensity" value="1.4123444e07"/>
 		</feature>
@@ -1138,15 +1138,15 @@
 			<UserParam type="int" name="n_total_ids" value="1"/>
 			<UserParam type="int" name="n_matching_ids" value="1"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
-			<UserParam type="float" name="model_height" value="4.15779378119638e06"/>
-			<UserParam type="float" name="model_FWHM" value="14.134454988869081"/>
+			<UserParam type="float" name="model_height" value="4.157793781196375e06"/>
+			<UserParam type="float" name="model_FWHM" value="14.134454988869045"/>
 			<UserParam type="float" name="model_center" value="1749.133984013998088"/>
 			<UserParam type="float" name="model_lower" value="1734.128107780497203"/>
 			<UserParam type="float" name="model_upper" value="1764.139860247498973"/>
-			<UserParam type="float" name="model_Gauss_sigma" value="6.002350493400379"/>
-			<UserParam type="float" name="model_width" value="6.002350493400379"/>
-			<UserParam type="float" name="model_error" value="0.069603755981838"/>
-			<UserParam type="float" name="model_area" value="6.255675080270485e07"/>
+			<UserParam type="float" name="model_Gauss_sigma" value="6.002350493400364"/>
+			<UserParam type="float" name="model_width" value="6.002350493400364"/>
+			<UserParam type="float" name="model_error" value="0.06960375598184"/>
+			<UserParam type="float" name="model_area" value="6.255675080270462e07"/>
 			<UserParam type="string" name="model_status" value="0 (valid)"/>
 			<UserParam type="float" name="raw_intensity" value="3.6469924e07"/>
 		</feature>
@@ -1446,15 +1446,15 @@
 			<UserParam type="int" name="n_total_ids" value="4"/>
 			<UserParam type="int" name="n_matching_ids" value="3"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
-			<UserParam type="float" name="model_height" value="7.680603884621735e06"/>
-			<UserParam type="float" name="model_FWHM" value="11.170118163594628"/>
-			<UserParam type="float" name="model_center" value="1849.847666832575669"/>
+			<UserParam type="float" name="model_height" value="7.680603884621727e06"/>
+			<UserParam type="float" name="model_FWHM" value="11.170118163594861"/>
+			<UserParam type="float" name="model_center" value="1849.847666832575896"/>
 			<UserParam type="float" name="model_lower" value="1837.988885520633858"/>
-			<UserParam type="float" name="model_upper" value="1861.706448144517481"/>
-			<UserParam type="float" name="model_Gauss_sigma" value="4.743512524776683"/>
-			<UserParam type="float" name="model_width" value="4.743512524776683"/>
-			<UserParam type="float" name="model_error" value="0.663368797329237"/>
-			<UserParam type="float" name="model_area" value="9.132408000530145e07"/>
+			<UserParam type="float" name="model_upper" value="1861.706448144517935"/>
+			<UserParam type="float" name="model_Gauss_sigma" value="4.743512524776781"/>
+			<UserParam type="float" name="model_width" value="4.743512524776781"/>
+			<UserParam type="float" name="model_error" value="0.6633687973291"/>
+			<UserParam type="float" name="model_area" value="9.132408000530325e07"/>
 			<UserParam type="string" name="model_status" value="0 (valid)"/>
 			<UserParam type="float" name="raw_intensity" value="8.8589072e07"/>
 		</feature>
@@ -1730,10 +1730,10 @@
 			<UserParam type="float" name="sn_ratio" value="61.885160871748894"/>
 			<UserParam type="float" name="var_log_sn_score" value="4.125280423515938"/>
 			<UserParam type="float" name="var_elution_model_fit_score" value="0.978593796491623"/>
-			<UserParam type="float" name="xx_lda_prelim_score" value="7.228373282630526"/>
+			<UserParam type="float" name="xx_lda_prelim_score" value="7.228373282630528"/>
 			<UserParam type="float" name="var_massdev_score" value="0.592963683327525"/>
 			<UserParam type="float" name="var_massdev_score_weighted" value="0.763207730534284"/>
-			<UserParam type="float" name="main_var_xx_swath_prelim_score" value="3.846019147327805"/>
+			<UserParam type="float" name="main_var_xx_swath_prelim_score" value="3.846019147327806"/>
 			<UserParam type="int" name="missedCleavages" value="0"/>
 			<UserParam type="float" name="PrecursorMZ" value="325.490781803337711"/>
 			<UserParam type="float" name="ms1_area_intensity" value="0.0"/>
@@ -1742,15 +1742,15 @@
 			<UserParam type="int" name="n_total_ids" value="1"/>
 			<UserParam type="int" name="n_matching_ids" value="1"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
-			<UserParam type="float" name="model_height" value="5.409147903617212e06"/>
-			<UserParam type="float" name="model_FWHM" value="11.71219900357605"/>
+			<UserParam type="float" name="model_height" value="5.409147903617206e06"/>
+			<UserParam type="float" name="model_FWHM" value="11.712199003576094"/>
 			<UserParam type="float" name="model_center" value="1850.086787280759154"/>
-			<UserParam type="float" name="model_lower" value="1837.652504614168947"/>
-			<UserParam type="float" name="model_upper" value="1862.521069947349361"/>
-			<UserParam type="float" name="model_Gauss_sigma" value="4.973713066636112"/>
-			<UserParam type="float" name="model_width" value="4.973713066636112"/>
-			<UserParam type="float" name="model_error" value="0.310808797124957"/>
-			<UserParam type="float" name="model_area" value="6.743719074576974e07"/>
+			<UserParam type="float" name="model_lower" value="1837.65250461416872"/>
+			<UserParam type="float" name="model_upper" value="1862.521069947349588"/>
+			<UserParam type="float" name="model_Gauss_sigma" value="4.97371306663613"/>
+			<UserParam type="float" name="model_width" value="4.97371306663613"/>
+			<UserParam type="float" name="model_error" value="0.310808797124953"/>
+			<UserParam type="float" name="model_area" value="6.743719074576992e07"/>
 			<UserParam type="string" name="model_status" value="0 (valid)"/>
 			<UserParam type="float" name="raw_intensity" value="6.397904e07"/>
 		</feature>
@@ -1945,15 +1945,15 @@
 			<UserParam type="int" name="n_total_ids" value="2"/>
 			<UserParam type="int" name="n_matching_ids" value="2"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
-			<UserParam type="float" name="model_height" value="2.040226623368936e06"/>
-			<UserParam type="float" name="model_FWHM" value="14.650797798513915"/>
+			<UserParam type="float" name="model_height" value="2.0402266233688954e06"/>
+			<UserParam type="float" name="model_FWHM" value="14.650797798514947"/>
 			<UserParam type="float" name="model_center" value="2074.597191937010848"/>
-			<UserParam type="float" name="model_lower" value="2059.043139187210727"/>
-			<UserParam type="float" name="model_upper" value="2090.151244686810969"/>
-			<UserParam type="float" name="model_Gauss_sigma" value="6.221621099920127"/>
-			<UserParam type="float" name="model_width" value="6.221621099920127"/>
-			<UserParam type="float" name="model_error" value="0.27966057017048"/>
-			<UserParam type="float" name="model_area" value="3.1817925152160224e07"/>
+			<UserParam type="float" name="model_lower" value="2059.043139187209363"/>
+			<UserParam type="float" name="model_upper" value="2090.151244686812333"/>
+			<UserParam type="float" name="model_Gauss_sigma" value="6.221621099920566"/>
+			<UserParam type="float" name="model_width" value="6.221621099920566"/>
+			<UserParam type="float" name="model_error" value="0.279660570170447"/>
+			<UserParam type="float" name="model_area" value="3.1817925152161837e07"/>
 			<UserParam type="string" name="model_status" value="0 (valid)"/>
 			<UserParam type="float" name="raw_intensity" value="1.6211586e07"/>
 		</feature>
@@ -1978,7 +1978,7 @@
 				<pt x="1744.559326171875" y="646.856361551170949" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_7276556891837796968_11115414975438642789">
+				<feature id="f_7276556891837796968_14509930621887606273">
 					<position dim="0">1766.28153443885185</position>
 					<position dim="1">646.30468413227095</position>
 					<intensity>7.4011644e05</intensity>
@@ -2059,7 +2059,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.602938294410706"/>
 				</feature>
-				<feature id="f_7276556891837796968_14509930621887606273">
+				<feature id="f_7276556891837796968_13424404046998308790">
 					<position dim="0">1766.28153443885185</position>
 					<position dim="1">646.806361551170994</position>
 					<intensity>4.1340778e05</intensity>
@@ -2179,7 +2179,7 @@
 			<UserParam type="float" name="xx_lda_prelim_score" value="6.956242861399018"/>
 			<UserParam type="float" name="var_massdev_score" value="0.552052115383353"/>
 			<UserParam type="float" name="var_massdev_score_weighted" value="0.543039773211125"/>
-			<UserParam type="float" name="main_var_xx_swath_prelim_score" value="3.636399962031883"/>
+			<UserParam type="float" name="main_var_xx_swath_prelim_score" value="3.636399962031882"/>
 			<UserParam type="int" name="missedCleavages" value="0"/>
 			<UserParam type="float" name="PrecursorMZ" value="646.30468413227095"/>
 			<UserParam type="float" name="ms1_area_intensity" value="0.0"/>
@@ -2188,19 +2188,19 @@
 			<UserParam type="int" name="n_total_ids" value="2"/>
 			<UserParam type="int" name="n_matching_ids" value="2"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
-			<UserParam type="float" name="model_height" value="9.354791359496569e04"/>
-			<UserParam type="float" name="model_FWHM" value="12.355404181908908"/>
-			<UserParam type="float" name="model_center" value="1765.185639886257377"/>
-			<UserParam type="float" name="model_lower" value="1752.068496981588623"/>
-			<UserParam type="float" name="model_upper" value="1778.30278279092613"/>
-			<UserParam type="float" name="model_Gauss_sigma" value="5.246857161867534"/>
-			<UserParam type="float" name="model_width" value="5.246857161867534"/>
-			<UserParam type="float" name="model_error" value="0.362565198903697"/>
-			<UserParam type="float" name="model_area" value="1.2303345891367046e06"/>
+			<UserParam type="float" name="model_height" value="9.354791359495434e04"/>
+			<UserParam type="float" name="model_FWHM" value="12.355404181909845"/>
+			<UserParam type="float" name="model_center" value="1765.185639886257832"/>
+			<UserParam type="float" name="model_lower" value="1752.068496981587941"/>
+			<UserParam type="float" name="model_upper" value="1778.302782790927722"/>
+			<UserParam type="float" name="model_Gauss_sigma" value="5.246857161867933"/>
+			<UserParam type="float" name="model_width" value="5.246857161867933"/>
+			<UserParam type="float" name="model_error" value="0.362565198903589"/>
+			<UserParam type="float" name="model_area" value="1.2303345891366487e06"/>
 			<UserParam type="string" name="model_status" value="0 (valid)"/>
 			<UserParam type="float" name="raw_intensity" value="1.15352425e06"/>
 		</feature>
-		<feature id="f_17092894204355333314">
+		<feature id="f_10052793688680741109">
 			<position dim="0">1766.55652353480491</position>
 			<position dim="1">431.20554824377092</position>
 			<intensity>1.2427643e07</intensity>
@@ -2221,7 +2221,7 @@
 				<pt x="1746.171142578125" y="431.589999856370923" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_17092894204355333314_3491056946625602141">
+				<feature id="f_10052793688680741109_15166508592180818156">
 					<position dim="0">1766.55652353480491</position>
 					<position dim="1">431.20554824377092</position>
 					<intensity>8.635963e06</intensity>
@@ -2333,7 +2333,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.602938294410706"/>
 				</feature>
-				<feature id="f_17092894204355333314_10627069796380146481">
+				<feature id="f_10052793688680741109_14768204679546465715">
 					<position dim="0">1766.55652353480491</position>
 					<position dim="1">431.539999856370912</position>
 					<intensity>5.516482e06</intensity>
@@ -2486,19 +2486,19 @@
 			<UserParam type="int" name="n_total_ids" value="1"/>
 			<UserParam type="int" name="n_matching_ids" value="1"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
-			<UserParam type="float" name="model_height" value="8.602709132620847e05"/>
-			<UserParam type="float" name="model_FWHM" value="13.571296862169545"/>
-			<UserParam type="float" name="model_center" value="1765.717431347644606"/>
-			<UserParam type="float" name="model_lower" value="1751.309433218095819"/>
-			<UserParam type="float" name="model_upper" value="1780.125429477193393"/>
-			<UserParam type="float" name="model_Gauss_sigma" value="5.763199251819478"/>
-			<UserParam type="float" name="model_width" value="5.763199251819478"/>
-			<UserParam type="float" name="model_error" value="0.675145319644999"/>
-			<UserParam type="float" name="model_area" value="1.2427642754452657e07"/>
+			<UserParam type="float" name="model_height" value="8.602709132620178e05"/>
+			<UserParam type="float" name="model_FWHM" value="13.571296862089991"/>
+			<UserParam type="float" name="model_center" value="1765.717431347645743"/>
+			<UserParam type="float" name="model_lower" value="1751.309433218181539"/>
+			<UserParam type="float" name="model_upper" value="1780.125429477109947"/>
+			<UserParam type="float" name="model_Gauss_sigma" value="5.763199251785695"/>
+			<UserParam type="float" name="model_width" value="5.763199251785695"/>
+			<UserParam type="float" name="model_error" value="0.675145319662737"/>
+			<UserParam type="float" name="model_area" value="1.242764275437884e07"/>
 			<UserParam type="string" name="model_status" value="0 (valid)"/>
 			<UserParam type="float" name="raw_intensity" value="1.4152445e07"/>
 		</feature>
-		<feature id="f_10052793688680741109">
+		<feature id="f_12156709473159629610">
 			<position dim="0">2007.511618445365457</position>
 			<position dim="1">379.715100772820961</position>
 			<intensity>6.4604244e07</intensity>
@@ -2519,7 +2519,7 @@
 				<pt x="1974.81298828125" y="380.26677819172096" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_10052793688680741109_15166508592180818156">
+				<feature id="f_12156709473159629610_15885522598119108466">
 					<position dim="0">2007.511618445365457</position>
 					<position dim="1">379.715100772820961</position>
 					<intensity>2.2779482e07</intensity>
@@ -2585,7 +2585,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.710034966468811"/>
 				</feature>
-				<feature id="f_10052793688680741109_14768204679546465715">
+				<feature id="f_12156709473159629610_3823858840059792698">
 					<position dim="0">2007.511618445365457</position>
 					<position dim="1">380.216778191720948</position>
 					<intensity>8.990002e06</intensity>
@@ -2706,19 +2706,19 @@
 			<UserParam type="int" name="n_total_ids" value="3"/>
 			<UserParam type="int" name="n_matching_ids" value="3"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
-			<UserParam type="float" name="model_height" value="3.096357932514539e06"/>
-			<UserParam type="float" name="model_FWHM" value="19.600977236400755"/>
+			<UserParam type="float" name="model_height" value="3.096357932514638e06"/>
+			<UserParam type="float" name="model_FWHM" value="19.600977236398553"/>
 			<UserParam type="float" name="model_center" value="2007.572953078788487"/>
-			<UserParam type="float" name="model_lower" value="1986.763531088571881"/>
-			<UserParam type="float" name="model_upper" value="2028.382375069005093"/>
-			<UserParam type="float" name="model_Gauss_sigma" value="8.323768796086645"/>
-			<UserParam type="float" name="model_width" value="8.323768796086645"/>
-			<UserParam type="float" name="model_error" value="0.130497406687937"/>
-			<UserParam type="float" name="model_area" value="6.4604244730506e07"/>
+			<UserParam type="float" name="model_lower" value="1986.763531088574155"/>
+			<UserParam type="float" name="model_upper" value="2028.382375069002819"/>
+			<UserParam type="float" name="model_Gauss_sigma" value="8.323768796085711"/>
+			<UserParam type="float" name="model_width" value="8.323768796085711"/>
+			<UserParam type="float" name="model_error" value="0.130497406687976"/>
+			<UserParam type="float" name="model_area" value="6.460424473050082e07"/>
 			<UserParam type="string" name="model_status" value="0 (valid)"/>
 			<UserParam type="float" name="raw_intensity" value="3.1769484e07"/>
 		</feature>
-		<feature id="f_893904610286969204">
+		<feature id="f_1003624456647096845">
 			<position dim="0">1658.359575518126803</position>
 			<position dim="1">532.248746583270986</position>
 			<intensity>2.0235438e05</intensity>
@@ -2739,7 +2739,7 @@
 				<pt x="1634.86328125" y="532.800424002170985" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_893904610286969204_14851350658635457156">
+				<feature id="f_1003624456647096845_15120290131060441429">
 					<position dim="0">1658.359575518126803</position>
 					<position dim="1">532.248746583270986</position>
 					<intensity>8.647782e04</intensity>
@@ -2790,7 +2790,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.660391569137573"/>
 				</feature>
-				<feature id="f_893904610286969204_17447818880105247092">
+				<feature id="f_1003624456647096845_11275867043381640475">
 					<position dim="0">1658.359575518126803</position>
 					<position dim="1">532.75042400217103</position>
 					<intensity>4.0922547e04</intensity>
@@ -2882,19 +2882,19 @@
 			<UserParam type="int" name="n_total_ids" value="1"/>
 			<UserParam type="int" name="n_matching_ids" value="1"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
-			<UserParam type="float" name="model_height" value="2.4215147299281547e04"/>
-			<UserParam type="float" name="model_FWHM" value="7.850427560131157"/>
+			<UserParam type="float" name="model_height" value="2.4215147299281456e04"/>
+			<UserParam type="float" name="model_FWHM" value="7.850427560131343"/>
 			<UserParam type="float" name="model_center" value="1657.979966692364769"/>
-			<UserParam type="float" name="model_lower" value="1649.645542447485013"/>
-			<UserParam type="float" name="model_upper" value="1666.314390937244525"/>
-			<UserParam type="float" name="model_Gauss_sigma" value="3.333769697951927"/>
-			<UserParam type="float" name="model_width" value="3.333769697951927"/>
-			<UserParam type="float" name="model_error" value="0.171143960319222"/>
-			<UserParam type="float" name="model_area" value="2.023543741011139e05"/>
+			<UserParam type="float" name="model_lower" value="1649.645542447484786"/>
+			<UserParam type="float" name="model_upper" value="1666.314390937244752"/>
+			<UserParam type="float" name="model_Gauss_sigma" value="3.333769697952006"/>
+			<UserParam type="float" name="model_width" value="3.333769697952006"/>
+			<UserParam type="float" name="model_error" value="0.171143960319188"/>
+			<UserParam type="float" name="model_area" value="2.0235437410111792e05"/>
 			<UserParam type="string" name="model_status" value="0 (valid)"/>
 			<UserParam type="float" name="raw_intensity" value="1.274003671875e05"/>
 		</feature>
-		<feature id="f_1003624456647096845">
+		<feature id="f_3713543811689521337">
 			<position dim="0">2005.797034508842216</position>
 			<position dim="1">404.203412328071011</position>
 			<intensity>1.0843412e06</intensity>
@@ -2915,7 +2915,7 @@
 				<pt x="1961.465576171875" y="404.755089746971009" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_1003624456647096845_11275867043381640475">
+				<feature id="f_3713543811689521337_3246735940528705071">
 					<position dim="0">2005.797034508842216</position>
 					<position dim="1">404.203412328071011</position>
 					<intensity>3.8770372e05</intensity>
@@ -2967,7 +2967,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.701130390167236"/>
 				</feature>
-				<feature id="f_1003624456647096845_3713543811689521337">
+				<feature id="f_3713543811689521337_4584897071539917580">
 					<position dim="0">2005.797034508842216</position>
 					<position dim="1">404.705089746970998</position>
 					<intensity>3.1598812e04</intensity>
@@ -3048,7 +3048,7 @@
 			<UserParam type="float" name="sn_ratio" value="33.313300738306239"/>
 			<UserParam type="float" name="var_log_sn_score" value="3.505956738809595"/>
 			<UserParam type="float" name="var_elution_model_fit_score" value="0.921455144882202"/>
-			<UserParam type="float" name="xx_lda_prelim_score" value="5.58184917582158"/>
+			<UserParam type="float" name="xx_lda_prelim_score" value="5.581849175821581"/>
 			<UserParam type="float" name="var_massdev_score" value="0.175924713032881"/>
 			<UserParam type="float" name="var_massdev_score_weighted" value="0.202573015871767"/>
 			<UserParam type="float" name="main_var_xx_swath_prelim_score" value="2.600720771094652"/>
@@ -3060,19 +3060,19 @@
 			<UserParam type="int" name="n_total_ids" value="1"/>
 			<UserParam type="int" name="n_matching_ids" value="1"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
-			<UserParam type="float" name="model_height" value="3.672470180841689e04"/>
-			<UserParam type="float" name="model_FWHM" value="27.73802576348189"/>
+			<UserParam type="float" name="model_height" value="3.672470180841691e04"/>
+			<UserParam type="float" name="model_FWHM" value="27.738025763481925"/>
 			<UserParam type="float" name="model_center" value="2006.405748254731861"/>
 			<UserParam type="float" name="model_lower" value="1976.957610219253638"/>
 			<UserParam type="float" name="model_upper" value="2035.853886290210085"/>
-			<UserParam type="float" name="model_Gauss_sigma" value="11.77925521419127"/>
-			<UserParam type="float" name="model_width" value="11.77925521419127"/>
-			<UserParam type="float" name="model_error" value="0.874616075605782"/>
-			<UserParam type="float" name="model_area" value="1.0843412922685815e06"/>
+			<UserParam type="float" name="model_Gauss_sigma" value="11.779255214191286"/>
+			<UserParam type="float" name="model_width" value="11.779255214191286"/>
+			<UserParam type="float" name="model_error" value="0.874616075605775"/>
+			<UserParam type="float" name="model_area" value="1.0843412922685836e06"/>
 			<UserParam type="string" name="model_status" value="0 (valid)"/>
 			<UserParam type="float" name="raw_intensity" value="4.1930253125e05"/>
 		</feature>
-		<feature id="f_4584897071539917580">
+		<feature id="f_14317784148091680644">
 			<position dim="0">1782.511507859088397</position>
 			<position dim="1">300.195528597604323</position>
 			<intensity>1.3450106e07</intensity>
@@ -3093,7 +3093,7 @@
 				<pt x="1763.343505859375" y="300.579980210204326" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_4584897071539917580_260132145239717571">
+				<feature id="f_14317784148091680644_17671779025680303814">
 					<position dim="0">1782.511507859088397</position>
 					<position dim="1">300.195528597604323</position>
 					<intensity>8.2165215e06</intensity>
@@ -3166,7 +3166,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.668051540851593"/>
 				</feature>
-				<feature id="f_4584897071539917580_17569764383250687096">
+				<feature id="f_14317784148091680644_1196373166564353753">
 					<position dim="0">1782.511507859088397</position>
 					<position dim="1">300.529980210204315</position>
 					<intensity>3.4890342e06</intensity>
@@ -3268,7 +3268,7 @@
 			<UserParam type="float" name="sn_ratio" value="25.53232006993418"/>
 			<UserParam type="float" name="var_log_sn_score" value="3.239945103345871"/>
 			<UserParam type="float" name="var_elution_model_fit_score" value="0.980456709861755"/>
-			<UserParam type="float" name="xx_lda_prelim_score" value="6.476429306294801"/>
+			<UserParam type="float" name="xx_lda_prelim_score" value="6.476429306294802"/>
 			<UserParam type="float" name="var_massdev_score" value="19.087206731866619"/>
 			<UserParam type="float" name="var_massdev_score_weighted" value="12.751237867776394"/>
 			<UserParam type="float" name="main_var_xx_swath_prelim_score" value="1.587258553441974"/>
@@ -3280,19 +3280,19 @@
 			<UserParam type="int" name="n_total_ids" value="1"/>
 			<UserParam type="int" name="n_matching_ids" value="1"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
-			<UserParam type="float" name="model_height" value="8.874970081053398e05"/>
-			<UserParam type="float" name="model_FWHM" value="14.237267572087346"/>
-			<UserParam type="float" name="model_center" value="1781.991848299586081"/>
-			<UserParam type="float" name="model_lower" value="1766.876820853658955"/>
-			<UserParam type="float" name="model_upper" value="1797.106875745513207"/>
-			<UserParam type="float" name="model_Gauss_sigma" value="6.046010978370893"/>
-			<UserParam type="float" name="model_width" value="6.046010978370893"/>
-			<UserParam type="float" name="model_error" value="0.550360247825224"/>
-			<UserParam type="float" name="model_area" value="1.3450106268475056e07"/>
+			<UserParam type="float" name="model_height" value="8.874970081055638e05"/>
+			<UserParam type="float" name="model_FWHM" value="14.237267571984198"/>
+			<UserParam type="float" name="model_center" value="1781.991848299588128"/>
+			<UserParam type="float" name="model_lower" value="1766.876820853770369"/>
+			<UserParam type="float" name="model_upper" value="1797.106875745405887"/>
+			<UserParam type="float" name="model_Gauss_sigma" value="6.046010978327089"/>
+			<UserParam type="float" name="model_width" value="6.046010978327089"/>
+			<UserParam type="float" name="model_error" value="0.550360247839746"/>
+			<UserParam type="float" name="model_area" value="1.3450106268381005e07"/>
 			<UserParam type="string" name="model_status" value="0 (valid)"/>
 			<UserParam type="float" name="raw_intensity" value="1.1705556e07"/>
 		</feature>
-		<feature id="f_14317784148091680644">
+		<feature id="f_7539502987715517688">
 			<position dim="0">1617.148337821676705</position>
 			<position dim="1">368.862109904737679</position>
 			<intensity>8.056607e06</intensity>
@@ -3313,7 +3313,7 @@
 				<pt x="1596.7958984375" y="369.246561517337682" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_14317784148091680644_17671779025680303814">
+				<feature id="f_7539502987715517688_9126387050458671424">
 					<position dim="0">1617.148337821676705</position>
 					<position dim="1">368.862109904737679</position>
 					<intensity>5.7931085e06</intensity>
@@ -3437,7 +3437,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.637366056442261"/>
 				</feature>
-				<feature id="f_14317784148091680644_1196373166564353753">
+				<feature id="f_7539502987715517688_13113514917555180171">
 					<position dim="0">1617.148337821676705</position>
 					<position dim="1">369.19656151733767</position>
 					<intensity>3.459669e06</intensity>
@@ -3609,19 +3609,19 @@
 			<UserParam type="int" name="n_total_ids" value="2"/>
 			<UserParam type="int" name="n_matching_ids" value="2"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
-			<UserParam type="float" name="model_height" value="5.0336352650967037e05"/>
-			<UserParam type="float" name="model_FWHM" value="15.036205521226638"/>
-			<UserParam type="float" name="model_center" value="1616.659665808396312"/>
-			<UserParam type="float" name="model_lower" value="1600.696444074647388"/>
-			<UserParam type="float" name="model_upper" value="1632.622887542145236"/>
-			<UserParam type="float" name="model_Gauss_sigma" value="6.385288693499561"/>
-			<UserParam type="float" name="model_width" value="6.385288693499561"/>
-			<UserParam type="float" name="model_error" value="0.563445908431899"/>
-			<UserParam type="float" name="model_area" value="8.056606783223809e06"/>
+			<UserParam type="float" name="model_height" value="5.0336352650862077e05"/>
+			<UserParam type="float" name="model_FWHM" value="15.036205521275978"/>
+			<UserParam type="float" name="model_center" value="1616.659665808404952"/>
+			<UserParam type="float" name="model_lower" value="1600.696444074603733"/>
+			<UserParam type="float" name="model_upper" value="1632.622887542206172"/>
+			<UserParam type="float" name="model_Gauss_sigma" value="6.385288693520514"/>
+			<UserParam type="float" name="model_width" value="6.385288693520514"/>
+			<UserParam type="float" name="model_error" value="0.56344590842348"/>
+			<UserParam type="float" name="model_area" value="8.056606783233446e06"/>
 			<UserParam type="string" name="model_status" value="0 (valid)"/>
 			<UserParam type="float" name="raw_intensity" value="9.252778e06"/>
 		</feature>
-		<feature id="f_7539502987715517688">
+		<feature id="f_7316644956366259183">
 			<position dim="0">1782.34333592500343</position>
 			<position dim="1">449.74438990042097</position>
 			<intensity>1.9704309e06</intensity>
@@ -3642,7 +3642,7 @@
 				<pt x="1763.343505859375" y="450.296067319320969" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_7539502987715517688_6182960951962378739">
+				<feature id="f_7316644956366259183_12758854762884412659">
 					<position dim="0">1782.34333592500343</position>
 					<position dim="1">449.74438990042097</position>
 					<intensity>1.2781944e06</intensity>
@@ -3730,7 +3730,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.67460685968399"/>
 				</feature>
-				<feature id="f_7539502987715517688_14891455924036538147">
+				<feature id="f_7316644956366259183_17287849381738438716">
 					<position dim="0">1782.34333592500343</position>
 					<position dim="1">450.246067319320957</position>
 					<intensity>4.655012e05</intensity>
@@ -3859,19 +3859,19 @@
 			<UserParam type="int" name="n_total_ids" value="1"/>
 			<UserParam type="int" name="n_matching_ids" value="1"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
-			<UserParam type="float" name="model_height" value="1.465319943535532e05"/>
-			<UserParam type="float" name="model_FWHM" value="12.632711512913472"/>
-			<UserParam type="float" name="model_center" value="1781.584657550647762"/>
-			<UserParam type="float" name="model_lower" value="1768.173110688346696"/>
-			<UserParam type="float" name="model_upper" value="1794.996204412948828"/>
-			<UserParam type="float" name="model_Gauss_sigma" value="5.364618744920406"/>
-			<UserParam type="float" name="model_width" value="5.364618744920406"/>
-			<UserParam type="float" name="model_error" value="0.517208053394087"/>
-			<UserParam type="float" name="model_area" value="1.9704309022430703e06"/>
+			<UserParam type="float" name="model_height" value="1.465319943536843e05"/>
+			<UserParam type="float" name="model_FWHM" value="12.632711512961906"/>
+			<UserParam type="float" name="model_center" value="1781.584657550644351"/>
+			<UserParam type="float" name="model_lower" value="1768.173110688291899"/>
+			<UserParam type="float" name="model_upper" value="1794.996204412996804"/>
+			<UserParam type="float" name="model_Gauss_sigma" value="5.364618744940975"/>
+			<UserParam type="float" name="model_width" value="5.364618744940975"/>
+			<UserParam type="float" name="model_error" value="0.517208053386786"/>
+			<UserParam type="float" name="model_area" value="1.970430902252388e06"/>
 			<UserParam type="string" name="model_status" value="0 (valid)"/>
 			<UserParam type="float" name="raw_intensity" value="1.7436955e06"/>
 		</feature>
-		<feature id="f_11399299100673837381">
+		<feature id="f_12561328592123678330">
 			<position dim="0">1978.659039608654894</position>
 			<position dim="1">300.165352089204305</position>
 			<intensity>4.3195845e06</intensity>
@@ -3892,7 +3892,7 @@
 				<pt x="1939.3406982421875" y="300.549803701804308" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_11399299100673837381_6878260161865568505">
+				<feature id="f_12561328592123678330_13574947772324278593">
 					<position dim="0">1978.659039608654894</position>
 					<position dim="1">300.165352089204305</position>
 					<intensity>2.2218638e06</intensity>
@@ -3956,7 +3956,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.67460685968399"/>
 				</feature>
-				<feature id="f_11399299100673837381_4021463513649428920">
+				<feature id="f_12561328592123678330_3689406389503231823">
 					<position dim="0">1978.659039608654894</position>
 					<position dim="1">300.499803701804296</position>
 					<intensity>7.076726e05</intensity>
@@ -4068,19 +4068,19 @@
 			<UserParam type="int" name="n_total_ids" value="3"/>
 			<UserParam type="int" name="n_matching_ids" value="2"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
-			<UserParam type="float" name="model_height" value="7.823495564969064e04"/>
-			<UserParam type="float" name="model_FWHM" value="177.889740526740013"/>
-			<UserParam type="float" name="model_center" value="1985.731231413536534"/>
-			<UserParam type="float" name="model_lower" value="1796.874184455871045"/>
-			<UserParam type="float" name="model_upper" value="2174.58827837120225"/>
-			<UserParam type="float" name="model_Gauss_sigma" value="75.542818783066224"/>
-			<UserParam type="float" name="model_width" value="75.542818783066224"/>
-			<UserParam type="float" name="model_error" value="0.163590016582035"/>
-			<UserParam type="float" name="model_area" value="1.4814394763267832e07"/>
+			<UserParam type="float" name="model_height" value="7.823495564969054e04"/>
+			<UserParam type="float" name="model_FWHM" value="177.889740525285561"/>
+			<UserParam type="float" name="model_center" value="1985.731231413537444"/>
+			<UserParam type="float" name="model_lower" value="1796.87418445741605"/>
+			<UserParam type="float" name="model_upper" value="2174.588278369658838"/>
+			<UserParam type="float" name="model_Gauss_sigma" value="75.542818782448578"/>
+			<UserParam type="float" name="model_width" value="75.542818782448578"/>
+			<UserParam type="float" name="model_error" value="0.163590016582162"/>
+			<UserParam type="float" name="model_area" value="1.4814394763146687e07"/>
 			<UserParam type="string" name="model_status" value="3 (left side out of bounds)"/>
 			<UserParam type="float" name="raw_intensity" value="2.9295365e06"/>
 		</feature>
-		<feature id="f_3386388678910226661">
+		<feature id="f_11106716189850669289">
 			<position dim="0">1943.300399047336214</position>
 			<position dim="1">395.239463487570902</position>
 			<intensity>1.8284091e08</intensity>
@@ -4101,7 +4101,7 @@
 				<pt x="1918.9876708984375" y="395.791140906470901" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_3386388678910226661_13574947772324278593">
+				<feature id="f_11106716189850669289_11221884879889731173">
 					<position dim="0">1943.300399047336214</position>
 					<position dim="1">395.239463487570902</position>
 					<intensity>6.3118892e07</intensity>
@@ -4158,7 +4158,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.704209864139557"/>
 				</feature>
-				<feature id="f_3386388678910226661_3689406389503231823">
+				<feature id="f_11106716189850669289_575144564576995072">
 					<position dim="0">1943.300399047336214</position>
 					<position dim="1">395.741140906470889</position>
 					<intensity>2.6335672e07</intensity>
@@ -4231,7 +4231,7 @@
 			<UserParam type="floatList" name="masserror_ppm" value="[-0.574298838853912, -2.123222979425631]"/>
 			<UserParam type="float" name="var_xcorr_coelution" value="0.0"/>
 			<UserParam type="float" name="var_xcorr_coelution_weighted" value="0.0"/>
-			<UserParam type="float" name="var_xcorr_shape" value="0.999854849866926"/>
+			<UserParam type="float" name="var_xcorr_shape" value="0.999854849866927"/>
 			<UserParam type="float" name="var_xcorr_shape_weighted" value="0.999818592824345"/>
 			<UserParam type="float" name="var_library_corr" value="1.0"/>
 			<UserParam type="float" name="var_library_rmsd" value="1.3873385097010194e-03"/>
@@ -4244,10 +4244,10 @@
 			<UserParam type="float" name="sn_ratio" value="87.490743901185056"/>
 			<UserParam type="float" name="var_log_sn_score" value="4.471533003781592"/>
 			<UserParam type="float" name="var_elution_model_fit_score" value="0.997835606336594"/>
-			<UserParam type="float" name="xx_lda_prelim_score" value="7.443307108085241"/>
+			<UserParam type="float" name="xx_lda_prelim_score" value="7.443307108085245"/>
 			<UserParam type="float" name="var_massdev_score" value="1.348760909139771"/>
 			<UserParam type="float" name="var_massdev_score_weighted" value="1.03245528832373"/>
-			<UserParam type="float" name="main_var_xx_swath_prelim_score" value="3.991863038195171"/>
+			<UserParam type="float" name="main_var_xx_swath_prelim_score" value="3.991863038195172"/>
 			<UserParam type="int" name="missedCleavages" value="0"/>
 			<UserParam type="float" name="PrecursorMZ" value="395.239463487570902"/>
 			<UserParam type="float" name="ms1_area_intensity" value="0.0"/>
@@ -4256,19 +4256,19 @@
 			<UserParam type="int" name="n_total_ids" value="1"/>
 			<UserParam type="int" name="n_matching_ids" value="1"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
-			<UserParam type="float" name="model_height" value="1.703080090092858e07"/>
-			<UserParam type="float" name="model_FWHM" value="10.085701858804349"/>
+			<UserParam type="float" name="model_height" value="1.7030800900928684e07"/>
+			<UserParam type="float" name="model_FWHM" value="10.085701858804462"/>
 			<UserParam type="float" name="model_center" value="1942.629600539346029"/>
 			<UserParam type="float" name="model_lower" value="1931.922092259727606"/>
 			<UserParam type="float" name="model_upper" value="1953.337108818964452"/>
-			<UserParam type="float" name="model_Gauss_sigma" value="4.283003311847338"/>
-			<UserParam type="float" name="model_width" value="4.283003311847338"/>
-			<UserParam type="float" name="model_error" value="0.285467174333253"/>
-			<UserParam type="float" name="model_area" value="1.8284090770454067e08"/>
+			<UserParam type="float" name="model_Gauss_sigma" value="4.283003311847386"/>
+			<UserParam type="float" name="model_width" value="4.283003311847386"/>
+			<UserParam type="float" name="model_error" value="0.285467174333249"/>
+			<UserParam type="float" name="model_area" value="1.8284090770454383e08"/>
 			<UserParam type="string" name="model_status" value="0 (valid)"/>
 			<UserParam type="float" name="raw_intensity" value="8.945456e07"/>
 		</feature>
-		<feature id="f_11106716189850669289">
+		<feature id="f_5805590394902791448">
 			<position dim="0">2391.850923986045018</position>
 			<position dim="1">501.795134726820947</position>
 			<intensity>7.7767496e07</intensity>
@@ -4289,7 +4289,7 @@
 				<pt x="2369.20751953125" y="502.346812145720946" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_11106716189850669289_11221884879889731173">
+				<feature id="f_5805590394902791448_11586291247413769442">
 					<position dim="0">2391.850923986045018</position>
 					<position dim="1">501.795134726820947</position>
 					<intensity>2.4193226e07</intensity>
@@ -4348,7 +4348,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.653030693531036"/>
 				</feature>
-				<feature id="f_11106716189850669289_575144564576995072">
+				<feature id="f_5805590394902791448_7061025990090747374">
 					<position dim="0">2391.850923986045018</position>
 					<position dim="1">502.296812145720935</position>
 					<intensity>1.2676618e07</intensity>
@@ -4448,19 +4448,19 @@
 			<UserParam type="int" name="n_total_ids" value="1"/>
 			<UserParam type="int" name="n_matching_ids" value="1"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
-			<UserParam type="float" name="model_height" value="8.19117547856672e06"/>
-			<UserParam type="float" name="model_FWHM" value="8.919072549212858"/>
+			<UserParam type="float" name="model_height" value="8.191175478567002e06"/>
+			<UserParam type="float" name="model_FWHM" value="8.91907254921297"/>
 			<UserParam type="float" name="model_center" value="2391.577315776006344"/>
 			<UserParam type="float" name="model_lower" value="2382.10836215193649"/>
 			<UserParam type="float" name="model_upper" value="2401.046269400076199"/>
-			<UserParam type="float" name="model_Gauss_sigma" value="3.787581449627937"/>
-			<UserParam type="float" name="model_width" value="3.787581449627937"/>
-			<UserParam type="float" name="model_error" value="0.146780780149029"/>
-			<UserParam type="float" name="model_area" value="7.776749273834212e07"/>
+			<UserParam type="float" name="model_Gauss_sigma" value="3.787581449627984"/>
+			<UserParam type="float" name="model_width" value="3.787581449627984"/>
+			<UserParam type="float" name="model_error" value="0.146780780149024"/>
+			<UserParam type="float" name="model_area" value="7.776749273834579e07"/>
 			<UserParam type="string" name="model_status" value="0 (valid)"/>
 			<UserParam type="float" name="raw_intensity" value="3.6869844e07"/>
 		</feature>
-		<feature id="f_5805590394902791448">
+		<feature id="f_8195437834883133454">
 			<position dim="0">1558.93256273283373</position>
 			<position dim="1">358.174576486337685</position>
 			<intensity>1.535929e06</intensity>
@@ -4481,7 +4481,7 @@
 				<pt x="1539.383544921875" y="358.559028098937688" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_5805590394902791448_11586291247413769442">
+				<feature id="f_8195437834883133454_3395379003172100421">
 					<position dim="0">1558.93256273283373</position>
 					<position dim="1">358.174576486337685</position>
 					<intensity>8.999089e05</intensity>
@@ -4550,7 +4550,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.646660983562469"/>
 				</feature>
-				<feature id="f_5805590394902791448_7061025990090747374">
+				<feature id="f_8195437834883133454_11630589982317102322">
 					<position dim="0">1558.93256273283373</position>
 					<position dim="1">358.509028098937677</position>
 					<intensity>3.721164e05</intensity>
@@ -4672,7 +4672,7 @@
 			<UserParam type="string" name="model_status" value="0 (valid)"/>
 			<UserParam type="float" name="raw_intensity" value="1.27202525e06"/>
 		</feature>
-		<feature id="f_8195437834883133454">
+		<feature id="f_1339341489815824759">
 			<position dim="0">2090.165895294910115</position>
 			<position dim="1">421.758354535420949</position>
 			<intensity>2.0590464e07</intensity>
@@ -4693,7 +4693,7 @@
 				<pt x="2053.314453125" y="422.310031954320948" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_8195437834883133454_3395379003172100421">
+				<feature id="f_1339341489815824759_17325731682080510033">
 					<position dim="0">2090.165895294910115</position>
 					<position dim="1">421.758354535420949</position>
 					<intensity>8.218516e06</intensity>
@@ -4777,7 +4777,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.688369810581207"/>
 				</feature>
-				<feature id="f_8195437834883133454_11630589982317102322">
+				<feature id="f_1339341489815824759_13641829453453140763">
 					<position dim="0">2090.165895294910115</position>
 					<position dim="1">422.260031954320937</position>
 					<intensity>3.3442868e06</intensity>
@@ -4902,19 +4902,19 @@
 			<UserParam type="int" name="n_total_ids" value="1"/>
 			<UserParam type="int" name="n_matching_ids" value="1"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
-			<UserParam type="float" name="model_height" value="6.477158377103283e05"/>
-			<UserParam type="float" name="model_FWHM" value="29.864100447136174"/>
-			<UserParam type="float" name="model_center" value="2091.768943869390569"/>
-			<UserParam type="float" name="model_lower" value="2060.063653818413968"/>
-			<UserParam type="float" name="model_upper" value="2123.474233920367169"/>
-			<UserParam type="float" name="model_Gauss_sigma" value="12.682116020390591"/>
-			<UserParam type="float" name="model_width" value="12.682116020390591"/>
-			<UserParam type="float" name="model_error" value="0.463827913062651"/>
-			<UserParam type="float" name="model_area" value="2.05904635974782e07"/>
+			<UserParam type="float" name="model_height" value="6.477158377104128e05"/>
+			<UserParam type="float" name="model_FWHM" value="29.864100447129513"/>
+			<UserParam type="float" name="model_center" value="2091.768943869389204"/>
+			<UserParam type="float" name="model_lower" value="2060.06365381841988"/>
+			<UserParam type="float" name="model_upper" value="2123.474233920358529"/>
+			<UserParam type="float" name="model_Gauss_sigma" value="12.682116020387763"/>
+			<UserParam type="float" name="model_width" value="12.682116020387763"/>
+			<UserParam type="float" name="model_error" value="0.463827913063109"/>
+			<UserParam type="float" name="model_area" value="2.0590463597476296e07"/>
 			<UserParam type="string" name="model_status" value="0 (valid)"/>
 			<UserParam type="float" name="raw_intensity" value="1.1562803e07"/>
 		</feature>
-		<feature id="f_1339341489815824759">
+		<feature id="f_12388384985798314387">
 			<position dim="0">1696.521615404302793</position>
 			<position dim="1">613.30659575872096</position>
 			<intensity>4.899552e05</intensity>
@@ -4935,7 +4935,7 @@
 				<pt x="1675.191650390625" y="613.858273177620958" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_1339341489815824759_17078574238716611972">
+				<feature id="f_12388384985798314387_15721057298497490036">
 					<position dim="0">1696.521615404302793</position>
 					<position dim="1">613.30659575872096</position>
 					<intensity>3.0936394e05</intensity>
@@ -5025,7 +5025,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.588535189628601"/>
 				</feature>
-				<feature id="f_1339341489815824759_5106727040801878879">
+				<feature id="f_12388384985798314387_2608380305220684729">
 					<position dim="0">1696.521615404302793</position>
 					<position dim="1">613.808273177621004</position>
 					<intensity>3.4965734e04</intensity>
@@ -5131,7 +5131,7 @@
 			<UserParam type="floatList" name="masserror_ppm" value="[-1.0, -1.0]"/>
 			<UserParam type="float" name="var_xcorr_coelution" value="0.0"/>
 			<UserParam type="float" name="var_xcorr_coelution_weighted" value="0.0"/>
-			<UserParam type="float" name="var_xcorr_shape" value="0.926508064873514"/>
+			<UserParam type="float" name="var_xcorr_shape" value="0.926508064873513"/>
 			<UserParam type="float" name="var_xcorr_shape_weighted" value="0.893218486235624"/>
 			<UserParam type="float" name="var_library_corr" value="1.0"/>
 			<UserParam type="float" name="var_library_rmsd" value="0.309917568900298"/>
@@ -5144,7 +5144,7 @@
 			<UserParam type="float" name="sn_ratio" value="57.588270503245631"/>
 			<UserParam type="float" name="var_log_sn_score" value="4.053318909868567"/>
 			<UserParam type="float" name="var_elution_model_fit_score" value="0.884280055761337"/>
-			<UserParam type="float" name="xx_lda_prelim_score" value="6.011045668207526"/>
+			<UserParam type="float" name="xx_lda_prelim_score" value="6.011045668207524"/>
 			<UserParam type="float" name="var_massdev_score" value="0.0"/>
 			<UserParam type="float" name="var_massdev_score_weighted" value="0.0"/>
 			<UserParam type="float" name="main_var_xx_swath_prelim_score" value="3.00423175730867"/>
@@ -5156,19 +5156,19 @@
 			<UserParam type="int" name="n_total_ids" value="3"/>
 			<UserParam type="int" name="n_matching_ids" value="1"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
-			<UserParam type="float" name="model_height" value="2.5585265952695852e04"/>
-			<UserParam type="float" name="model_FWHM" value="150.036229038204425"/>
-			<UserParam type="float" name="model_center" value="1629.564852068204345"/>
-			<UserParam type="float" name="model_lower" value="1470.278548828249313"/>
-			<UserParam type="float" name="model_upper" value="1788.851155308159377"/>
-			<UserParam type="float" name="model_Gauss_sigma" value="63.714521295982038"/>
-			<UserParam type="float" name="model_width" value="63.714521295982038"/>
-			<UserParam type="float" name="model_error" value="0.525451573746381"/>
-			<UserParam type="float" name="model_area" value="4.0861870849171197e06"/>
+			<UserParam type="float" name="model_height" value="2.5585265952727565e04"/>
+			<UserParam type="float" name="model_FWHM" value="150.036229038239782"/>
+			<UserParam type="float" name="model_center" value="1629.564852068018126"/>
+			<UserParam type="float" name="model_lower" value="1470.278548828025578"/>
+			<UserParam type="float" name="model_upper" value="1788.851155308010675"/>
+			<UserParam type="float" name="model_Gauss_sigma" value="63.714521295997052"/>
+			<UserParam type="float" name="model_width" value="63.714521295997052"/>
+			<UserParam type="float" name="model_error" value="0.525451573748168"/>
+			<UserParam type="float" name="model_area" value="4.0861870849231477e06"/>
 			<UserParam type="string" name="model_status" value="2 (center out of bounds)"/>
 			<UserParam type="float" name="raw_intensity" value="3.443296875e05"/>
 		</feature>
-		<feature id="f_12049315334424432437">
+		<feature id="f_8984402899352117479">
 			<position dim="0">2336.464356981365199</position>
 			<position dim="1">464.250362519471025</position>
 			<intensity>2.364676e08</intensity>
@@ -5189,7 +5189,7 @@
 				<pt x="2308.751708984375" y="464.802039938371024" />
 			</convexhull>
 			<subordinate>
-				<feature id="f_12049315334424432437_9868242461570157420">
+				<feature id="f_8984402899352117479_1621338151966755474">
 					<position dim="0">2336.464356981365199</position>
 					<position dim="1">464.250362519471025</position>
 					<intensity>8.2940824e07</intensity>
@@ -5269,7 +5269,7 @@
 					<UserParam type="string" name="FeatureLevel" value="MS2"/>
 					<UserParam type="float" name="isotope_probability" value="0.655742049217224"/>
 				</feature>
-				<feature id="f_12049315334424432437_16616557306000669869">
+				<feature id="f_8984402899352117479_25974125700937907">
 					<position dim="0">2336.464356981365199</position>
 					<position dim="1">464.752039938371013</position>
 					<intensity>4.37651e07</intensity>
@@ -5392,7 +5392,7 @@
 			<UserParam type="float" name="sn_ratio" value="47.816151822943425"/>
 			<UserParam type="float" name="var_log_sn_score" value="3.867363486666306"/>
 			<UserParam type="float" name="var_elution_model_fit_score" value="0.985544711351395"/>
-			<UserParam type="float" name="xx_lda_prelim_score" value="7.02638959394987"/>
+			<UserParam type="float" name="xx_lda_prelim_score" value="7.026389593949868"/>
 			<UserParam type="float" name="var_massdev_score" value="1.19333451679781"/>
 			<UserParam type="float" name="var_massdev_score_weighted" value="1.036255774194518"/>
 			<UserParam type="float" name="main_var_xx_swath_prelim_score" value="3.63334515655848"/>
@@ -5404,15 +5404,15 @@
 			<UserParam type="int" name="n_total_ids" value="3"/>
 			<UserParam type="int" name="n_matching_ids" value="3"/>
 			<UserParam type="string" name="feature_class" value="positive"/>
-			<UserParam type="float" name="model_height" value="4.738394996427889e06"/>
-			<UserParam type="float" name="model_FWHM" value="46.882223152778586"/>
-			<UserParam type="float" name="model_center" value="2346.697915113002182"/>
-			<UserParam type="float" name="model_lower" value="2296.925296449177949"/>
-			<UserParam type="float" name="model_upper" value="2396.470533776826414"/>
-			<UserParam type="float" name="model_Gauss_sigma" value="19.909047465529671"/>
-			<UserParam type="float" name="model_width" value="19.909047465529671"/>
-			<UserParam type="float" name="model_error" value="0.574483463190115"/>
-			<UserParam type="float" name="model_area" value="2.3646759241374534e08"/>
+			<UserParam type="float" name="model_height" value="4.738394996427855e06"/>
+			<UserParam type="float" name="model_FWHM" value="46.882223152781918"/>
+			<UserParam type="float" name="model_center" value="2346.697915113003546"/>
+			<UserParam type="float" name="model_lower" value="2296.925296449175676"/>
+			<UserParam type="float" name="model_upper" value="2396.470533776831417"/>
+			<UserParam type="float" name="model_Gauss_sigma" value="19.909047465531089"/>
+			<UserParam type="float" name="model_width" value="19.909047465531089"/>
+			<UserParam type="float" name="model_error" value="0.574483463189926"/>
+			<UserParam type="float" name="model_area" value="2.364675924137605e08"/>
 			<UserParam type="string" name="model_status" value="0 (valid)"/>
 			<UserParam type="float" name="raw_intensity" value="1.2670592e08"/>
 		</feature>

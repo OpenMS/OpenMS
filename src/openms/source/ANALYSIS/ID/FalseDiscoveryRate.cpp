@@ -816,12 +816,11 @@ namespace OpenMS
     {
       const double& ds = decoy_scores[i];
 
-      // advance target index until score is better than decoy score
-      size_t k{0};
-      while (k != target_scores.size() && isFirstNoBetterScore(target_scores[k], ds, higher_score_better))
+      // the first target (they are sorted from the worst to the best) with a better score than the decoy
+      const Size k = std::partition_point(target_scores.begin(), target_scores.end(), [&](double target)
       {
-        ++k;
-      }
+        return isFirstNoBetterScore(target, ds, higher_score_better);
+      }) - target_scores.begin();
 
       // corner cases
       if (k == 0)

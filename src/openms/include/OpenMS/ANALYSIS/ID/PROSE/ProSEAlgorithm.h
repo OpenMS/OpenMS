@@ -393,6 +393,10 @@ class OPENMS_DLLAPI ProSEAlgorithm :
       /// prepareContext(). search() does not add them to a context: for such spectra and
       /// a context without these ions, it builds a temporary index for the call.
       bool electron_ions = false;
+      /// True when `db` was built with peptide:clip_nterm_methionine and its decoys were taken from the input database
+      /// and start with M far less often than its targets (e.g. reversed proteins). Every search of the context then runs
+      /// without rescoring:terminal_features and rescoring:stratum_q_values, which would tell targets from such decoys.
+      bool decoys_lack_initial_met = false;
     };
 
     /**
@@ -1474,6 +1478,10 @@ class OPENMS_DLLAPI ProSEAlgorithm :
         std::vector<FASTAFile::FASTAEntry>&& fasta_db,
         const DecoyStrategy_& strategy) const;
 
+    /// Sets the effective rescoring:terminal_features and rescoring:stratum_q_values for a database: as requested, or
+    /// both off, with a warning, if its decoys rarely start with M (@p decoys_lack_initial_met)
+    void setNtermOptions_(bool decoys_lack_initial_met) const;
+
     /// The multi-file searchWithModificationAnalysis() overloads: searches @p fasta_db_given, or, with @p in_db set,
     /// the database read from *in_db (while the first spectrum file is read in the background), whose entries the
     /// search then takes over instead of copying them.
@@ -1495,9 +1503,16 @@ class OPENMS_DLLAPI ProSEAlgorithm :
 
     /// Whether a single-use context may index only the peptides the searched spectra can reach: not with chimeric search,
     /// whose co-isolated precursors the index restriction does not know, and not with calibration:recalibrate linear,
-    /// whose line in m/z may move a precursor further than any window. With calibration, the restriction covers the
-    /// windows of the calibration pass and the shift of calibration:recalibrate offset (see buildFragmentIndex_()).
-    bool restrictIndexToSpectra_() const { return !chimeric_enabled_ && !(calibration_enabled_ && calibration_recalibrate_ == "linear"); }
+    /// whose line in m/z may move a precursor further than any window, nor with another recalibration in Da: an offset
+    /// of the precursor m/z moves the precursor mass by charge times as much, further than the window of the calibration
+    /// pass. With calibration, the restriction covers the windows of the calibration pass and the shift of
+    /// calibration:recalibrate offset in ppm (see buildFragmentIndex_()).
+    bool restrictIndexToSpectra_() const
+    {
+      return !chimeric_enabled_
+             && !(calibration_enabled_
+                  && (calibration_recalibrate_ == "linear" || (calibration_recalibrate_ != "none" && precursor_mass_tolerance_unit_ == "Da")));
+    }
 
     /// Sets @p params on the fragment index of @p ctx and builds it from ctx.db; with @p searched_spectra and calibration,
     /// restricted to the peptides in the precursor windows of the calibration pass (calibrationPassWindow_())
@@ -1802,12 +1817,14 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     /// candidates are unions of whole segments); otherwise 'reverse' is used.
     bool generatesWithKeepTermini_() const;
     bool decoy_parity_report_ = false;  ///< decoy_parity_report
-    // The effective values of the current search: buildDecoyAugmentedDB_() (a const step) re-derives them from the
-    // parameters at every database build and switches both off when the reused decoys rarely start with M (the
-    // Met-share check of that function); nterm_options_disabled_ records that for the output's search parameters.
+    // The effective values of the current search: setNtermOptions_() (a const step) re-derives them from the parameters
+    // at every database build and every search of a SearchContext, and switches both off when the reused decoys rarely
+    // start with M (the Met-share check of buildDecoyAugmentedDB_()); nterm_options_disabled_ records that for the
+    // output's search parameters.
     mutable bool terminal_features_ = false;    ///< rescoring:terminal_features (effective)
     mutable bool stratum_q_values_ = false;     ///< rescoring:stratum_q_values (effective)
-    mutable bool nterm_options_disabled_ = false; ///< both switched off by buildDecoyAugmentedDB_()
+    mutable bool nterm_options_disabled_ = false; ///< both switched off by setNtermOptions_()
+    mutable bool decoys_lack_initial_met_ = false; ///< Met-share check of the last buildDecoyAugmentedDB_() (see SearchContext)
 
     bool rescore_{true}; ///< rescore: Percolator rescoring of every run before its PSM-level FDR
     PercolatorTraining percolator_training_; ///< rescoring:...: options of Percolator's training

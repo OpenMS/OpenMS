@@ -14,6 +14,7 @@
 #include <OpenMS/FORMAT/MzMLFile.h>
 #include <OpenMS/SYSTEM/PathUtils.h>
 
+#include <exception>
 #include <string>
 #include <utility>
 
@@ -41,16 +42,54 @@ namespace OpenMS
         "Remove the '" + filename.substr(filename.rfind('.')) + "' suffix, or compress the file afterwards.");
     }
 
-    validator_ = new Internal::MzMLValidator(this->mapping_, this->cv_);
+    validator_ = std::make_unique<Internal::MzMLValidator>(this->mapping_, this->cv_);
 
     // open file in binary mode to avoid any line ending conversions
     ofs_.open(to_path(filename), std::ios::out | std::ios::binary);
     ofs_.precision(writtenDigits(double()));
   }
 
-   MSDataWritingConsumer::~MSDataWritingConsumer()
+  MSDataWritingConsumer::~MSDataWritingConsumer()
   {
-    doCleanup_();
+    if (!validator_) return; // An explicit finalize() has already reported the result.
+
+    const auto log_error = [this](const char* reason) noexcept
+    {
+      try
+      {
+        OPENMS_LOG_ERROR << "Error: the mzML file '" << file_ << "' is incomplete: " << reason << std::endl;
+      }
+      catch (...) {} // A failing log sink must not throw during destruction.
+    };
+    try
+    {
+      doCleanup_();
+      // An unused NoopMSDataWritingConsumer may have no output file at all.
+      if ((started_writing_ || settings_set_) && ofs_.fail())
+      {
+        log_error("writing the file failed (e.g. disk full or I/O error)");
+      }
+    }
+    catch (const std::exception& e) { log_error(e.what()); }
+    catch (...) { log_error("unknown exception during finalization"); }
+  }
+
+  void MSDataWritingConsumer::finalize()
+  {
+    try
+    {
+      // One cleanup owns the footer and closes the stream.
+      MSDataWritingConsumer::doCleanup_();
+    }
+    catch (...)
+    {
+      ofs_.setstate(std::ios::badbit);
+      throw;
+    }
+    if (ofs_.fail())
+    {
+      throw Exception::UnableToCreateFile(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, file_, "writing the file failed (e.g. disk full or I/O error)");
+    }
   }
 
    void MSDataWritingConsumer::setExperimentalSettings(const ExperimentalSettings& exp)
@@ -67,6 +106,7 @@ namespace OpenMS
 
    void MSDataWritingConsumer::consumeSpectrum(SpectrumType & s)
   {
+    if (!validator_) { throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Cannot write after finalization."); }
     if (writing_chromatograms_)
     {
       throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
@@ -116,6 +156,7 @@ namespace OpenMS
 
    void MSDataWritingConsumer::consumeChromatogram(ChromatogramType & c)
   {
+    if (!validator_) { throw Exception::IllegalArgument(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Cannot write after finalization."); }
     // make sure to close an open List tag
     if (writing_spectra_)
     {
@@ -173,6 +214,9 @@ namespace OpenMS
 
    void MSDataWritingConsumer::doCleanup_()
   {
+    auto validator = std::move(validator_);
+    if (!validator) return;
+
     //--------------------------------------------------------------------------------------------
     //cleanup
     //--------------------------------------------------------------------------------------------
@@ -193,7 +237,7 @@ namespace OpenMS
     {
       MapType dummy;
       dummy = settings_;
-      Internal::MzMLHandler::writeHeader_(ofs_, dummy, dps_, *validator_);
+      Internal::MzMLHandler::writeHeader_(ofs_, dummy, dps_, *validator);
       started_writing_ = true;
     }
 
@@ -224,7 +268,6 @@ namespace OpenMS
                          << spectra_count_written_ << ", the number that was expected." << std::endl;
       }
     }
-    delete validator_;
     ofs_.close();
   }
 

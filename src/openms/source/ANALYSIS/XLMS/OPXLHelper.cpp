@@ -1278,27 +1278,21 @@ namespace OpenMS
   {
     std::vector< PeptideIdentification > new_peptide_ids;
     std::vector< PeptideIdentification > current_spectrum_peptide_ids;
-    std::set< std::string > spectrum_indices;
+    std::map< std::string, std::vector< const PeptideIdentification* > > spectrum_to_ids; // grouped by spectrum index, in input order
 
-    for (PeptideIdentification& id : peptide_ids)
+    for (const PeptideIdentification& id : peptide_ids)
     {
       if (!id.getHits().empty())
       {
-        spectrum_indices.insert(StringUtils::toStr(id.getHits()[0].getMetaValue("spectrum_index")));
+        spectrum_to_ids[StringUtils::toStr(id.getHits()[0].getMetaValue("spectrum_index"))].push_back(&id);
       }
     }
 
-    for (const std::string& index : spectrum_indices)
+    for (const auto& [index, ids_of_spectrum] : spectrum_to_ids)
     {
-      for (PeptideIdentification& id : peptide_ids)
+      for (const PeptideIdentification* id : ids_of_spectrum)
       {
-        if (!id.getHits().empty())
-        {
-          if (StringUtils::toStr(id.getHits()[0].getMetaValue("spectrum_index")) == index)
-          {
-            current_spectrum_peptide_ids.push_back(id);
-          }
-        }
+        current_spectrum_peptide_ids.push_back(*id);
       }
 
       std::sort(current_spectrum_peptide_ids.rbegin(), current_spectrum_peptide_ids.rend(), OPXLHelper::PeptideIDScoreComparator());

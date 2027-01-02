@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/CONCEPT/ClassTest.h>
+#include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/DATASTRUCTURES/DataValue.h>
 #include <OpenMS/TestFileValidation.h>
 #include <OpenMS/test_config.h>
@@ -34,6 +35,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <locale>
+#include <sstream>
 #include <stdexcept>
 
 using namespace OpenMS;
@@ -1500,6 +1502,83 @@ START_SECTION([EXTRA] the streaming mzML writer refuses compressed file names)
   PeakMap exp;
   MzMLFile().load(tmp, exp);
   TEST_EQUAL(exp.size(), 1)
+}
+END_SECTION
+
+START_SECTION([EXTRA] explicitly finalizing a streaming mzML checks the result)
+{
+  std::string path;
+  NEW_TMP_FILE(path);
+  {
+    PlainMSDataWritingConsumer writer(path);
+    writer.setExpectedSize(1, 0);
+    MSSpectrum s;
+    s.setNativeID("scan=1");
+    s.setRT(1.0);
+    s.push_back(Peak1D(111., 7.f));
+    writer.consumeSpectrum(s);
+    writer.finalize();
+    const auto size = File::fileSize(path);
+    writer.finalize();
+    TEST_EQUAL(File::fileSize(path), size)
+    OnDiscMSExperiment parsed;
+    TEST_EQUAL(parsed.openFile(path), true)
+    TEST_EQUAL(parsed.getNrSpectra(), 1)
+    TEST_REAL_SIMILAR(parsed.getSpectrum(0)[0].getMZ(), 111.)
+    TEST_EXCEPTION(Exception::IllegalArgument, writer.consumeSpectrum(s))
+    MSChromatogram chrom;
+    TEST_EXCEPTION(Exception::IllegalArgument, writer.consumeChromatogram(chrom))
+  }
+  // A stream can open successfully and fail only after data has been accepted.
+  struct FailingWriter : MSDataWritingConsumer
+  {
+    using MSDataWritingConsumer::MSDataWritingConsumer;
+    void processSpectrum_(MSSpectrum&) override {}
+    void processChromatogram_(MSChromatogram&) override {}
+    void simulateWriteFailure() { ofs_.setstate(std::ios::badbit); }
+  };
+  std::string failure;
+  NEW_TMP_FILE(failure);
+  {
+    FailingWriter writer(failure);
+    MSSpectrum s;
+    s.setNativeID("scan=1");
+    s.push_back(Peak1D(111., 7.f));
+    writer.setExpectedSize(1, 0);
+    writer.consumeSpectrum(s);
+    writer.simulateWriteFailure();
+    TEST_EXCEPTION(Exception::UnableToCreateFile, writer.finalize())
+    TEST_EXCEPTION(Exception::UnableToCreateFile, writer.finalize())
+  }
+  // Do not schema-validate a deliberately incomplete file from this test.
+  File::remove(failure);
+  // Without explicit finalization a write failure must be reported during destruction.
+  std::string implicit_failure;
+  NEW_TMP_FILE(implicit_failure);
+  std::ostringstream errors;
+  {
+    FailingWriter writer(implicit_failure);
+    MSSpectrum s;
+    s.setNativeID("scan=1");
+    writer.setExpectedSize(1, 0);
+    writer.consumeSpectrum(s);
+    writer.simulateWriteFailure();
+    OPENMS_LOG_ERROR.insert(errors);
+  }
+  OPENMS_LOG_ERROR.remove(errors);
+  TEST_EQUAL(errors.str().find("'" + implicit_failure + "' is incomplete") != std::string::npos, true)
+  File::remove(implicit_failure);
+  // A regular file cannot be an output directory on any supported system.
+  PlainMSDataWritingConsumer bad(path + "/child.mzML");
+  TEST_EXCEPTION(Exception::UnableToCreateFile, bad.finalize())
+  TEST_EXCEPTION(Exception::UnableToCreateFile, bad.finalize())
+  // Existing users rely on an empty name for a consumer which writes nothing.
+  NoopMSDataWritingConsumer noop("");
+  MSSpectrum unused;
+  MSDataWritingConsumer& sink = noop;
+  sink.consumeSpectrum(unused);
+  sink.finalize();
+  sink.finalize();
 }
 END_SECTION
 

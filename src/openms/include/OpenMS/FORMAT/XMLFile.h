@@ -124,7 +124,8 @@ protected:
         @param[in] filename The output filename (extension determines compression: .gz, .bz2, or none)
         @param[in] handler The XML handler containing the content to write
 
-        @exception Exception::UnableToCreateFile is thrown if the file cannot be created
+        @exception Exception::UnableToCreateFile is thrown if the file cannot be created or cannot be written completely
+                   (e.g. disk full); then a partial file may remain
       */
       void save_(const std::string& filename, XMLHandler* handler) const;
 

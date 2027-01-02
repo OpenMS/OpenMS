@@ -164,9 +164,9 @@ NB_MODULE(_pyopenms_format, m) {
              "Loads a Thermo RAW file into an MSExperiment")
         .def("transform", [](OpenMS::ThermoRawFile& self, const std::string& filename, nb::object consumer) {
             // each spectrum is a local that is dropped after the callback, so it is not read back
-            NanobindMSDataConsumer wrapper(consumer, /*caller_reads_back=*/false);
-            nb::gil_scoped_release release; // the wrapper takes the GIL for each callback
-            self.transform(filename, &wrapper);
+            readWithConsumer(std::move(consumer), /*caller_reads_back=*/false, [&](NanobindMSDataConsumer& bridge) {
+                self.transform(filename, &bridge);
+            });
         }, "filename"_a, "consumer"_a,
         R"doc(Streams a Thermo RAW file into a consumer, one spectrum at a time.
 
@@ -298,9 +298,9 @@ Ported from the andes project (Apache-2.0), which builds on OpenSXRaw (Apache-2.
              "Loads all spectra (MS1 and SWATH MS2, in acquisition order) of a .wiff file into an MSExperiment")
         .def("transform", [](OpenMS::SciexWiffFile& self, const std::string& wiff_path, nb::object consumer) {
             // each spectrum is a local that is dropped after the callback, so it is not read back
-            NanobindMSDataConsumer wrapper(consumer, /*caller_reads_back=*/false);
-            nb::gil_scoped_release release; // the wrapper takes the GIL for each callback
-            self.transform(wiff_path, &wrapper);
+            readWithConsumer(std::move(consumer), /*caller_reads_back=*/false, [&](NanobindMSDataConsumer& bridge) {
+                self.transform(wiff_path, &bridge);
+            });
         }, "wiff_path"_a, "consumer"_a,
         R"doc(Streams the spectra of a .wiff file into a consumer, one spectrum at a time.
 
@@ -427,17 +427,17 @@ runtime.
         .def("transform", [](OpenMS::BrukerTimsFile& self, const std::string& path, nb::object consumer) {
             // the reader does not use a spectrum again after the consumer had it, so the value
             // need not be restored after each callback
-            NanobindMSDataConsumer wrapper(consumer, /*caller_reads_back=*/false);
-            nb::gil_scoped_release release; // the wrapper takes the GIL for each callback
-            self.transform(path, &wrapper);
+            readWithConsumer(std::move(consumer), /*caller_reads_back=*/false, [&](NanobindMSDataConsumer& bridge) {
+                self.transform(path, &bridge);
+            });
         }, "path"_a, "consumer"_a,
         "Feed the spectra of a .d directory to a consumer object as they are read, without keeping them: "
         "the spectra load() returns, in the same order (default configuration)")
         .def("transform", [](OpenMS::BrukerTimsFile& self, const std::string& path, nb::object consumer,
                              const OpenMS::BrukerTimsFile::Config& config) {
-            NanobindMSDataConsumer wrapper(consumer, /*caller_reads_back=*/false);
-            nb::gil_scoped_release release; // the wrapper takes the GIL for each callback
-            self.transform(path, &wrapper, config);
+            readWithConsumer(std::move(consumer), /*caller_reads_back=*/false, [&](NanobindMSDataConsumer& bridge) {
+                self.transform(path, &bridge, config);
+            });
         }, "path"_a, "consumer"_a, "config"_a,
         "Feed the spectra of a .d directory to a consumer object as they are read, without keeping them: "
         "the spectra load() returns with this configuration, in the same order. DIA data with MS2 aggregation "
@@ -1403,9 +1403,9 @@ Use store() to export imzML + UUID-linked companion .ibd (binary precision via P
            "Raises RuntimeError if an m/z or intensity array of a spectrum is not marked as external data (IMS:1000101), "
            "which includes arrays stored inline in the XML.")
         .def("load", [](OpenMS::ImzMLFile& self, const std::string& filename, nb::object consumer) {
-            NanobindMSDataConsumer wrapper(consumer);
-            nb::gil_scoped_release release;
-            self.load(filename, wrapper);
+            readWithConsumer(std::move(consumer), /*caller_reads_back=*/true, [&](NanobindMSDataConsumer& bridge) {
+                self.load(filename, bridge);
+            });
         }, "filename"_a, "consumer"_a, "Stream-load imzML; spectra are delivered after spectrumList parsing. Raises RuntimeError if an m/z or "
            "intensity array of a spectrum is not marked as external data (IMS:1000101), which includes arrays stored inline in the XML.")
         .def("loadSpectraIndex", [](OpenMS::ImzMLFile& self, const std::string& filename) {
@@ -2108,6 +2108,7 @@ required
 )doc")
         .def(nb::init<std::string>())
         .def("setExperimentalSettings", [](OpenMS::NoopMSDataWritingConsumer& self, const OpenMS::ExperimentalSettings& p0) { return self.setExperimentalSettings(p0); }, "exp"_a)
+        .def("finalize", &OpenMS::NoopMSDataWritingConsumer::finalize, "No operation for a non-writing consumer")
         .def("consumeSpectrum", [](OpenMS::NoopMSDataWritingConsumer& self, OpenMS::MSSpectrum& p0) { return self.consumeSpectrum(p0); }, "spectrum"_a)
         .def("consumeChromatogram", [](OpenMS::NoopMSDataWritingConsumer& self, OpenMS::MSChromatogram& p0) { return self.consumeChromatogram(p0); }, "chromatogram"_a)
         .def("setExpectedSize", [](OpenMS::NoopMSDataWritingConsumer& self, size_t expectedSpectra, size_t expectedChromatograms) { return self.setExpectedSize(expectedSpectra, expectedChromatograms); }, "expectedSpectra"_a, "expectedChromatograms"_a)
@@ -2762,6 +2763,8 @@ and spectrum written to to the mzML file
 
 :param d: The DataProcessing object to be added
 )doc")
+        .def("finalize", [](OpenMS::PlainMSDataWritingConsumer& self) { self.finalize(); },
+             "Write the final mzML tags and close the file. Call this to report output errors; calling it twice does not write the footer again.")
         .def("getNrSpectraWritten", [](OpenMS::PlainMSDataWritingConsumer& self) { return self.getNrSpectraWritten(); }, "Returns the number of spectra written")
         .def("getNrChromatogramsWritten", [](OpenMS::PlainMSDataWritingConsumer& self) { return self.getNrChromatogramsWritten(); }, "Returns the number of chromatograms written")
         .def("setOptions", [](OpenMS::PlainMSDataWritingConsumer& self, const OpenMS::PeakFileOptions& opt) { return self.setOptions(opt); }, "opt"_a)

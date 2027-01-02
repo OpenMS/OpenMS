@@ -2038,6 +2038,40 @@ START_SECTION([EXTRA] load - an empty file list ('spectra_data') is not stored)
 }
 END_SECTION
 
+START_SECTION([EXTRA] several pepXML analysis results of a peptide hit are read back unchanged)
+{
+  std::vector<PeptideHit::PepXMLAnalysisResult> results(2);
+  results[0].score_type = "peptideprophet";
+  results[0].higher_is_better = true;
+  results[0].main_score = 0.75;
+  results[0].sub_scores = {{"fval", 1.5}, {"ntt", 2.0}};
+  results[1].score_type = "interprophet";
+  results[1].higher_is_better = true;
+  results[1].main_score = 0.5;
+  results[1].sub_scores = {{"nss", 0.25}};
+
+  PeptideHit hit(1.0, 0, 2, AASequence::fromString("PEPTIDEK"));
+  hit.setAnalysisResults(results);
+  std::vector<ProteinIdentification> prots(1);
+  prots[0].setIdentifier("run");
+  PeptideIdentificationList peps;
+  peps.resize(1);
+  peps[0].setIdentifier("run");
+  peps[0].insertHit(hit);
+
+  std::string file;
+  NEW_TMP_FILE_EXT(file, ".idXML")
+  IdXMLFile().store(file, prots, peps);
+  IdXMLFile().load(file, prots, peps);
+  ABORT_IF(peps.size() != 1 || peps[0].getHits().size() != 1)
+  const auto loaded = peps[0].getHits()[0].getAnalysisResults();
+  TEST_EQUAL(loaded.size(), 2)
+  ABORT_IF(loaded.size() != 2)
+  TEST_EQUAL(loaded[1].sub_scores.size(), 1) // not those of the first result, too
+  TEST_TRUE(loaded == results)
+}
+END_SECTION
+
 START_SECTION(([EXTRA] store() with the threads of this thread set by SysInfo::setOmpThreadsOfThisThread()))
 {
   std::vector<ProteinIdentification> protein_ids;

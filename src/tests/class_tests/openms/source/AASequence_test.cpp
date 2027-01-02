@@ -23,6 +23,8 @@
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <iostream>
+#include <set>
+#include <sstream>
 #include <unordered_set>
 #include <functional>
 #include <OpenMS/SYSTEM/StopWatch.h>
@@ -624,9 +626,17 @@ START_SECTION(Iterator end())
   NOT_TESTABLE
 END_SECTION
 
-//START_SECTION(friend std::ostream& operator << (std::ostream& os, const AASequence& peptide))
-//  // TODO
-//END_SECTION
+START_SECTION(friend std::ostream& operator << (std::ostream& os, const AASequence& peptide))
+  // the same as toString()
+  for (const std::string sequence : {"", "DFPIANGER", ".(Acetyl)DFPIAN(Deamidated)GER.(Amidated)"})
+  {
+    const AASequence seq = AASequence::fromString(sequence);
+    std::ostringstream os;
+    os << seq;
+    TEST_STRING_EQUAL(os.str(), sequence)
+    TEST_STRING_EQUAL(seq.toString(), sequence)
+  }
+END_SECTION
 
 //START_SECTION(friend std::istream& operator > (std::istream& is, const AASequence& peptide))
 //  // TODO
@@ -923,6 +933,36 @@ START_SECTION(bool operator<(const AASequence &rhs) const)
   TEST_EQUAL(AASequence::fromString("ARRR") < AASequence::fromString("ARRR(Label:13C(6))"), true)
   TEST_EQUAL(AASequence::fromString("CNR") < AASequence::fromString("(ICPL:2H(4))CNR"), true)
   TEST_EQUAL(AASequence::fromString("(ICPL:2H(4))CNAR") < AASequence::fromString("(ICPL:13C(6))YCYCY"), true)
+
+  // residues with different modifications: in the order of the ids, not of the addresses, which change from run to run
+  const std::vector<std::string> by_id{"K(Acetyl)", "K(Biotin)", "K(Carbamyl)", "K(Dimethyl)", "K(Formyl)", "K(GG)",
+                                       "K(Label:13C(6))", "K(Methyl)", "K(Propionyl)", "K(Succinyl)", "K(TMT6plex)", "K(Trimethyl)"};
+  std::set<AASequence> sorted;
+  for (const std::string& modified : by_id) sorted.insert(AASequence::fromString(modified));
+  std::vector<std::string> order;
+  for (const AASequence& modified : sorted) order.push_back(modified.toString());
+  TEST_TRUE(order == by_id)
+
+  // different terminal modifications with the same id, or without one (unknown mass shifts): the sequences still differ
+  for (const auto& [a, b] : std::vector<std::pair<std::string, std::string>>{
+         {".(Ammonia-loss)SLLLK", ".(Ammonia-loss)TAAAK"}, {".[+42.5]AAAK", ".[+57.7]CCCK"}, {"AAAK.[+42.5]", "AAAK.[+57.7]"}})
+  {
+    STATUS(a << " and " << b)
+    const AASequence seq_a = AASequence::fromString(a), seq_b = AASequence::fromString(b);
+    TEST_TRUE((seq_a < seq_b) != (seq_b < seq_a))
+  }
+
+  // the same modification at two addresses (e.g. registered by two threads at once) does not hide different residues
+  {
+    AASequence seq_a = AASequence::fromString(".(Acetyl)SLLLK"), seq_b = AASequence::fromString("TAAAK"), seq_c = AASequence::fromString("SLLLK");
+    const ResidueModification copy(*seq_a.getNTerminalModification());
+    seq_b.setNTerminalModification(&copy);
+    seq_c.setNTerminalModification(&copy);
+    TEST_TRUE(seq_a < seq_b)
+    TEST_FALSE(seq_b < seq_a)
+    TEST_FALSE(seq_a < seq_c)
+    TEST_FALSE(seq_c < seq_a)
+  }
 
   // alphabetic order
   TEST_EQUAL(AASequence::fromString("AAA") < AASequence::fromString("AAM"), true)

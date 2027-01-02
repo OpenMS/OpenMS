@@ -269,6 +269,15 @@ int main()
     auto pair = ms2(100, {{227.1026, 100}, {227.1026 * (1 + 8e-6), 1e5}, {600, 500}, {610, 500}, {620, 500}});
     nearest.consumeSpectrum(pair);
     require(nearest.evidence(0).byion_b == 0, "intensity must be taken from the nearest peak");
+    // Two peaks with the same m/z are at the same distance from the ion: the first one in spectrum order decides
+    // (a window scan keeps the first point of equal distance). Here the first peak is weak, so b does not count.
+    OpenDIA::TraceCollector tie(by_windows, by_library);
+    tie.enableEvidence(20, 4);
+    tie.enableByIonCounts(by_library, 10);
+    const double tie_mz = 227.1026 * (1 - 3e-6);
+    auto tied = ms2(100, {{tie_mz, 100}, {tie_mz, 1e5}, {600, 500}, {610, 500}, {620, 500}});
+    tie.consumeSpectrum(tied);
+    require(tie.evidence(0).byion_b == 0, "of two b/y peaks with the same m/z the first one decides");
     // Without enableByIonCounts the counts stay zero (default path unchanged).
     OpenDIA::TraceCollector plain(by_windows, by_library);
     plain.enableEvidence(20, 4);

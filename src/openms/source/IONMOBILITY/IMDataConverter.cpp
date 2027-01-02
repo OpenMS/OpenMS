@@ -217,9 +217,17 @@ namespace OpenMS
         // check if spectrum goes into this bin
         for (auto&& spec : frame_melt)
         {
-          if (bins[i].contains(spec.getDriftTime()))
+          if (!spec.empty() && bins[i].contains(spec.getDriftTime())) // (empty: already moved to the previous bin)
           { // spectrum goes into this bin
-            binned_spectra.addSpectrum(std::move(spec));
+            if (bin_extension_abs > 0 && i + 1 < bins.size() && bins[i + 1].contains(spec.getDriftTime()))
+            { // bins overlap: the spectrum is still needed for the next bin
+              // (without overlap, a spectrum on the border only belongs to the first bin)
+              binned_spectra.addSpectrum(spec);
+            }
+            else
+            {
+              binned_spectra.addSpectrum(std::move(spec));
+            }
           }
         }
         // collapse spectra in this bin

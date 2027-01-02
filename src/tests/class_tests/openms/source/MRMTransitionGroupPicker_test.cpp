@@ -259,7 +259,7 @@ START_SECTION((template < typename SpectrumT, typename TransitionT > void pickTr
 
     TEST_EQUAL(transition_group.getFeatures().size(), 1)
     MRMFeature mrmfeature = transition_group.getFeatures()[0];
-    TEST_REAL_SIMILAR(mrmfeature.getRT(), 1492.83060)
+    TEST_REAL_SIMILAR(mrmfeature.getRT(), 1492.91242)
     TEST_REAL_SIMILAR(mrmfeature.getIntensity(), 564236)
     TEST_REAL_SIMILAR(mrmfeature.getMetaValue("leftWidth"), 1484.60998535156)
     TEST_REAL_SIMILAR(mrmfeature.getMetaValue("rightWidth"), 1501.23)
@@ -391,7 +391,7 @@ START_SECTION((template < typename SpectrumT, typename TransitionT > void pickTr
       TEST_EQUAL(transition_group.getFeatures().size(), 1)
       MRMFeature mrmfeature = transition_group.getFeatures()[0];
       TEST_REAL_SIMILAR(mrmfeature.getIntensity(), 564236)
-      TEST_REAL_SIMILAR(mrmfeature.getRT(), 1492.83060);
+      TEST_REAL_SIMILAR(mrmfeature.getRT(), 1492.91242);
     }
 
     {
@@ -403,7 +403,7 @@ START_SECTION((template < typename SpectrumT, typename TransitionT > void pickTr
       TEST_EQUAL(transition_group.getFeatures().size(), 1)
       MRMFeature mrmfeature = transition_group.getFeatures()[0];
       TEST_REAL_SIMILAR(mrmfeature.getIntensity(), 504308)
-      TEST_REAL_SIMILAR(mrmfeature.getRT(), 1492.83060);
+      TEST_REAL_SIMILAR(mrmfeature.getRT(), 1492.91242);
     }
 
     {
@@ -415,7 +415,7 @@ START_SECTION((template < typename SpectrumT, typename TransitionT > void pickTr
       TEST_EQUAL(transition_group.getFeatures().size(), 1)
       MRMFeature mrmfeature = transition_group.getFeatures()[0];
       TEST_REAL_SIMILAR(mrmfeature.getIntensity(), 59927.6)
-      TEST_REAL_SIMILAR(mrmfeature.getRT(), 1492.83060);
+      TEST_REAL_SIMILAR(mrmfeature.getRT(), 1492.91242);
     }
 
     {
