@@ -438,6 +438,36 @@ SubprocessOut runSubprocess(const std::string& bin,
   return s;
 }
 
+/// Scale of the synthetic data (see generateSyntheticData) where 2000 rows add nothing to the comparison: 500 rows. The
+/// external binary takes several times longer on 2000 rows.
+constexpr double SMALL_DATA = 0.25;
+
+/// The synthetic data (2000 rows, seed 2026) and the external binary's results on it with its default parameters
+struct DefaultRun
+{
+  RescoreInput ri;
+  SubprocessOut sub;
+  std::string weights_file; ///< written by the binary (-w); this does not change its other results
+};
+
+/// The default run of @p bin. The binary runs only once, on the first call: Tests 2, 3, 5 and 5b compare different
+/// parts of the same results, and the external binary takes nearly all of the run time of this test.
+const DefaultRun& defaultRun(const std::string& bin)
+{
+  static const DefaultRun run = [&bin]()
+  {
+    DefaultRun r;
+    std::mt19937 rng(2026);
+    generateSyntheticData(r.ri, rng);
+    const std::string pin_path = TempFiles::getTemporaryFile();
+    writePinFile(pin_path, r.ri);
+    r.weights_file = TempFiles::getTemporaryFile();
+    r.sub = runSubprocess(bin, pin_path, "-S 1 -w \"" + r.weights_file + "\"");
+    return r;
+  }();
+  return run;
+}
+
 /// Convenience: align in-process RescoreOutput rows against subprocess map by
 /// row id. Missing rows are reported via `misses`.
 struct AlignedRows
@@ -652,14 +682,8 @@ START_SECTION([EXTRA] scores and FDR-threshold counts match subprocess)
   }
   else
   {
-    std::mt19937 rng(2026);
-    RescoreInput ri;
-    generateSyntheticData(ri, rng);
-
-    const std::string pin_path = TempFiles::getTemporaryFile();
-    writePinFile(pin_path, ri);
-
-    SubprocessOut sub = runSubprocess(bin, pin_path, "-S 1");
+    const RescoreInput& ri = defaultRun(bin).ri;
+    const SubprocessOut& sub = defaultRun(bin).sub;
     TEST_EQUAL(sub.exit_code, 0)
     TEST_TRUE(sub.triplets.size() > 1000)
 
@@ -729,14 +753,8 @@ START_SECTION([EXTRA] ranking parity at q &lt;= 0.01 / 0.05 / 0.10)
   }
   else
   {
-    std::mt19937 rng(2026);
-    RescoreInput ri;
-    generateSyntheticData(ri, rng);
-
-    const std::string pin_path = TempFiles::getTemporaryFile();
-    writePinFile(pin_path, ri);
-
-    SubprocessOut sub = runSubprocess(bin, pin_path, "-S 1");
+    const RescoreInput& ri = defaultRun(bin).ri;
+    const SubprocessOut& sub = defaultRun(bin).sub;
     TEST_EQUAL(sub.exit_code, 0)
 
     Percolator p;
@@ -808,12 +826,14 @@ START_SECTION([EXTRA] parameter matrix: each flag flows through to the SVM)
       const char* extra_args;          ///< appended to the subprocess cmdline
       std::function<void(Param&)> tune;  ///< applied to in-process Param
       double min_r;                    ///< minimum acceptable Pearson on scores
+      double size_mult = SMALL_DATA;   ///< scale of the synthetic data
     };
     // Per-case minimum r: all configs should produce r very close to 1.
     // subset_max_train=200 now uses the same vendored reservoir-sampling
     // algorithm (scan-keyed priority via PseudoRandom::lcg_rand, same seed),
     // so training subsets and weights match the subprocess to within a very
-    // small tolerance.
+    // small tolerance. It needs all 2000 rows: on 500 rows, the scores without
+    // the option correlate with r = 0.987 to 0.998, too close to min_r.
     const std::vector<Case> cases = {
       { "train_best_positive", "-S 1 --train-best-positive",
         [](Param& p) { p.setValue("train_best_positive", "true"); }, 0.99 },
@@ -831,7 +851,7 @@ START_SECTION([EXTRA] parameter matrix: each flag flows through to the SVM)
       { "nested_xval_bins=3",  "-S 1 --nested-xval-bins 3",
         [](Param& p) { p.setValue("nested_xval_bins", 3); }, 0.9 },
       { "subset_max_train=200","-S 1 -N 200",
-        [](Param& p) { p.setValue("subset_max_train", 200); }, 0.99 },
+        [](Param& p) { p.setValue("subset_max_train", 200); }, 0.99, 1.0 },
       // c_pos and c_neg explicit. Default (c_pos=0.1, c_neg=0) hits the
       // "single-c_pos / 3-c_frac" branch in CrossValidation::initializeGridSearch.
       // With both explicit non-zero, we hit "single-c_pos / single-c_frac" (no
@@ -845,7 +865,7 @@ START_SECTION([EXTRA] parameter matrix: each flag flows through to the SVM)
     {
       std::mt19937 rng(2026);
       RescoreInput ri;
-      generateSyntheticData(ri, rng);
+      generateSyntheticData(ri, rng, tc.size_mult);
       const std::string pin_path = TempFiles::getTemporaryFile();
       writePinFile(pin_path, ri);
 
@@ -882,7 +902,7 @@ START_SECTION([EXTRA] parameter matrix: each flag flows through to the SVM)
       const double den = std::sqrt((n * sxx - sx * sx) * (n * syy - sy * sy));
       const double r = (den > 1e-15) ? num / den : 0.0;
 
-      TEST_TRUE(matches > 1000)
+      TEST_EQUAL(matches, ri.features.size())
       // Fail with the case name in the message so regressions are bisectable.
       if (r < tc.min_r)
       {
@@ -930,16 +950,9 @@ START_SECTION([EXTRA] SVM weights match average of per-fold subprocess weights)
   }
   else
   {
-    std::mt19937 rng(2026);
-    RescoreInput ri;
-    generateSyntheticData(ri, rng);
-    const std::string pin_path = TempFiles::getTemporaryFile();
-    writePinFile(pin_path, ri);
-
-    // Ask percolator to dump weights.
-    const std::string wfile = TempFiles::getTemporaryFile();
-    SubprocessOut sub = runSubprocess(
-      bin, pin_path, "-S 1 -w \"" + wfile + "\"");
+    const RescoreInput& ri = defaultRun(bin).ri;
+    const SubprocessOut& sub = defaultRun(bin).sub;
+    const std::string& wfile = defaultRun(bin).weights_file;
     TEST_EQUAL(sub.exit_code, 0)
 
     // Parse weights file. Format per CV bin:
@@ -1045,13 +1058,9 @@ START_SECTION([EXTRA] storeWeights writes the weights file of the executable (-w
   else
   {
     const double WEIGHTS_FILE_TOLERANCE = 1e-3;
-    std::mt19937 rng(2026);
-    RescoreInput ri;
-    generateSyntheticData(ri, rng);
-    const std::string pin_path = TempFiles::getTemporaryFile();
-    writePinFile(pin_path, ri);
-    const std::string sub_file = TempFiles::getTemporaryFile();
-    SubprocessOut sub = runSubprocess(bin, pin_path, "-S 1 -w \"" + sub_file + "\"");
+    const RescoreInput& ri = defaultRun(bin).ri;
+    const SubprocessOut& sub = defaultRun(bin).sub;
+    const std::string& sub_file = defaultRun(bin).weights_file;
     TEST_EQUAL(sub.exit_code, 0)
 
     Percolator p;
@@ -1411,7 +1420,7 @@ START_SECTION([EXTRA] multi-file PIN parity)
   {
     std::mt19937 rng(2026);
     RescoreInput ri;
-    generateSyntheticData(ri, rng);  // 2000 rows, specFileNr=0 by default
+    generateSyntheticData(ri, rng, SMALL_DATA);  // 500 rows, specFileNr=0 by default
 
     // Split into two "files": first half -> specFileNr=0, second -> specFileNr=1.
     const size_t half = ri.features.size() / 2;
@@ -1460,7 +1469,7 @@ START_SECTION([EXTRA] multi-file PIN parity)
     const double den = std::sqrt((nf * sxx - sx * sx) * (nf * syy - sy * sy));
     const double r = (den > 1e-15) ? num / den : 0.0;
 
-    TEST_TRUE(matches > 1000)
+    TEST_EQUAL(matches, ri.features.size())
     TEST_TRUE(r >= 0.999)
     TEST_EQUAL(tgt_q01_in, tgt_q01_sub)
     TEST_EQUAL(tgt_q05_in, tgt_q05_sub)
