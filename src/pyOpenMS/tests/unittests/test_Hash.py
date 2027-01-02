@@ -268,7 +268,7 @@ class TestAdductHash(unittest.TestCase):
 
 
 class TestDataValueHash(unittest.TestCase):
-    """Test hash function for DataValue - critical epsilon test"""
+    """Test hash function for DataValue"""
 
     def test_equal_int_values_have_equal_hash(self):
         dv1 = DataValue(42)
@@ -280,12 +280,18 @@ class TestDataValueHash(unittest.TestCase):
         dv2 = DataValue("test")
         self.assertEqual(hash(dv1), hash(dv2))
 
-    def test_double_epsilon_compatibility(self):
-        """Critical test: doubles within epsilon (1e-6) must have equal hashes"""
-        dv1 = DataValue(1.0000001)
-        dv2 = DataValue(1.0000002)  # Within epsilon
-        # These are equal per operator== so must have equal hash
-        self.assertEqual(hash(dv1), hash(dv2))
+    def test_doubles_are_compared_exactly(self):
+        """Small values, e.g. E-values, must not be equal"""
+        dv1 = DataValue(1e-7)
+        dv2 = DataValue(1e-30)
+        self.assertNotEqual(dv1, dv2)
+        self.assertNotEqual(hash(dv1), hash(dv2))
+
+    def test_equal_doubles_have_equal_hash(self):
+        self.assertEqual(DataValue(1e-30), DataValue(1e-30))
+        self.assertEqual(hash(DataValue(1e-30)), hash(DataValue(1e-30)))
+        self.assertEqual(DataValue(0.0), DataValue(-0.0))
+        self.assertEqual(hash(DataValue(0.0)), hash(DataValue(-0.0)))
 
     def test_different_doubles_have_different_hash(self):
         dv1 = DataValue(1.0)

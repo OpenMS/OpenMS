@@ -172,7 +172,7 @@ namespace OpenMS
 
           const std::vector<Feature>& feature_row2 = feature_name_map.at(time_to_name[cnt2].second);
           const double locality_weight = parameters.locality_weight
-            ? 1.0 / (parameters.nn_threshold - std::abs(static_cast<Int>(start_iter + cnt2) - cnt1) + 1)
+            ? 1.0 / std::abs(static_cast<Int>(cnt2) - cnt1) // cnt1 != cnt2, see above
             : 1.0;
           const double tr_delta_expected = time_to_name[cnt1].first - time_to_name[cnt2].first;
 
@@ -244,33 +244,23 @@ namespace OpenMS
     std::set<std::string> names;
     for (const Feature& feature : features)
     {
-      const std::string component_group_name = removeSpaces_(feature.getMetaValue("PeptideRef").toString());
       const double assay_retention_time = (double)feature.getMetaValue("assay_rt");
-      if (!names.contains(component_group_name))
-      {
-        time_to_name.emplace_back(assay_retention_time, component_group_name);
-        names.insert(component_group_name);
-      }
-      if (!feature_name_map.contains(component_group_name))
-      {
-        feature_name_map[component_group_name] = std::vector<Feature>();
-      }
-      feature_name_map[component_group_name].push_back(feature);
       if (select_transition_group)
       {
+        const std::string component_group_name = removeSpaces_(feature.getMetaValue("PeptideRef").toString());
+        if (names.insert(component_group_name).second)
+        {
+          time_to_name.emplace_back(assay_retention_time, component_group_name);
+        }
+        feature_name_map[component_group_name].push_back(feature);
         continue;
       }
       for (const Feature& subordinate : feature.getSubordinates())
       {
         const std::string component_name = removeSpaces_(subordinate.getMetaValue("native_id").toString());
-        if (names.contains(component_name))
+        if (names.insert(component_name).second)
         {
           time_to_name.emplace_back(assay_retention_time, component_name);
-          names.insert(component_name);
-        }
-        if (!feature_name_map.contains(component_name))
-        {
-          feature_name_map[component_name] = std::vector<Feature>();
         }
         feature_name_map[component_name].push_back(subordinate);
       }
@@ -293,6 +283,10 @@ namespace OpenMS
     std::vector<std::pair<double, std::string>> time_to_name;
     std::map<std::string, std::vector<Feature>> feature_name_map;
     constructTargTransList_(features, time_to_name, feature_name_map, parameters.select_transition_group);
+    if (time_to_name.empty()) // no components
+    {
+      return;
+    }
 
     sort(time_to_name.begin(), time_to_name.end());
     Int window_length = parameters.segment_window_length;
@@ -325,7 +319,7 @@ namespace OpenMS
       {
         const std::string feature_name = parameters.select_transition_group
           ? removeSpaces_(feature.getMetaValue("PeptideRef").toString()) + "_" + StringUtils::toStr(feature.getUniqueId())
-          : removeSpaces_(subordinate.getMetaValue("native_id").toString()) + "_" + StringUtils::toStr(feature.getUniqueId());
+          : removeSpaces_(subordinate.getMetaValue("native_id").toString()) + "_" + StringUtils::toStr(subordinate.getUniqueId());
 
         if (result_names_set.contains(feature_name))
         {

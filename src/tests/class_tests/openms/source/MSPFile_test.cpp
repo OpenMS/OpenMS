@@ -16,7 +16,9 @@
 #include <OpenMS/KERNEL/StandardTypes.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
+#include <array>
 #include <fstream>
 
 using namespace OpenMS;
@@ -77,6 +79,11 @@ START_SECTION(void load(const std::string &filename, std::vector< PeptideIdentif
 	TEST_STRING_EQUAL(exp.getLoadedFilePath(), OPENMS_GET_TEST_DATA_PATH("MSPFile_test.msp"));
   TEST_STRING_EQUAL(FileTypes::typeToName(exp.getLoadedFileType()),"msp");
 
+
+  // precursor m/z, compare with "Parent=" in the comment
+  TEST_REAL_SIMILAR(exp[0].getPrecursors()[0].getMZ(), 928.959)
+  TEST_REAL_SIMILAR(exp[5].getPrecursors()[0].getMZ(), 650.820)
+  TEST_REAL_SIMILAR(exp[6].getPrecursors()[0].getMZ(), 983.827) // charge 3
 
 	TEST_STRING_EQUAL(exp[0].getNativeID(), "index=0")
 	TEST_STRING_EQUAL(exp[1].getNativeID(), "index=1")
@@ -149,6 +156,72 @@ START_SECTION([EXTRA] load: a key of the comment with non-ASCII characters is re
 }
 END_SECTION
 
+START_SECTION([EXTRA] load: library written by SpectraST (#11406))
+{
+  // peptide with its modifications, entry in "Mods=", expected sequence. SpectraST writes each modification to both.
+  const std::vector<std::array<std::string, 3>> entries = {
+    // modified first residue: the modification must not be added to the N-terminus, too
+    {"C[160]PEPTIDEK", "1/0,C,Carbamidomethyl", "C(Carbamidomethyl)PEPTIDEK"},
+    {"K[170]PEPTIDEK[170]", "2/0,K,Acetyl/8,K,Acetyl", "K(Acetyl)PEPTIDEK(Acetyl)"},
+    // the mass alone would give Acetyl
+    {"K[170]PEPTIDEK", "1/0,K,Trimethyl", "K(Trimethyl)PEPTIDEK"},
+    // N-terminal modification that is written to the first residue
+    {"Q[111]PEPTIDEK", "1/0,Q,Gln->pyro-Glu", ".(Gln->pyro-Glu)QPEPTIDEK"},
+    {"C[143]PEPTIDEK", "1/0,C,Pyro-carbamidomethyl", ".(Pyro-carbamidomethyl)CPEPTIDEK"},
+    // N-terminus (position -1) and first residue
+    {"n[43]APEPTIDEK", "1/-1,A,Acetyl", ".(Acetyl)APEPTIDEK"},
+    {"n[43]K[170]PEPTIDEK", "2/-1,K,Acetyl/0,K,Acetyl", ".(Acetyl)K(Acetyl)PEPTIDEK"},
+    // the mass alone would give Dimethyl
+    {"n[29]APEPTIDEK", "1/-1,A,Formyl", ".(Formyl)APEPTIDEK"},
+    {"PEPTIDEKc[16]", "1/-2,K,Amidated", "PEPTIDEK.(Amidated)"},
+    // unknown name: the modification of the peptide is kept
+    {"n[43]APEPTIDEK", "1/-1,A,NoSuchModification", ".(Acetyl)APEPTIDEK"},
+    {"PEPTIDEM[147]", "1/7,M,Oxidation", "PEPTIDEM(Oxidation)"}
+  };
+
+  std::string filename;
+  NEW_TMP_FILE(filename)
+  {
+    std::ofstream os(to_path(filename), std::ios::binary); // the same line ends on every platform
+    for (const auto& [name, mods, sequence] : entries)
+    {
+      os << "Name: " << name << "/2\n"
+         << "Comment: Mods=" << mods << " Inst=0\n"
+         << "NumPeaks: 9\n"
+         // annotations without quotes
+         << "100.1\t10.0\ty1-18/-0.001,a4^2/0.017\t2/2 0.0000|0.48\n"
+         << "200.1\t10.0\ty9-98^2/0.010\t\n"
+         << "200.6\t10.0\ty9-98^2i/0.010\t\n"
+         << "300.1\t10.0\ty3i/0.010\t\n"
+         << "400.1\t10.0\t[b6+18^2/-0.986]\t\n"
+         << "400.2\t10.0\t[y5]\t\n"
+         << "400.3\t10.0\t[y5^2]\t\n"
+         << "500.1\t10.0\tIKB/0.001\t\n"
+         << "600.1\t10.0\t?\t3/2 0.0000|0.05\n\n";
+    }
+  }
+  PeptideIdentificationList ids;
+  PeakMap exp;
+  MSPFile().load(filename, ids, exp); // default parameters
+  TEST_EQUAL(exp.size(), entries.size())
+  ABORT_IF(ids.size() != entries.size())
+  for (Size i = 0; i < entries.size(); ++i)
+  {
+    TEST_STRING_EQUAL(ids[i].getHits()[0].getSequence().toString(), entries[i][2])
+  }
+
+  const std::vector<std::pair<std::string, int>> annotations = {{"y1-18", 1}, {"y9-98", 2}, {"y9-98i", 2}, {"y3i", 1}, {"[b6+18]", 2}, {"[y5]", 1}, {"[y5]", 2}, {"IKB", 1}, {"?", 0}};
+  const std::vector<PeptideHit::PeakAnnotation> loaded = ids[0].getHits()[0].getPeakAnnotations();
+  TEST_EQUAL(exp[0].size(), annotations.size())
+  ABORT_IF(loaded.size() != annotations.size())
+  for (Size i = 0; i < annotations.size(); ++i)
+  {
+    TEST_STRING_EQUAL(loaded[i].annotation, annotations[i].first)
+    TEST_EQUAL(loaded[i].charge, annotations[i].second)
+  }
+}
+END_SECTION
+
 START_SECTION(void store(const std::string& filename, const AnnotatedMSRun& annot_exp) const)
 	MSPFile msp_file;
 	AnnotatedMSRun annot_exp;
@@ -178,6 +251,13 @@ START_SECTION(void store(const std::string& filename, const AnnotatedMSRun& anno
 	TEST_EQUAL(ids[2].getHits().begin()->getCharge(), 2)
 	TEST_EQUAL(ids[3].getHits().begin()->getCharge(), 2)
 	TEST_EQUAL(ids[4].getHits().begin()->getCharge(), 3)
+
+  // store() writes the precursor m/z of the peptide
+  for (Size i = 0; i < exp.size(); ++i)
+  {
+    const PeptideHit& hit = ids[i].getHits()[0];
+    TEST_REAL_SIMILAR(exp[i].getPrecursors()[0].getMZ(), hit.getSequence().getMZ(hit.getCharge()))
+  }
 	
 END_SECTION
 

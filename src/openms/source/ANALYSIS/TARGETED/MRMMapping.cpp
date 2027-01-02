@@ -13,6 +13,13 @@
 // LightTargetedExperiment is defined in openswathalgo
 #include <OpenMS/OPENSWATHALGO/DATAACCESS/TransitionExperiment.h>
 
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
 using namespace std;
 
 namespace OpenMS
@@ -53,6 +60,27 @@ namespace OpenMS
     std::vector<MSChromatogram > empty_chromats;
     output.setChromatograms(empty_chromats);
 
+    // transitions sorted by precursor m/z, to look up the candidates for a chromatogram
+    const auto& transitions = targeted_exp.getTransitions();
+    std::vector<std::pair<double, Size>> transitions_by_mz; // precursor m/z and index
+    transitions_by_mz.reserve(transitions.size());
+    for (Size j = 0; j < transitions.size(); j++)
+    {
+      if (!std::isnan(transitions[j].getPrecursorMZ())) // NaN never matches (and can't be sorted)
+      {
+        transitions_by_mz.emplace_back(transitions[j].getPrecursorMZ(), j);
+      }
+    }
+    std::sort(transitions_by_mz.begin(), transitions_by_mz.end());
+
+    // first peptide with a given id
+    std::unordered_map<std::string, const OpenMS::TargetedExperiment::Peptide*> id_to_peptide;
+    for (const auto& peptide : targeted_exp.getPeptides())
+    {
+      id_to_peptide.try_emplace(peptide.id, &peptide);
+    }
+
+    std::vector<Size> matching_transitions;
     int notmapped = 0;
     int multi_mapped = 0;
     for (Size i = 0; i < chromatogram_map.getChromatograms().size(); i++)
@@ -77,42 +105,48 @@ namespace OpenMS
         }
       }
 
-      std::vector<MSChromatogram > mapped_chroms;
-      for (Size j = 0; j < targeted_exp.getTransitions().size(); j++)
+      // find all transitions within the tolerances; the search window is widened by more than the possible
+      // rounding error, since the exact check is done for each transition
+      const double precursor_mz = chromatogram.getPrecursor().getMZ();
+      const double padding = 1e-12 * (std::fabs(precursor_mz) + precursor_tol_);
+      matching_transitions.clear();
+      for (auto it = std::lower_bound(transitions_by_mz.begin(), transitions_by_mz.end(),
+                                      std::make_pair(precursor_mz - precursor_tol_ - padding, Size(0)));
+           it != transitions_by_mz.end() && it->first <= precursor_mz + precursor_tol_ + padding; ++it)
       {
-        if (fabs(chromatogram.getPrecursor().getMZ() - targeted_exp.getTransitions()[j].getPrecursorMZ()) < precursor_tol_ &&
-            fabs(chromatogram.getProduct().getMZ()   - targeted_exp.getTransitions()[j].getProductMZ())   < product_tol_)
+        if (fabs(precursor_mz - it->first) < precursor_tol_ &&
+            fabs(chromatogram.getProduct().getMZ() - transitions[it->second].getProductMZ()) < product_tol_)
         {
-          OPENMS_LOG_DEBUG << "Mapping chromatogram " << i << " to transition " << j << " (" << targeted_exp.getTransitions()[j].getNativeID() << ")"
-             " with precursor mz " << chromatogram.getPrecursor().getMZ() << " / " <<  targeted_exp.getTransitions()[j].getPrecursorMZ() <<
-             " and product mz " << chromatogram.getProduct().getMZ() << " / " <<  targeted_exp.getTransitions()[j].getProductMZ() << std::endl;
-
-          // Create precursor and set the peptide sequence
-          MSChromatogram c = chromatogram_map.getChromatograms()[i];
-          Precursor precursor = c.getPrecursor();
-          std::string pepref = targeted_exp.getTransitions()[j].getPeptideRef();
-          precursor.setMetaValue("peptide_sequence", pepref);
-          precursor.setMetaValue("description", targeted_exp.getTransitions()[j].getNativeID());
-          for (Size pep_idx = 0; pep_idx < targeted_exp.getPeptides().size(); pep_idx++)
-          {
-            const OpenMS::TargetedExperiment::Peptide * pep = &targeted_exp.getPeptides()[pep_idx];
-            if (pep->id == pepref)
-            {
-              if (!pep->sequence.empty())
-              {
-                precursor.setMetaValue("peptide_sequence", pep->sequence);
-              }
-              break;
-            }
-          }
-          // add precursor to chromatogram
-          c.setPrecursor(precursor);
-
-          // Set the id of the chromatogram, using the id of the transition (this gives directly the mapping of the two
-          c.setNativeID(targeted_exp.getTransitions()[j].getNativeID());
-
-          mapped_chroms.push_back(c);
+          matching_transitions.push_back(it->second);
         }
+      }
+      std::sort(matching_transitions.begin(), matching_transitions.end()); // original order
+
+      std::vector<MSChromatogram > mapped_chroms;
+      for (const Size j : matching_transitions)
+      {
+        OPENMS_LOG_DEBUG << "Mapping chromatogram " << i << " to transition " << j << " (" << targeted_exp.getTransitions()[j].getNativeID() << ")"
+           " with precursor mz " << chromatogram.getPrecursor().getMZ() << " / " <<  targeted_exp.getTransitions()[j].getPrecursorMZ() <<
+           " and product mz " << chromatogram.getProduct().getMZ() << " / " <<  targeted_exp.getTransitions()[j].getProductMZ() << std::endl;
+
+        // Create precursor and set the peptide sequence
+        MSChromatogram c = chromatogram_map.getChromatograms()[i];
+        Precursor precursor = c.getPrecursor();
+        std::string pepref = targeted_exp.getTransitions()[j].getPeptideRef();
+        precursor.setMetaValue("peptide_sequence", pepref);
+        precursor.setMetaValue("description", targeted_exp.getTransitions()[j].getNativeID());
+        const auto pep_it = id_to_peptide.find(pepref);
+        if (pep_it != id_to_peptide.end() && !pep_it->second->sequence.empty())
+        {
+          precursor.setMetaValue("peptide_sequence", pep_it->second->sequence);
+        }
+        // add precursor to chromatogram
+        c.setPrecursor(precursor);
+
+        // Set the id of the chromatogram, using the id of the transition (this gives directly the mapping of the two
+        c.setNativeID(targeted_exp.getTransitions()[j].getNativeID());
+
+        mapped_chroms.push_back(c);
       }
 
       // Check whether we have mapped this chromatogram to at least one transition:

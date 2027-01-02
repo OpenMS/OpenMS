@@ -134,9 +134,9 @@ START_SECTION((void SpectrumAnnotator::addIonMatchStatistics(PeptideIdentificati
   for (size_t i = 0; i < pi.getHits().size(); ++i)
   {
     TEST_EQUAL(pi.getHits()[i].getMetaValue("peak_number"),11)
-    TEST_EQUAL(pi.getHits()[i].getMetaValue("sum_intensity"),12.1)
+    TEST_REAL_SIMILAR(static_cast<double>(pi.getHits()[i].getMetaValue("sum_intensity")), 12.1)
     TEST_EQUAL(pi.getHits()[i].getMetaValue("matched_ion_number"),11)
-    TEST_EQUAL(pi.getHits()[i].getMetaValue("matched_intensity"),12.1)
+    TEST_REAL_SIMILAR(static_cast<double>(pi.getHits()[i].getMetaValue("matched_intensity")), 12.1)
     TEST_STRING_EQUAL(pi.getHits()[i].getMetaValue("matched_ions"),"y1+,y2+,b2+,y3+,b3+,y4+,b4+,y5+,b5+,b6+,y6+")
     TEST_STRING_EQUAL(pi.getHits()[i].getMetaValue("max_series_type"),"y")
     TEST_EQUAL(pi.getHits()[i].getMetaValue("max_series_size"),6)
@@ -509,6 +509,46 @@ START_SECTION([EXTRA] annotateMatches and addIonMatchStatistics handle empty seq
 }
 END_SECTION
 
+START_SECTION([EXTRA] one-residue peptide with c/x ions enabled does not throw (issue #11394))
+{
+  // TheoreticalSpectrumGenerator throws InvalidSize for c/x ions on peptides with fewer than
+  // two residues; SpectrumAnnotator must disable those ion types on a local generator copy
+  // instead of letting the exception escape (inside IDFileConverter's OpenMP loop an escaping
+  // exception calls std::terminate).
+  TheoreticalSpectrumGenerator tg_cx(tg);
+  Param tg_cx_p(tg_cx.getParameters());
+  tg_cx_p.setValue("add_c_ions", "true");
+  tg_cx_p.setValue("add_x_ions", "true");
+  tg_cx.setParameters(tg_cx_p);
+  PeptideHit k_hit;
+  k_hit.setSequence(AASequence::fromString("K"));
+  k_hit.setCharge(2);
+  PeakSpectrum k_spec;
+  k_spec.setMSLevel(2);
+  k_spec.push_back(Peak1D(147.113, 100.0f)); // full-peptide mass; no fragment ions exist for one residue
+  k_spec.push_back(Peak1D(50.0, 20.0f));     // unmatched
+  PeakSpectrum k_spec_matches = k_spec;
+  annot.annotateMatches(k_spec_matches, k_hit, tg_cx, sa);
+  TEST_EQUAL(k_spec_matches.getStringDataArrays().size(), 1)
+  PeptideIdentification k_pid;
+  k_pid.setHits({k_hit});
+  PeakSpectrum k_spec_stats = k_spec;
+  annot.addIonMatchStatistics(k_pid, k_spec_stats, tg_cx, sa);
+  ABORT_IF(k_pid.getHits().empty())
+  const PeptideHit& k_h = k_pid.getHits()[0];
+  TEST_EQUAL(static_cast<Size>(k_h.getMetaValue("matched_ion_number")), 0)
+  TEST_REAL_SIMILAR(static_cast<double>(k_h.getMetaValue("matched_intensity")), 0.0)
+  TEST_EQUAL(static_cast<int>(k_h.getMetaValue("max_series_size")), 0)
+  TEST_REAL_SIMILAR(static_cast<double>(k_h.getMetaValue("NTermIonCurrentRatio")), 0.0)
+  TEST_REAL_SIMILAR(static_cast<double>(k_h.getMetaValue("CTermIonCurrentRatio")), 0.0)
+  PeptideHit k_hit_pa = k_hit;
+  annot.addPeakAnnotationsToPeptideHit(k_hit_pa, k_spec, tg_cx, sa, false);
+  TEST_EQUAL(k_hit_pa.getPeakAnnotations().size(), 0)
+  // the caller's generator parameters stay untouched
+  TEST_STRING_EQUAL(tg_cx.getParameters().getValue("add_c_ions"), "true")
+  TEST_STRING_EQUAL(tg_cx.getParameters().getValue("add_x_ions"), "true")
+}
+END_SECTION
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 END_TEST

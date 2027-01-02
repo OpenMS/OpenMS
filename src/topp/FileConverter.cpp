@@ -727,6 +727,7 @@ protected:
             configure_writer(consumer);
             RawStreamConsumer forward(&consumer, raw_dir);
             raw_file.transform(in, &forward);
+            consumer.finalize();
             return EXECUTION_OK;
           }
           if (stream)
@@ -903,6 +904,7 @@ protected:
           MzMLFile mzmlfile;
           mzmlfile.setLogType(log_type_);
           mzmlfile.transform(in, &consumer, skip_full_count);
+          consumer.finalize();
           return EXECUTION_OK;
         }
         else if (in_type == FileTypes::MZXML)
@@ -910,6 +912,7 @@ protected:
           MzXMLFile mzxmlfile;
           mzxmlfile.setLogType(log_type_);
           mzxmlfile.transform(in, &consumer, skip_full_count);
+          consumer.finalize();
           return EXECUTION_OK;
         }
 #ifdef WITH_OPENTIMS
@@ -920,6 +923,7 @@ protected:
           BrukerTimsFile tims_file;
           tims_file.setLogType(log_type_);
           tims_file.transform(in, &consumer, getBrukerConfig_());
+          consumer.finalize();
           return EXECUTION_OK;
         }
 #endif
@@ -928,6 +932,7 @@ protected:
         {
           // the spectra are written as they are read and centroided; the source file is rewritten as by loadExperiment()
           fh.transformExperiment(in, &consumer, {FileTypes::WIFF}, log_type_, true, true);
+          consumer.finalize();
           return EXECUTION_OK;
         }
 #endif

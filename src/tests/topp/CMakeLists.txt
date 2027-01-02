@@ -868,6 +868,19 @@ set_tests_properties("TOPP_FileConverter_40_out1" PROPERTIES DEPENDS "TOPP_FileC
 add_test("TOPP_FileConverter_41" ${TOPP_BIN_PATH}/FileConverter -test -in ${DATA_DIR_TOPP}/FileConverter_40_input.mgf -MGF_possible_charges -out ${TESTS_TEMP_DIR}/FileConverter_41.tmp.mgf)
 add_test("TOPP_FileConverter_41_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/FileConverter_41.tmp.mgf -in2 ${DATA_DIR_TOPP}/FileConverter_41_output.mgf -whitelist "TITLE")
 set_tests_properties("TOPP_FileConverter_41_out1" PROPERTIES DEPENDS "TOPP_FileConverter_41")
+# Limit the output size and ignore SIGXFSZ so the writer sees an I/O error.
+if(UNIX)
+  add_test(NAME "TOPP_FileConverter_lowmemory_write_failure" COMMAND ${CMAKE_COMMAND}
+    "-DCOMMAND=sh;-c;trap '' XFSZ && ulimit -f 8 && exec \"$0\" \"$@\";${TOPP_BIN_PATH}/FileConverter;-test;-in;${DATA_DIR_TOPP}/FileFilter_1_input.mzML;-out;${TESTS_TEMP_DIR}/FileConverter_lowmemory_write_failure.tmp.mzML;-process_lowmemory"
+    -DEXPECTED_CODE=5
+    "-DEXPECTED_OUTPUT_REGEX=writing the file failed"
+    -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+  add_test(NAME "TOPP_FileConverter_lowmemory_write_failure_mzXML" COMMAND ${CMAKE_COMMAND}
+    "-DCOMMAND=sh;-c;trap '' XFSZ && ulimit -f 8 && exec \"$0\" \"$@\";${TOPP_BIN_PATH}/FileConverter;-test;-in;${DATA_DIR_TOPP}/FileConverter_4_input.mzXML;-out;${TESTS_TEMP_DIR}/FileConverter_lowmemory_write_failure_mzXML.tmp.mzML;-process_lowmemory"
+    -DEXPECTED_CODE=5
+    "-DEXPECTED_OUTPUT_REGEX=writing the file failed"
+    -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+endif()
 # Compressed Thermo .raw input that neither reader can read is rejected before a reader starts (#10645): gzip (by
 # TOPPBase, as FileTypes::supportsCompressedReading() allows ZIP only), and a ZIP archive with more than one .raw file
 # (by FileConverter). No RAW data or .NET runtime needed.
@@ -1061,6 +1074,10 @@ set_tests_properties("TOPP_FileFilter_23_out1" PROPERTIES DEPENDS "TOPP_FileFilt
 add_test("TOPP_FileFilter_24" ${TOPP_BIN_PATH}/FileFilter -test -in ${DATA_DIR_TOPP}/FileFilter_22_input.consensusXML -out ${TESTS_TEMP_DIR}/FileFilter_24.tmp.consensusXML -f_and_c:remove_meta DOESNOTEXIST lt "whatever")
 add_test("TOPP_FileFilter_24_out1" ${DIFF} -whitelist "id=" "href=" -in1 ${TESTS_TEMP_DIR}/FileFilter_24.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/FileFilter_24_output.consensusXML )
 set_tests_properties("TOPP_FileFilter_24_out1" PROPERTIES DEPENDS "TOPP_FileFilter_24")
+# a floating point value given by the user can be rounded (the value in the file is 7.11004114151001)
+add_test("TOPP_FileFilter_metavalue_rounded" ${TOPP_BIN_PATH}/FileFilter -test -in ${DATA_DIR_TOPP}/AccurateMassSearch_2_input.featureXML -out ${TESTS_TEMP_DIR}/FileFilter_metavalue_rounded.tmp.featureXML -f_and_c:remove_meta FWHM eq 7.110041)
+add_test("TOPP_FileFilter_metavalue_rounded_out1" ${DIFF} -whitelist "id=" "href=" -in1 ${TESTS_TEMP_DIR}/FileFilter_metavalue_rounded.tmp.featureXML -in2 ${DATA_DIR_TOPP}/FileFilter_metavalue_rounded_output.featureXML )
+set_tests_properties("TOPP_FileFilter_metavalue_rounded_out1" PROPERTIES DEPENDS "TOPP_FileFilter_metavalue_rounded")
 
 add_test("TOPP_FileFilter_25" ${TOPP_BIN_PATH}/FileFilter -test -in ${DATA_DIR_TOPP}/FileFilter_25_input.mzML.gz -id:blacklist ${DATA_DIR_TOPP}/FileFilter_25_input.idXML -out ${TESTS_TEMP_DIR}/FileFilter_25.tmp.mzML -id:mz 0.05 -id:rt 1 -id:blacklist_imperfect)
 add_test("TOPP_FileFilter_25_out1" ${DIFF} -whitelist "id=" "href=" -in1 ${TESTS_TEMP_DIR}/FileFilter_25.tmp.mzML -in2 ${DATA_DIR_TOPP}/FileFilter_25_output.mzML )
@@ -2407,6 +2424,11 @@ set_tests_properties("TOPP_IDFilter_21_out1" PROPERTIES DEPENDS "TOPP_IDFilter_2
 add_test("TOPP_IDFilter_22" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_16_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_22_output.tmp.idXML -remove_peptide_hits_by_metavalue "end" "ne" "23")
 add_test("TOPP_IDFilter_22_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_22_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFilter_22_output.idXML)
 set_tests_properties("TOPP_IDFilter_22_out1" PROPERTIES DEPENDS "TOPP_IDFilter_22")
+
+# a floating point value given by the user can be rounded (the value in the file is 1063.20935058594)
+add_test("TOPP_IDFilter_metavalue_rounded" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_16_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_metavalue_rounded_output.tmp.idXML -remove_peptide_hits_by_metavalue "calcMZ" "ne" "1063.2093506")
+add_test("TOPP_IDFilter_metavalue_rounded_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_metavalue_rounded_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFilter_metavalue_rounded_output.idXML)
+set_tests_properties("TOPP_IDFilter_metavalue_rounded_out1" PROPERTIES DEPENDS "TOPP_IDFilter_metavalue_rounded")
 
 #consensusXML
 add_test("TOPP_IDFilter_23" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDMapper_2_output.consensusXML -out ${TESTS_TEMP_DIR}/IDFilter_23_output.tmp.consensusXML -whitelist:protein_accessions "Q9HP81")

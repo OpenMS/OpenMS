@@ -982,6 +982,47 @@ static Size ambiguousSpanLookups(const string& protein, const std::set<Size>& le
 }
 
 
+// Adopt the floating point meta values of 'reference' that differ by less than 1e-6, i.e. ignore rounding errors.
+static void adopt_similar_meta_values_(MetaInfoInterface& target, const MetaInfoInterface& reference)
+{
+  std::vector<UInt> keys;
+  reference.getKeys(keys);
+  for (const UInt key : keys)
+  {
+    const DataValue& expected = reference.getMetaValue(key);
+    const DataValue& value = target.getMetaValue(key);
+    if (expected.valueType() == DataValue::DOUBLE_VALUE && value.valueType() == DataValue::DOUBLE_VALUE
+        && expected.getUnitType() == value.getUnitType() && expected.getUnit() == value.getUnit()
+        && fabs(static_cast<double>(expected) - static_cast<double>(value)) < 1e-6)
+    {
+      target.setMetaValue(key, expected);
+    }
+  }
+}
+
+// Equality of hits, except for rounding errors of meta values
+static bool similar_(std::vector<PeptideHit> hits, const std::vector<PeptideHit>& reference)
+{
+  for (Size i = 0; i < std::min(hits.size(), reference.size()); ++i)
+  {
+    adopt_similar_meta_values_(hits[i], reference[i]);
+  }
+  return hits == reference;
+}
+
+static bool similar_(PeptideIdentificationList ids, const PeptideIdentificationList& reference)
+{
+  for (Size i = 0; i < std::min(ids.size(), reference.size()); ++i)
+  {
+    adopt_similar_meta_values_(ids[i], reference[i]);
+    for (Size j = 0; j < std::min(ids[i].getHits().size(), reference[i].getHits().size()); ++j)
+    {
+      adopt_similar_meta_values_(ids[i].getHits()[j], reference[i].getHits()[j]);
+    }
+  }
+  return ids == reference;
+}
+
 START_TEST(ProSEAlgorithm, "$Id$")
 
 #if FAULT_INJECTION_TESTS
@@ -5467,7 +5508,7 @@ START_SECTION(([EXTRA] peptidoform deduplication preserves protein evidence and 
     for (const auto& file : multi.per_file)
     {
       ABORT_IF(file.peptide_ids.size() != 1)
-      TEST_TRUE(file.peptide_ids[0].getHits() == reference)
+      TEST_TRUE(similar_(file.peptide_ids[0].getHits(), reference))
     }
   }
   // More distinct matches than the cap. Put the best peptide in a later partition.
@@ -5496,7 +5537,7 @@ START_SECTION(([EXTRA] peptidoform deduplication preserves protein evidence and 
       for (const auto& file : multi.per_file)
       {
         ABORT_IF(file.peptide_ids.size() != 1)
-        TEST_TRUE(file.peptide_ids[0].getHits() == reference)
+        TEST_TRUE(similar_(file.peptide_ids[0].getHits(), reference))
       }
     }
   }
@@ -7588,7 +7629,7 @@ START_SECTION((static PercolatorRescoring rescoreWithPercolator(std::vector<Prot
       TEST_TRUE(reuse.rescoreWithReuseModel_(model_proteins, model_peptides, 0, *model, false, 2, nullptr).applied)
       return model_peptides;
     };
-    TEST_TRUE(rescored_by_model_of(with_twins) == rescored_by_model_of(percolator_search_peptides))
+    TEST_TRUE(similar_(rescored_by_model_of(with_twins), rescored_by_model_of(percolator_search_peptides)))
   }
 
   // A run that is not rescored keeps these decoys: if there are no other decoys, and if Percolator fails.
@@ -8846,8 +8887,8 @@ START_SECTION(([EXTRA] a file rescored with the other files gets the tolerance e
       };
       const PeptideIdentificationList without = rescored(false, false);
       TEST_FALSE(without.empty())
-      TEST_TRUE(rescored(true, false) == without)
-      TEST_TRUE(rescored(false, true) == without)
+      TEST_TRUE(similar_(rescored(true, false), without))
+      TEST_TRUE(similar_(rescored(false, true), without))
     }
   }
   // rescore_reuse joint (closed searches only): every file is rescored after all are searched

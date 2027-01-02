@@ -57,7 +57,7 @@ namespace OpenMS
     defaults_.setSectionDescription("distance_intensity", "Distance component based on differences in relative intensity (usually relative to highest peak in the whole data set)");
     defaults_.setValue("ignore_charge", "false", "false [default]: pairing requires equal charge state (or at least one unknown charge '0'); true: Pairing irrespective of charge state");
     defaults_.setValidStrings("ignore_charge", {"true","false"});
-    defaults_.setValue("ignore_adduct", "true", "true [default]: pairing requires equal adducts (or at least one without adduct annotation); true: Pairing irrespective of adducts");
+    defaults_.setValue("ignore_adduct", "true", "true [default]: Pairing irrespective of adducts; false: pairing requires equal adducts (or at least one without adduct annotation)");
     defaults_.setValidStrings("ignore_adduct", {"true","false"});
 
 

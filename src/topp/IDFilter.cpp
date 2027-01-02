@@ -26,6 +26,7 @@
 #include <OpenMS/SYSTEM/File.h>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 using namespace OpenMS;
@@ -758,13 +759,17 @@ protected:
           default: throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Type of DataValue is unkown!"); break;
         }
 
+        // floating point values given by the user are usually rounded, so allow for a small difference
+        const bool is_equal = v_data == v_user
+          || (v_data.valueType() == DataValue::DOUBLE_VALUE && !v_data.hasUnit()
+              && fabs(static_cast<double>(v_data) - static_cast<double>(v_user)) < 1e-6);
         if (meta_info[1] == "lt")
         {
           return !(v_data < v_user);
         }
         else if (meta_info[1] == "eq")
         {
-          return !(v_data == v_user);
+          return !is_equal;
         }
         else if (meta_info[1] == "gt")
         {
@@ -772,7 +777,7 @@ protected:
         }
         else if (meta_info[1] == "ne")
         {
-          return (v_data == v_user);
+          return is_equal;
         }
         else
         {
