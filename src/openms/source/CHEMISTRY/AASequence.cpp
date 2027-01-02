@@ -847,6 +847,11 @@ namespace
     }
 
     double mass = StringUtils::toDouble(mod);
+    if (!std::isfinite(mass))
+    {
+      throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, str,
+          "Cannot convert string to peptide modification: the mass '" + mod + "' is not a finite number");
+    }
     size_t decimal_pos = mod.find('.');
     bool integer_mass = (decimal_pos == std::string::npos);
     double tolerance = 0.5; // for integer mass values

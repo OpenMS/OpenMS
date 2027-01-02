@@ -23,6 +23,7 @@
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <iostream>
+#include <limits>
 #include <set>
 #include <sstream>
 #include <unordered_set>
@@ -747,6 +748,9 @@ START_SECTION(void setModificationByDiffMonoMass(Size index, double diffMonoMass
   TEST_REAL_SIMILAR(plain_second.getMonoWeight() - mass_shift, plain_first.getMonoWeight() - reverse_order_mass_shift)
   TEST_FALSE(oxidized_first.toString() == plain_second.toString())
   TEST_FALSE(oxidized_second.toString() == plain_first.toString())
+
+  TEST_EXCEPTION(Exception::InvalidValue, modified.setModificationByDiffMonoMass(0, std::numeric_limits<double>::quiet_NaN()))
+  TEST_STRING_EQUAL(modified.toString(), serialized)
 END_SECTION
 
 START_SECTION(void setNTerminalModificationByDiffMonoMass(double diffMonoMass, bool protein_term))
@@ -1340,6 +1344,12 @@ START_SECTION([EXTRA] Arbitrary tag in peptides using square brackets)
   // Faulty / nonsense calculations ...
   AASequence test;
   TEST_EXCEPTION(Exception::ParseError, test = AASequence::fromString("PEPTX[+160.230654]IDE"));
+
+  // ... and masses that are not a finite number
+  for (const std::string sequence : {"PEPM[nan]IDE", "PEPM[+NaN]IDE", "PEPM[inf]IDE", ".[+nan]PEPMIDE", ".[-inf]PEPMIDE", "PEPMIDE.[+nan]"})
+  {
+    TEST_EXCEPTION(Exception::ParseError, AASequence::fromString(sequence))
+  }
 
   AASequence seq11 = AASequence::fromString("PEPM[147.0354]TIDEK");
   TEST_EQUAL(seq11.isModified(), true);

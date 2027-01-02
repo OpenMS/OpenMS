@@ -380,8 +380,22 @@ namespace OpenMS
     return provenance_;
   }
 
+  namespace
+  {
+    // A mass that is NaN or infinite has no meaning, and a NaN breaks operator== and operator<
+    void checkMass_(const double mass)
+    {
+      if (!std::isfinite(mass))
+      {
+        throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                      "The mass of a modification must be a finite number.", StringUtils::toStr(mass));
+      }
+    }
+  } // namespace
+
   void ResidueModification::setAverageMass(double mass)
   {
+    checkMass_(mass);
     average_mass_ = mass;
   }
 
@@ -392,6 +406,7 @@ namespace OpenMS
 
   void ResidueModification::setMonoMass(double mass)
   {
+    checkMass_(mass);
     mono_mass_ = mass;
   }
 
@@ -402,6 +417,7 @@ namespace OpenMS
 
   void ResidueModification::setDiffAverageMass(double mass)
   {
+    checkMass_(mass);
     diff_average_mass_ = mass;
   }
 
@@ -412,6 +428,7 @@ namespace OpenMS
 
   void ResidueModification::setDiffMonoMass(double mass)
   {
+    checkMass_(mass);
     diff_mono_mass_ = mass;
   }
 
@@ -467,6 +484,7 @@ namespace OpenMS
 
   void ResidueModification::setNeutralLossMonoMasses(vector<double> mono_masses)
   {
+    for (const double mass : mono_masses) checkMass_(mass);
     neutral_loss_mono_masses_ = std::move(mono_masses);
   }
 
@@ -477,6 +495,7 @@ namespace OpenMS
 
   void ResidueModification::setNeutralLossAverageMasses(vector<double> average_masses)
   {
+    for (const double mass : average_masses) checkMass_(mass);
     neutral_loss_average_masses_ = std::move(average_masses);
   }
 
@@ -673,13 +692,14 @@ namespace OpenMS
       if (field.empty()) return 0.0;
       try
       {
-        return StringUtils::toDouble(field); // libc++ has no floating-point std::from_chars
+        const double mass = StringUtils::toDouble(field); // libc++ has no floating-point std::from_chars
+        if (std::isfinite(mass)) return mass;
       }
       catch (const Exception::ConversionError&)
       {
-        throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, record,
-                                    "Modification definition record has a malformed number: '" + field + "'");
       }
+      throw Exception::ParseError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, record,
+                                  "Modification definition record has a malformed number: '" + field + "'");
     }
   } // namespace
 

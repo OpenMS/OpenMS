@@ -18,6 +18,7 @@
 #include <OpenMS/CHEMISTRY/ModificationsDB.h>
 #include <OpenMS/CONCEPT/Exception.h>
 
+#include <limits>
 #include <unordered_set>
 #include <unordered_map>
 
@@ -280,6 +281,32 @@ END_SECTION
 
 START_SECTION(double getDiffMonoMass() const)
 	NOT_TESTABLE
+END_SECTION
+
+START_SECTION([EXTRA] the masses are finite numbers)
+{
+  // A NaN is not equal to itself and not ordered: it breaks operator== and operator<, and with them sets and maps of
+  // modifications and peptides
+  ResidueModification mod;
+  mod.setAverageMass(1.0);
+  mod.setMonoMass(2.0);
+  mod.setDiffAverageMass(3.0);
+  mod.setDiffMonoMass(4.0);
+  mod.setNeutralLossMonoMasses({5.0});
+  mod.setNeutralLossAverageMasses({6.0});
+  const ResidueModification before = mod;
+  const double inf = std::numeric_limits<double>::infinity();
+  for (const double bad : {std::numeric_limits<double>::quiet_NaN(), inf, -inf})
+  {
+    TEST_EXCEPTION(Exception::InvalidValue, mod.setAverageMass(bad))
+    TEST_EXCEPTION(Exception::InvalidValue, mod.setMonoMass(bad))
+    TEST_EXCEPTION(Exception::InvalidValue, mod.setDiffAverageMass(bad))
+    TEST_EXCEPTION(Exception::InvalidValue, mod.setDiffMonoMass(bad))
+    TEST_EXCEPTION(Exception::InvalidValue, mod.setNeutralLossMonoMasses({1.0, bad}))
+    TEST_EXCEPTION(Exception::InvalidValue, mod.setNeutralLossAverageMasses({1.0, bad}))
+  }
+  TEST_TRUE(mod == before) // a rejected mass changes nothing
+}
 END_SECTION
 
 START_SECTION(void setFormula(const std::string& composition))
@@ -780,6 +807,8 @@ START_SECTION([EXTRA] definition record - malformed input is rejected loudly)
   TEST_EXCEPTION(Exception::ParseError, ResidueModification::fromDefinitionString("1|X|X (K)||K"))
   TEST_EXCEPTION(Exception::ParseError, ResidueModification::fromDefinitionString("1||X (K)||K|none|O|15.99|15.99|"))
   TEST_EXCEPTION(Exception::ParseError, ResidueModification::fromDefinitionString("1|X|X (K)||K|none|O|abc|15.99|"))
+  TEST_EXCEPTION(Exception::ParseError, ResidueModification::fromDefinitionString("1|X|X (K)||K|none|O|nan|15.99|"))
+  TEST_EXCEPTION(Exception::ParseError, ResidueModification::fromDefinitionString("1|X|X (K)||K|none|O|15.99|inf|"))
 
   // forward compatibility: an extra trailing field is ignored, not an error
   ResidueModification ok = ResidueModification::fromDefinitionString("1|TestDef:Fwd|TestDef:Fwd (K)||K|none|O|15.994915|15.9994||future");
