@@ -22,7 +22,6 @@
 #include <OpenMS/FORMAT/IdXMLFile.h>
 #include <OpenMS/FORMAT/MascotXMLFile.h>
 #include <OpenMS/FORMAT/MzIdentMLFile.h>
-#include <OpenMS/FORMAT/OMSFile.h>
 #include <OpenMS/FORMAT/OMSSAXMLFile.h>
 #include <OpenMS/FORMAT/PepXMLFile.h>
 #include <OpenMS/FORMAT/PercolatorOutfile.h>
@@ -31,13 +30,15 @@
 #include <OpenMS/FORMAT/TextFile.h>
 #include <OpenMS/FORMAT/XQuestResultXMLFile.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
-#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
 #include <OpenMS/FORMAT/XTandemXMLFile.h>
+#include <OpenMS/FORMAT/ProteinIdentificationArrowIO.h>
 #include <OpenMS/FORMAT/MzMLFile.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 #include <OpenMS/SYSTEM/File.h>
 
 #include <climits>
+#include <optional>
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -89,6 +90,13 @@ We use the following heuristic: if peptideprophet_analyzed is set, we take the s
 the PeptideHits contain all necessary information. If peptideprophet is not set, we only provide ProteinProphet-compatible
 results with probability-based scores (i.e. Percolator with PEP score or scores from IDPosteriorErrorProbability). All
 secondary or non-probability main scores will be written as "search_scores" only.
+
+A native identification bundle (.idparquet) is written as another bundle without changes. For other formats, its
+identifications are converted (see @ref OpenMS::IdentificationDataConverter "IdentificationDataConverter"): peptide
+runs to peptide and protein identifications, oligonucleotide and compound runs in the idXML convention
+('molecule_type', 'label'). If the format cannot hold everything the bundle has (e.g. the definition of a second
+score such as a q-value; its values are written as meta values), the conversion fails and lists what would be lost.
+With @p allow_loss, it converts and reports each loss as a warning.
 
 Support for conversion to/from mzIdentML (.mzid) is still experimental and may lose information.
 Protein inference results (indistinguishable and general protein groups) are converted to and from the mzIdentML
@@ -211,16 +219,15 @@ protected:
   {
     registerInputFile_("in", "<path/file>", "",
                        "Input file or directory containing the data to convert. This may be:\n"
-                       "- a single file in OpenMS database format (.oms),\n"
                        "- a single file in a multi-purpose XML format (.idXML, .mzid, .pepXML, .protXML),\n"
                        "- a single file in a search engine-specific format (Mascot: .mascotXML, OMSSA: .omssaXML, X! Tandem: .xml, Percolator: .psms, xQuest: .xquest.xml),\n"
                        "- a single file in fasta format (can only be used to generate a theoretical mzML),\n"
                        "- a single text file (tab separated) with one line for all peptide sequences matching a spectrum (top N hits),\n"
                        "- for Sequest results, a directory containing .out files.\n");
-    setValidFormats_("in", ListUtils::create<std::string>("oms,idXML,mzid,idparquet,fasta,pepXML,protXML,mascotXML,omssaXML,xml,psms,tsv,xquest.xml"));
+    setValidFormats_("in", ListUtils::create<std::string>("idXML,mzid,idparquet,fasta,pepXML,protXML,mascotXML,omssaXML,xml,psms,tsv,xquest.xml"));
 
     registerOutputFile_("out", "<file>", "", "Output file", true);
-    std::string formats("oms,idXML,mzid,idparquet,pepXML,fasta,xquest.xml,mzML");
+    std::string formats("idXML,mzid,idparquet,pepXML,fasta,xquest.xml,mzML");
     setValidFormats_("out", ListUtils::create<std::string>(formats));
     registerStringOption_("out_type", "<type>", "", "Output file type (default: determined from file extension)", false);
     setValidStrings_("out_type", ListUtils::create<std::string>(formats));
@@ -243,6 +250,9 @@ protected:
 
     registerFlag_("concatenate_peptides", "[FASTA output only] Will concatenate the top peptide hits to one peptide sequence, rather than write a new peptide for each hit.", true);
     registerIntOption_("number_of_hits", "<integer>", 1, "[FASTA output only] Controls how many peptide hits will be exported. A value of 0 or less exports all hits.", false, true);
+    registerFlag_("allow_loss", "[idparquet input only] Convert a native bundle to another format even if the format cannot hold everything "
+                                "the bundle has (e.g. the definition of a second score such as a q-value). Every loss is reported as a warning. "
+                                "Without this flag, such a conversion fails and lists the losses.");
 
     registerSubsection_("fasta_to_mzml", "[FASTA input + MzML output only] Parameters used to adjust simulation of the theoretical spectra.");
   }
@@ -255,8 +265,8 @@ protected:
     FileHandler fh;
     PeptideIdentificationList peptide_identifications;
     vector<ProteinIdentification> protein_identifications;
+    std::optional<IdentificationData> native; // a native bundle that is written as a native bundle
     SpectrumMetaDataLookup lookup;
-    IdentificationData id_data;
 
     //-------------------------------------------------------------
     // reading input
@@ -469,7 +479,27 @@ protected:
 
       case FileTypes::IDPARQUET:
       {
-        FileHandler().loadIdentifications(in, protein_identifications, peptide_identifications, {FileTypes::IDPARQUET});
+        native.emplace();
+        FileHandler().loadIdentifications(in, *native, {FileTypes::IDPARQUET});
+        if (out_type == FileTypes::IDPARQUET) break;
+        // other formats are written from the converted identifications, which may not hold everything the bundle has
+        const auto losses = IdentificationDataConverter::exportIDs(*native, protein_identifications, peptide_identifications,
+                                                                   IdentificationDataAdapter::LossPolicy::ALLOW);
+        native.reset();
+        // like the other legacy loaders (see FileHandler), give every protein run a fresh identifier
+        const auto renamed = ProteinIdentificationArrowIO::synthesizeRunIdentifiers(protein_identifications);
+        ProteinIdentificationArrowIO::applyRunIdentifierRename(renamed, peptide_identifications);
+        if (!losses.empty() && !getFlag_("allow_loss"))
+        {
+          std::string message = "Error: Converting the native bundle to " + FileTypes::typeToName(out_type) + " would lose information:";
+          for (const auto& loss : losses) message += "\n- " + loss;
+          writeLogError_(message + "\nUse the flag 'allow_loss' to convert it anyway.");
+          return INCOMPATIBLE_INPUT_DATA;
+        }
+        for (const auto& loss : losses)
+        {
+          writeLogWarn_("Warning: Information lost in the conversion: " + loss);
+        }
       }
       break;
 
@@ -689,16 +719,6 @@ protected:
       }
       break;
 
-      case FileTypes::OMS:
-      {
-        OMSFile().load(in, id_data);
-        if (out_type != FileTypes::OMS)
-        {
-          IdentificationDataConverter::exportIDs(id_data, protein_identifications, peptide_identifications);
-        }
-      }
-      break;
-
       default:
         writeLogError_("Error: Unknown input file type given. Aborting!");
         printUsage_();
@@ -732,7 +752,14 @@ protected:
       break;
 
     case FileTypes::IDPARQUET:
-      FileHandler().storeIdentifications(out, protein_identifications, peptide_identifications, {FileTypes::IDPARQUET});
+      if (native)
+      {
+        FileHandler().storeIdentifications(out, *native, {FileTypes::IDPARQUET});
+      }
+      else
+      {
+        FileHandler().storeIdentifications(out, protein_identifications, peptide_identifications, {FileTypes::IDPARQUET});
+      }
       break;
 
     case FileTypes::XQUESTXML:
@@ -802,16 +829,6 @@ protected:
 
         f.writeNext(entry);
       }
-    }
-    break;
-
-    case FileTypes::OMS:
-    {
-      if (in_type != FileTypes::OMS)
-      {
-        IdentificationDataConverter::importIDs(id_data, protein_identifications, peptide_identifications);
-      }
-      OMSFile().store(out, id_data);
     }
     break;
 

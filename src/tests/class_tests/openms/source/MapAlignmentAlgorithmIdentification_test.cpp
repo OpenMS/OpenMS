@@ -558,18 +558,26 @@ START_SECTION(([EXTRA] setReference() tells adducts apart according to 'use_addu
   const std::vector<std::string> sequences = {"ACGU", "AACCGGUU", "GGGAAA", "UUUCCC", "ACACAC"};
   const auto id_data = [&](double shift) {
     IdentificationData data;
-    const auto file = data.registerInputFile(IdentificationData::InputFile("test.mzML"));
-    const auto score = data.registerScoreType(IdentificationData::ScoreType("hyperscore", true));
-    const auto adduct = data.registerAdduct(AdductInfo("Na:+", EmpiricalFormula("Na"), 1));
+    auto& run = data.addRun("NASE", IdentificationData::MoleculeKind::OLIGONUCLEOTIDE);
+    IdentificationData::ScoreDefinition hyperscore;
+    hyperscore.name = "hyperscore";
+    run.setPrimaryScore(run.addScore(hyperscore));
+    IdentificationData::SourceFile file;
+    file.path = "test.mzML";
+    const auto source = run.addSource(file);
     for (Size i = 0; i < sequences.size(); ++i)
     {
-      const auto observation = data.registerObservation(
-        IdentificationData::Observation("scan=" + StringUtils::toStr(i + 1), file, 100.0 * double(i + 1) + shift, 500.0 + double(i)));
-      const auto oligo = data.registerIdentifiedOligo(IdentificationData::IdentifiedOligo(NASequence::fromString(sequences[i])));
-      IdentificationData::ObservationMatch match(oligo, observation, -2);
-      match.adduct_opt = adduct;
-      match.addScore(score, 10);
-      data.registerObservationMatch(match);
+      IdentificationData::Observation observation;
+      observation.data_id = "scan=" + StringUtils::toStr(i + 1);
+      observation.rt = 100.0 * double(i + 1) + shift;
+      observation.mz = 500.0 + double(i);
+      IdentificationData::MatchData match;
+      match.encoding = IdentificationData::Encoding::NA_SEQUENCE;
+      match.representation = sequences[i];
+      match.charge = -2;
+      // the adduct of the ion, as NucleicAcidSearchEngine stores "Na:+" for charge -2: [M+Na-3H]2-
+      match.details.emplace().adduct = AdductInfo("Na:+", EmpiricalFormula("Na") + EmpiricalFormula("H") * -3, -2);
+      run.addMatch(run.addIdentification(source, observation), match, {10.0});
     }
     return data;
   };
@@ -587,6 +595,117 @@ START_SECTION(([EXTRA] setReference() tells adducts apart according to 'use_addu
   {
     TEST_REAL_SIMILAR(point.first - point.second, 10.0)
   }
+}
+END_SECTION
+
+START_SECTION(([EXTRA] identification data: of tied candidates, the one in value order is aligned, whatever their order))
+{
+  using ID = IdentificationData;
+  // one candidate per spectrum, except a tie at the last spectrum (in the given order)
+  const auto id_data = [](double shift, const std::vector<std::vector<std::string>>& candidates) {
+    ID data;
+    auto& run = data.addRun("search");
+    ID::ScoreDefinition hyperscore;
+    hyperscore.name = "hyperscore";
+    run.setPrimaryScore(run.addScore(hyperscore));
+    const auto source = run.addSource({});
+    for (Size i = 0; i < candidates.size(); ++i)
+    {
+      ID::Observation observation;
+      observation.data_id = "scan=" + StringUtils::toStr(i + 1);
+      observation.rt = 100.0 * double(i + 1) + shift;
+      const auto query = run.addIdentification(source, observation);
+      for (const auto& sequence : candidates[i])
+      {
+        ID::MatchData match;
+        match.representation = sequence;
+        match.charge = 2;
+        run.addMatch(query, match, {10.0});
+      }
+    }
+    return data;
+  };
+  const std::vector<std::vector<std::string>> reference = {{"PEPTIDEA"}, {"PEPTIDEC"}, {"PEPTIDED"}, {"PEPTIDEE"}, {"PEPTIDEF"}, {"AAAK"}};
+  std::vector<std::vector<TransformationDescription::DataPoint>> points;
+  for (const bool reversed : {false, true})
+  {
+    auto candidates = reference;
+    // "AAAK" (in the reference) and "PEPTIDEG" (not) score the same: "AAAK" comes first in value order
+    candidates.back() = reversed ? std::vector<std::string> {"AAAK", "PEPTIDEG"} : std::vector<std::string> {"PEPTIDEG", "AAAK"};
+    MapAlignmentAlgorithmIdentification aligner;
+    aligner.setReference(id_data(0.0, reference));
+    std::vector<ID> inputs;
+    inputs.push_back(id_data(10.0, candidates));
+    std::vector<TransformationDescription> transforms;
+    aligner.align(inputs, transforms);
+    ABORT_IF(transforms.size() != 1)
+    points.push_back(transforms[0].getDataPoints());
+  }
+  TEST_EQUAL(points[0].size(), reference.size())
+  TEST_TRUE(points[0] == points[1])
+}
+END_SECTION
+
+START_SECTION(([EXTRA] identification data: every input is ranked by the score definition that the first one selected))
+{
+  using ID = IdentificationData;
+  // Two 'PEP' scores of different software that rank the candidates of every spectrum oppositely; B is primary.
+  ID::ScoreDefinition pep_a;
+  pep_a.name = "PEP";
+  pep_a.higher_better = false;
+  pep_a.software = "A";
+  ID::ScoreDefinition pep_b = pep_a;
+  pep_b.software = "B";
+  const std::vector<std::string> best_by_b = {"PEPTIDEA", "PEPTIDEC", "PEPTIDED", "PEPTIDEE", "PEPTIDEF"};
+  const auto id_data = [&](double shift, bool b_first) {
+    ID data;
+    auto& run = data.addRun("search");
+    run.addScore(b_first ? pep_b : pep_a);
+    run.addScore(b_first ? pep_a : pep_b);
+    // values in the order of the definitions
+    const auto values = [&](double a, double b) { return b_first ? std::vector<std::optional<double>> {b, a} : std::vector<std::optional<double>> {a, b}; };
+    const auto source = run.addSource({});
+    for (Size i = 0; i < best_by_b.size(); ++i)
+    {
+      ID::Observation observation;
+      observation.data_id = "scan=" + StringUtils::toStr(i + 1);
+      observation.rt = 100.0 * double(i + 1) + shift;
+      const auto query = run.addIdentification(source, observation);
+      ID::MatchData match;
+      match.charge = 2;
+      match.representation = best_by_b[i];
+      run.addMatch(query, match, values(0.9, 0.01));
+      match.representation = "SAMPLER" + std::string(i + 1, 'K'); // best by A
+      run.addMatch(query, match, values(0.01, 0.9));
+    }
+    run.setPrimaryScore(run.findScore(pep_b));
+    return data;
+  };
+  // The reference selects its primary score B; the other input is ranked by B too, whatever the order of its scores.
+  std::vector<std::vector<TransformationDescription::DataPoint>> points;
+  for (const bool b_first : {false, true})
+  {
+    MapAlignmentAlgorithmIdentification aligner;
+    std::vector<ID> inputs;
+    inputs.push_back(id_data(0.0, ! b_first));
+    inputs.push_back(id_data(10.0, b_first));
+    std::vector<TransformationDescription> transforms;
+    aligner.align(inputs, transforms, 0);
+    ABORT_IF(transforms.size() != 2)
+    points.push_back(transforms[1].getDataPoints());
+  }
+  ABORT_IF(points[0].size() != best_by_b.size())
+  TEST_TRUE(points[0] == points[1])
+  for (const auto& point : points[0])
+  {
+    TEST_TRUE(std::find(best_by_b.begin(), best_by_b.end(), point.note) != best_by_b.end())
+  }
+  // An explicit score type that names both scores is ambiguous.
+  MapAlignmentAlgorithmIdentification aligner;
+  Param params = aligner.getParameters();
+  params.setValue("score_type", "PEP");
+  aligner.setParameters(params);
+  TEST_EXCEPTION(Exception::InvalidParameter, aligner.setReference(id_data(0.0, false)))
 }
 END_SECTION
 

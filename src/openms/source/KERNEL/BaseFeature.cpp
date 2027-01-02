@@ -10,7 +10,7 @@
 #include <OpenMS/KERNEL/FeatureHandle.h>
 
 #include <algorithm>
-#include <iterator>
+#include <cmath>
 #include <utility>
 
 using namespace std;
@@ -51,13 +51,9 @@ namespace OpenMS
 
   bool BaseFeature::operator==(const BaseFeature& rhs) const
   {
-    return RichPeak2D::operator==(rhs)
-           && (quality_ == rhs.quality_)
-           && (charge_ == rhs.charge_)
-           && (width_ == rhs.width_)
-           && (peptides_ == rhs.peptides_)
-           && (primary_id_ == rhs.primary_id_)
-           && (id_matches_ == rhs.id_matches_);
+    return RichPeak2D::operator==(rhs) && (quality_ == rhs.quality_) && (charge_ == rhs.charge_) && (width_ == rhs.width_)
+           && (peptides_ == rhs.peptides_) && (primary_id_ == rhs.primary_id_) && (id_matches_ == rhs.id_matches_)
+           && (id_queries_ == rhs.id_queries_);
   }
 
   bool BaseFeature::operator!=(const BaseFeature& rhs) const
@@ -197,14 +193,63 @@ namespace OpenMS
     {
       return AnnotationState::FEATURE_ID_SINGLE;
     }
-    // if there are multiple IDs, check if all are equal (to the first):
-    const IdentificationData::IdentifiedMolecule& molecule = (*id_matches_.begin())->identified_molecule_var;
-    const bool all_same = std::all_of(std::next(id_matches_.begin()), id_matches_.end(),
-                                      [&molecule](const IdentificationData::ObservationMatchRef& match)
-                                      { return match->identified_molecule_var == molecule; });
-    return all_same ? AnnotationState::FEATURE_ID_MULTIPLE_SAME : AnnotationState::FEATURE_ID_MULTIPLE_DIVERGENT;
+    throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
+                                        "Comparing multiple owning match annotations requires their IdentificationData");
   }
 
+  BaseFeature::AnnotationState BaseFeature::getAnnotationState(const IdentificationData& data) const
+  {
+    if (id_matches_.empty()) return getAnnotationState();
+    std::optional<IdentificationData::MoleculeIdentity> molecule;
+    bool divergent = false;
+    for (const auto& reference : id_matches_)
+    {
+      const auto* run = data.findRunByUuid(reference.run_uuid);
+      const auto* match = run ? run->findMatch(reference.match) : nullptr;
+      if (! match) throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Feature association refers to a missing match");
+      IdentificationData::MoleculeIdentity identity {match->encoding, match->representation};
+      if (molecule && *molecule != identity) divergent = true;
+      molecule = std::move(identity);
+    }
+    if (id_matches_.size() == 1) return AnnotationState::FEATURE_ID_SINGLE;
+    return divergent ? AnnotationState::FEATURE_ID_MULTIPLE_DIVERGENT : AnnotationState::FEATURE_ID_MULTIPLE_SAME;
+  }
+
+  std::set<IdentificationData::QueryReference> BaseFeature::getLinkedIDQueries(const IdentificationData& data) const
+  {
+    auto queries = id_queries_;
+    for (const auto& reference : id_matches_)
+    {
+      const auto* run = data.findRunByUuid(reference.run_uuid);
+      if (! run || ! run->findMatch(reference.match))
+        throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Feature association refers to a missing match");
+      queries.insert({reference.run_uuid, run->getIdentificationForMatch(reference.match).getId()});
+    }
+    return queries;
+  }
+
+  std::vector<IdentificationData::QueryMatches> BaseFeature::getLinkedIdentifications(const IdentificationData& data) const
+  {
+    return data.resolveLinks(id_queries_, id_matches_);
+  }
+
+  std::optional<IdentificationData::QueryMatches> BaseFeature::getBestLinkedMatch(const IdentificationData& data) const
+  {
+    // The best match of each identification, then the best of those (the first of equal ones).
+    std::optional<IdentificationData::QueryMatches> best;
+    double best_score = 0.0;
+    for (const auto& entry : getLinkedIdentifications(data))
+    {
+      const auto* match = entry.getBestMatch();
+      if (! match) continue;
+      const auto primary = *entry.run->getPrimaryScore();
+      const double score = *entry.run->getScore(match->getId(), primary);
+      if (best && ! (entry.run->getScoreDefinition(primary).higher_better ? score > best_score : score < best_score)) continue;
+      best = IdentificationData::QueryMatches {entry.run, entry.query, {match}};
+      best_score = score;
+    }
+    return best;
+  }
 
   bool BaseFeature::hasPrimaryID() const
   {
@@ -212,7 +257,7 @@ namespace OpenMS
   }
 
 
-  const IdentificationData::IdentifiedMolecule& BaseFeature::getPrimaryID() const
+  const IdentificationData::MoleculeIdentity& BaseFeature::getPrimaryID() const
   {
     if (!primary_id_)
     {
@@ -230,40 +275,28 @@ namespace OpenMS
   }
 
 
-  void BaseFeature::setPrimaryID(const IdentificationData::IdentifiedMolecule& id)
+  void BaseFeature::setPrimaryID(const IdentificationData::MoleculeIdentity& id)
   {
     primary_id_ = id;
   }
 
 
-  const std::set<IdentificationData::ObservationMatchRef>& BaseFeature::getIDMatches() const
+  const std::set<IdentificationData::MatchReference>& BaseFeature::getIDMatches() const
   {
     return id_matches_;
   }
 
 
-  std::set<IdentificationData::ObservationMatchRef>& BaseFeature::getIDMatches()
+  std::set<IdentificationData::MatchReference>& BaseFeature::getIDMatches()
   {
     return id_matches_;
   }
 
 
-  void BaseFeature::addIDMatch(IdentificationData::ObservationMatchRef ref)
+  void BaseFeature::addIDMatch(IdentificationData::MatchReference ref)
   {
     id_matches_.insert(ref);
   }
 
-  void BaseFeature::updateIDReferences(const IdentificationData::RefTranslator& trans)
-  {
-    if (primary_id_) // is feature annotated with a "primary ID"?
-    {
-      primary_id_ = trans.translate(*primary_id_);
-    }
-    const auto matches = std::exchange(id_matches_, {}); // refs. to e.g. PSMs
-    for (const auto& item : matches)
-    {
-      id_matches_.insert(trans.translate(item));
-    }
-  }
 
 } // namespace OpenMS

@@ -40,7 +40,7 @@ public:
   void enableAmbiguities() { resolve_ambiguous_mods_ = true; }
   bool ambiguitiesEnabled() const { return resolve_ambiguous_mods_; }
   using NucleicAcidSearchEngine::DecoyRepairStats;
-  using NucleicAcidSearchEngine::registerDigestedOligo_;
+  using NucleicAcidSearchEngine::addDigestedOligo_;
   using NucleicAcidSearchEngine::registerDecoyOligo_;
   using NucleicAcidSearchEngine::reshuffleDecoyProduct_;
 };
@@ -89,6 +89,17 @@ static MSSpectrum isotopeSpectrum(Int charge)
 
 namespace
 {
+  /// All matches of all runs of @p data
+  std::vector<const IdentificationData::Match*> matchesOf(const IdentificationData& data)
+  {
+    std::vector<const IdentificationData::Match*> matches;
+    for (const auto& run : data.getRuns())
+      for (const auto& source : run.getSources())
+        for (const auto& query : source.identifications)
+          for (const auto& match : query.getMatches()) matches.push_back(&match);
+    return matches;
+  }
+
   MSSpectrum rnaFragmentPattern(int charge, bool positive = false)
   {
     MSSpectrum s;
@@ -194,12 +205,13 @@ START_SECTION(([EXTRA] variable-only ambiguity setup preserves terminal hypothes
   tool.getModifications_({});
   TEST_TRUE(tool.ambiguitiesEnabled())
   TEST_EQUAL(tool.getModifications_({"mA?"}).size(), 2)
-  IdentificationData data;
   TestNASE::HitsByScore hits;
   TestNASE::AnnotatedHit five, three;
   five.sequence = NASequence::fromString("pACGU");
   three.sequence = NASequence::fromString("ACGUp");
-  five.oligo_ref = data.registerIdentifiedOligo(IdentificationData::IdentifiedOligo(five.sequence));
+  RNaseDigestion::DigestedOligo oligo;
+  oligo.sequence = five.sequence;
+  five.oligo_ref = &oligo;
   three.oligo_ref = five.oligo_ref;
   hits.emplace(10.0, five);
   hits.emplace(10.0, three);
@@ -394,7 +406,7 @@ START_SECTION(([EXTRA] searchable RNA candidates and cached digest provenance))
   mzml += ".mzML";
   fasta += ".fasta";
   output += ".idXML";
-  digest += ".oms";
+  digest += ".idparquet";
   NucleicAcidSpectrumGenerator generator;
   Param parameters = generator.getParameters();
   parameters.setValue("add_first_prefix_ion", "true");
@@ -439,7 +451,7 @@ START_SECTION(([EXTRA] searchable RNA candidates and cached digest provenance))
   // Reuse the digest with different search tolerances while preserving its database.
   args = {"-in", replay_mzml, "-digest", digest, "-id_out", output, "-out", output + ".mzTab",
     "-precursor:mass_tolerance", "20", "-fragment:mass_tolerance", "25", "-threads", "1",
-    "-db_out", output + ".oms"};
+    "-db_out", output + ".db.idparquet"};
   TEST_EQUAL(runSearch(args), 0)
   std::vector<ProteinIdentification> proteins;
   PeptideIdentificationList peptides;
@@ -449,25 +461,28 @@ START_SECTION(([EXTRA] searchable RNA candidates and cached digest provenance))
   TEST_REAL_SIMILAR(proteins[0].getSearchParameters().precursor_mass_tolerance, 20)
   TEST_REAL_SIMILAR(proteins[0].getSearchParameters().fragment_mass_tolerance, 25)
   TEST_TRUE(proteins[0].getSearchParameters().db == fasta)
+  // The search run records the tolerances of this search, and the database and digestion of the digest
+  // (it was made with -oligo:min_size 1; this search uses the default).
   IdentificationData result;
-  OMSFile().load(output + ".oms", result);
-  bool current_identification = false;
-  for (const auto& match : result.getObservationMatches())
+  FileHandler().loadIdentifications(output + ".db.idparquet", result, {FileTypes::IDPARQUET});
+  TEST_EQUAL(result.getRuns().size(), 1)
+  ABORT_IF(result.getRuns().size() != 1)
+  const auto& search_run = result.getRuns().front();
+  TEST_REAL_SIMILAR(search_run.getSettings().search.precursor_mass_tolerance, 20)
+  TEST_REAL_SIMILAR(search_run.getSettings().search.fragment_mass_tolerance, 25)
+  TEST_EQUAL(static_cast<Int>(search_run.getSettings().search.getMetaValue("rna_min_length")), 1)
+  TEST_EQUAL(search_run.getDatabases().size(), 1)
+  ABORT_IF(search_run.getDatabases().empty())
+  TEST_EQUAL(search_run.getDatabases()[0].path, fasta)
+  // the identifications of this search belong to its input, not to the input the digest was made with
+  Size current_identifications = 0;
+  for (const auto& source : search_run.getSources())
   {
-    TEST_STRING_EQUAL(match.observation_ref->input_file->name, replay_mzml)
-    for (const auto& applied : match.steps_and_scores)
-    {
-      if (!applied.processing_step_opt ||
-          !(*applied.processing_step_opt)->actions.count(DataProcessing::IDENTIFICATION)) continue;
-      const auto mapping = result.getDBSearchSteps().find(*applied.processing_step_opt);
-      TEST_TRUE(mapping != result.getDBSearchSteps().end())
-      if (mapping == result.getDBSearchSteps().end()) continue;
-      current_identification = true;
-      TEST_REAL_SIMILAR(mapping->second->precursor_mass_tolerance, 20)
-      TEST_REAL_SIMILAR(mapping->second->fragment_mass_tolerance, 25)
-    }
+    if (source.identifications.empty()) continue;
+    TEST_STRING_EQUAL(source.file.path, replay_mzml)
+    current_identifications += source.identifications.size();
   }
-  TEST_TRUE(current_identification)
+  TEST_EQUAL(current_identifications, 1)
 
   // A digest produced by a different scorer must not replace this run's primary score.
   for (const std::string method : {"hyperscore", "mvh"})
@@ -526,11 +541,11 @@ START_SECTION(([EXTRA] searchable RNA candidates and cached digest provenance))
   for (auto& array : raw[0].getFloatDataArrays()) array.push_back(0.0f);
   raw[0].sortByPosition();
   MzMLFile().store(mzml, raw);
-  std::string oms_output;
-  NEW_TMP_FILE(oms_output)
-  oms_output += ".oms";
+  std::string db_output;
+  NEW_TMP_FILE(db_output)
+  db_output += ".idparquet";
   auto report_args = arguments();
-  report_args.insert(report_args.end(), {"-report:precursor_percentage", "-preprocessing:remove_precursor_peak", "-db_out", oms_output});
+  report_args.insert(report_args.end(), {"-report:precursor_percentage", "-preprocessing:remove_precursor_peak", "-db_out", db_output});
   TEST_EQUAL(runSearch(report_args), 0)
   vector<ProteinIdentification> report_proteins;
   PeptideIdentificationList report_peptides;
@@ -542,11 +557,12 @@ START_SECTION(([EXTRA] searchable RNA candidates and cached digest provenance))
   TEST_REAL_SIMILAR(double(report_peptides[0].getMetaValue("precursor_percentage")), 100.0)
   TEST_FALSE(report_peptides[0].getHits()[0].metaValueExists("precursor_percentage"))
   IdentificationData report_data;
-  OMSFile().load(oms_output, report_data);
-  TEST_FALSE(report_data.getObservationMatches().empty())
-  ABORT_IF(report_data.getObservationMatches().empty())
-  TEST_REAL_SIMILAR(double(report_data.getObservations().begin()->getMetaValue("precursor_percentage")), 100.0)
-  TEST_FALSE(report_data.getObservationMatches().begin()->metaValueExists("precursor_percentage"))
+  FileHandler().loadIdentifications(db_output, report_data, {FileTypes::IDPARQUET});
+  TEST_FALSE(matchesOf(report_data).empty())
+  ABORT_IF(matchesOf(report_data).empty())
+  // the percentage belongs to the spectrum (the query), not to its matches
+  TEST_REAL_SIMILAR(double(report_data.getRuns().front().getSources()[0].identifications[0].getMetaValue("precursor_percentage")), 100.0)
+  TEST_FALSE(matchesOf(report_data)[0]->metaValueExists("precursor_percentage"))
   TextFile mztab_output(output + ".mzTab");
   TEST_TRUE(std::any_of(mztab_output.begin(), mztab_output.end(), [](const std::string& line)
     { return line.find("opt_global_precursor_percentage") != std::string::npos; }))
@@ -598,14 +614,14 @@ START_SECTION(([EXTRA] searchable RNA candidates and cached digest provenance))
   correction_input[1].setMetaValue("flash_precursor_old_counter", 999);
   correction_input[1].setMetaValue("sample_note", "retain");
   MzMLFile().store(mzml, correction_input);
-  std::string stale_preprocessed, stale_oms;
+  std::string stale_preprocessed, stale_db;
   NEW_TMP_FILE(stale_preprocessed)
-  NEW_TMP_FILE(stale_oms)
+  NEW_TMP_FILE(stale_db)
   stale_preprocessed += ".mzML";
-  stale_oms += ".oms";
+  stale_db += ".idparquet";
   auto stale_args = arguments();
   stale_args.insert(stale_args.end(), {"-precursor:isotopes", "1", "-precursor:max_charge", "-5",
-    "-out_preprocessed", stale_preprocessed, "-db_out", stale_oms});
+    "-out_preprocessed", stale_preprocessed, "-db_out", stale_db});
   TEST_EQUAL(runSearch(stale_args), 0)
   TEST_EQUAL(hitCount(output), 1)
   MSExperiment processed;
@@ -618,14 +634,14 @@ START_SECTION(([EXTRA] searchable RNA candidates and cached digest provenance))
   processed[0].getKeys(metadata_keys);
   for (const auto& key : metadata_keys) TEST_FALSE(key.starts_with("flash_precursor_"))
   IdentificationData stale_data;
-  OMSFile().load(stale_oms, stale_data);
-  TEST_FALSE(stale_data.getObservationMatches().empty())
-  ABORT_IF(stale_data.getObservationMatches().empty())
-  for (const auto& match : stale_data.getObservationMatches())
+  FileHandler().loadIdentifications(stale_db, stale_data, {FileTypes::IDPARQUET});
+  TEST_FALSE(matchesOf(stale_data).empty())
+  ABORT_IF(matchesOf(stale_data).empty())
+  for (const auto* match : matchesOf(stale_data))
   {
-    TEST_EQUAL(Int(match.getMetaValue("isotope_offset")), 1)
+    TEST_EQUAL(Int(match->getMetaValue("isotope_offset")), 1)
     metadata_keys.clear();
-    match.getKeys(metadata_keys);
+    match->getKeys(metadata_keys);
     for (const auto& key : metadata_keys) TEST_FALSE(key.starts_with("flash_precursor_"))
   }
 
@@ -658,17 +674,17 @@ START_SECTION(([EXTRA] searchable RNA candidates and cached digest provenance))
     TEST_FALSE(processed[0].metaValueExists(key))
   }
   stale_data.clear();
-  OMSFile().load(stale_oms, stale_data);
-  TEST_FALSE(stale_data.getObservationMatches().empty())
-  ABORT_IF(stale_data.getObservationMatches().empty())
-  for (const auto& match : stale_data.getObservationMatches())
+  FileHandler().loadIdentifications(stale_db, stale_data, {FileTypes::IDPARQUET});
+  TEST_FALSE(matchesOf(stale_data).empty())
+  ABORT_IF(matchesOf(stale_data).empty())
+  for (const auto* match : matchesOf(stale_data))
   {
-    TEST_EQUAL(Int(match.getMetaValue("isotope_offset")), 1)
-    TEST_EQUAL(match.getMetaValue("flash_precursor_status").toString(), "no_ms1")
+    TEST_EQUAL(Int(match->getMetaValue("isotope_offset")), 1)
+    TEST_EQUAL(match->getMetaValue("flash_precursor_status").toString(), "no_ms1")
     for (const auto& key : {"flash_precursor_mz", "flash_precursor_mono_mass", "flash_precursor_isotope",
          "flash_precursor_cosine", "flash_precursor_snr", "flash_precursor_mono_observed"})
     {
-      TEST_FALSE(match.metaValueExists(key))
+      TEST_FALSE(match->metaValueExists(key))
     }
   }
 
@@ -699,7 +715,7 @@ START_SECTION(([EXTRA] imported digests use only their recorded enzyme for modif
   NEW_TMP_FILE(digest)
   NEW_TMP_FILE(output)
   mzml += ".mzML";
-  digest += ".oms";
+  digest += ".idparquet";
   output += ".idXML";
   NucleicAcidSpectrumGenerator generator;
   Param parameters = generator.getParameters();
@@ -710,32 +726,42 @@ START_SECTION(([EXTRA] imported digests use only their recorded enzyme for modif
   const auto fixture = [&](const std::string& oligo_sequence, const std::string& hit,
                            const DigestionEnzyme* enzyme)
   {
+    // a digest as NucleicAcidSearchEngine -digest_out stores it: a catalog run with the candidate in its database sequence
     IdentificationData data;
-    data.registerScoreType(IdentificationData::ScoreType("hyperscore", true));
-    IdentificationData::DBSearchParam search_param;
-    search_param.molecule_type = IdentificationData::MoleculeType::RNA;
-    search_param.digestion_enzyme = enzyme;
-    const auto search_ref = data.registerDBSearchParam(search_param);
-    const auto software_ref = data.registerProcessingSoftware(
-      IdentificationData::ProcessingSoftware("RNADigestor", "test"));
-    const auto step_ref = data.registerProcessingStep(
-      IdentificationData::ProcessingStep(software_ref), search_ref);
-    data.setCurrentProcessingStep(step_ref);
-    const auto parent_ref = data.registerParentSequence(
-      IdentificationData::ParentSequence("TARGET", IdentificationData::MoleculeType::RNA, "ACGUAC"));
-    IdentificationData::IdentifiedOligo oligo(NASequence::fromString(oligo_sequence));
-    oligo.parent_matches[parent_ref].insert(IdentificationData::ParentMatch(0, oligo.sequence.size() - 1));
-    data.registerIdentifiedOligo(oligo);
-    OMSFile().store(digest, data);
+    auto& run = data.addRun("digestion", IdentificationData::MoleculeKind::OLIGONUCLEOTIDE);
+    IdentificationData::RunSettings settings;
+    settings.software = "RNADigestor";
+    settings.software_version = "test";
+    settings.setMetaValue("identification:catalog", "true");
+    if (enzyme) settings.search.setMetaValue("rna_enzyme", enzyme->getName());
+    run.setSettings(settings);
+    IdentificationData::Database database;
+    database.path = "test.fasta";
+    const auto database_id = run.addDatabase(database);
+    IdentificationData::DatabaseSequence parent {database_id, "TARGET", IdentificationData::TargetDecoy::TARGET};
+    parent.sequence = "ACGUAC";
+    run.setDatabaseSequences(std::vector {parent});
+    IdentificationData::SourceFile source;
+    source.path = database.path;
+    IdentificationData::Observation observation;
+    observation.data_id = "digest=1";
+    const auto query = run.addIdentification(run.addSource(source), observation);
+    IdentificationData::MatchData oligo;
+    oligo.encoding = IdentificationData::Encoding::NA_SEQUENCE;
+    oligo.representation = oligo_sequence;
+    oligo.target_decoy = IdentificationData::TargetDecoy::TARGET;
+    oligo.sequence_evidence.push_back({database_id, "TARGET", 0, static_cast<UInt32>(NASequence::fromString(oligo_sequence).size() - 1), '[', ']'});
+    run.addMatch(query, oligo);
+    FileHandler().storeIdentifications(digest, data, {FileTypes::IDPARQUET});
 
     // Exercise the serialized metadata, including a genuinely absent enzyme.
     IdentificationData imported;
-    OMSFile().load(digest, imported);
-    const auto imported_enzyme = imported.getDBSearchParams().begin()->digestion_enzyme;
-    TEST_TRUE((imported_enzyme == nullptr) == (enzyme == nullptr))
-    if (enzyme && imported_enzyme)
+    FileHandler().loadIdentifications(digest, imported, {FileTypes::IDPARQUET});
+    const auto& search = imported.getRuns().front().getSettings().search;
+    TEST_EQUAL(search.metaValueExists("rna_enzyme"), enzyme != nullptr)
+    if (enzyme && search.metaValueExists("rna_enzyme"))
     {
-      TEST_EQUAL(imported_enzyme->getName(), enzyme->getName())
+      TEST_EQUAL(search.getMetaValue("rna_enzyme").toString(), enzyme->getName())
     }
 
     const auto sequence = NASequence::fromString(hit);
@@ -800,8 +826,9 @@ END_SECTION
 START_SECTION(([EXTRA] complete cutoff ties are retained for every arrival order))
 {
   TestNASE tool;
-  IdentificationData data;
-  auto oligo = data.registerIdentifiedOligo(IdentificationData::IdentifiedOligo(NASequence::fromString("ACGU")));
+  RNaseDigestion::DigestedOligo digested;
+  digested.sequence = NASequence::fromString("ACGU");
+  const auto* oligo = &digested;
   TestNASE::PrecursorInfo precursor{0, -2, 0, nullopt};
   std::vector<std::string> sequences{"AAA", "AAC", "AAG", "AAU"};
   std::vector<double> scores{12.0, 10.0, 10.0, 9.0};
@@ -836,9 +863,10 @@ START_SECTION(([EXTRA] ambiguity variants merge within each precursor across tie
   TestNASE tool;
   tool.enableAmbiguities();
   TEST_EQUAL(tool.getModifications_({"mA?"}).size(), 2)
-  IdentificationData data;
-  const auto oligo = data.registerIdentifiedOligo(IdentificationData::IdentifiedOligo(NASequence::fromString("AUCAGp")));
-  const auto sodium = data.registerAdduct(AdductInfo("Na+", EmpiricalFormula("Na"), 1));
+  RNaseDigestion::DigestedOligo digested;
+  digested.sequence = NASequence::fromString("AUCAGp");
+  const auto* oligo = &digested;
+  const AdductInfo sodium("Na+", EmpiricalFormula("Na"), 1);
   TestNASE::PrecursorInfo first{0, -2, 0, nullopt};
   TestNASE::PrecursorInfo second{0, -3, 1, sodium};
   const std::vector<std::string> sequences{"AUC[Am]Gp", "AUC[Am]Gp", "AUC[mA]Gp", "AUC[mA]Gp", "AUC[m6A]Gp"};
@@ -894,10 +922,12 @@ START_SECTION(([EXTRA] ambiguity resolution preserves score source terminal and 
   TestNASE tool;
   tool.enableAmbiguities();
   tool.getModifications_({"mA?"});
-  IdentificationData data;
-  const auto oligo = data.registerIdentifiedOligo(IdentificationData::IdentifiedOligo(NASequence::fromString("AUCAGp")));
-  const auto other_oligo = data.registerIdentifiedOligo(IdentificationData::IdentifiedOligo(NASequence::fromString("AAUAGp")));
-  const auto sodium = data.registerAdduct(AdductInfo("Na+", EmpiricalFormula("Na"), 1));
+  RNaseDigestion::DigestedOligo digested, other_digested;
+  digested.sequence = NASequence::fromString("AUCAGp");
+  other_digested.sequence = NASequence::fromString("AAUAGp");
+  const auto* oligo = &digested;
+  const auto* other_oligo = &other_digested;
+  const AdductInfo sodium("Na+", EmpiricalFormula("Na"), 1);
   TestNASE::PrecursorInfo precursor{0, -2, 0, nullopt};
   TestNASE::PrecursorInfo equal_values{0, -2, 0, nullopt};
   TestNASE::PrecursorInfo other_charge{0, -3, 0, nullopt};
@@ -945,15 +975,27 @@ START_SECTION(([EXTRA] LFQ uses finite weights or the median of finite observati
 {
   TestNASE tool;
   IdentificationData data;
-  auto input = data.registerInputFile(IdentificationData::InputFile("lfq.mzML"));
+  auto& run = data.addRun("lfq", IdentificationData::MoleculeKind::OLIGONUCLEOTIDE);
+  IdentificationData::ScoreDefinition score;
+  score.name = "hyperscore";
+  run.setPrimaryScore(run.addScore(score));
+  IdentificationData::SourceFile input;
+  input.path = "lfq.mzML";
+  const auto source = run.addSource(input);
   Size index = 0;
   const auto add = [&](const std::string& sequence, double rt, double weight, Int charge = -2)
   {
-    auto oligo = data.registerIdentifiedOligo(IdentificationData::IdentifiedOligo(NASequence::fromString(sequence)));
-    IdentificationData::Observation obs("scan=" + std::to_string(++index), input, rt);
-    obs.setMetaValue("precursor_intensity", weight);
-    auto observation = data.registerObservation(obs);
-    data.registerObservationMatch(IdentificationData::ObservationMatch(oligo, observation, charge));
+    IdentificationData::Observation observation;
+    observation.data_id = "scan=" + std::to_string(++index);
+    // observation coordinates are finite: a retention time that is not known is missing
+    if (std::isfinite(rt)) observation.rt = rt;
+    observation.setMetaValue("precursor_intensity", weight);
+    const auto query = run.addIdentification(source, observation);
+    IdentificationData::MatchData match;
+    match.encoding = IdentificationData::Encoding::NA_SEQUENCE;
+    match.representation = sequence;
+    match.charge = charge;
+    run.addMatch(query, match, {1.0});
   };
   const double nan = std::numeric_limits<double>::quiet_NaN();
   add("ACGU", 10, 0);
@@ -1910,105 +1952,114 @@ END_SECTION
 
 START_SECTION(([EXTRA] opt-in repaired decoys refer to actual durable synthetic parents))
 {
+  using ID = IdentificationData;
   TestNASE tool;
-  IdentificationData data;
-  IdentificationData::ParentSequence target("TARGET", IdentificationData::MoleculeType::RNA, "pACGUp");
-  IdentificationData::ParentSequence decoy("DECOY", IdentificationData::MoleculeType::RNA, "pACGUp");
-  decoy.is_decoy = true;
-  auto target_ref = data.registerParentSequence(target);
-  auto decoy_ref = data.registerParentSequence(decoy);
+  ID data;
+  auto& run = data.addRun("digestion", ID::MoleculeKind::OLIGONUCLEOTIDE);
+  ID::Database database;
+  database.path = "test.fasta";
+  const auto database_id = run.addDatabase(database);
+  ID::DatabaseSequence target {database_id, "TARGET", ID::TargetDecoy::TARGET};
+  target.sequence = "pACGUp";
+  ID::DatabaseSequence decoy {database_id, "DECOY", ID::TargetDecoy::DECOY};
+  decoy.sequence = "pACGUp";
   const auto parent = NASequence::fromString(target.sequence);
   const set<NASequence> targets{parent};
+  std::map<NASequence, RNaseDigestion::DigestedOligo> candidates;
+  std::vector<ID::DatabaseSequence> synthetic;
   TestNASE::DecoyRepairStats stats;
-  tool.registerDigestedOligo_(data, target_ref, parent, {parent, {0, 4}});
-  tool.registerDecoyOligo_(data, decoy_ref, parent, {parent, {0, 4}}, targets, 5, "no cleavage", stats);
+  TestNASE::addDigestedOligo_(candidates, target, parent, {parent, {0, 4}});
+  tool.registerDecoyOligo_(candidates, synthetic, decoy, parent, parent, {parent, {0, 4}}, targets, 5, "no cleavage", stats);
   TEST_EQUAL(stats.collisions, 1)
   TEST_EQUAL(stats.repaired, 1)
-  TEST_EQUAL(data.getIdentifiedOligos().size(), 2)
-  for (const auto& oligo : data.getIdentifiedOligos())
+  TEST_EQUAL(candidates.size(), 2)
+  TEST_EQUAL(synthetic.size(), 1)
+  ABORT_IF(synthetic.size() != 1)
+  for (const auto& [sequence, oligo] : candidates)
   {
-    TEST_EQUAL(oligo.parent_matches.size(), 1)
-    ABORT_IF(oligo.parent_matches.size() != 1)
-    const auto& mapping = *oligo.parent_matches.begin();
-    if (mapping.first->is_decoy)
+    TEST_EQUAL(oligo.sequence_evidence.size(), 1)
+    ABORT_IF(oligo.sequence_evidence.size() != 1)
+    if (oligo.target_decoy == ID::TargetDecoy::DECOY)
     {
-      TEST_NOT_EQUAL(oligo.sequence, parent)
-      TEST_EQUAL(mapping.second.size(), 1)
-      ABORT_IF(mapping.second.size() != 1)
-      const auto& match = *mapping.second.begin();
-      TEST_EQUAL(match.start_pos, 0)
-      TEST_EQUAL(match.end_pos, 3)
-      TEST_EQUAL(mapping.first->getMetaValue("reshuffled_decoy").toString(), "true")
-      TEST_EQUAL(mapping.first->getMetaValue("source_parent_accession").toString(), "DECOY")
-      TEST_EQUAL(NASequence::fromString(mapping.first->sequence).getSubsequence(match.start_pos, 4), oligo.sequence)
+      TEST_NOT_EQUAL(sequence, parent)
+      const auto& evidence = oligo.sequence_evidence.front();
+      TEST_EQUAL(evidence.accession, synthetic.front().accession)
+      TEST_EQUAL(*evidence.start, 0)
+      TEST_EQUAL(*evidence.end, 3)
+      TEST_EQUAL(synthetic.front().getMetaValue("reshuffled_decoy").toString(), "true")
+      TEST_EQUAL(synthetic.front().getMetaValue("source_parent_accession").toString(), "DECOY")
+      TEST_EQUAL(NASequence::fromString(synthetic.front().sequence).getSubsequence(*evidence.start, 4), sequence)
     }
   }
-  tool.registerDecoyOligo_(data, decoy_ref, parent, {parent, {0, 4}}, targets, 0, "no cleavage", stats);
+  tool.registerDecoyOligo_(candidates, synthetic, decoy, parent, parent, {parent, {0, 4}}, targets, 0, "no cleavage", stats);
   TEST_EQUAL(stats.collisions, 2)
   TEST_EQUAL(stats.repaired, 1)
-  TEST_EQUAL(data.getIdentifiedOligos().size(), 2)
-  TEST_EQUAL(data.getParentSequences().size(), 3)
-  TEST_EQUAL(decoy_ref->sequence, "pACGUp")
-  bool shared = false;
-  for (const auto& oligo : data.getIdentifiedOligos())
-  {
-    if (oligo.sequence == parent)
-    {
-      shared = true;
-      TEST_EQUAL(oligo.parent_matches.size(), 2)
-      TEST_FALSE(oligo.allParentsAreDecoys())
-    }
-  }
-  TEST_TRUE(shared)
+  TEST_EQUAL(candidates.size(), 2)
+  TEST_EQUAL(synthetic.size(), 1)
+  ABORT_IF(candidates.count(parent) == 0)
+  // without a permutation, the product stays shared between the target and the decoy
+  TEST_EQUAL(candidates.at(parent).sequence_evidence.size(), 2)
+  TEST_TRUE(candidates.at(parent).target_decoy == ID::TargetDecoy::BOTH)
+
+  // the synthetic sequence is stored with the database sequences of the run
+  std::vector<ID::DatabaseSequence> entries {target, decoy};
+  entries.insert(entries.end(), synthetic.begin(), synthetic.end());
+  run.setDatabaseSequences(entries);
   std::string persisted;
   NEW_TMP_FILE(persisted)
-  OMSFile().store(persisted, data);
-  IdentificationData loaded;
-  OMSFile().load(persisted, loaded);
-  bool synthetic = false;
-  for (const auto& source : loaded.getParentSequences())
+  persisted += ".idparquet";
+  FileHandler().storeIdentifications(persisted, data, {FileTypes::IDPARQUET});
+  ID loaded;
+  FileHandler().loadIdentifications(persisted, loaded, {FileTypes::IDPARQUET});
+  ABORT_IF(loaded.getRuns().size() != 1 || !loaded.getRuns().front().getDatabaseSequences())
+  bool found = false;
+  for (const auto& entry : *loaded.getRuns().front().getDatabaseSequences())
   {
-    if (source.metaValueExists("reshuffled_decoy"))
+    if (entry.metaValueExists("reshuffled_decoy"))
     {
-      synthetic = true;
-      TEST_EQUAL(source.getMetaValue("source_parent_accession").toString(), "DECOY")
-      TEST_TRUE(source.accession.find("__NASE_reshuffled_") != std::string::npos)
+      found = true;
+      TEST_EQUAL(entry.getMetaValue("source_parent_accession").toString(), "DECOY")
+      TEST_TRUE(entry.accession.find("__NASE_reshuffled_") != std::string::npos)
+      TEST_TRUE(entry.target_decoy == ID::TargetDecoy::DECOY)
+      TEST_EQUAL(entry.sequence, synthetic.front().sequence)
     }
   }
-  TEST_TRUE(synthetic)
+  TEST_TRUE(found)
 
-  IdentificationData contextual_data;
   const auto contextual_parent = NASequence::fromString("pGAACGUCp");
-  IdentificationData::ParentSequence contextual_source("source_DECOY", IdentificationData::MoleculeType::RNA,
-    contextual_parent.toString());
-  contextual_source.is_decoy = true;
-  auto contextual_ref = contextual_data.registerParentSequence(contextual_source);
+  ID::DatabaseSequence contextual_source {database_id, "source_DECOY", ID::TargetDecoy::DECOY};
+  contextual_source.sequence = contextual_parent.toString();
   const auto contextual_product = contextual_parent.getSubsequence(1, 4);
-  set<NASequence> contextual_targets{contextual_product};
+  const set<NASequence> contextual_targets{contextual_product};
+  candidates.clear();
+  synthetic.clear();
   stats = {};
-  tool.registerDecoyOligo_(contextual_data, contextual_ref, contextual_parent, {contextual_product, {1, 4}},
-    contextual_targets, 20, "RNase_T1", stats);
+  tool.registerDecoyOligo_(candidates, synthetic, contextual_source, contextual_parent, contextual_parent,
+    {contextual_product, {1, 4}}, contextual_targets, 20, "RNase_T1", stats);
   TEST_EQUAL(stats.collisions, 1)
   TEST_EQUAL(stats.repaired, 1)
-  TEST_EQUAL(contextual_ref->sequence, contextual_parent.toString())
+  TEST_EQUAL(candidates.size(), 1)
+  TEST_EQUAL(synthetic.size(), 1)
+  ABORT_IF(synthetic.size() != 1)
   RNaseDigestion t1;
   t1.setEnzyme("RNase_T1");
-  for (const auto& oligo : contextual_data.getIdentifiedOligos())
+  for (const auto& [sequence, oligo] : candidates)
   {
-    TEST_EQUAL(oligo.sequence[3]->getCode(), "G")
-    const auto& mapping = *oligo.parent_matches.begin();
-    const auto actual_parent = NASequence::fromString(mapping.first->sequence);
+    TEST_EQUAL(sequence[3]->getCode(), "G")
+    ABORT_IF(oligo.sequence_evidence.size() != 1)
+    const auto& evidence = oligo.sequence_evidence.front();
+    TEST_EQUAL(evidence.accession, synthetic.front().accession)
+    const auto actual_parent = NASequence::fromString(synthetic.front().sequence);
     TEST_TRUE(t1.getFragmentPositions(actual_parent) == t1.getFragmentPositions(contextual_parent))
-    TEST_EQUAL(actual_parent.getSubsequence(1, 4), oligo.sequence)
-    TEST_TRUE(mapping.first->accession.ends_with("source_DECOY"))
-    const auto& match = *mapping.second.begin();
-    TEST_EQUAL(match.start_pos, 1)
-    TEST_EQUAL(match.end_pos, 4)
-    TEST_EQUAL(match.left_neighbor, "G")
-    TEST_EQUAL(match.right_neighbor, "U")
+    TEST_EQUAL(actual_parent.getSubsequence(1, 4), sequence)
+    TEST_TRUE(evidence.accession.ends_with("source_DECOY"))
+    TEST_EQUAL(*evidence.start, 1)
+    TEST_EQUAL(*evidence.end, 4)
+    TEST_EQUAL(evidence.before, 'G')
+    TEST_EQUAL(evidence.after, 'U')
   }
-  TEST_EXCEPTION(Exception::IllegalArgument, tool.registerDecoyOligo_(contextual_data, contextual_ref,
-    contextual_parent, {contextual_product, {6, 4}}, contextual_targets, 0, "no cleavage", stats))
+  TEST_EXCEPTION(Exception::IllegalArgument, tool.registerDecoyOligo_(candidates, synthetic, contextual_source,
+    contextual_parent, contextual_parent, {contextual_product, {6, 4}}, contextual_targets, 0, "no cleavage", stats))
 }
 END_SECTION
 
@@ -2024,8 +2075,8 @@ START_SECTION(([EXTRA] digest repair policy defaults and explicit INI replay))
   mzml += ".mzML";
   fasta += ".fasta";
   output += ".mzTab";
-  legacy += ".oms";
-  repaired += ".oms";
+  legacy += ".idparquet";
+  repaired += ".idparquet";
   ini += ".ini";
 
   std::ofstream(fasta) << ">DECOY_A_early\nACGUAC\n>TARGET_Z_late\nACGUAC\n";
@@ -2051,14 +2102,13 @@ START_SECTION(([EXTRA] digest repair policy defaults and explicit INI replay))
     "-digest_out", legacy};
   TEST_EQUAL(runSearch(fresh), 0)
   IdentificationData legacy_data;
-  OMSFile().load(legacy, legacy_data);
-  TEST_EQUAL(legacy_data.getIdentifiedOligos().size(), 1)
-  ABORT_IF(legacy_data.getIdentifiedOligos().empty())
-  TEST_EQUAL(legacy_data.getIdentifiedOligos().begin()->parent_matches.size(), 2)
-  for (const auto& step : legacy_data.getProcessingSteps())
-  {
-    TEST_FALSE(step.metaValueExists(policy))
-  }
+  FileHandler().loadIdentifications(legacy, legacy_data, {FileTypes::IDPARQUET});
+  ABORT_IF(legacy_data.getRuns().size() != 1)
+  const auto legacy_matches = matchesOf(legacy_data);
+  TEST_EQUAL(legacy_matches.size(), 1)
+  ABORT_IF(legacy_matches.empty())
+  TEST_EQUAL(legacy_matches.front()->sequence_evidence.size(), 2)
+  TEST_FALSE(legacy_data.getRuns().front().getSettings().search.metaValueExists(policy))
   TEST_EQUAL(runSearch({"-write_ini", ini}), 0)
   const std::vector<std::string> replay{"-ini", ini, "-in", mzml, "-digest", legacy,
     "-out", output, "-threads", "1"};
@@ -2068,12 +2118,16 @@ START_SECTION(([EXTRA] digest repair policy defaults and explicit INI replay))
   fresh.insert(fresh.end(), {option, "8"});
   TEST_EQUAL(runSearch(fresh), 0)
   IdentificationData repaired_data;
-  OMSFile().load(repaired, repaired_data);
-  TEST_EQUAL(repaired_data.getIdentifiedOligos().size(), 2)
-  TEST_EQUAL(repaired_data.getParentSequences().size(), 3)
-  TEST_EQUAL(repaired_data.getProcessingSteps().size(), 1)
-  ABORT_IF(repaired_data.getProcessingSteps().empty())
-  TEST_EQUAL(static_cast<Int>(repaired_data.getProcessingSteps().begin()->getMetaValue(policy)), 8)
+  FileHandler().loadIdentifications(repaired, repaired_data, {FileTypes::IDPARQUET});
+  ABORT_IF(repaired_data.getRuns().size() != 1)
+  const auto& repaired_run = repaired_data.getRuns().front();
+  TEST_EQUAL(matchesOf(repaired_data).size(), 2)
+  ABORT_IF(!repaired_run.getDatabaseSequences())
+  TEST_EQUAL(repaired_run.getDatabaseSequences()->size(), 3)
+  const auto& search = repaired_run.getSettings().search;
+  ABORT_IF(!search.metaValueExists(policy))
+  TEST_TRUE(search.getMetaValue(policy).valueType() == DataValue::INT_VALUE)
+  TEST_EQUAL(static_cast<Int>(search.getMetaValue(policy)), 8)
 
   auto mismatched = replay;
   mismatched.insert(mismatched.end(), {option, "8"});
@@ -2087,7 +2141,7 @@ START_SECTION(([EXTRA] digest repair policy defaults and explicit INI replay))
   // Unspecific cleavage products overlap, so repair is rejected before a digest is written.
   std::string unspecific_digest;
   NEW_TMP_FILE(unspecific_digest)
-  unspecific_digest += ".oms";
+  unspecific_digest += ".idparquet";
   TEST_EQUAL(runSearch({"-in", mzml, "-database", fasta, "-out", output, "-oligo:enzyme", "unspecific cleavage",
     "-fdr:decoy_pattern", "DECOY_", "-threads", "1", "-digest_out", unspecific_digest, option, "8"}), 6)
   TEST_FALSE(File::exists(unspecific_digest))

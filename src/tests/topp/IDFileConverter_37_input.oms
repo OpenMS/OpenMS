@@ -1,0 +1,1 @@
+Placeholder, not an SQLite database: TOPP_IDFileConverter_37 and TOPP_IDMerger_8 check that tools refuse .oms files by name, before reading them.

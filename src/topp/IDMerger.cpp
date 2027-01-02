@@ -12,13 +12,15 @@
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 #include <OpenMS/METADATA/ProteinIdentification.h>
-#include <OpenMS/FORMAT/OMSFile.h>
+#include <OpenMS/METADATA/ID/IdentificationData.h>
 #include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/SYSTEM/SysInfo.h>
 #include <OpenMS/METADATA/ProteinRunReferences.h>
 
 #include <algorithm>
 #include <exception>
+#include <map>
+#include <string>
 
 using namespace OpenMS;
 using namespace std;
@@ -52,6 +54,8 @@ using namespace std;
 
 The peptide hits and protein hits of the input files will be written into the single output file. In general, the number of idXML files that can be merged into one file is not limited.
 
+Identification bundles (.idparquet) have the same scores for all their identifications, so only bundles with the same scores can be merged into a bundle. Convert files with different scores to idXML (@ref TOPP_IDFileConverter) to merge them.
+
 If an additional file is given through the @p add_to parameter, identifications from the main inputs (@p in) are added to that file, but only for those peptide sequences that were not already present. Only the best peptide hit per identification (MS2 spectrum) is taken into account; peptide identifications and their corresponding protein identifications are transferred.
 
 Alternatively, with the @p pepxml_protxml option, results from corresponding PeptideProphet and ProteinProphet runs can be combined. In this case, exactly two idXML files are expected as input: one containing data from a pepXML file, and the other containing data from a protXML file that was created based on the pepXML (meaningful results can only be obtained for matching files!). pepXML or protXML can be converted to idXML with the @ref TOPP_IDFileConverter tool.
@@ -81,7 +85,7 @@ protected:
                            proteins, PeptideIdentificationList& peptides)
   {
     FileHandler idxml;
-    idxml.loadIdentifications(filenames[0], proteins, peptides, {FileTypes::IDXML});
+    idxml.loadIdentifications(filenames[0], proteins, peptides, {FileTypes::IDXML, FileTypes::IDPARQUET});
     vector<ProteinIdentification> pepxml_proteins, protxml_proteins;
     PeptideIdentificationList pepxml_peptides, protxml_peptides;
 
@@ -89,7 +93,7 @@ protected:
     {
       proteins.swap(pepxml_proteins);
       peptides.swap(pepxml_peptides);
-      idxml.loadIdentifications(filenames[1], protxml_proteins, protxml_peptides, {FileTypes::IDXML});
+      idxml.loadIdentifications(filenames[1], protxml_proteins, protxml_peptides, {FileTypes::IDXML, FileTypes::IDPARQUET});
       if (protxml_proteins[0].getProteinGroups().empty())
       {
         throw Exception::InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "None of the input files seems to be derived from a protXML file (information about protein groups is missing).");
@@ -99,7 +103,7 @@ protected:
     {
       proteins.swap(protxml_proteins);
       peptides.swap(protxml_peptides);
-      idxml.loadIdentifications(filenames[1], pepxml_proteins, pepxml_peptides, {FileTypes::IDXML});
+      idxml.loadIdentifications(filenames[1], pepxml_proteins, pepxml_peptides, {FileTypes::IDXML, FileTypes::IDPARQUET});
     }
 
     if ((protxml_peptides.size() > 1) || (protxml_proteins.size() > 1))
@@ -170,6 +174,45 @@ protected:
     }
   }
 
+  /// The same for the runs of identification bundles, their identifications and proteins (@p file_of_run: files by run UUID)
+  static void annotateFileOrigin_(IdentificationData& data, const std::map<std::string, std::string>& file_of_run)
+  {
+    std::vector<std::string> run_names;
+    for (const auto& run : data.getRuns()) { run_names.push_back(run.getIdentifier()); }
+    for (const std::string& name : run_names)
+    {
+      auto& run = data.getRun(name);
+      const std::string& filename = file_of_run.at(run.getUuid());
+      auto settings = run.getSettings();
+      settings.setMetaValue("file_origin", filename);
+      run.setSettings(settings);
+      for (const auto& source : run.getSources())
+      {
+        for (const auto& identification : source.identifications)
+        {
+          IdentificationData::Observation observation = identification;
+          observation.setMetaValue("file_origin", filename);
+          run.replaceObservation(identification.getId(), observation);
+        }
+      }
+    }
+    // the proteins of a run are in its inference result
+    auto results = data.getInferenceResults();
+    data.clearInferenceResults();
+    for (auto& result : results)
+    {
+      for (const auto& input : result.inputs)
+      {
+        if (const auto file = file_of_run.find(input.run_uuid); file != file_of_run.end())
+        {
+          result.proteins.setMetaValue("file_origin", file->second);
+          break;
+        }
+      }
+      data.addInferenceResult(std::move(result));
+    }
+  }
+
   static void loadFiles_(const StringList& file_names, vector<vector<ProteinIdentification>>& proteins, vector<PeptideIdentificationList>& peptides)
   {
     proteins.resize(file_names.size());
@@ -187,7 +230,7 @@ protected:
 
   void registerOptionsAndFlags_() override
   {
-    vector<std::string> formats = {"idXML", "oms", "idparquet"};
+    vector<std::string> formats = {"idXML", "idparquet"};
     registerInputFileList_("in", "<files>", StringList(), "Input files separated by blanks (all must have the same type)");
     setValidFormats_("in", formats);
     registerOutputFile_("out", "<file>", "", "Output file (must have the same type as the input files)");
@@ -195,8 +238,8 @@ protected:
     registerStringOption_("out_type", "<type>", "", "Output file type (default: determined from file extension)", false);
     setValidStrings_("out_type", formats);
     registerInputFile_("add_to", "<file>", "", "Optional input file. IDs from 'in' are added to this file, but only if the (modified) peptide sequences are not present yet (considering only best hits per spectrum).", false);
-    setValidFormats_("add_to", {"idXML"}); // .oms input currently not supported
-    registerStringOption_("annotate_file_origin", "<annotate>", "true", "Store the original filename in each protein/peptide identification (meta value: 'file_origin') - idXML input/output only", false);
+    setValidFormats_("add_to", {"idXML"}); // native identification bundles are not supported here
+    registerStringOption_("annotate_file_origin", "<annotate>", "true", "Store the original filename in each protein/peptide identification (meta value: 'file_origin')", false);
     setValidStrings_("annotate_file_origin", {"true","false"});
     registerFlag_("pepxml_protxml", "Merge idXML files derived from a pepXML and corresponding protXML file.\nExactly two input files are expected in this case. Not compatible with 'add_to'.");
     registerFlag_("merge_proteins_add_PSMs", "Merge all identified proteins by accession into one protein identification run but keep all the PSMs with updated links to potential new protein ID#s. Not compatible with 'add_to'.");
@@ -284,33 +327,39 @@ protected:
     // calculations
     //-------------------------------------------------------------
 
-    if (type == FileTypes::OMS)
+    // Identification bundles are merged as identification data, which keeps the identities of the runs and everything
+    // that peptide identifications cannot hold. The options that select or combine identifications work on those.
+    if (type == FileTypes::IDPARQUET && add_to.empty() && !pepxml_protxml && !merge_proteins_add_PSMs)
     {
-      if (!add_to.empty() || pepxml_protxml || merge_proteins_add_PSMs)
-      {
-        // 'annotate_file_origin' is on by default - just ignore it
-        writeLogError_("Options are currently not supported when merging .oms files. Aborting!");
-        printUsage_();
-        return ILLEGAL_PARAMETERS;
-      }
-
-      OMSFile oms_file;
-      // load first file (others will be merged in):
       IdentificationData data;
-      oms_file.load(file_names[0], data);
-      // merge in other files:
-      for (Size index = 1; index < file_names.size(); ++index)
+      std::map<std::string, std::string> file_of_run; // by UUID; a run that several files have is kept once, from the first
+      for (const std::string& file_name : file_names)
       {
-        IdentificationData more_data;
-        oms_file.load(file_names[index], more_data);
-        data.merge(more_data);
+        IdentificationData file_data;
+        FileHandler().loadIdentifications(file_name, file_data, {FileTypes::IDPARQUET}, log_type_);
+        for (const auto& run : file_data.getRuns())
+        {
+          file_of_run.try_emplace(run.getUuid(), test_mode_ ? File::basename(file_name) : file_name);
+        }
+        // before merging, so that a run is the same in all files that have it, also in one that was merged before
+        if (annotate_file_origin) { annotateFileOrigin_(file_data, file_of_run); }
+        const auto& scores = data.getScoreDefinitions();
+        const auto& file_scores = file_data.getScoreDefinitions();
+        if (!scores.empty() && !file_scores.empty() && scores != file_scores)
+        {
+          writeLogError_("Error: '" + file_name + "' has other scores than the files before it, but an .idparquet file has the same scores "
+                         "for all identifications. To merge the files with their different scores, convert them to idXML with "
+                         "IDFileConverter first. Otherwise, select a common score with IDScoreSwitcher, or rescore each file (e.g. with "
+                         "PercolatorAdapter or IDPosteriorErrorProbability). Aborting!");
+          return INCOMPATIBLE_INPUT_DATA;
+        }
+        data.merge(file_data);
       }
-
-      oms_file.store(out, data);
+      FileHandler().storeIdentifications(out, data, {FileTypes::IDPARQUET}, log_type_);
       return EXECUTION_OK;
     }
 
-    // file type: idXML
+    // peptide identifications
     vector<ProteinIdentification> proteins;
     PeptideIdentificationList peptides;
 

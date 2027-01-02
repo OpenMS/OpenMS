@@ -1,49 +1,48 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <?xml-stylesheet type="text/xsl" href="https://www.openms.de/xml-stylesheet/IdXML.xsl" ?>
 <IdXML version="1.5" xsi:noNamespaceSchemaLocation="https://www.openms.de/xml-schema/IdXML_1_5.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-	<SearchParameters id="SP_0" db="MSDB" db_version="1.0" taxonomy="" mass_type="average" charges="1, 2" enzyme="trypsin" missed_cleavages="0" precursor_peak_tolerance="1" precursor_peak_tolerance_ppm="false" peak_mass_tolerance="0.3" peak_mass_tolerance_ppm="false" >
+	<SearchParameters id="SP_0" db="" db_version="" taxonomy="" mass_type="monoisotopic" charges="1:5" enzyme="trypsin/p" missed_cleavages="1" precursor_peak_tolerance="10" precursor_peak_tolerance_ppm="true" peak_mass_tolerance="20" peak_mass_tolerance_ppm="true" >
 	</SearchParameters>
-	<SearchParameters id="SP_1" db="MSDB" db_version="1.1" taxonomy="" mass_type="monoisotopic" charges="1, 2, 3" enzyme="unknown_enzyme" missed_cleavages="0" precursor_peak_tolerance="1" precursor_peak_tolerance_ppm="false" peak_mass_tolerance="0.3" peak_mass_tolerance_ppm="false" >
-		<FixedModification name="Fixed" />
-		<FixedModification name="Fixed2" />
-		<VariableModification name="Variable" />
-		<VariableModification name="Variable2" />
-	</SearchParameters>
-	<IdentificationRun date="2006-01-12T12:13:14" search_engine="Mascot" search_engine_version="2.1.0" search_parameters_ref="SP_0" >
-		<ProteinIdentification score_type="MOWSE" higher_score_better="true" significance_threshold="0" >
-			<ProteinHit id="PH_0" accession="PROT1" score="34.400001525878899" sequence="ABCDEFG" >
-				<UserParam type="string" name="name" value="ProteinHit"/>
+	<IdentificationRun date="2026-01-01T00:00:00" search_engine="" search_engine_version="" search_parameters_ref="SP_0" >
+		<ProteinIdentification score_type="" higher_score_better="true" significance_threshold="0.0" >
+			<ProteinHit id="PH_0" accession="PROTA" score="0.0" sequence="" >
 				<UserParam type="string" name="target_decoy" value="target"/>
 			</ProteinHit>
-			<ProteinHit id="PH_1" accession="PROT2" score="24.399999618530298" sequence="ABCDEFG" >
+			<ProteinHit id="PH_1" accession="PROTB" score="0.0" sequence="" >
 				<UserParam type="string" name="target_decoy" value="target"/>
 			</ProteinHit>
-			<UserParam type="string" name="protein_group_0" value="0.88,PH_0,PH_1"/>
-			<UserParam type="string" name="indistinguishable_proteins_0" value="0.0,PH_0,PH_1"/>
+			<ProteinHit id="PH_2" accession="DECOY_PROTC" score="0.0" sequence="" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
+			</ProteinHit>
+			<UserParam type="stringList" name="spectra_data" value="[TMTTenPlexMethod_test.mzML]"/>
 		</ProteinIdentification>
-		<PeptideIdentification score_type="MOWSE" higher_score_better="true" significance_threshold="0.0" spectrum_reference="UNKNOWN_OBSERVATION_1" >
-			<PeptideHit score="44.399999999999999" sequence="PEPTIDERRR" charge="2" >
-			</PeptideHit>
-			<PeptideHit score="33.299999999999997" sequence="PEPTIDERRRR" charge="2" >
+		<PeptideIdentification score_type="hyperscore" higher_score_better="true" significance_threshold="0.0" MZ="436.70350000000002" RT="4881.494759999999587" spectrum_reference="controllerType=0 controllerNumber=1 scan=24221" >
+			<PeptideHit score="99.0" sequence="ELEFANTK" charge="2" aa_before="[" aa_after="I" start="0" end="7" protein_refs="PH_0" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="PSM-level q-value" value="0.0"/>
 			</PeptideHit>
 		</PeptideIdentification>
-		<PeptideIdentification score_type="MOWSE_reversed" higher_score_better="false" significance_threshold="0.0" MZ="675.899999999999977" RT="1234.5" spectrum_reference="17" >
-			<PeptideHit score="0.9" sequence="PEPTIDER" charge="1" aa_before="A X" aa_after="B X" protein_refs="PH_0 PH_1" >
-				<UserParam type="string" name="name" value="PeptideHit"/>
-			</PeptideHit>
-			<PeptideHit score="1.4" sequence="PEPTIDERR" charge="1" >
-			</PeptideHit>
-			<UserParam type="string" name="name" value="PeptideIdentification"/>
-		</PeptideIdentification>
-	</IdentificationRun>
-	<IdentificationRun date="2007-01-12T12:13:14" search_engine="Mascot" search_engine_version="2.1.1" search_parameters_ref="SP_1" >
-		<ProteinIdentification score_type="MOWSE" higher_score_better="true" significance_threshold="0" >
-			<ProteinHit id="PH_2" accession="PROT3" score="100.0" sequence="" >
+		<PeptideIdentification score_type="hyperscore" higher_score_better="true" significance_threshold="0.0" MZ="768.950003899738022" RT="4880.568540000000212" spectrum_reference="controllerType=0 controllerNumber=1 scan=24217" >
+			<PeptideHit score="98.0" sequence="IMTELLERK" charge="2" aa_before="K" aa_after="M" start="8" end="16" protein_refs="PH_0" >
 				<UserParam type="string" name="target_decoy" value="target"/>
-			</ProteinHit>
-		</ProteinIdentification>
-		<PeptideIdentification score_type="MOWSE" higher_score_better="true" significance_threshold="0.0" spectrum_reference="UNKNOWN_OBSERVATION_2" >
-			<PeptideHit score="1.4" sequence="PEPTIDERRRRR" charge="1" protein_refs="PH_2" >
+				<UserParam type="float" name="PSM-level q-value" value="0.0"/>
+			</PeptideHit>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="hyperscore" higher_score_better="true" significance_threshold="0.0" MZ="544.812999999999988" RT="4880.800140000000283" spectrum_reference="controllerType=0 controllerNumber=1 scan=24218" >
+			<PeptideHit score="97.0" sequence="MYFINGERK" charge="2" aa_before="K" aa_after="[" start="17" end="25" protein_refs="PH_1" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="PSM-level q-value" value="0.0"/>
+			</PeptideHit>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="hyperscore" higher_score_better="true" significance_threshold="0.0" MZ="489.278535890616979" RT="4881.031619999999748" spectrum_reference="controllerType=0 controllerNumber=1 scan=24219" >
+			<PeptideHit score="96.0" sequence="GIRAFFERK" charge="2" aa_before="K" aa_after="M" start="0" end="8" protein_refs="PH_1" >
+				<UserParam type="string" name="target_decoy" value="target"/>
+				<UserParam type="float" name="PSM-level q-value" value="0.0"/>
+			</PeptideHit>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="hyperscore" higher_score_better="true" significance_threshold="0.0" MZ="479.744303406725976" RT="4881.263160000000425" spectrum_reference="controllerType=0 controllerNumber=1 scan=24220" >
+			<PeptideHit score="10.0" sequence="MYTIGERK" charge="2" aa_before="K" aa_after="[" start="0" end="7" protein_refs="PH_2" >
+				<UserParam type="string" name="target_decoy" value="decoy"/>
 			</PeptideHit>
 		</PeptideIdentification>
 	</IdentificationRun>

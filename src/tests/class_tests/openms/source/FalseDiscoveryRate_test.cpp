@@ -622,7 +622,7 @@ START_SECTION([EXTRA] basic FDR: (D+1)/T if conservative; else (D+1)/(T+D); at m
 }
 END_SECTION
 
-START_SECTION([EXTRA] apply() raw FDR: D/T; at most 1; decoys get the FDR of the closest target)
+START_SECTION([EXTRA] apply() raw FDR: D/T; at most 1; decoys get the FDR of the closest target; ties)
 {
   // One PSM per score. apply() estimates D/T at each target, with T and D the targets and decoys at least as good, and
   // gives each decoy the value of the closest target:
@@ -638,9 +638,8 @@ START_SECTION([EXTRA] apply() raw FDR: D/T; at most 1; decoys get the FDR of the
   const vector<pair<double, string>> lower_better = {{0.01, "decoy"}, {0.02, "decoy"}, {0.10, "target"}, {0.20, "target"},
                                                      {0.30, "target"}, {0.32, "decoy"}, {0.40, "target"}, {0.50, "target"}};
   const vector<string> sequences = {"AAAAAAAK", "CCCCCCCK", "DDDDDDDK", "EEEEEEEK", "FFFFFFFK", "GGGGGGGK", "HHHHHHHK", "IIIIIIIK"};
-  auto run = [&](bool q_values, bool higher_score_better, bool add_decoys)
+  auto run = [&](const vector<pair<double, string>>& list, bool q_values, bool higher_score_better, bool add_decoys)
   {
-    const vector<pair<double, string>>& list = higher_score_better ? higher_better : lower_better;
     PeptideIdentificationList ids;
     for (Size i = 0; i < list.size(); ++i)
     {
@@ -680,10 +679,29 @@ START_SECTION([EXTRA] apply() raw FDR: D/T; at most 1; decoys get the FDR of the
 
   for (bool higher_score_better : {true, false})
   {
-    test_values(run(false, higher_score_better, false), {1.0, 1.0, 2.0 / 3, 3.0 / 4, 3.0 / 5});
-    test_values(run(false, higher_score_better, true), {1.0, 1.0, 1.0, 1.0, 2.0 / 3, 2.0 / 3, 3.0 / 4, 3.0 / 5});
-    test_values(run(true, higher_score_better, false), vector<double>(5, 3.0 / 5));
-    test_values(run(true, higher_score_better, true), vector<double>(8, 3.0 / 5));
+    const vector<pair<double, string>>& list = higher_score_better ? higher_better : lower_better;
+    test_values(run(list, false, higher_score_better, false), {1.0, 1.0, 2.0 / 3, 3.0 / 4, 3.0 / 5});
+    test_values(run(list, false, higher_score_better, true), {1.0, 1.0, 1.0, 1.0, 2.0 / 3, 2.0 / 3, 3.0 / 4, 3.0 / 5});
+    test_values(run(list, true, higher_score_better, false), vector<double>(5, 3.0 / 5));
+    test_values(run(list, true, higher_score_better, true), vector<double>(8, 3.0 / 5));
+  }
+
+  // Ties:
+  //   score (higher = better)  8    6    6    6    5    4    4    2
+  //   score (lower = better)   2    4    4    4    5    6    6    8
+  //   label                    T    T    T    D    D    T    D    T
+  // A decoy counts for the targets with the same score, and targets with the same score count together: 0/1, 1/3, 1/3,
+  // 3/4, 3/5. A decoy gets the FDR of the targets with the same score; the one halfway between two targets (5) gets that
+  // of the worse one. q-values: 0, 1/3, 1/3, 3/5, 3/5 for the targets
+  const vector<pair<double, string>> ties_higher_better = {{8, "target"}, {6, "target"}, {6, "target"}, {6, "decoy"},
+                                                           {5, "decoy"}, {4, "target"}, {4, "decoy"}, {2, "target"}};
+  const vector<pair<double, string>> ties_lower_better = {{2, "target"}, {4, "target"}, {4, "target"}, {4, "decoy"},
+                                                          {5, "decoy"}, {6, "target"}, {6, "decoy"}, {8, "target"}};
+  for (bool higher_score_better : {true, false})
+  {
+    const vector<pair<double, string>>& list = higher_score_better ? ties_higher_better : ties_lower_better;
+    test_values(run(list, false, higher_score_better, true), {0.0, 1.0 / 3, 1.0 / 3, 1.0 / 3, 3.0 / 4, 3.0 / 4, 3.0 / 4, 3.0 / 5});
+    test_values(run(list, true, higher_score_better, true), {0.0, 1.0 / 3, 1.0 / 3, 1.0 / 3, 3.0 / 5, 3.0 / 5, 3.0 / 5, 3.0 / 5});
   }
 }
 END_SECTION
@@ -1234,6 +1252,224 @@ START_SECTION([EXTRA] peptide-level FDR scores the best hit of an identification
   for (const auto& feature : make_map()) { ids.push_back(feature.getPeptideIdentifications()[0]); }
   fdr.applyBasicPeptideLevel(ids);
   check(ids);
+}
+END_SECTION
+
+START_SECTION(([EXTRA] applyToObservationMatches without 'use_all_hits' scores the match that best-match filtering keeps))
+{
+  using ID = IdentificationData;
+  ID::ScoreDefinition hyperscore;
+  hyperscore.name = "hyperscore";
+  // spectrum 1: two equally scoring candidates (in the given order); spectrum 2: one candidate
+  const auto make = [&](const std::vector<std::pair<std::string, ID::TargetDecoy>>& tie, const std::string& other, ID::TargetDecoy other_state,
+                        double other_score) {
+    ID data;
+    auto& run = data.addRun("search");
+    run.setPrimaryScore(run.addScore(hyperscore));
+    const auto source = run.addSource({});
+    ID::Observation observation;
+    observation.data_id = "scan=1";
+    const auto first = run.addIdentification(source, observation);
+    for (const auto& [sequence, state] : tie)
+    {
+      ID::MatchData match;
+      match.representation = sequence;
+      match.charge = 2;
+      match.target_decoy = state;
+      run.addMatch(first, match, {10.0});
+    }
+    observation.data_id = "scan=2";
+    ID::MatchData match;
+    match.representation = other;
+    match.charge = 2;
+    match.target_decoy = other_state;
+    run.addMatch(run.addIdentification(source, observation), match, {other_score});
+    return data;
+  };
+  // q-values by molecule
+  const auto qvalues = [](const ID& data, const ID::ScoreDefinition& qvalue) {
+    std::map<std::string, std::optional<double>> result;
+    const auto& run = data.getRuns().front();
+    for (const auto& source : run.getSources())
+      for (const auto& query : source.identifications)
+        for (const auto& match : query.getMatches())
+          result[match.representation] = run.getScore(match.getId(), run.findScore(qvalue));
+    return result;
+  };
+  FalseDiscoveryRate fdr;
+  // Tied targets: FDR, best-match filtering and a q-value filter keep the same match in both orders.
+  for (const bool reversed : {false, true})
+  {
+    std::vector<std::pair<std::string, ID::TargetDecoy>> tie = {{"PEPTIDE", ID::TargetDecoy::TARGET}, {"GAS", ID::TargetDecoy::TARGET}};
+    if (reversed) std::swap(tie[0], tie[1]);
+    auto data = make(tie, "DECOYK", ID::TargetDecoy::DECOY, 1.0);
+    const auto qvalue = fdr.applyToObservationMatches(data, hyperscore);
+    IDFilter::keepBestMatchPerObservation(data, hyperscore);
+    IDFilter::filterObservationMatchesByScore(data, qvalue, 0.05);
+    const auto& run = data.getRuns().front();
+    ABORT_IF(run.getNumberOfMatches() != 1)
+    const auto& survivor = run.getSources()[0].identifications[0].getMatches()[0];
+    TEST_EQUAL(survivor.representation, "GAS") // first in value order
+    TEST_TRUE(run.getScore(survivor.getId(), run.findScore(qvalue)).has_value())
+  }
+  // A target/decoy tie: the same q-values in both orders, and the scored match of the tie is the one filtering keeps.
+  auto params = fdr.getParameters();
+  params.setValue("add_decoy_peptides", "true");
+  fdr.setParameters(params);
+  std::map<std::string, std::optional<double>> expected;
+  for (const bool reversed : {false, true})
+  {
+    std::vector<std::pair<std::string, ID::TargetDecoy>> tie = {{"PEPTIDE", ID::TargetDecoy::TARGET}, {"GAS", ID::TargetDecoy::DECOY}};
+    if (reversed) std::swap(tie[0], tie[1]);
+    auto data = make(tie, "SAMPLER", ID::TargetDecoy::TARGET, 5.0);
+    const auto qvalue = fdr.applyToObservationMatches(data, hyperscore);
+    const auto values = qvalues(data, qvalue);
+    if (! reversed) expected = values;
+    TEST_TRUE(values == expected)
+    TEST_TRUE(values.at("GAS").has_value())
+    TEST_FALSE(values.at("PEPTIDE").has_value())
+    IDFilter::keepBestMatchPerObservation(data, hyperscore);
+    const auto& query = data.getRuns().front().getSources()[0].identifications[0];
+    ABORT_IF(query.getMatches().size() != 1)
+    TEST_EQUAL(query.getMatches()[0].representation, "GAS")
+  }
+}
+END_SECTION
+
+START_SECTION(([EXTRA] applyToObservationMatches on several runs: one calculation, in place, all runs or none))
+{
+  using ID = IdentificationData;
+  ID::ScoreDefinition hyperscore;
+  hyperscore.name = "hyperscore";
+  ID data;
+  std::map<std::string, ID::MatchId> ids;
+  const auto add = [&](ID::Run& run, ID::QueryId query, const std::string& sequence, ID::TargetDecoy state, double value) {
+    ID::MatchData match;
+    match.representation = sequence;
+    match.target_decoy = state;
+    ids[sequence] = run.addMatch(query, match, {value});
+  };
+  auto& a = data.addRun("A");
+  a.setPrimaryScore(a.addScore(hyperscore));
+  const auto a1 = a.addIdentification(a.addSource({}), {});
+  const auto a2 = a.addIdentification(a.getSourceId(0), {});
+  // a run without scores (and with an identification without matches) in between
+  auto& empty = data.addRun("empty");
+  empty.addIdentification(empty.addSource({}), {});
+  auto& b = data.addRun("B");
+  b.setPrimaryScore(b.addScore(hyperscore));
+  const auto b1 = b.addIdentification(b.addSource({}), {});
+  const auto b2 = b.addIdentification(b.getSourceId(0), {});
+  // the matches of A are not added in the order of its identifications
+  add(a, a1, "AAK", ID::TargetDecoy::TARGET, 5.0);
+  add(a, a2, "CCK", ID::TargetDecoy::DECOY, 7.0);
+  add(a, a1, "DDK", ID::TargetDecoy::TARGET, 9.0);
+  add(b, b1, "EEK", ID::TargetDecoy::TARGET, 6.0);
+  add(b, b2, "FFK", ID::TargetDecoy::UNKNOWN, 8.0);
+  const ID before(data);
+  FalseDiscoveryRate fdr;
+  // the match without target/decoy annotation is in the last run
+  TEST_EXCEPTION(Exception::MissingInformation, fdr.applyToObservationMatches(data, hyperscore))
+  TEST_TRUE(data == before)
+  ID::ScoreDefinition unknown;
+  unknown.name = "unknown";
+  TEST_EXCEPTION(Exception::InvalidValue, fdr.applyToObservationMatches(data, unknown))
+  TEST_EXCEPTION(Exception::InvalidValue, IDFilter::keepBestMatchPerObservation(data, unknown))
+  TEST_EXCEPTION(Exception::InvalidValue, IDFilter::filterObservationMatchesByScore(data, unknown, 0.5))
+  TEST_TRUE(data == before)
+  auto payload = b.getMatch(ids["FFK"]).getData();
+  payload.target_decoy = ID::TargetDecoy::TARGET;
+  b.replaceMatch(ids["FFK"], payload);
+  // targets 9, 8, 6 and the decoy 7 (the match AAK is not the best of its spectrum)
+  const auto qvalue = fdr.applyToObservationMatches(data, hyperscore);
+  // the runs are changed in place: references to them stay valid
+  TEST_EQUAL(&data.getRuns()[0], &a)
+  TEST_EQUAL(&data.getRuns()[2], &b)
+  TEST_FALSE(a.getScore(ids["AAK"], a.findScore(qvalue)).has_value())
+  TEST_FALSE(a.getScore(ids["CCK"], a.findScore(qvalue)).has_value())
+  TEST_REAL_SIMILAR(*a.getScore(ids["DDK"], a.findScore(qvalue)), 0.0)
+  TEST_REAL_SIMILAR(*b.getScore(ids["EEK"], b.findScore(qvalue)), 1.0 / 3.0)
+  TEST_REAL_SIMILAR(*b.getScore(ids["FFK"], b.findScore(qvalue)), 0.0)
+  data.validate();
+  IDFilter::keepBestMatchPerObservation(data, hyperscore);
+  TEST_EQUAL(a.getNumberOfMatches(), 2)
+  TEST_EQUAL(b.getNumberOfMatches(), 2)
+  IDFilter::filterObservationMatchesByScore(data, qvalue, 0.1);
+  TEST_EQUAL(a.getNumberOfMatches(), 1)
+  TEST_TRUE(a.findMatch(ids["DDK"]) != nullptr)
+  TEST_EQUAL(a.getNumberOfIdentifications(), 1)
+  TEST_EQUAL(b.getNumberOfMatches(), 1)
+  TEST_TRUE(b.findMatch(ids["FFK"]) != nullptr)
+  // a run without scores stays as it is
+  TEST_TRUE(empty == before.getRun("empty"))
+  data.validate();
+}
+END_SECTION
+
+START_SECTION(([EXTRA] applyToObservationMatches overwrites the FDR scores of an earlier calculation))
+{
+  using ID = IdentificationData;
+  ID::ScoreDefinition hyperscore;
+  hyperscore.name = "hyperscore";
+  // spectrum 1: targets A (better) and B; spectrum 2: a decoy
+  ID data;
+  ID::MatchId a, b, decoy;
+  {
+    auto& run = data.addRun("search");
+    run.setPrimaryScore(run.addScore(hyperscore));
+    const auto source = run.addSource({});
+    ID::Observation observation;
+    observation.data_id = "scan=1";
+    const auto first = run.addIdentification(source, observation);
+    ID::MatchData match;
+    match.charge = 2;
+    match.target_decoy = ID::TargetDecoy::TARGET;
+    match.representation = "PEPTIDEA";
+    a = run.addMatch(first, match, {10.0});
+    match.representation = "PEPTIDEB";
+    b = run.addMatch(first, match, {5.0});
+    observation.data_id = "scan=2";
+    match.representation = "DECOYK";
+    match.target_decoy = ID::TargetDecoy::DECOY;
+    decoy = run.addMatch(run.addIdentification(source, observation), match, {1.0});
+  }
+  const auto has_qvalue = [&](ID::MatchId match, const ID::ScoreDefinition& qvalue) {
+    const auto& run = data.getRun("search");
+    return run.getScore(match, run.findScore(qvalue)).has_value();
+  };
+  FalseDiscoveryRate fdr;
+  auto qvalue = fdr.applyToObservationMatches(data, hyperscore);
+  TEST_TRUE(has_qvalue(a, qvalue))
+  TEST_FALSE(has_qvalue(b, qvalue))
+  // After rescoring, B is the best match: A loses its q-value.
+  auto& rescored = data.getRun("search");
+  rescored.setScore(b, rescored.findScore(hyperscore), 20.0);
+  qvalue = fdr.applyToObservationMatches(data, hyperscore);
+  TEST_FALSE(has_qvalue(a, qvalue))
+  TEST_TRUE(has_qvalue(b, qvalue))
+  // Decoys included, then excluded: the decoy loses its q-value.
+  auto params = fdr.getParameters();
+  params.setValue("add_decoy_peptides", "true");
+  fdr.setParameters(params);
+  qvalue = fdr.applyToObservationMatches(data, hyperscore);
+  TEST_TRUE(has_qvalue(decoy, qvalue))
+  params.setValue("add_decoy_peptides", "false");
+  fdr.setParameters(params);
+  qvalue = fdr.applyToObservationMatches(data, hyperscore);
+  TEST_FALSE(has_qvalue(decoy, qvalue))
+  TEST_TRUE(has_qvalue(b, qvalue))
+  // The q-values of all matches as the primary score: a calculation that would remove one is rejected and changes nothing.
+  params.setValue("add_decoy_peptides", "true");
+  params.setValue("use_all_hits", "true");
+  fdr.setParameters(params);
+  qvalue = fdr.applyToObservationMatches(data, hyperscore);
+  data.setPrimaryScore(qvalue);
+  const ID before(data);
+  params.setValue("add_decoy_peptides", "false");
+  fdr.setParameters(params);
+  TEST_EXCEPTION(Exception::IllegalArgument, fdr.applyToObservationMatches(data, hyperscore))
+  TEST_TRUE(data == before)
+  TEST_TRUE(has_qvalue(decoy, qvalue))
 }
 END_SECTION
 

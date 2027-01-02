@@ -8,6 +8,7 @@
 #pragma once
 
 #include <OpenMS/config.h>
+#include <OpenMS/FORMAT/IdentificationDataFile.h>
 
 #include <memory>
 #include <vector>
@@ -78,6 +79,10 @@ namespace OpenMS
     static OPENMS_DLLAPI Ptr exportProteins(const std::vector<ProteinIdentification>& ids);
     static OPENMS_DLLAPI Ptr exportProteinGroups(const std::vector<ProteinIdentification>& ids);
     static OPENMS_DLLAPI Ptr exportSearchParams(const std::vector<ProteinIdentification>& ids);
+    /// Export one row per match of identification data (see IdentificationDataArrow::matchTable()).
+    static OPENMS_DLLAPI Ptr exportMatches(const IdentificationData& data);
+    /// Export only the columns of @p projection (and the key columns); the other columns are not built.
+    static OPENMS_DLLAPI Ptr exportMatches(const IdentificationData& data, const IdentificationDataFile::Projection& projection);
 
     /**
       @brief Append feature rows to a feature map.

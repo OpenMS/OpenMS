@@ -1824,6 +1824,11 @@ namespace OpenMS
         }
         else if (!formatAccepted(p.valid_strings, f_type))
         {
+            // No tool reads .oms any more: say how to convert it instead of listing the formats.
+            if (f_type == FileTypes::OMS)
+            {
+              throw InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Input file '" + t + "': " + FileHandler::unsupportedOMSMessage());
+            }
             throw InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
                                    "Input file '" + t + "' has invalid format '" +
                                    FileTypes::typeToName(f_type) +
@@ -1914,6 +1919,11 @@ namespace OpenMS
         }
         else if (!formatAccepted(p.valid_strings, f_type))
         {
+            // No tool reads .oms any more: say how to convert it instead of listing the formats.
+            if (f_type == FileTypes::OMS)
+            {
+              throw InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Input file '" + name + "': " + FileHandler::unsupportedOMSMessage());
+            }
             throw InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
                                    "Input file '" + name + "' has invalid format '" +
                                    FileTypes::typeToName(f_type) +
@@ -1930,6 +1940,11 @@ namespace OpenMS
         // Wrong ending, unknown is is ok.
         if (f_type != FileTypes::UNKNOWN && !formatAccepted(p.valid_strings, f_type))
         {
+          // No tool writes .oms any more: say which formats replace it instead of listing the extensions.
+          if (f_type == FileTypes::OMS)
+          {
+            throw InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Output file '" + param_value + "': " + FileHandler::unsupportedOMSMessage());
+          }
           throw InvalidParameter(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,
             std::string("Invalid output file extension for file '") + param_value + "'. Valid file extensions are: '" +
             ListUtils::concatenate(p.valid_strings, "','") + "'.");

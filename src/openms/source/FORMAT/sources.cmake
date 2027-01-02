@@ -28,6 +28,10 @@ FLASHDeconvFeatureFile.cpp
 FLASHDeconvSpectrumFile.cpp
 FLASHTnTFile.cpp
 FileHandler.cpp
+IdentificationDataArrow.cpp
+IdentificationDataFile.cpp
+IdentificationDataFileSupport.cpp
+IdentificationDataFileInference.cpp
 FileInfo.cpp
 FileTypes.cpp
 FileNameUtils.cpp
@@ -51,6 +55,7 @@ MRMFeaturePickerFile.cpp
 MRMFeatureQCFile.cpp
 MS2File.cpp
 MSNumpressCoder.cpp
+MapIdentificationParquet.cpp
 MSPFile.cpp
 MSPGenericFile.cpp
 MSstatsFile.cpp
@@ -70,9 +75,6 @@ MzTabM.cpp
 MzTabFile.cpp
 MzTabMFile.cpp
 MzXMLFile.cpp
-OMSFile.cpp
-OMSFileLoad.cpp
-OMSFileStore.cpp
 OMSSACSVFile.cpp
 OMSSAXMLFile.cpp
 OSWFile.cpp
@@ -133,7 +135,6 @@ list(APPEND sources_list QPXDatasetExport.cpp)
 list(APPEND sources_list ProteinIdentificationArrowIO.cpp)
 list(APPEND sources_list FeatureMapArrowIO.cpp)
 list(APPEND sources_list ConsensusMapArrowIO.cpp)
-list(APPEND sources_list PSMArrowIO.cpp)
 list(APPEND sources_list ModificationDefinitionIO.cpp)
 list(APPEND sources_list ArrowSchemaRegistry.cpp)
 list(APPEND sources_list ArrowIOHelpers.cpp)
@@ -171,3 +172,7 @@ source_group("Source Files\\FORMAT" FILES ${sources})
 list(APPEND OpenMS_private_headers ${directory}/ArrowFileIOHelpers.h)
 list(APPEND OpenMS_private_headers ${directory}/SearchEngineFileHelpers.h)
 list(APPEND OpenMS_private_headers ${directory}/Sha1Helpers.h)
+# Private Arrow-based implementation shared by the native identification codecs.
+list(APPEND OpenMS_private_headers ${directory}/IdentificationDataFileSupport.h)
+list(APPEND OpenMS_private_headers ${directory}/IdentificationDataMatchTable.h)
+list(APPEND OpenMS_private_headers ${directory}/MapIdentificationParquet.h)

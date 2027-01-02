@@ -41,6 +41,24 @@ namespace OpenMS
     group(maps_f, out);
   }
 
+  void FeatureGroupingAlgorithm::dropIdentificationLinks_(bool has_identification_data, ConsensusMap& out)
+  {
+    // every consensus feature got the links of its features
+    const auto is_dangling = [&out](const auto& reference) { return out.getIdentificationData().findRunByUuid(reference.run_uuid) == nullptr; };
+    Size dropped = 0;
+    for (ConsensusFeature& feature : out)
+    {
+      dropped += std::erase_if(feature.getIDQueries(), is_dangling);
+      dropped += std::erase_if(feature.getIDMatches(), is_dangling);
+    }
+    if (has_identification_data || dropped > 0)
+    {
+      OPENMS_LOG_WARN << "Warning: The input maps have identification data (e.g. from AccurateMassSearch or a .featureparquet file), which feature "
+                         "linking does not transfer: the linked features have no identifications from it. To keep them, convert the input files "
+                         "to featureXML or consensusXML with FileConverter before linking." << endl;
+    }
+  }
+
   void FeatureGroupingAlgorithm::transferSubelements(const vector<ConsensusMap>& maps, ConsensusMap& out) const
   {
     // accumulate file descriptions from the input maps:

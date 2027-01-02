@@ -82,6 +82,8 @@ protected:
         map_idx++;
       }
 
+      dropIdentificationLinks_(maps, out);
+
       // Position first, so the order is independent of the features' (random) unique ids;
       // size/maps/quality only break exact-position ties.
       std::stable_sort(out.begin(), out.end(),
@@ -98,7 +100,17 @@ protected:
           return false;
         });
     }
+
+    /// The identification data of the @p maps is not transferred to the consensus map @p out: remove the links to it, and warn.
+    template <typename MapType>
+    static void dropIdentificationLinks_(const std::vector<MapType>& maps, ConsensusMap& out)
+    {
+      dropIdentificationLinks_(std::any_of(maps.begin(), maps.end(), [](const MapType& map) { return !map.getIdentificationData().empty(); }), out);
+    }
+
 private:
+    static void dropIdentificationLinks_(bool has_identification_data, ConsensusMap& out);
+
     ///Copy constructor is not implemented -> private
     FeatureGroupingAlgorithm(const FeatureGroupingAlgorithm &);
     ///Assignment operator is not implemented -> private

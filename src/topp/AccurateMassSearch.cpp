@@ -16,8 +16,8 @@
 #include <OpenMS/FORMAT/MzTab.h>
 #include <OpenMS/FORMAT/MzTabFile.h>
 #include <OpenMS/FORMAT/MzTabMFile.h>
-#include <OpenMS/FORMAT/OMSFile.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
+#include <OpenMS/METADATA/ID/IdentificationDataConverter.h>
 
 using namespace OpenMS;
 using namespace std;
@@ -77,7 +77,7 @@ protected:
     setValidFormats_("out", ListUtils::create<std::string>("mzTab"));
 
     registerOutputFile_("out_annotation", "<file>", "", "A copy of the input file, annotated with matching hits from the database.", false);
-    setValidFormats_("out_annotation", {"featureXML", "consensusXML", "oms"});
+    setValidFormats_("out_annotation", {"featureXML", "featureparquet", "consensusXML"});
 
     // move some params from algorithm section to top level (to support input file functionality)
     Param p = AccurateMassSearchEngine().getDefaults();
@@ -106,6 +106,23 @@ protected:
     return p;
   }
 
+  /// featureXML holds peptide identifications only: add the results (identification data) to those of the input.
+  static void addAsPeptideIdentifications_(FeatureMap& features)
+  {
+    FeatureMap results = features;
+    IdentificationDataConverter::exportFeatureIDs(results, true);
+    const auto append = [](auto& to, const auto& from) { to.insert(to.end(), from.begin(), from.end()); };
+    append(features.getProteinIdentifications(), results.getProteinIdentifications());
+    append(features.getUnassignedPeptideIdentifications(), results.getUnassignedPeptideIdentifications());
+    for (Size i = 0; i < features.size(); ++i) // the results belong to features, not to subordinates
+    {
+      append(features[i].getPeptideIdentifications(), results[i].getPeptideIdentifications());
+      features[i].getIDQueries().clear();
+      features[i].getIDMatches().clear();
+    }
+    features.getIdentificationData().clear();
+  }
+
   ExitCodes main_(int, const char**) override
   {
     //-------------------------------------------------------------
@@ -122,9 +139,9 @@ protected:
     ams_param.setValue("positive_adducts", getStringOption_("positive_adducts"));
     ams_param.setValue("negative_adducts", getStringOption_("negative_adducts"));
 
-    if (StringUtils::hasSuffix(file_ann, "oms"))
+    if (StringUtils::hasSuffix(file_ann, "featureparquet"))
     {
-      ams_param.setValue("id_format", "ID"); // use IdentificationData to store id results
+      ams_param.setValue("id_format", "ID"); // the Parquet bundle stores the owning identification data
     }
 
     writeDebug_("Parameters passed to AccurateMassSearch", ams_param, 3);
@@ -165,11 +182,12 @@ protected:
 
       if (StringUtils::hasSuffix(file_ann, "featureXML"))
       {
+        if (id_format) { addAsPeptideIdentifications_(ms_feat_map); }
         FileHandler().storeFeatures(file_ann, ms_feat_map, {FileTypes::FEATUREXML});
       }
-      else if (StringUtils::hasSuffix(file_ann, "oms"))
+      else if (StringUtils::hasSuffix(file_ann, "featureparquet"))
       {
-        OMSFile().store(file_ann, ms_feat_map);
+        FileHandler().storeFeatures(file_ann, ms_feat_map, {FileTypes::FEATUREPARQUET});
       }
     }
     else if (filetype == FileTypes::CONSENSUSXML && id_format)

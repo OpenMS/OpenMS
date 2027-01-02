@@ -1450,7 +1450,7 @@ void ConsensusMapArrowExport::requireUnambiguousIdentities(const ConsensusMap& c
   Size first_index = 0;
   for (Size i = 0; i < cmap.size(); ++i)
   {
-    if (cmap[i].getAnnotationState() != BaseFeature::AnnotationState::FEATURE_ID_MULTIPLE_DIVERGENT) { continue; }
+    if (cmap[i].getAnnotationState(cmap.getIdentificationData()) != BaseFeature::AnnotationState::FEATURE_ID_MULTIPLE_DIVERGENT) { continue; }
     if (divergent++ == 0) { first_index = i; }
   }
   if (divergent == 0) { return; }
