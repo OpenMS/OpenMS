@@ -134,23 +134,16 @@ class DataValue:
             return [float(v) for v in self._value]
         return [float(self._value)] if self._value is not None else []
 
-    _EPSILON = 1e-6  # Match OpenMS DataValue::operator== epsilon
-
     def __eq__(self, other):
         if isinstance(other, DataValue):
             if self._type != other._type:
                 return False
-            if self._type == DataValue.DOUBLE_VALUE:
-                return abs(self._value - other._value) < DataValue._EPSILON
             return self._value == other._value
         return NotImplemented
 
     def __hash__(self):
         if isinstance(self._value, list):
             return hash((self._type, tuple(self._value)))
-        if self._type == DataValue.DOUBLE_VALUE:
-            # Round to epsilon precision so equal values (within epsilon) hash equally
-            return hash((self._type, round(self._value / DataValue._EPSILON)))
         return hash((self._type, self._value))
 
     def __ne__(self, other):

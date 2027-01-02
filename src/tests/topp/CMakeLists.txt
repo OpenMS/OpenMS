@@ -1016,6 +1016,10 @@ set_tests_properties("TOPP_FileFilter_23_out1" PROPERTIES DEPENDS "TOPP_FileFilt
 add_test("TOPP_FileFilter_24" ${TOPP_BIN_PATH}/FileFilter -test -in ${DATA_DIR_TOPP}/FileFilter_22_input.consensusXML -out ${TESTS_TEMP_DIR}/FileFilter_24.tmp.consensusXML -f_and_c:remove_meta DOESNOTEXIST lt "whatever")
 add_test("TOPP_FileFilter_24_out1" ${DIFF} -whitelist "id=" "href=" -in1 ${TESTS_TEMP_DIR}/FileFilter_24.tmp.consensusXML -in2 ${DATA_DIR_TOPP}/FileFilter_24_output.consensusXML )
 set_tests_properties("TOPP_FileFilter_24_out1" PROPERTIES DEPENDS "TOPP_FileFilter_24")
+# a floating point value given by the user can be rounded (the value in the file is 7.11004114151001)
+add_test("TOPP_FileFilter_metavalue_rounded" ${TOPP_BIN_PATH}/FileFilter -test -in ${DATA_DIR_TOPP}/AccurateMassSearch_2_input.featureXML -out ${TESTS_TEMP_DIR}/FileFilter_metavalue_rounded.tmp.featureXML -f_and_c:remove_meta FWHM eq 7.110041)
+add_test("TOPP_FileFilter_metavalue_rounded_out1" ${DIFF} -whitelist "id=" "href=" -in1 ${TESTS_TEMP_DIR}/FileFilter_metavalue_rounded.tmp.featureXML -in2 ${DATA_DIR_TOPP}/FileFilter_metavalue_rounded_output.featureXML )
+set_tests_properties("TOPP_FileFilter_metavalue_rounded_out1" PROPERTIES DEPENDS "TOPP_FileFilter_metavalue_rounded")
 
 add_test("TOPP_FileFilter_25" ${TOPP_BIN_PATH}/FileFilter -test -in ${DATA_DIR_TOPP}/FileFilter_25_input.mzML.gz -id:blacklist ${DATA_DIR_TOPP}/FileFilter_25_input.idXML -out ${TESTS_TEMP_DIR}/FileFilter_25.tmp.mzML -id:mz 0.05 -id:rt 1 -id:blacklist_imperfect)
 add_test("TOPP_FileFilter_25_out1" ${DIFF} -whitelist "id=" "href=" -in1 ${TESTS_TEMP_DIR}/FileFilter_25.tmp.mzML -in2 ${DATA_DIR_TOPP}/FileFilter_25_output.mzML )
@@ -2336,6 +2340,11 @@ set_tests_properties("TOPP_IDFilter_21_out1" PROPERTIES DEPENDS "TOPP_IDFilter_2
 add_test("TOPP_IDFilter_22" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_16_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_22_output.tmp.idXML -remove_peptide_hits_by_metavalue "end" "ne" "23")
 add_test("TOPP_IDFilter_22_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_22_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFilter_22_output.idXML)
 set_tests_properties("TOPP_IDFilter_22_out1" PROPERTIES DEPENDS "TOPP_IDFilter_22")
+
+# a floating point value given by the user can be rounded (the value in the file is 1063.20935058594)
+add_test("TOPP_IDFilter_metavalue_rounded" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDFilter_16_input.idXML -out ${TESTS_TEMP_DIR}/IDFilter_metavalue_rounded_output.tmp.idXML -remove_peptide_hits_by_metavalue "calcMZ" "ne" "1063.2093506")
+add_test("TOPP_IDFilter_metavalue_rounded_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFilter_metavalue_rounded_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFilter_metavalue_rounded_output.idXML)
+set_tests_properties("TOPP_IDFilter_metavalue_rounded_out1" PROPERTIES DEPENDS "TOPP_IDFilter_metavalue_rounded")
 
 #consensusXML
 add_test("TOPP_IDFilter_23" ${TOPP_BIN_PATH}/IDFilter -test -in ${DATA_DIR_TOPP}/IDMapper_2_output.consensusXML -out ${TESTS_TEMP_DIR}/IDFilter_23_output.tmp.consensusXML -whitelist:protein_accessions "Q9HP81")
