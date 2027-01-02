@@ -16,6 +16,7 @@
 
 #include <cmath>
 #include <algorithm>
+#include <limits>
 #include <tuple>
 
 namespace OpenMS
@@ -38,6 +39,11 @@ namespace OpenMS
     {
       for (Size i = 0; i < feat.getSubordinates().size(); ++i)
       {
+        // the m/z range of a mass trace is that of the feature level hull with the same index: without it, skip the trace
+        if (i >= feat.getConvexHulls().size() || feat.getConvexHulls()[i].getHullPoints().empty())
+        {
+          continue;
+        }
         MassTraceBounds mtb;
         mtb.sub_index = i;
         const ConvexHull2D::PointArrayType& points =
@@ -126,10 +132,17 @@ namespace OpenMS
     return sequences;
   }
 
+  /// Check if the mass traces of two features overlap, given that the bounding boxes of their convex hulls do
   bool tracesOverlap(const Feature& a, const Feature& b, const FeatureBoundsMap& feature_bounds)
   {
     auto fbm_it1 = feature_bounds.find(a.getUniqueId());
     auto fbm_it2 = feature_bounds.find(b.getUniqueId());
+    // a feature without subordinates, or without signal or m/z range for any of them, has no trace bounds:
+    // there are no traces to compare, so the overlap of the convex hulls decides
+    if (fbm_it1 == feature_bounds.end() || fbm_it2 == feature_bounds.end())
+    {
+      return true;
+    }
     return hasOverlappingBounds(fbm_it1->second, fbm_it2->second);
   }
 
@@ -180,6 +193,16 @@ namespace OpenMS
       // For convex hull/trace modes, use full convex hull bounding boxes
       getBox = [](const Feature* f)
       {
+        // the bounding box of an empty hull is inverted (min > max) and would overlap with all other features:
+        // use the position of the feature instead (boxes of size zero do not even overlap with themselves,
+        // so the box has the smallest possible size)
+        if (f->getConvexHull().getHullPoints().empty())
+        {
+          const float mz = f->getMZ();
+          const float rt = f->getRT();
+          constexpr float inf = std::numeric_limits<float>::infinity();
+          return quadtree::Box<float>(mz, rt, std::nextafter(mz, inf) - mz, std::nextafter(rt, inf) - rt);
+        }
         const auto& bb = f->getConvexHull().getBoundingBox();
         return quadtree::Box<float>(bb.minY(), bb.minX(), bb.maxY()-bb.minY(), bb.maxX()-bb.minX());
       };

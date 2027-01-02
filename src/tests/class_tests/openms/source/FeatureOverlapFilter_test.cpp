@@ -40,6 +40,18 @@ Feature createTestFeature(double rt, double mz, double intensity, int charge = 2
   return f;
 }
 
+// Helper: add a mass trace (subordinate) that has the given intensity from rt_min to rt_max.
+// As written by MRMFeatureFinderScoring, the hull of the subordinate holds (RT, intensity) points;
+// the m/z range of the trace is that of the feature level hull with the same index.
+void addTestTrace(Feature& f, double rt_min, double rt_max, double intensity)
+{
+  ConvexHull2D trace;
+  trace.setHullPoints({DPosition<2>(rt_min, intensity), DPosition<2>(rt_max, intensity)});
+  Feature sub;
+  sub.setConvexHulls({trace});
+  f.getSubordinates().push_back(sub);
+}
+
 /////////////////////////////////////////////////////////////
 
 // Helper: a peptide identification with one hit
@@ -158,6 +170,105 @@ START_SECTION((Filter empty FeatureMap))
 
   FeatureOverlapFilter::mergeOverlappingFeatures(fmap, 5.0, 0.05); // centroids
   TEST_TRUE(fmap.empty())
+}
+END_SECTION
+
+START_SECTION((Filter FeatureMap at trace level, features without mass traces))
+{
+  // The convex hulls of 'best' and 'other' overlap (RT 99 - 101 and 100 - 102), the one of 'distant' is elsewhere.
+  Feature best = createTestFeature(100.0, 500.0, 1000.0);
+  best.setOverallQuality(3);
+  Feature other = createTestFeature(101.0, 500.0, 1000.0);
+  other.setOverallQuality(2);
+  Feature distant = createTestFeature(200.0, 600.0, 1000.0);
+  distant.setOverallQuality(1);
+
+  // filter with the default settings (trace level) and return the qualities of the remaining features
+  auto filterDefault = [&distant](const Feature& f1, const Feature& f2)
+  {
+    FeatureMap fmap;
+    fmap.push_back(f1);
+    fmap.push_back(f2);
+    fmap.push_back(distant);
+    for (Size i = 0; i < fmap.size(); ++i) fmap[i].setUniqueId(i + 1);
+    FeatureOverlapFilter::filter(fmap);
+    std::vector<double> qualities;
+    for (const auto& f : fmap) qualities.push_back(f.getOverallQuality());
+    return qualities;
+  };
+  const std::vector<double> all{3, 2, 1};
+  const std::vector<double> without_other{3, 1};
+
+  Feature best_traces = best;
+  addTestTrace(best_traces, 99.0, 99.5, 100.0);
+  Feature other_traces = other;
+  addTestTrace(other_traces, 101.5, 102.0, 100.0);
+  Feature other_no_signal = other;
+  addTestTrace(other_no_signal, 100.0, 102.0, 0.0);
+
+  // both features have traces: these decide, and they do not overlap
+  TEST_TRUE(filterDefault(best_traces, other_traces) == all)
+  // without trace bounds for both features, the overlap of the convex hulls decides:
+  TEST_TRUE(filterDefault(best, other) == without_other)                  // no traces at all
+  TEST_TRUE(filterDefault(best_traces, other) == without_other)           // only the better feature has traces
+  TEST_TRUE(filterDefault(best, other_traces) == without_other)           // only the worse feature has traces
+  TEST_TRUE(filterDefault(best_traces, other_no_signal) == without_other) // a trace, but without signal
+
+  // the m/z range of a trace is that of the feature level hull with the same index: traces without one are ignored
+  Feature other_extra_trace = other_traces;
+  addTestTrace(other_extra_trace, 99.0, 102.0, 100.0); // would overlap with the trace of 'best_traces'
+  TEST_TRUE(filterDefault(best_traces, other_extra_trace) == all)
+}
+END_SECTION
+
+START_SECTION((Filter FeatureMap, features without convex hulls))
+{
+  // filter at trace level or with convex hulls only and return the qualities of the remaining features
+  auto filterQualities = [](FeatureMap fmap, bool trace_level)
+  {
+    for (Size i = 0; i < fmap.size(); ++i) fmap[i].setUniqueId(i + 1);
+    FeatureOverlapFilter::filter(fmap,
+      [](const Feature& left, const Feature& right){ return left.getOverallQuality() > right.getOverallQuality(); },
+      [](const Feature&, const Feature&) { return true; },
+      trace_level);
+    std::vector<double> qualities;
+    for (const auto& f : fmap) qualities.push_back(f.getOverallQuality());
+    return qualities;
+  };
+
+  // three distant features without convex hulls, and the same with subordinates (e.g. from OpenSWATH)
+  FeatureMap no_hulls;
+  for (int i = 0; i < 3; ++i)
+  {
+    Feature f = createTestFeature(100.0 + 1000.0 * i, 500.0 + 20.0 * i, 1000.0);
+    f.setOverallQuality(3 - i);
+    f.getConvexHulls().clear();
+    no_hulls.push_back(f);
+  }
+  FeatureMap no_hulls_traces = no_hulls;
+  for (auto& f : no_hulls_traces) addTestTrace(f, f.getRT() - 1.0, f.getRT() + 1.0, 100.0);
+
+  // a better feature with convex hull at the position of the second one
+  Feature with_hull = createTestFeature(1100.0, 520.0, 1000.0);
+  with_hull.setOverallQuality(4);
+  addTestTrace(with_hull, 1099.0, 1101.0, 100.0);
+
+  for (bool trace_level : {true, false})
+  {
+    for (FeatureMap fmap : {no_hulls, no_hulls_traces})
+    {
+      // features without convex hulls do not overlap with distant features ...
+      TEST_TRUE(filterQualities(fmap, trace_level) == (std::vector<double>{3, 2, 1}))
+      // ... but with a feature whose convex hull contains their position
+      fmap.push_back(with_hull);
+      TEST_TRUE(filterQualities(fmap, trace_level) == (std::vector<double>{4, 3, 1}))
+      // ... and with each other at the same position
+      fmap.pop_back();
+      fmap.push_back(fmap[0]);
+      fmap.back().setOverallQuality(5);
+      TEST_TRUE(filterQualities(fmap, trace_level) == (std::vector<double>{5, 2, 1}))
+    }
+  }
 }
 END_SECTION
 
