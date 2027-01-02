@@ -19,6 +19,7 @@
 #include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <array>
+#include <cmath>
 #include <fstream>
 
 using namespace OpenMS;
@@ -219,6 +220,149 @@ START_SECTION([EXTRA] load: library written by SpectraST (#11406))
     TEST_STRING_EQUAL(loaded[i].annotation, annotations[i].first)
     TEST_EQUAL(loaded[i].charge, annotations[i].second)
   }
+}
+END_SECTION
+
+START_SECTION([EXTRA] load: the precursor m/z is taken from "Parent=" if "MW:" is not m/z times charge)
+{
+  // line "MW:" and comment of LVNELTEFAK/2. The m/z is always 582.318964
+  const std::vector<std::array<std::string, 2>> entries = {
+    {"MW: 1164.637928\n", "Mods=0 Parent=582.319"}, // NIST, SpectraST: m/z times charge, more digits than "Parent="
+    {"MW: 1162.623375\n", "Mods=0 Parent=582.318964"}, // MS2PIP: mass of the uncharged peptide
+    {"MW: 582.318964\n", "Parent=582.318964 Mods=0"}, // Oktoberfest: m/z
+    {"", "Mods=0 Parent=582.318964"}, // no "MW:"
+    {"MW: 1164.637928\n", "Mods=0"}, // no "Parent="
+    {"MW: 1164.637928\n", "Mods=0 Parent=unknown"}, // not a number
+    {"MW: 1164.637928\n", "Mods=0 Parent=583,319"}, // not a number, but starts with one
+    {"MW: 1164.637928\n", "Mods=0 Parent=0"}, // not an m/z
+    {"MW: 1164.637928\n", "Mods=0 Parent=inf"},
+    {"MW: 1162.623375\n", "Mods=0 Parent=582.318964\r"} // line end of Windows
+  };
+  std::string filename;
+  NEW_TMP_FILE(filename)
+  {
+    std::ofstream os(to_path(filename), std::ios::binary); // the same line ends on every platform
+    for (const auto& [mw, comment] : entries)
+    {
+      os << "Name: LVNELTEFAK/2\n" << mw << "Comment: " << comment << "\n"
+         << "Num peaks: 1\n"
+         << "147.1128\t100\t\"y1/0.0\"\n\n";
+    }
+  }
+  PeptideIdentificationList ids;
+  PeakMap exp;
+  MSPFile().load(filename, ids, exp);
+  ABORT_IF(exp.size() != entries.size())
+  for (Size i = 0; i < entries.size(); ++i)
+  {
+    ABORT_IF(exp[i].getPrecursors().size() != 1)
+    TEST_EQUAL(std::fabs(exp[i].getPrecursors()[0].getMZ() - 582.318964) < 0.000001, true)
+  }
+
+  // the precursor of an entry of another instrument must not be used for the next entry, which has no "MW:"
+  {
+    std::ofstream os(to_path(filename), std::ios::binary);
+    os << "Name: LVNELTEFAK/2\nMW: 1164.64\nComment: Mods=0 Inst=qtof\nNum peaks: 1\n147.1128\t100\t\"y1/0.0\"\n\n"
+       << "Name: LVNELTEFAK/2\nComment: Mods=0 Parent=582.326 Inst=it\nNum peaks: 1\n147.1128\t100\t\"y1/0.0\"\n\n"
+       << "Name: LVNELTEFAK/2\nMW: 1164.64\nComment: Mods=0 Inst=qtof\nNum peaks: 1\n147.1128\t100\t\"y1/0.0\"\n\n"
+       << "Name: LVNELTEFAK/2\nComment: Mods=0 Inst=it\nNum peaks: 1\n147.1128\t100\t\"y1/0.0\"\n\n"
+       << "Name: LVNELTEFAK/2\nComment: Mods=0 Parent=nan Inst=it\nNum peaks: 1\n147.1128\t100\t\"y1/0.0\"\n\n";
+  }
+  MSPFile msp_file;
+  Param param = msp_file.getParameters();
+  param.setValue("instrument", "it");
+  msp_file.setParameters(param);
+  msp_file.load(filename, ids, exp);
+  ABORT_IF(exp.size() != 3)
+  ABORT_IF(exp[0].getPrecursors().size() != 1)
+  TEST_EQUAL(std::fabs(exp[0].getPrecursors()[0].getMZ() - 582.326) < 0.000001, true)
+  TEST_EQUAL(exp[1].getPrecursors().size(), 0)
+  TEST_EQUAL(exp[2].getPrecursors().size(), 0) // "Parent=nan"
+}
+END_SECTION
+
+START_SECTION([EXTRA] load: entries without a blank line between them)
+{
+  // written by Oktoberfest. The second entry has no peaks, the last line has no line end
+  std::string filename;
+  NEW_TMP_FILE(filename)
+  {
+    std::ofstream os(to_path(filename), std::ios::binary); // the same line ends on every platform
+    os << "Name: LVNELTEFAK/2\nMW: 1164.637928\nComment: Mods=0 Inst=it\nNum peaks: 2\n147.1128\t100\t\"y1/0.0\"\n218.1499\t50\t\"y2/0.0\"\n"
+       << "Name: PEPTIDEK/1\nMW: 928.4622\nComment: Mods=0 Inst=qtof\nNum peaks: 0\n"
+       << "Name: PEPTMK/3\nMW: 720.3585\nComment: Mods=1/4,M,Oxidation Inst=qtof\nNum peaks: 1\n147.1128\t100\t\"y1/0.0\"\n"
+       << "Name: AAAK/1\nMW: 360.2241\nComment: Mods=0 Inst=it\nNum peaks: 1\n147.1128\t100\t\"y1/0.0\"";
+  }
+  MSPFile msp_file;
+  PeptideIdentificationList ids;
+  PeakMap exp;
+  msp_file.load(filename, ids, exp);
+  ABORT_IF(exp.size() != 4 || ids.size() != 4)
+  const std::vector<std::string> sequences = {"LVNELTEFAK", "PEPTIDEK", "PEPTM(Oxidation)K", "AAAK"};
+  const std::vector<Int> charges = {2, 1, 3, 1};
+  const std::vector<Size> num_peaks = {2, 0, 1, 1};
+  for (Size i = 0; i < 4; ++i)
+  {
+    const PeptideHit& hit = ids[i].getHits()[0];
+    TEST_STRING_EQUAL(hit.getSequence().toString(), sequences[i])
+    TEST_EQUAL(hit.getCharge(), charges[i])
+    TEST_EQUAL(exp[i].size(), num_peaks[i])
+    TEST_EQUAL(hit.getPeakAnnotations().size(), num_peaks[i])
+    TEST_REAL_SIMILAR(exp[i].getPrecursors()[0].getMZ(), hit.getSequence().getMZ(charges[i]))
+  }
+
+  // the peaks of an entry of another instrument are skipped, but not the entry after them
+  Param param = msp_file.getParameters();
+  param.setValue("instrument", "it");
+  msp_file.setParameters(param);
+  msp_file.load(filename, ids, exp);
+  ABORT_IF(exp.size() != 2 || ids.size() != 2)
+  TEST_STRING_EQUAL(ids[0].getHits()[0].getSequence().toString(), "LVNELTEFAK")
+  TEST_STRING_EQUAL(ids[1].getHits()[0].getSequence().toString(), "AAAK")
+  TEST_STRING_EQUAL(exp[1].getNativeID(), "index=3")
+}
+END_SECTION
+
+START_SECTION([EXTRA] load: isotope peaks of NIST libraries)
+{
+  // annotation in the file, expected annotation and charge
+  const std::vector<std::pair<std::string, std::pair<std::string, int>>> annotations = {
+    {"y7+i/0.5ppm", {"y7+i", 1}},
+    {"y7+2i/0.5ppm", {"y7+2i", 1}},
+    {"y7^2/0.5ppm", {"y7", 2}},
+    {"y7^2+i/0.5ppm", {"y7+i", 2}},
+    {"y7^2+2i/-0.5ppm", {"y7+2i", 2}},
+    {"y7-H2O^3+i/0.5ppm", {"y7-H2O+i", 3}},
+    {"p^10+10i/0.5ppm", {"p+10i", 10}}
+  };
+  std::string filename;
+  NEW_TMP_FILE(filename)
+  {
+    std::ofstream os(to_path(filename), std::ios::binary); // the same line ends on every platform
+    os << "Name: LVNELTEFAK/2\nComment: Mods=0 Parent=582.3190\nNum peaks: " << annotations.size() << "\n";
+    for (Size i = 0; i < annotations.size(); ++i)
+    {
+      os << 100 + i << ".1\t10.0\t\"" << annotations[i].first << " 12/12\"\n";
+    }
+  }
+  PeptideIdentificationList ids;
+  PeakMap exp;
+  MSPFile().load(filename, ids, exp); // default parameters
+  ABORT_IF(ids.size() != 1)
+  const std::vector<PeptideHit::PeakAnnotation> loaded = ids[0].getHits()[0].getPeakAnnotations();
+  ABORT_IF(loaded.size() != annotations.size())
+  for (Size i = 0; i < annotations.size(); ++i)
+  {
+    TEST_STRING_EQUAL(loaded[i].annotation, annotations[i].second.first)
+    TEST_EQUAL(loaded[i].charge, annotations[i].second.second)
+  }
+
+  // a charge that is not a number is still an error
+  {
+    std::ofstream os(to_path(filename), std::ios::binary);
+    os << "Name: LVNELTEFAK/2\nComment: Mods=0 Parent=582.3190\nNum peaks: 1\n100.1\t10.0\t\"y7^+i/0.5ppm\"\n";
+  }
+  TEST_EXCEPTION(Exception::ConversionError, MSPFile().load(filename, ids, exp))
 }
 END_SECTION
 

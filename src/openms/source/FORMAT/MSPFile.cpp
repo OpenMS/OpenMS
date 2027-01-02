@@ -17,6 +17,8 @@
 #include <OpenMS/SYSTEM/File.h>
 #include <OpenMS/SYSTEM/PathUtils.h>
 
+#include <cctype>
+#include <cmath>
 #include <fstream>
 #include <regex>
 #include <map>
@@ -156,6 +158,7 @@ namespace OpenMS
 
       if (StringUtils::hasPrefix(line, "Name:"))
       {
+        spec.clear(true); // new entry, also after one that was skipped because of its instrument
         vector<std::string> split, split2;
         StringUtils::split(line, ' ', split);
         StringUtils::split(split[1], '/', split2);
@@ -204,6 +207,25 @@ namespace OpenMS
               ids.erase(--ids.end());
             }
             break;
+          }
+
+          // NIST, SpectraST, MS2PIP and Oktoberfest all write the m/z to "Parent=", but "MW:" is not always m/z times charge:
+          // MS2PIP writes the mass of the uncharged peptide, Oktoberfest the m/z. If both agree, keep "MW:", it can have
+          // more digits.
+          if (StringUtils::hasPrefix(*it, "Parent="))
+          {
+            std::string parent = StringUtils::suffix(*it, '=');
+            StringUtils::trim(parent); // e.g. "\r"
+            const char* begin = parent.data();
+            const char* const end = begin + parent.size();
+            double parent_mz(0);
+            if (StringUtils::extractDouble(begin, end, parent_mz) && begin == end && // ignore it if it is not a number ...
+                std::isfinite(parent_mz) && parent_mz > 0 && // ... or cannot be an m/z
+                (spec.getPrecursors().empty() || std::fabs(spec.getPrecursors()[0].getMZ() - parent_mz) > 0.01))
+            {
+              spec.getPrecursors().resize(1);
+              spec.getPrecursors()[0].setMZ(parent_mz);
+            }
           }
 
           if (StringUtils::hasPrefix(*it, "Mods=") && *it != "Mods=0")
@@ -300,18 +322,22 @@ namespace OpenMS
           spectrast_format = true;
         }
 
+        // Read only the lines of the peaks. The next line can be the "Name:" of the next entry, since not every program
+        // writes a blank line between the entries (e.g. Oktoberfest).
         if (!inst_type_correct)
         {
-          while (getline(is, line) && ++line_number && !line.empty() && isdigit(line[0]))
+          while (isdigit(is.peek()) && getline(is, line))
           {
+            ++line_number;
           }
         }
         else
         {
           PeptideHit& hitToAnnotate = ids.back().getHits()[0];
           vector<PeptideHit::PeakAnnotation> annots;
-          while (getline(is, line) && ++line_number && !line.empty() && isdigit(line[0]))
+          while (isdigit(is.peek()) && getline(is, line))
           {
+            ++line_number;
             std::sregex_token_iterator iter(line.begin(),
                                             line.end(),
                                             ws_rex,
@@ -359,10 +385,13 @@ namespace OpenMS
                   StringUtils::split(splitstrprefix, '^', splitstr2);
                   if (splitstr2.size() > 1)
                   {
-                    if (StringUtils::hasSuffix(splitstr2[1], "i")) // isotope peak, e.g. "y9^2i"; without a charge it is "y9i"
+                    // isotope peak, e.g. "y9^2i" (SpectraST), "y9^2+i" or "y9^2+2i" (NIST): the isotope is part of the annotation,
+                    // as in "y9i", "y9+i" or "y9+2i" without a charge
+                    if (StringUtils::hasSuffix(splitstr2[1], "i"))
                     {
-                      splitstr2[0] += 'i';
-                      splitstr2[1].pop_back();
+                      const Size isotope = splitstr2[1].find_first_not_of("0123456789");
+                      splitstr2[0] += splitstr2[1].substr(isotope);
+                      splitstr2[1].resize(isotope);
                     }
                     charge = StringUtils::toInt32(splitstr2[1]);
                   }
@@ -382,8 +411,6 @@ namespace OpenMS
           hitToAnnotate.setPeakAnnotations(annots);
           spec.setNativeID(std::string("index=") + spectrum_number);
           exp.addSpectrum(spec);
-          // clear spectrum
-          spec.clear(true);
         }
         spectrum_number++;
       }
