@@ -211,6 +211,17 @@ START_SECTION((template < typename MapType > void averageGaussian(MapType &exp))
   {
     TEST_EQUAL(exp[i].size(), exp2[i].size())
     TEST_EQUAL(exp[i].getMSLevel (), exp2[i].getMSLevel ())
+    Size non_zero = 0;
+    for (Size j = 0; j < exp[i].size(); ++j)
+    {
+      TEST_REAL_SIMILAR(exp[i][j].getMZ(), exp2[i][j].getMZ())
+      TEST_REAL_SIMILAR(exp[i][j].getIntensity(), exp2[i][j].getIntensity())
+      if (exp[i][j].getIntensity() > 0.0)
+      {
+        ++non_zero;
+      }
+    }
+    TEST_TRUE(non_zero > 0)
   }
 
 END_SECTION
@@ -246,6 +257,92 @@ START_SECTION((template < typename MapType > void averageGaussian(MapType &exp))
     TEST_EQUAL(exp[i].getMSLevel (), exp2[i].getMSLevel ())
   }
 
+END_SECTION
+
+START_SECTION(([EXTRA] averageProfileSpectra_ non-zero intensities across full index range))
+{
+  auto makeProfileExp = [](double mz_start, Size n_points, double step, double peak_center, double intensity_scale)
+  {
+    PeakMap sim;
+    for (int s = 0; s < 3; ++s)
+    {
+      MSSpectrum spec;
+      spec.setMSLevel(1);
+      spec.setType(SpectrumSettings::SpectrumType::PROFILE);
+      spec.setRT(10.0 + s * 1.0);
+      for (Size k = 0; k < n_points; ++k)
+      {
+        double mz = mz_start + k * step;
+        double d = mz - peak_center;
+        double inten = intensity_scale / (1.0 + d * d * 100.0);
+        spec.push_back(Peak1D(mz, inten));
+      }
+      sim.addSpectrum(spec);
+    }
+    return sim;
+  };
+
+  // Case 1: High m/z, few points (mz_start = 500.0 > n_points = 41), Top-Hat with Da binning.
+  // All 3 scans have identical profiles and fall into the 5-scan Top-Hat block, so weighted sum
+  // produces >0 intensities near the apex rather than 0.0.
+  PeakMap sim_tophat = makeProfileExp(500.0, 41, 0.05, 501.0, 1000.0);
+  SpectraMerger tophat_merger;
+  Param tp = tophat_merger.getParameters();
+  tp.setValue("mz_binning_width", 0.01);
+  tp.setValue("mz_binning_width_unit", "Da");
+  tp.setValue("average_tophat:spectrum_type", "profile");
+  tp.setValue("average_tophat:rt_range", 5.0);
+  tp.setValue("average_tophat:rt_unit", "scans");
+  tophat_merger.setParameters(tp);
+  tophat_merger.average(sim_tophat, "tophat");
+
+  TEST_EQUAL(sim_tophat.size(), 3)
+  ABORT_IF(sim_tophat.size() != 3)
+  double tophat_apex = 0.0;
+  for (const auto& pk : sim_tophat[1])
+  {
+    if (pk.getMZ() > 500.97 && pk.getMZ() < 501.03 && pk.getIntensity() > tophat_apex)
+    {
+      tophat_apex = pk.getIntensity();
+    }
+  }
+  TEST_TRUE(tophat_apex > 500.0)
+
+  // Case 2: Gaussian profile averaging where mz_positions.size() (60) > spline.getPosMin() (25.0):
+  // low-index peaks (index < 25) must not be clipped to zero while high-index peaks are weighted.
+  PeakMap sim_partial = makeProfileExp(25.0, 60, 0.05, 25.5, 1000.0);
+  SpectraMerger partial_merger;
+  Param pp = partial_merger.getParameters();
+  pp.setValue("mz_binning_width", 10.0);
+  pp.setValue("mz_binning_width_unit", "ppm");
+  pp.setValue("average_gaussian:spectrum_type", "profile");
+  pp.setValue("average_gaussian:rt_FWHM", 2.0);
+  partial_merger.setParameters(pp);
+  partial_merger.average(sim_partial, "gaussian");
+
+  TEST_EQUAL(sim_partial.size(), 3)
+  ABORT_IF(sim_partial.size() != 3)
+  double low_idx_apex = 0.0;
+  for (const auto& pk : sim_partial[1])
+  {
+    if (pk.getMZ() > 25.47 && pk.getMZ() < 25.53 && pk.getIntensity() > low_idx_apex)
+    {
+      low_idx_apex = pk.getIntensity();
+    }
+  }
+  TEST_TRUE(low_idx_apex > 500.0)
+
+  // Boundary check: even index 1 (immediately above spline.getPosMin()) is populated when getPosMin() == 500.0,
+  // whereas an earlier start-index bug (Size i = spline.getPosMin()) skipped indices [0..499].
+  TEST_TRUE(sim_tophat[1].size() > 2)
+  TEST_TRUE(sim_tophat[1][1].getIntensity() > 0.0)
+
+  // Empty experiment boundary: averaging an empty PeakMap throws InvalidParameter
+  // because no spectra match the configured MS level.
+  PeakMap empty_exp;
+  TEST_EXCEPTION(Exception::InvalidParameter, partial_merger.average(empty_exp, "gaussian"))
+  TEST_EXCEPTION(Exception::InvalidParameter, tophat_merger.average(empty_exp, "tophat"))
+}
 END_SECTION
 
 delete e_ptr;

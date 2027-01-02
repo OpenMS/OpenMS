@@ -813,7 +813,7 @@ protected:
           SplineInterpolatedPeaks::Navigator nav = spline.getNavigator();
 
           // loop over m/z positions
-          for (Size i = spline.getPosMin(); i < mz_positions.size(); ++i)
+          for (Size i = 0; i < mz_positions.size(); ++i)
           {
             if ((spline.getPosMin() < mz_positions[i]) && (mz_positions[i] < spline.getPosMax()))
             {
