@@ -85,11 +85,12 @@ public:
     /// accessor for the outer(!) points (no checking is performed if this is actually a convex hull)
     void setHullPoints(const PointArrayType& points);
 
-    /// returns the bounding box of the feature hull points
+    /// returns the bounding box of the feature hull points (points with NaN RT are ignored)
     DBoundingBox<2> getBoundingBox() const;
 
     /// adds a point to the hull if it is not already contained. Returns if the point was added.
     /// this will trigger recomputation of the outer hull points (thus points set with setHullPoints() will be lost)
+    /// A point with NaN RT is ignored: the hull does not change and false is returned.
     bool addPoint(const PointType& point);
 
     /// adds points to the hull if it is not already contained.
