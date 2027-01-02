@@ -155,6 +155,9 @@ namespace OpenMS
      * Where candidates are about equally close, the cluster cannot be told apart and is named after all of them,
      * joined with "//" in order of mass ("A//B"). Candidates are about equally close if their distances to the
      * cluster mass differ by at most 0.0005 Da, the width of a delta mass histogram bin (MOD_MAPPING_AMBIGUITY_TOL_).
+     * Modifications of identical mass are joined as well, in order of their Unimod record id: a cluster at -17.0265 Da
+     * is "Pyro-glu from Q//Loss of ammonia". Those of custom_mods.xml only name a mass that Unimod does not have:
+     * +79.9663 Da is "Phosphorylation", without the "Phosphorylation Decoy".
      * A modification of the same mass further away is not named, even if it is within the tolerance:
      * a cluster at +15.9949 Da is "Oxidation or Hydroxylation", and not "thiocarboxylic acid" (+15.9772 Da).
      *
@@ -339,7 +342,8 @@ namespace OpenMS
     void writeModificationSummary_(const std::vector<ModificationSummary>& modifications,
                                   const std::string& output_file) const;
 
-    /// Build lookup table mapping mass differences to known modifications
+    /// Build lookup table mapping mass differences to known modifications (see mapDeltaMassesToModifications() for
+    /// the names of modifications of identical mass)
     std::map<double, std::string, FuzzyDoubleComparator>
     buildModificationMassLookup_() const;
 

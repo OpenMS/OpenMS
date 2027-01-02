@@ -227,6 +227,28 @@ START_SECTION(mapDeltaMassesToModifications)
     TEST_STRING_EQUAL(down[0].name, thiocarboxylic)
   }
 
+  // Modifications of identical mass are reported together, the lowest Unimod record id first
+  {
+    PeptideIdentificationList ids;
+    const auto summaries = map_clusters({28.0313}, ids);
+    TEST_EQUAL(summaries.size(), 1)
+    TEST_STRING_EQUAL(summaries[0].name, "di-Methylation//Acetaldehyde +28//Ethylation")
+    TEST_EQUAL(summaries[0].masses.size(), 1)
+    TEST_REAL_SIMILAR(summaries[0].masses[0], 28.0313)
+  }
+
+  // custom_mods.xml only names masses that Unimod does not have: not "Phosphorylation Decoy", but one of the ten
+  // placeholders with the mass of a hydrogen
+  {
+    PeptideIdentificationList ids;
+    const auto phospho = map_clusters({79.966331}, ids);
+    TEST_EQUAL(phospho.size(), 1)
+    TEST_STRING_EQUAL(phospho[0].name, "Phosphorylation")
+    const auto placeholder = map_clusters({1.00784}, ids);
+    TEST_EQUAL(placeholder.size(), 1)
+    TEST_STRING_EQUAL(placeholder[0].name, "custom modification 0")
+  }
+
   // Only entries within the tolerance are candidates: with 0.005 Da, thiocarboxylic acid is out of reach
   {
     PeptideIdentificationList ids;
@@ -358,6 +380,36 @@ START_SECTION(analyzeModificationsWithStatistics)
   TEST_EQUAL(result.delta_mass_stats.modified_psms, 20)
   TEST_EQUAL(result.delta_mass_stats.unmodified_psms, 0)
   TEST_EQUAL(result.delta_mass_stats.entries.empty(), false)
+
+  // Modifications of identical mass have the same name in both tables, and the PTM table has their mass and their
+  // target residues, also for the +1 Da isotope variant
+  {
+    PeptideIdentificationList ids;
+    for (double delta_mass : {-17.0265, -17.0265, -17.0265, -16.0265, -16.0265, 79.9663})
+    {
+      PeptideHit hit;
+      hit.setSequence(AASequence::fromString("QPEPTIDEK"));
+      hit.setCharge(2);
+      hit.setMetaValue("DeltaMass", delta_mass);
+      PeptideIdentification pid;
+      pid.setHits({hit});
+      ids.push_back(pid);
+    }
+    const auto stats = analyzer.analyzeModificationsWithStatistics(ids, 0.02, false);
+    const auto& delta_masses = stats.delta_mass_stats.entries;
+    const auto& ptms = stats.ptm_stats.entries;
+    ABORT_IF(delta_masses.size() != 3 || ptms.size() != 3)
+    const std::string name = "Pyro-glu from Q//Loss of ammonia";
+    TEST_STRING_EQUAL(delta_masses[0].mapped_modification, name)
+    TEST_STRING_EQUAL(ptms[0].name, name)
+    TEST_REAL_SIMILAR(ptms[0].theoretical_mass, -17.026549)
+    TEST_EQUAL(ptms[0].target_residues.empty(), false)
+    TEST_STRING_EQUAL(ptms[1].name, name + "+1Da")
+    TEST_STRING_EQUAL(ptms[1].target_residues, ptms[0].target_residues)
+    TEST_STRING_EQUAL(delta_masses[2].mapped_modification, "Phosphorylation")
+    TEST_STRING_EQUAL(ptms[2].name, "Phosphorylation")
+    TEST_REAL_SIMILAR(ptms[2].theoretical_mass, 79.966331)
+  }
 }
 END_SECTION
 
