@@ -158,6 +158,7 @@ namespace OpenMS
 
       if (StringUtils::hasPrefix(line, "Name:"))
       {
+        spec.clear(true); // new entry, also after one that was skipped because of its instrument
         vector<std::string> split, split2;
         StringUtils::split(line, ' ', split);
         StringUtils::split(split[1], '/', split2);
@@ -213,10 +214,12 @@ namespace OpenMS
           // more digits.
           if (StringUtils::hasPrefix(*it, "Parent="))
           {
-            const std::string parent = StringUtils::suffix(*it, '=');
+            std::string parent = StringUtils::suffix(*it, '=');
+            StringUtils::trim(parent); // e.g. "\r"
             const char* begin = parent.data();
+            const char* const end = begin + parent.size();
             double parent_mz(0);
-            if (StringUtils::extractDouble(begin, parent.data() + parent.size(), parent_mz) && // ignore it if it is not a number
+            if (StringUtils::extractDouble(begin, end, parent_mz) && begin == end && // ignore it if it is not a number
                 (spec.getPrecursors().empty() || std::fabs(spec.getPrecursors()[0].getMZ() - parent_mz) > 0.01))
             {
               spec.getPrecursors().resize(1);
@@ -404,8 +407,6 @@ namespace OpenMS
           hitToAnnotate.setPeakAnnotations(annots);
           spec.setNativeID(std::string("index=") + spectrum_number);
           exp.addSpectrum(spec);
-          // clear spectrum
-          spec.clear(true);
         }
         spectrum_number++;
       }

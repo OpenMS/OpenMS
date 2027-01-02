@@ -232,7 +232,9 @@ START_SECTION([EXTRA] load: the precursor m/z is taken from "Parent=" if "MW:" i
     {"MW: 582.318964\n", "Parent=582.318964 Mods=0"}, // Oktoberfest: m/z
     {"", "Mods=0 Parent=582.318964"}, // no "MW:"
     {"MW: 1164.637928\n", "Mods=0"}, // no "Parent="
-    {"MW: 1164.637928\n", "Mods=0 Parent=unknown"} // not a number
+    {"MW: 1164.637928\n", "Mods=0 Parent=unknown"}, // not a number
+    {"MW: 1164.637928\n", "Mods=0 Parent=583,319"}, // not a number, but starts with one
+    {"MW: 1162.623375\n", "Mods=0 Parent=582.318964\r"} // line end of Windows
   };
   std::string filename;
   NEW_TMP_FILE(filename)
@@ -254,6 +256,24 @@ START_SECTION([EXTRA] load: the precursor m/z is taken from "Parent=" if "MW:" i
     ABORT_IF(exp[i].getPrecursors().size() != 1)
     TEST_EQUAL(std::fabs(exp[i].getPrecursors()[0].getMZ() - 582.318964) < 0.000001, true)
   }
+
+  // the precursor of an entry of another instrument must not be used for the next entry, which has no "MW:"
+  {
+    std::ofstream os(to_path(filename), std::ios::binary);
+    os << "Name: LVNELTEFAK/2\nMW: 1164.64\nComment: Mods=0 Inst=qtof\nNum peaks: 1\n147.1128\t100\t\"y1/0.0\"\n\n"
+       << "Name: LVNELTEFAK/2\nComment: Mods=0 Parent=582.326 Inst=it\nNum peaks: 1\n147.1128\t100\t\"y1/0.0\"\n\n"
+       << "Name: LVNELTEFAK/2\nMW: 1164.64\nComment: Mods=0 Inst=qtof\nNum peaks: 1\n147.1128\t100\t\"y1/0.0\"\n\n"
+       << "Name: LVNELTEFAK/2\nComment: Mods=0 Inst=it\nNum peaks: 1\n147.1128\t100\t\"y1/0.0\"\n\n";
+  }
+  MSPFile msp_file;
+  Param param = msp_file.getParameters();
+  param.setValue("instrument", "it");
+  msp_file.setParameters(param);
+  msp_file.load(filename, ids, exp);
+  ABORT_IF(exp.size() != 2)
+  ABORT_IF(exp[0].getPrecursors().size() != 1)
+  TEST_EQUAL(std::fabs(exp[0].getPrecursors()[0].getMZ() - 582.326) < 0.000001, true)
+  TEST_EQUAL(exp[1].getPrecursors().size(), 0)
 }
 END_SECTION
 
