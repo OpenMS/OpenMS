@@ -57,6 +57,7 @@ namespace OpenMS
       MSChromatogram c = exp.getChromatogram(i);
       consumer.consumeChromatogram(c);
     }
+    consumer.finalize(); // throws if the file could not be written completely
   }
 
   void IndexedMzMLFileLoader::store(const std::string& filename, PeakMap& exp)

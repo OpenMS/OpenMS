@@ -550,6 +550,53 @@ START_SECTION(([EXTRA] void consumeSpectrum(MapType::SpectrumType & s)))
 END_SECTION
 }
 
+// Test mzML consumer: one mzML file per SWATH, and no maps
+START_SECTION(([EXTRA] MzMLSwathFileConsumer consumeAndRetrieve))
+{
+  const int nr_swath = 2;
+  const std::vector<int> nr_ms2_spectra(nr_swath, 1);
+  PeakMap exp;
+  getSwathFile(exp, nr_swath);
+  const auto consume = [](MzMLSwathFileConsumer& consumer, PeakMap spectra) // works on a copy, as it clears the spectra
+  {
+    for (auto& s : spectra) consumer.consumeSpectrum(s);
+  };
+
+  std::string path;
+  NEW_TMP_FILE(path);
+  std::vector<OpenSwath::SwathMap> maps;
+  {
+    MzMLSwathFileConsumer consumer("", path, 1, nr_ms2_spectra);
+    consume(consumer, exp);
+    consumer.retrieveSwathMaps(maps);
+    TEST_EQUAL(maps.size(), 0)
+
+    // the files are complete although the consumer still exists
+    for (const std::string suffix : {"_ms1", "_0", "_1"})
+    {
+      PeakMap written;
+      MzMLFile().load(path + suffix + ".mzML", written);
+      TEST_EQUAL(written.size(), 1)
+      TEST_EQUAL(written[0].size(), 1)
+      File::remove(path + suffix + ".mzML");
+    }
+  }
+
+  // Files which cannot be written are reported. (A regular file cannot be an output directory on any supported system.)
+  std::string no_directory;
+  NEW_TMP_FILE(no_directory);
+  MzMLFile().store(no_directory, exp);
+  for (const bool only_ms1 : {true, false})
+  {
+    PeakMap spectra;
+    getSwathFile(spectra, only_ms1 ? 0 : nr_swath, only_ms1);
+    MzMLSwathFileConsumer consumer(no_directory + "/", "swath", 1, nr_ms2_spectra);
+    consume(consumer, spectra);
+    TEST_EXCEPTION(Exception::UnableToCreateFile, consumer.retrieveSwathMaps(maps))
+  }
+}
+END_SECTION
+
 START_SECTION(([EXTRA] consumeAndRetrieve_with_ion_mobility))
 {
 

@@ -600,6 +600,7 @@ protected:
           // Stream scan by scan, so the run is never held in memory
           PlainMSDataWritingConsumer writer(tmp_mzml);
           FileHandler().transformExperiment(f, &writer, {FileTypes::RAW}, log_type_);
+          writer.finalize(); // a truncated temporary file must not be searched
         }
         sage_tmp_basename_to_original[File::basename(tmp_mzml)] = f;
         f = tmp_mzml;

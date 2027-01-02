@@ -141,6 +141,9 @@ START_SECTION(void store(const std::string& filename, OnDiscPeakMap& exp))
   }
 
   TEST_EQUAL(*exp.getExperimentalSettings() == (OpenMS::ExperimentalSettings)exp2, true)
+
+  // A file which cannot be written is reported. (A regular file cannot be an output directory on any supported system.)
+  TEST_EXCEPTION(Exception::UnableToCreateFile, file.store(tmp_filename + "/child.mzML", exp_))
 }
 END_SECTION
 

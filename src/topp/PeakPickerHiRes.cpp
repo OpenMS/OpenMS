@@ -181,6 +181,7 @@ protected:
     MzMLFile mz_data_file;
     mz_data_file.setLogType(log_type_);
     mz_data_file.transform(in, &pp_consumer);
+    pp_consumer.finalize(); // report write or close errors before returning success
 
     return EXECUTION_OK;
   }

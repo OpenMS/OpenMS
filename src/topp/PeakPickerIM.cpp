@@ -344,6 +344,7 @@ protected:
       // Pass through unchanged
       PassthroughConsumer passthrough(output_file);
       mzml.transform(input_file, &passthrough);
+      passthrough.finalize(); // report write or close errors before returning success
       return EXECUTION_OK;
     }
 
@@ -351,6 +352,7 @@ protected:
     Consumer pp_consumer(output_file, method, pp);
     pp_consumer.addDataProcessing(getProcessingInfo_(DataProcessing::PEAK_PICKING));
     mzml.transform(input_file, &pp_consumer);
+    pp_consumer.finalize(); // report write or close errors before returning success
     return EXECUTION_OK;
   }
 

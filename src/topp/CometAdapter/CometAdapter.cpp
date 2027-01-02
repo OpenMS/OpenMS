@@ -747,6 +747,7 @@ protected:
         std::vector<Interfaces::IMSDataConsumer*> consumers{&writer, &metadata};
         MSDataChainingConsumer chain(consumers);
         fh.transformExperiment(inputfile_name, &chain, {FileTypes::RAW}, log_type_);
+        writer.finalize(); // a truncated temporary file must not be searched
       }
       input_file_with_index = tmp_mzml;
 
@@ -861,6 +862,7 @@ protected:
           consumer.getOptions().addMSLevel(ms_level);
           bool skip_full_count = true;
           mzml_index_check.transform(inputfile_name, &consumer, skip_full_count);
+          consumer.finalize(); // a truncated temporary file must not be searched
           input_file_with_index = tmp_file_mzml;
         }
       }

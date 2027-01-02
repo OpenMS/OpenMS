@@ -823,19 +823,20 @@ set_tests_properties("TOPP_FileConverter_40_out1" PROPERTIES DEPENDS "TOPP_FileC
 add_test("TOPP_FileConverter_41" ${TOPP_BIN_PATH}/FileConverter -test -in ${DATA_DIR_TOPP}/FileConverter_40_input.mgf -MGF_possible_charges -out ${TESTS_TEMP_DIR}/FileConverter_41.tmp.mgf)
 add_test("TOPP_FileConverter_41_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/FileConverter_41.tmp.mgf -in2 ${DATA_DIR_TOPP}/FileConverter_41_output.mgf -whitelist "TITLE")
 set_tests_properties("TOPP_FileConverter_41_out1" PROPERTIES DEPENDS "TOPP_FileConverter_41")
-# Limit the output size and ignore SIGXFSZ so the writer sees an I/O error.
-if(UNIX)
-  add_test(NAME "TOPP_FileConverter_lowmemory_write_failure" COMMAND ${CMAKE_COMMAND}
-    "-DCOMMAND=sh;-c;trap '' XFSZ && ulimit -f 8 && exec \"$0\" \"$@\";${TOPP_BIN_PATH}/FileConverter;-test;-in;${DATA_DIR_TOPP}/FileFilter_1_input.mzML;-out;${TESTS_TEMP_DIR}/FileConverter_lowmemory_write_failure.tmp.mzML;-process_lowmemory"
-    -DEXPECTED_CODE=5
-    "-DEXPECTED_OUTPUT_REGEX=writing the file failed"
-    -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
-  add_test(NAME "TOPP_FileConverter_lowmemory_write_failure_mzXML" COMMAND ${CMAKE_COMMAND}
-    "-DCOMMAND=sh;-c;trap '' XFSZ && ulimit -f 8 && exec \"$0\" \"$@\";${TOPP_BIN_PATH}/FileConverter;-test;-in;${DATA_DIR_TOPP}/FileConverter_4_input.mzXML;-out;${TESTS_TEMP_DIR}/FileConverter_lowmemory_write_failure_mzXML.tmp.mzML;-process_lowmemory"
-    -DEXPECTED_CODE=5
-    "-DEXPECTED_OUTPUT_REGEX=writing the file failed"
-    -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
-endif()
+# add_write_failure_test(<name> <argv>...): an mzML file which cannot be written completely has to end the tool with
+# CANNOT_WRITE_OUTPUT_FILE (5), not with success and a truncated file. The size of each output file is limited (POSIX
+# 'ulimit -f'), with SIGXFSZ ignored so that the writer sees an I/O error. Choose an input whose output is larger than 8 KB.
+function(add_write_failure_test test_name)
+  if(UNIX)
+    add_test(NAME "${test_name}" COMMAND ${CMAKE_COMMAND}
+      "-DCOMMAND=sh;-c;trap '' XFSZ && ulimit -f 8 && exec \"$0\" \"$@\";${ARGN}"
+      -DEXPECTED_CODE=5
+      "-DEXPECTED_OUTPUT_REGEX=writing the file failed"
+      -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+  endif()
+endfunction()
+add_write_failure_test("TOPP_FileConverter_lowmemory_write_failure" ${TOPP_BIN_PATH}/FileConverter -test -in ${DATA_DIR_TOPP}/FileFilter_1_input.mzML -out ${TESTS_TEMP_DIR}/FileConverter_lowmemory_write_failure.tmp.mzML -process_lowmemory)
+add_write_failure_test("TOPP_FileConverter_lowmemory_write_failure_mzXML" ${TOPP_BIN_PATH}/FileConverter -test -in ${DATA_DIR_TOPP}/FileConverter_4_input.mzXML -out ${TESTS_TEMP_DIR}/FileConverter_lowmemory_write_failure_mzXML.tmp.mzML -process_lowmemory)
 # Compressed Thermo .raw input that neither reader can read is rejected before a reader starts (#10645): gzip (by
 # TOPPBase, as FileTypes::supportsCompressedReading() allows ZIP only), and a ZIP archive with more than one .raw file
 # (by FileConverter). No RAW data or .NET runtime needed.
@@ -3024,6 +3025,16 @@ ${TOPP_BIN_PATH}/OpenSwathDecoyGenerator -test -in ${DATA_DIR_TOPP}/OpenSwathDec
   set_tests_properties("TOPP_OpenSwathWorkflow_1_out1" PROPERTIES DEPENDS "TOPP_OpenSwathWorkflow_1")
   set_tests_properties("TOPP_OpenSwathWorkflow_1_out2" PROPERTIES DEPENDS "TOPP_OpenSwathWorkflow_1")
   set_tests_properties("TOPP_OpenSwathWorkflow_1_out3" PROPERTIES DEPENDS "TOPP_OpenSwathWorkflow_1")
+  # Incomplete chromatograms fail the run (see add_write_failure_test). The size limit would stop the feature file, too, so
+  # the run has to end before that is written.
+  if(UNIX)
+    add_test(NAME "TOPP_OpenSwathWorkflow_chrom_write_failure" COMMAND ${CMAKE_COMMAND}
+      "-DCOMMAND=sh;-c;trap '' XFSZ && ulimit -f 8 && exec \"$0\" \"$@\";${TOPP_BIN_PATH}/OpenSwathWorkflow;-in;${DATA_DIR_TOPP}/OpenSwathWorkflow_1_input.mzML;-tr;${DATA_DIR_TOPP}/OpenSwathWorkflow_1_input.TraML;-Calibration:rt_norm;${DATA_DIR_TOPP}/OpenSwathWorkflow_1_input.trafoXML;-out_chrom;${TESTS_TEMP_DIR}/OpenSwathWorkflow_chrom_write_failure.chrom.tmp.mzML;-out_features;${TESTS_TEMP_DIR}/OpenSwathWorkflow_chrom_write_failure.tmp.featureXML;-enable_ms1;false;-Calibration:auto_irt:enabled;false;-Calibration:windows:estimate_rt;false;-Calibration:windows:estimate_mz;false;-Calibration:windows:estimate_im;false;${OLD_OSW_PARAM}"
+      -DEXPECTED_CODE=5
+      "-DEXPECTED_OUTPUT_REGEX=writing the file failed"
+      "-DABSENT_OUTPUT_REGEX=Writing features"
+      -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
+  endif()
 
   add_test("TOPP_OpenSwathWorkflow_1_library_prefilter" ${TOPP_BIN_PATH}/OpenSwathWorkflow -in ${DATA_DIR_TOPP}/OpenSwathWorkflow_1_input.mzML -tr ${DATA_DIR_TOPP}/OpenSwathWorkflow_1_input.TraML -Calibration:rt_norm ${DATA_DIR_TOPP}/OpenSwathWorkflow_1_input.trafoXML -out_features ${TESTS_TEMP_DIR}/OpenSwathWorkflow_1_library_prefilter.tmp.featureXML
     -enable_ms1 "false" -Library:prefilter:enabled -Library:prefilter:ms2_min_fragment_hits "1" -Library:prefilter:min_supported_precursors "1" -mz_extraction_window_ms1 "100000" -mz_extraction_window_ms1_unit "ppm" -irt_mz_extraction_window "100" -irt_mz_extraction_window_unit "Th" -Calibration:auto_irt:enabled "false" -Calibration:windows:estimate_rt "false" -Calibration:windows:estimate_mz "false" -Calibration:windows:estimate_im "false" ${OLD_OSW_PARAM} )
@@ -3469,6 +3480,7 @@ set_tests_properties("TOPP_NoiseFilterGaussian_3_out1" PROPERTIES DEPENDS "TOPP_
 add_test("TOPP_NoiseFilterGaussian_4" ${TOPP_BIN_PATH}/NoiseFilterGaussian -test -ini ${DATA_DIR_TOPP}/NoiseFilterGaussian_2_parameters.ini -in ${DATA_DIR_TOPP}/NoiseFilterGaussian_2_input.chrom.mzML -out ${TESTS_TEMP_DIR}/NoiseFilterGaussian_4.tmp.mzML -processOption lowmemory)
 add_test("TOPP_NoiseFilterGaussian_4_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/NoiseFilterGaussian_4.tmp.mzML -in2 ${DATA_DIR_TOPP}/NoiseFilterGaussian_2_output.chrom.mzML )
 set_tests_properties("TOPP_NoiseFilterGaussian_4_out1" PROPERTIES DEPENDS "TOPP_NoiseFilterGaussian_4")
+add_write_failure_test("TOPP_NoiseFilterGaussian_lowmemory_write_failure" ${TOPP_BIN_PATH}/NoiseFilterGaussian -test -ini ${DATA_DIR_TOPP}/NoiseFilterGaussian_1_parameters.ini -in ${DATA_DIR_TOPP}/NoiseFilterGaussian_1_input.mzML -out ${TESTS_TEMP_DIR}/NoiseFilterGaussian_lowmemory_write_failure.tmp.mzML -processOption lowmemory)
 
 add_test("TOPP_NoiseFilterSGolay_1" ${TOPP_BIN_PATH}/NoiseFilterSGolay -test -ini ${DATA_DIR_TOPP}/NoiseFilterSGolay_1_parameters.ini -in ${DATA_DIR_TOPP}/NoiseFilterSGolay_1_input.mzML -out ${TESTS_TEMP_DIR}/NoiseFilterSGolay_1.tmp.mzML)
 add_test("TOPP_NoiseFilterSGolay_1_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/NoiseFilterSGolay_1.tmp.mzML -in2 ${DATA_DIR_TOPP}/NoiseFilterSGolay_1_output.mzML )
@@ -3484,6 +3496,7 @@ set_tests_properties("TOPP_NoiseFilterSGolay_3_out1" PROPERTIES DEPENDS "TOPP_No
 add_test("TOPP_NoiseFilterSGolay_4" ${TOPP_BIN_PATH}/NoiseFilterSGolay -test -ini ${DATA_DIR_TOPP}/NoiseFilterSGolay_2_parameters.ini -in ${DATA_DIR_TOPP}/NoiseFilterSGolay_2_input.chrom.mzML -out ${TESTS_TEMP_DIR}/NoiseFilterSGolay_4.tmp.mzML -processOption lowmemory)
 add_test("TOPP_NoiseFilterSGolay_4_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/NoiseFilterSGolay_4.tmp.mzML -in2 ${DATA_DIR_TOPP}/NoiseFilterSGolay_2_output.chrom.mzML )
 set_tests_properties("TOPP_NoiseFilterSGolay_4_out1" PROPERTIES DEPENDS "TOPP_NoiseFilterSGolay_4")
+add_write_failure_test("TOPP_NoiseFilterSGolay_lowmemory_write_failure" ${TOPP_BIN_PATH}/NoiseFilterSGolay -test -ini ${DATA_DIR_TOPP}/NoiseFilterSGolay_1_parameters.ini -in ${DATA_DIR_TOPP}/NoiseFilterSGolay_1_input.mzML -out ${TESTS_TEMP_DIR}/NoiseFilterSGolay_lowmemory_write_failure.tmp.mzML -processOption lowmemory)
 
 #------------------------------------------------------------------------------
 # PeakPicker tests
@@ -3508,6 +3521,7 @@ set_tests_properties("TOPP_PeakPickerHiRes_3_out1" PROPERTIES DEPENDS "TOPP_Peak
 add_test("TOPP_PeakPickerHiRes_4" ${TOPP_BIN_PATH}/PeakPickerHiRes -test -ini ${DATA_DIR_TOPP}/PeakPickerHiRes_parameters.ini -in ${DATA_DIR_TOPP}/PeakPickerHiRes_2_input.mzML -out ${TESTS_TEMP_DIR}/PeakPickerHiRes_4.tmp.mzML -processOption lowmemory)
 add_test("TOPP_PeakPickerHiRes_4_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/PeakPickerHiRes_4.tmp.mzML -in2 ${DATA_DIR_TOPP}/PeakPickerHiRes_2_output.mzML)
 set_tests_properties("TOPP_PeakPickerHiRes_4_out1" PROPERTIES DEPENDS "TOPP_PeakPickerHiRes_4")
+add_write_failure_test("TOPP_PeakPickerHiRes_lowmemory_write_failure" ${TOPP_BIN_PATH}/PeakPickerHiRes -test -ini ${DATA_DIR_TOPP}/PeakPickerHiRes_parameters.ini -in ${DATA_DIR_TOPP}/PeakPickerHiRes_input.mzML -out ${TESTS_TEMP_DIR}/PeakPickerHiRes_lowmemory_write_failure.tmp.mzML -processOption lowmemory)
 
 # peak picking of a smoothed chromatogram (like in PeakPickerChromatogram; requires disabling of spacing constraints):
 add_test("TOPP_PeakPickerHiRes_5" ${TOPP_BIN_PATH}/PeakPickerHiRes -test -in ${DATA_DIR_TOPP}/PeakPickerHiRes_5_input.mzML -out ${TESTS_TEMP_DIR}/PeakPickerHiRes_5.tmp.mzML)
@@ -3544,6 +3558,9 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (CMAKE_HOST_SYSTEM_PROCESSOR STREQUAL
   add_test("TOPP_PeakPickerIM_3_out1" ${DIFF} -whitelist ${INDEX_WHITELIST} -in1 ${TESTS_TEMP_DIR}/PeakPickerIM_3.tmp.mzML -in2 ${DATA_DIR_TOPP}/PeakPickerIM_3_output.mzML)
   set_tests_properties("TOPP_PeakPickerIM_3_out1" PROPERTIES DEPENDS "TOPP_PeakPickerIM_3")
 endif()
+# the low-memory mode has two writers: for picked spectra, and for input without ion mobility data (passed through)
+add_write_failure_test("TOPP_PeakPickerIM_lowmemory_write_failure" ${TOPP_BIN_PATH}/PeakPickerIM -test -in ${DATA_DIR_TOPP}/PeakPickerIM_input_1.mzML -ini ${DATA_DIR_TOPP}/PeakPickerIM_parameters_1.ini -out ${TESTS_TEMP_DIR}/PeakPickerIM_lowmemory_write_failure.tmp.mzML -processOption lowmemory)
+add_write_failure_test("TOPP_PeakPickerIM_lowmemory_write_failure_noIM" ${TOPP_BIN_PATH}/PeakPickerIM -test -in ${DATA_DIR_TOPP}/PeakPickerHiRes_input.mzML -out ${TESTS_TEMP_DIR}/PeakPickerIM_lowmemory_write_failure_noIM.tmp.mzML -processOption lowmemory)
 
 
 #------------------------------------------------------------------------------

@@ -76,6 +76,8 @@ namespace OpenMS
 
       @param[in] filename Filename determines where the file will be stored 
       @param[out] exp MS data to be stored
+
+      @throws Exception::UnableToCreateFile if the file could not be written completely.
     */
     void store(const std::string& filename, OnDiscPeakMap& exp);
 
