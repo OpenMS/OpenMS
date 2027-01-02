@@ -38,6 +38,11 @@ namespace OpenMS
     {
       for (Size i = 0; i < feat.getSubordinates().size(); ++i)
       {
+        // the m/z range of a mass trace is that of the feature level hull with the same index: without it, skip the trace
+        if (i >= feat.getConvexHulls().size() || feat.getConvexHulls()[i].getHullPoints().empty())
+        {
+          continue;
+        }
         MassTraceBounds mtb;
         mtb.sub_index = i;
         const ConvexHull2D::PointArrayType& points =
@@ -131,7 +136,7 @@ namespace OpenMS
   {
     auto fbm_it1 = feature_bounds.find(a.getUniqueId());
     auto fbm_it2 = feature_bounds.find(b.getUniqueId());
-    // a feature without subordinates, or without signal in any of them, has no trace bounds:
+    // a feature without subordinates, or without signal or m/z range for any of them, has no trace bounds:
     // there are no traces to compare, so the overlap of the convex hulls decides
     if (fbm_it1 == feature_bounds.end() || fbm_it2 == feature_bounds.end())
     {
@@ -187,6 +192,12 @@ namespace OpenMS
       // For convex hull/trace modes, use full convex hull bounding boxes
       getBox = [](const Feature* f)
       {
+        // the bounding box of an empty hull is inverted (min > max) and would overlap with all other features:
+        // use the position of the feature instead
+        if (f->getConvexHull().getHullPoints().empty())
+        {
+          return quadtree::Box<float>(f->getMZ(), f->getRT(), 0, 0);
+        }
         const auto& bb = f->getConvexHull().getBoundingBox();
         return quadtree::Box<float>(bb.minY(), bb.minX(), bb.maxY()-bb.minY(), bb.maxX()-bb.minX());
       };

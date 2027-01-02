@@ -66,7 +66,9 @@ namespace OpenMS
         @param[in] check_overlap_at_trace_level If true, features whose convex hull bounding boxes overlap are only considered overlapping
                if at least one pair of their mass traces (subordinates) overlaps as well.
                If one of the two features has no subordinates, or none with signal, the overlap of the convex hull bounding boxes is sufficient.
+               The m/z range of a mass trace is taken from the convex hull of the feature with the same index; mass traces without one are ignored.
                If false, only the convex hull bounding boxes are compared.
+               In both cases, the position (RT, m/z) of a feature without convex hulls is used instead of its bounding box.
                Default: true.
 
         @ingroup Datareduction
