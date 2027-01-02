@@ -405,6 +405,35 @@ START_SECTION((bool operator()(const SpectrumType& s) const))
 END_SECTION
 
 
+//IsInCollisionEnergyRange
+
+START_SECTION([EXTRA] IsInCollisionEnergyRange)
+{
+  IsInCollisionEnergyRange<MSSpectrum> s(25.0, 35.0);
+  IsInCollisionEnergyRange<MSSpectrum> s2(25.0, 35.0, true);
+  MSSpectrum spec;
+  spec.setMSLevel(2);
+  Precursor p;
+  spec.setPrecursors({p});
+  // without an energy neither predicate applies
+  TEST_FALSE(s(spec))
+  TEST_FALSE(s2(spec))
+  // both ways to record the energy are compared to the range
+  for (const char* energy : {"collision energy", "normalized collision energy"})
+  {
+    Precursor inside, outside;
+    inside.setMetaValue(energy, 30.0);
+    outside.setMetaValue(energy, 40.0);
+    spec.setPrecursors({inside});
+    TEST_TRUE(s(spec))
+    TEST_FALSE(s2(spec))
+    spec.setPrecursors({outside});
+    TEST_FALSE(s(spec))
+    TEST_TRUE(s2(spec))
+  }
+}
+END_SECTION
+
 //HasScanPolarity
 
 HasScanPolarity<MSSpectrum>* ptr51 = nullptr;

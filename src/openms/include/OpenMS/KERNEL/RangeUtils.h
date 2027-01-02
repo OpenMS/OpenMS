@@ -515,6 +515,7 @@ protected:
   /**
     @brief Predicate that determines if an MSn spectrum was generated with a collision energy in the given range.
     @note This applies only to CID and HCD spectra. For spectra that do not have a collision energy, the predicate will return true.
+    @note The range is compared to the "collision energy" (eV) of a precursor or, without one, to its "normalized collision energy" (percent).
     @note This predicate will return always true for spectra with getMSLevel() = 1.
 
     @ingroup RangeUtils
@@ -545,10 +546,11 @@ public:
       bool hasCollisionEnergy = false;
       for (std::vector<Precursor>::const_iterator it = s.getPrecursors().begin(); it != s.getPrecursors().end(); ++it)
       {
-        if (it->metaValueExists("collision energy"))
+        const char* energy = it->metaValueExists("collision energy") ? "collision energy" : "normalized collision energy";
+        if (it->metaValueExists(energy))
         {
           hasCollisionEnergy = true;
-          double cE = it->getMetaValue("collision energy");
+          double cE = it->getMetaValue(energy);
           isIn |= !(cE > max_energy_ || cE < min_energy_);
         }
       }

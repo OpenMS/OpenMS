@@ -12,6 +12,7 @@ Thermo support, or that lacks the managed assemblies, is exactly what they are
 meant to catch, so there is no feature-detection fallback here.
 """
 import os
+import re
 
 import pytest
 import pyopenms
@@ -333,3 +334,33 @@ def test_raw_random_access_rt_lookup():
     # a copy shares the index and reads through its own handle
     copy = pyopenms.OnDiscThermoRawExperiment(experiment)
     _same_spectrum(copy.getSpectrum(first), experiment.getSpectrum(first))
+
+
+@needs_raw_file
+def test_activation_values_have_the_right_meaning(tmp_path):
+    """RawFileReader returns one number per reaction without a unit: the NCE (percent) for HCD/CID, but the
+    reaction time (ms) for ETD. Neither may be reported as a collision energy in eV, also not after mzML."""
+    exp = pyopenms.MSExperiment()
+    pyopenms.FileHandler().loadExperiment(RAW_FILE, exp)
+    out = str(tmp_path / "energies.mzML")
+    pyopenms.MzMLFile().store(out, exp)
+    reloaded = pyopenms.MSExperiment()
+    pyopenms.MzMLFile().load(out, reloaded)
+
+    for run in (exp, reloaded):
+        seen = set()
+        for s in run:
+            if s.getMSLevel() < 2:
+                continue
+            # e.g. "FTMS + p NSI sa Full ms2 ...@etd53.99@hcd30.00 [...]"
+            values = re.findall(r"@([a-z]+)([\d.]+)", s.getMetaValue("filter string"))
+            p = s.getPrecursors()[0]
+            assert not p.metaValueExists("collision energy")
+            assert not p.metaValueExists("supplemental collision energy")
+            for i, (activation, value) in enumerate(values):
+                name = "ETD reaction time" if activation == "etd" else "normalized collision energy"
+                key = name if i == 0 else "supplemental " + name
+                assert p.metaValueExists(key), (s.getNativeID(), key)
+                assert abs(float(p.getMetaValue(key)) - float(value)) < 0.01
+            seen.add(tuple(a for a, _ in values))
+        assert seen == {("hcd",), ("etd",), ("etd", "hcd"), ("etd", "cid")}

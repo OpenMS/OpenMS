@@ -34,6 +34,7 @@
 #include <memory>
 #include <set>
 #include <numeric>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -327,21 +328,37 @@ namespace OpenMS
     //
     // Native IDs are unique within a run, not across runs -- scan numbering restarts
     // per file -- so a PeakMap spanning several runs can hold the same ID twice. Where
-    // two such spectra disagree on the collision energy there is no way to tell which
-    // run a PSM's reference meant, so the entry is dropped rather than resolved
-    // arbitrarily; those runs then fall back to the median over everything observed.
-    std::map<std::string, double> collision_energies;
+    // two such spectra disagree on the collision energy, or only one of them has one
+    // (e.g. HCD in one run and ETD in the other), there is no way to tell which run a
+    // PSM's reference meant, so the entry is dropped rather than resolved arbitrarily;
+    // those runs then fall back to the median over everything observed.
+    std::map<std::string, std::optional<double>> recorded;
     std::set<std::string> ambiguous_ids;
     for (const MSSpectrum& sp : spectra)
     {
       if (sp.getMSLevel() != 2 || sp.getPrecursors().empty()) { continue; }
       const Precursor& prec = sp.getPrecursors()[0];
-      if (!prec.metaValueExists("collision energy")) { continue; }
-      const double ce = static_cast<double>(prec.getMetaValue("collision energy"));
-      const auto [it, inserted] = collision_energies.emplace(sp.getNativeID(), ce);
-      if (!inserted && std::abs(it->second - ce) > 1e-6) { ambiguous_ids.insert(sp.getNativeID()); }
+      // Prefer an energy that is recorded as NCE. Converters such as ThermoRawFileParser and msconvert
+      // write the NCE of Thermo instruments as "collision energy" (in eV), so take that otherwise.
+      const char* energy = prec.metaValueExists("normalized collision energy") ? "normalized collision energy" : "collision energy";
+      std::optional<double> ce;
+      if (prec.metaValueExists(energy))
+      {
+        // Values that cannot be an energy (0, NaN, or huge ones that the NCE grid could not step through) count as none.
+        const double value = static_cast<double>(prec.getMetaValue(energy));
+        if (value > 0.0 && value < 1000.0) { ce = value; }
+      }
+      const auto [it, inserted] = recorded.emplace(sp.getNativeID(), ce);
+      if (!inserted && (it->second.has_value() != ce.has_value() || (ce && std::abs(*it->second - *ce) > 1e-6)))
+      {
+        ambiguous_ids.insert(sp.getNativeID());
+      }
     }
-    for (const std::string& id : ambiguous_ids) { collision_energies.erase(id); }
+    std::map<std::string, double> collision_energies;
+    for (const auto& [id, ce] : recorded)
+    {
+      if (ce && ambiguous_ids.count(id) == 0) { collision_energies.emplace(id, *ce); }
+    }
     if (!ambiguous_ids.empty())
     {
       OPENMS_LOG_WARN << "[PeptDeepRescoring] " << ambiguous_ids.size()

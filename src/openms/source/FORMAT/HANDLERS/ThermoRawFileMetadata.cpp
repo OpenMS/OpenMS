@@ -125,6 +125,21 @@ bool ThermoRawFileMetadata::isSRM(const std::string& filter)
   return false;
 }
 
+ThermoActivationValue ThermoRawFileMetadata::activationValue(const ThermoReaction& reaction, const std::string& analyzer)
+{
+  constexpr int millisecond = 28, percent = 187, electronvolt = 266; // UO numbers
+  const std::string& type = reaction.activation;
+  if (type == "HigherEnergyCollisionalDissociation" || type == "CollisionInducedDissociation" || type == "PQD")
+  {
+    if (analyzer == "MassAnalyzerTQMS" || analyzer == "MassAnalyzerSQMS") { return {"collision energy", electronvolt}; }
+    return {"normalized collision energy", percent};
+  }
+  if (type == "ElectronTransferDissociation" || type == "NegativeElectronTransferDissociation") { return {"ETD reaction time", millisecond}; }
+  if (type == "UltraVioletPhotoDissociation") { return {"UVPD activation time", millisecond}; }
+  if (type == "ProtonTransferReaction" || type == "NegativeProtonTransferReaction") { return {"PTR reaction time", millisecond}; }
+  return {"Thermo activation value", -1};
+}
+
 double ThermoRawFileMetadata::selectedIon(double target, std::optional<double> mono, double width)
 {
   if (! mono || *mono <= 1e-8) { return target; }

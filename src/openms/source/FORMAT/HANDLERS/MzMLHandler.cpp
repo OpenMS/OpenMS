@@ -2005,10 +2005,10 @@ namespace OpenMS::Internal
           {
             spec_.getPrecursors().back().setActivationEnergy(StringUtils::toDouble(value));
           }
-          else if (ms_accession == 1000138) //percent collision energy
+          else if (ms_accession == 1000138) //normalized collision energy (percent)
           {
             //No member => meta data
-            spec_.getPrecursors().back().setMetaValue("percent collision energy", termValue);
+            spec_.getPrecursors().back().setMetaValue("normalized collision energy", termValue);
           }
           else if (ms_accession == 1000869) //collision gas pressure
           {
@@ -2145,10 +2145,10 @@ namespace OpenMS::Internal
           {
             chromatogram_.getPrecursor().setActivationEnergy(StringUtils::toDouble(value));
           }
-          else if (ms_accession == 1000138) //percent collision energy
+          else if (ms_accession == 1000138) //normalized collision energy (percent)
           {
             //No member => meta data
-            chromatogram_.getPrecursor().setMetaValue("percent collision energy", termValue);
+            chromatogram_.getPrecursor().setMetaValue("normalized collision energy", termValue);
           }
           else if (ms_accession == 1000869) //collision gas pressure
           {
