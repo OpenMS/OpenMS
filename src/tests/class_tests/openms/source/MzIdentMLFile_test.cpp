@@ -20,6 +20,7 @@
 #include <OpenMS/CONCEPT/Constants.h>
 
 #include <OpenMS/FORMAT/HANDLERS/MzIdentMLSAXHandler.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <set>
 #include <regex>
@@ -871,7 +872,7 @@ START_SECTION(([EXTRA] unknown modification whose monoisotopicMassDelta is not a
 {
   // the schema allows NaN and INF (xsd:double), but there is no such modification: as for an unreadable mass, the
   // sequence is taken from the name of the peptide
-  std::ifstream orig_in(OPENMS_GET_TEST_DATA_PATH("MzIdentMLFile_empty_peptide_sequence.mzid"));
+  std::ifstream orig_in(to_path(OPENMS_GET_TEST_DATA_PATH("MzIdentMLFile_empty_peptide_sequence.mzid")));
   std::stringstream orig_buf;
   orig_buf << orig_in.rdbuf();
   const std::string from = "<PeptideSequence>PEPTIDERR</PeptideSequence>";
@@ -887,7 +888,7 @@ START_SECTION(([EXTRA] unknown modification whose monoisotopicMassDelta is not a
     content.replace(name, 9, "<Peptide name=\"PEPT[+123.456]IDERR\" ");
     std::string tmp_filename;
     NEW_TMP_FILE(tmp_filename);
-    std::ofstream(tmp_filename) << content;
+    std::ofstream(to_path(tmp_filename)) << content;
 
     std::vector<ProteinIdentification> protein_ids;
     PeptideIdentificationList peptide_ids;
