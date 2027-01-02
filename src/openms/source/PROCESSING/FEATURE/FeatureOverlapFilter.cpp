@@ -16,6 +16,7 @@
 
 #include <cmath>
 #include <algorithm>
+#include <limits>
 #include <tuple>
 
 namespace OpenMS
@@ -193,10 +194,14 @@ namespace OpenMS
       getBox = [](const Feature* f)
       {
         // the bounding box of an empty hull is inverted (min > max) and would overlap with all other features:
-        // use the position of the feature instead
+        // use the position of the feature instead (boxes of size zero do not even overlap with themselves,
+        // so the box has the smallest possible size)
         if (f->getConvexHull().getHullPoints().empty())
         {
-          return quadtree::Box<float>(f->getMZ(), f->getRT(), 0, 0);
+          const float mz = f->getMZ();
+          const float rt = f->getRT();
+          constexpr float inf = std::numeric_limits<float>::infinity();
+          return quadtree::Box<float>(mz, rt, std::nextafter(mz, inf) - mz, std::nextafter(rt, inf) - rt);
         }
         const auto& bb = f->getConvexHull().getBoundingBox();
         return quadtree::Box<float>(bb.minY(), bb.minX(), bb.maxY()-bb.minY(), bb.maxX()-bb.minX());

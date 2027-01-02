@@ -262,6 +262,11 @@ START_SECTION((Filter FeatureMap, features without convex hulls))
       // ... but with a feature whose convex hull contains their position
       fmap.push_back(with_hull);
       TEST_TRUE(filterQualities(fmap, trace_level) == (std::vector<double>{4, 3, 1}))
+      // ... and with each other at the same position
+      fmap.pop_back();
+      fmap.push_back(fmap[0]);
+      fmap.back().setOverallQuality(5);
+      TEST_TRUE(filterQualities(fmap, trace_level) == (std::vector<double>{5, 2, 1}))
     }
   }
 }
