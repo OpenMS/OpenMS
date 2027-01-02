@@ -78,6 +78,11 @@ START_SECTION(void load(const std::string &filename, std::vector< PeptideIdentif
   TEST_STRING_EQUAL(FileTypes::typeToName(exp.getLoadedFileType()),"msp");
 
 
+  // precursor m/z, compare with "Parent=" in the comment
+  TEST_REAL_SIMILAR(exp[0].getPrecursors()[0].getMZ(), 928.959)
+  TEST_REAL_SIMILAR(exp[5].getPrecursors()[0].getMZ(), 650.820)
+  TEST_REAL_SIMILAR(exp[6].getPrecursors()[0].getMZ(), 983.827) // charge 3
+
 	TEST_STRING_EQUAL(exp[0].getNativeID(), "index=0")
 	TEST_STRING_EQUAL(exp[1].getNativeID(), "index=1")
 	TEST_STRING_EQUAL(exp[2].getNativeID(), "index=2")
@@ -178,6 +183,13 @@ START_SECTION(void store(const std::string& filename, const AnnotatedMSRun& anno
 	TEST_EQUAL(ids[2].getHits().begin()->getCharge(), 2)
 	TEST_EQUAL(ids[3].getHits().begin()->getCharge(), 2)
 	TEST_EQUAL(ids[4].getHits().begin()->getCharge(), 3)
+
+  // store() writes the precursor m/z of the peptide
+  for (Size i = 0; i < exp.size(); ++i)
+  {
+    const PeptideHit& hit = ids[i].getHits()[0];
+    TEST_REAL_SIMILAR(exp[i].getPrecursors()[0].getMZ(), hit.getSequence().getMZ(hit.getCharge()))
+  }
 	
 END_SECTION
 

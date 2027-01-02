@@ -168,7 +168,8 @@ namespace OpenMS
         {
           UInt charge = ids.back().getHits().begin()->getCharge();
           spec.getPrecursors().resize(1);
-          spec.getPrecursors()[0].setMZ((StringUtils::toDouble(split[1]) + (double)charge * Constants::PROTON_MASS_U) / (double)charge);
+          // "MW:" is the m/z times the charge (NIST, SpectraST), so it already contains the protons
+          spec.getPrecursors()[0].setMZ(StringUtils::toDouble(split[1]) / (double)charge);
         }
       }
       else if (StringUtils::hasPrefix(line, "Comment:"))
@@ -415,7 +416,8 @@ namespace OpenMS
           }
         }
         out << "Name: " << peptide << "/" << hit.getCharge() << "\n";
-        out << "MW: " << hit.getSequence().getMonoWeight() << "\n";
+        // m/z times charge, as in the libraries of NIST and SpectraST
+        out << "MW: " << StringUtils::toStr(hit.getSequence().getMonoWeight(Residue::Full, hit.getCharge())) << "\n";
         out << "Comment:";
 
         // modifications
