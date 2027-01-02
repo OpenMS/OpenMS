@@ -97,6 +97,10 @@ protected:
           if (ConsensusFeature::QualityLess()(b, a)) { return false; }
           return false;
         });
+
+      // Every consensus feature of the output must have a valid id that is
+      // unique in the map, regardless of which subclass created it.
+      out.resolveUniqueIdConflicts();
     }
 private:
     ///Copy constructor is not implemented -> private

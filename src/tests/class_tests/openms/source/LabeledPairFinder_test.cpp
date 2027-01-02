@@ -15,6 +15,7 @@
 
 #include <OpenMS/KERNEL/ConversionHelper.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
+#include <OpenMS/KERNEL/FeatureUniqueIds.h>
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/FORMAT/FeatureXMLFile.h>
 
@@ -117,6 +118,7 @@ START_SECTION((virtual void run(const std::vector<ConsensusMap>& input_maps, Con
 
 	TEST_EQUAL(output.size(),1);
 	ABORT_IF(output.size()!=1)
+	FeatureUniqueIds::check(output);
 	TEST_REAL_SIMILAR(output[0].begin()->getMZ(),1.0f);
 	TEST_REAL_SIMILAR(output[0].begin()->getRT(),1.0f);
 	TEST_REAL_SIMILAR(output[0].rbegin()->getMZ(),5.0f);

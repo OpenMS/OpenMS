@@ -228,6 +228,9 @@ namespace OpenMS
     // canonical ordering for checking the results, and the ids have no real meaning anyway
     result_map.sortByMZ();
 
+    // assign valid unique ids to merged features and singletons without one
+    result_map.resolveUniqueIdConflicts();
+
     // protein IDs and unassigned peptide IDs are added to the result by the
     // FeatureGroupingAlgorithm!
   }

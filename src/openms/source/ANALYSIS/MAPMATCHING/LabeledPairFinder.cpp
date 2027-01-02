@@ -304,6 +304,9 @@ namespace OpenMS
 
     // Very useful for checking the results, and the ids have no real meaning anyway
     result_map.sortByMZ();
+
+    // keep the ids valid and unique even if a caller passed a map with existing features
+    result_map.resolveUniqueIdConflicts();
   }
 
 }

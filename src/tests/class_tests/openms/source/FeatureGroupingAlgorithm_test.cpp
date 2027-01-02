@@ -16,6 +16,7 @@
 #include <OpenMS/ANALYSIS/MAPMATCHING/FeatureGroupingAlgorithmLabeled.h>
 #include <OpenMS/ANALYSIS/MAPMATCHING/FeatureGroupingAlgorithmUnlabeled.h>
 #include <OpenMS/ANALYSIS/MAPMATCHING/FeatureGroupingAlgorithmKD.h>
+#include <OpenMS/KERNEL/FeatureUniqueIds.h>
 
 using namespace OpenMS;
 using namespace std;
@@ -30,6 +31,16 @@ namespace OpenMS
 			{
 			  map.getColumnHeaders()[0].filename = "bla";
 				map.getColumnHeaders()[0].size = 5;
+			}
+	};
+
+	class FGAPostprocess
+	 : public FeatureGroupingAlgorithm
+	{
+		public:
+			void group(const vector< FeatureMap >& maps, ConsensusMap& map) override
+			{
+				postprocess_(maps, map);
 			}
 	};
 }
@@ -115,6 +126,31 @@ START_SECTION((void transferSubelements(const vector<ConsensusMap>& maps, Consen
 END_SECTION
 
 
+
+START_SECTION(([EXTRA] postprocess_ assigns valid unique ids to consensus features))
+{
+	// algorithms create consensus features without ids; postprocess_ must give
+	// them valid ids that are unique in the output map
+	vector<FeatureMap> maps(1);
+	ConsensusMap out;
+	out.push_back(ConsensusFeature());
+	ConsensusFeature duplicate;
+	duplicate.setUniqueId(42);
+	out.push_back(duplicate);
+	out.push_back(duplicate);
+
+	FGAPostprocess fga;
+	fga.group(maps, out);
+	TEST_EQUAL(out.size(), 3)
+	FeatureUniqueIds::check(out);
+	Size kept_id = 0;
+	for (const ConsensusFeature& cf : out)
+	{
+		kept_id += (cf.getUniqueId() == 42);
+	}
+	TEST_EQUAL(kept_id, 1)
+}
+END_SECTION
 
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////

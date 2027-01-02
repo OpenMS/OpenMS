@@ -1529,6 +1529,51 @@ class TestConsensusMapColumnSelection:
             assert list(df['rt']) == expected_rt
             assert list(df.index) == [0] * len(expected_rt)
 
+    def test_to_df_labeled_feature_without_handles(self):
+        """A labelled feature without handles keeps one metadata row with missing intensities."""
+        import pandas as pd
+
+        cmap = pyopenms.ConsensusMap()
+        cmap.setExperimentType('labeled_MS2')
+        headers = {}
+        channels = [('f0.mzML', 'tmt126'), ('f0.mzML', 'tmt127'),
+                    ('f1.mzML', 'tmt126'), ('f1.mzML', 'tmt127')]
+        for i, (filename, label) in enumerate(channels):
+            header = pyopenms.ColumnHeader()
+            header.filename = filename
+            header.label = label
+            headers[i] = header
+        cmap.setColumnHeaders(headers)
+        # The feature without handles sits between two normal features so the
+        # rows after it must stay aligned with their features.
+        for n, (handle_count, unique_id) in enumerate([(4, 1), (0, 2), (4, 3)]):
+            cf = pyopenms.ConsensusFeature()
+            cf.setUniqueId(unique_id)
+            cf.setRT(100.0 + n)
+            cf.setMZ(500.0 + n)
+            for i in range(handle_count):
+                fh = pyopenms.FeatureHandle()
+                fh.setMapIndex(i)
+                fh.setIntensity(10.0 * (i + 1) + n)
+                cf.insert(fh)
+            cmap.push_back(cf)
+
+        df = cmap.to_df()
+        assert list(df.index) == [1, 1, 2, 3, 3]
+        assert list(df['rt']) == [100.0, 100.0, 101.0, 102.0, 102.0]
+        assert list(df['mz']) == [500.0, 500.0, 501.0, 502.0, 502.0]
+        assert list(df['tmt126'].iloc[[0, 1, 3, 4]]) == [10.0, 30.0, 12.0, 32.0]
+        assert list(df['tmt127'].iloc[[0, 1, 3, 4]]) == [20.0, 40.0, 22.0, 42.0]
+        assert list(df['file'].iloc[[0, 1, 3, 4]]) == ['f0.mzML', 'f1.mzML', 'f0.mzML', 'f1.mzML']
+        assert pd.isna(df['tmt126'].iloc[2])
+        assert pd.isna(df['tmt127'].iloc[2])
+        assert pd.isna(df['file'].iloc[2])
+
+        selected = cmap.to_df(columns=['rt', 'tmt126'])
+        assert list(selected.index) == [1, 1, 2, 3, 3]
+        assert list(selected['rt']) == [100.0, 100.0, 101.0, 102.0, 102.0]
+        assert pd.isna(selected['tmt126'].iloc[2])
+
     def test_to_df_overlapping_column_names(self):
         """to_df() keeps both columns when a channel label matches a metadata name."""
         cmap = self._labeled_consensus_map()

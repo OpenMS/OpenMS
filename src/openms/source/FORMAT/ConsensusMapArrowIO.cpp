@@ -488,6 +488,9 @@ bool ConsensusMapArrowIO::importFeaturesFromArrow(
     cmap.push_back(std::move(cf));
   }
 
+  // stored files may contain invalid or duplicate consensus feature ids
+  cmap.resolveUniqueIdConflicts();
+
   return true;
 }
 

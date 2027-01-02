@@ -18,6 +18,7 @@
 
 #include <OpenMS/KERNEL/Feature.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
+#include <OpenMS/KERNEL/FeatureUniqueIds.h>
 #include <OpenMS/METADATA/PeptideHit.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 
@@ -100,6 +101,7 @@ START_SECTION((void run(const std::vector<FeatureMap >& input_maps, ConsensusMap
 	finder.run(input, result);
 	TEST_EQUAL(result.size(), 3);
 	ABORT_IF(result.size() != 3);
+	FeatureUniqueIds::check(result);
 
   ConsensusFeature::HandleSetType group1 = result[0].getFeatures();
   ConsensusFeature::HandleSetType group2 = result[1].getFeatures();

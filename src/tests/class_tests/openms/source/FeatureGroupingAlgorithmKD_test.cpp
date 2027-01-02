@@ -13,6 +13,7 @@
 #include <OpenMS/CONCEPT/Constants.h>
 #include <OpenMS/KERNEL/ConsensusMap.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
+#include <OpenMS/KERNEL/FeatureUniqueIds.h>
 
 #include <algorithm>
 #include <cmath>
@@ -120,6 +121,7 @@ START_SECTION((group() ranks link partners by their warped RTs))
 
   ConsensusMap out;
   algo.group(maps, out);
+  FeatureUniqueIds::check(out);
 
   Size n_true = 0;
   Size n_decoy_linked = 0;

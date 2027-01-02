@@ -7,26 +7,50 @@ from . import addon, register_element_views, string_dtype
 def _concat_metadata_and_intensities(cmap):
     """Concatenate metadata and intensities, matching features by position.
 
-    Unique ids cannot be used as the join key: they repeat when setUniqueIds()
-    was not called, for example after FeatureGroupingAlgorithmQT.group().
-    Positional concatenation also keeps overlapping column names.
+    Feature ids cannot be used as the join key: they repeat in the long-format
+    intensity table (one row per feature and file) and can repeat across
+    features when setUniqueIds() was not called, for example after
+    FeatureGroupingAlgorithmQT.group(). Positional concatenation also keeps
+    overlapping column names. A labelled feature without handles has no
+    intensity rows; it keeps one metadata row with missing intensities.
     """
     import pandas as pd
 
     metadata = cmap.get_metadata_df()
+    n_features = len(metadata)
     if cmap.getExperimentType() == "label-free":
-        rows_per_feature = [1] * len(metadata)
+        rows_per_feature = np.ones(n_features, dtype=np.int64)
     else:
         filemeta = cmap.getColumnHeaders()
-        rows_per_feature = [
+        rows_per_feature = np.fromiter((
             len({filemeta[fh.getMapIndex()].filename for fh in f.getFeatureList()})
             for f in cmap.iter_consensus_feature_views()
-        ]
-    intensities = cmap.get_intensity_df()
-    intensities = intensities.set_axis(
-        np.repeat(np.arange(len(metadata)), rows_per_feature), axis=0
+        ), dtype=np.int64, count=n_features)
+
+    repeats = np.maximum(rows_per_feature, 1)
+    metadata_rows = (
+        metadata.reset_index()
+        .iloc[np.repeat(np.arange(n_features), repeats)]
+        .reset_index(drop=True)
     )
-    combined = pd.concat([metadata.reset_index(), intensities], axis=1)
+    intensities = cmap.get_intensity_df().reset_index(drop=True)
+    if rows_per_feature.any():
+        out_starts = np.cumsum(repeats) - repeats
+        nonempty = rows_per_feature > 0
+        # Position each feature's intensity rows in the expanded output,
+        # leaving a gap for every feature without handles.
+        row_positions = np.concatenate([
+            np.arange(start, start + count)
+            for start, count in zip(out_starts[nonempty], rows_per_feature[nonempty])
+        ])
+        intensities = intensities.set_axis(row_positions, axis=0).reindex(
+            range(len(metadata_rows))
+        )
+    elif n_features:
+        intensities = pd.DataFrame(
+            np.nan, index=range(len(metadata_rows)), columns=intensities.columns
+        )
+    combined = pd.concat([metadata_rows, intensities], axis=1)
     return combined.set_index('id')
 
 

@@ -300,6 +300,7 @@ protected:
       FileHandler().storeFeatures(feature_out, all_features, {FileTypes::FEATUREXML});
     }
     writeDebug_("Writing output", 1);
+    results_map.resolveUniqueIdConflicts();
     FileHandler().storeConsensusFeatures(out, results_map, {FileTypes::CONSENSUSXML});
 
     return EXECUTION_OK;

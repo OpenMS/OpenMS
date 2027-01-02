@@ -465,6 +465,9 @@ struct QTClusterFinder::Grid : HashGrid<OpenMS::GridFeature*>
     }
 
     if (do_progress) logger.endProgress();
+
+    // assign valid unique ids to the newly created consensus features
+    result_map.resolveUniqueIdConflicts();
   }
 
   bool QTClusterFinder::makeConsensusFeature_(Heap& cluster_heads,

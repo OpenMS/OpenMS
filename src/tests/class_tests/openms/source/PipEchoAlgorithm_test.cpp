@@ -17,6 +17,7 @@
 #include <OpenMS/KERNEL/ConsensusMap.h>
 #include <OpenMS/KERNEL/Feature.h>
 #include <OpenMS/KERNEL/FeatureMap.h>
+#include <OpenMS/KERNEL/FeatureUniqueIds.h>
 #include <OpenMS/METADATA/PeptideHit.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 
@@ -140,6 +141,7 @@ START_SECTION((virtual void group(const std::vector<FeatureMap>& features, Conse
 
   ConsensusMap consensus;
   algo.group(maps, consensus);
+  FeatureUniqueIds::check(consensus);
 
   // Every identified donor peptide yields at least one consensus feature, so
   // the output is never empty.

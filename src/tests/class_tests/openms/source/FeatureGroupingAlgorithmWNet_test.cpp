@@ -10,6 +10,7 @@
 #include <OpenMS/test_config.h>
 
 #include <OpenMS/ANALYSIS/MAPMATCHING/FeatureGroupingAlgorithmWNet.h>
+#include <OpenMS/KERNEL/FeatureUniqueIds.h>
 
 using namespace OpenMS;
 using namespace std;
@@ -97,6 +98,7 @@ START_SECTION((virtual void group(const std::vector<FeatureMap>& maps, Consensus
 
   ConsensusMap result;
   algo.group(maps, result);
+  FeatureUniqueIds::check(result);
 
   // We should get 4 consensus features: 2 matched pairs + 2 singletons
   // (mz=700/rt=300 from map0 and mz=900/rt=900 from map1 are unmatched)
@@ -122,6 +124,7 @@ START_SECTION((virtual void group(const std::vector<FeatureMap>& maps, Consensus
 
     ConsensusMap result_ppm;
     algo_ppm.group(maps, result_ppm);
+    FeatureUniqueIds::check(result_ppm);
 
     TEST_EQUAL(result_ppm.size(), 4)
 
@@ -220,6 +223,7 @@ START_SECTION((virtual void group(const std::vector<ConsensusMap>& maps, Consens
 
   ConsensusMap result;
   algo.group(maps, result);
+  FeatureUniqueIds::check(result);
 
   // cf1/cf3 should match (Δmz=0.1 Da within 0.3 Da, Δrt=1 s within 100 s)
   // cf2 and cf4 should remain as singletons

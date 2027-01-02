@@ -21,6 +21,7 @@
 #include <OpenMS/KERNEL/ConsensusMap.h>
 #include <OpenMS/KERNEL/ConsensusFeature.h>
 #include <OpenMS/KERNEL/FeatureHandle.h>
+#include <OpenMS/KERNEL/FeatureUniqueIds.h>
 #include <OpenMS/CHEMISTRY/AASequence.h>
 #include <OpenMS/CHEMISTRY/EmpiricalFormula.h>
 #include <OpenMS/CHEMISTRY/ModificationsDB.h>
@@ -1246,6 +1247,38 @@ START_SECTION([EXTRA] importFromParquet - column header JSON with unexpected val
   TEST_EQUAL(headers.at(1).label, "L1")
   TEST_EQUAL(headers.at(1).size, 0)      // "size":-3 skipped
   TEST_EQUAL(headers.at(1).unique_id, 0) // "unique_id":-1 skipped
+}
+END_SECTION
+
+START_SECTION(([EXTRA] importFeaturesFromArrow assigns unique ids to invalid or duplicate stored ids))
+{
+  ConsensusMap cmap_in;
+  const UInt64 ids[] = {0, 0, 7, 7};
+  for (const UInt64 id : ids)
+  {
+    ConsensusFeature cf;
+    cf.setRT(100.0);
+    cf.setMZ(500.0);
+    cf.setIntensity(1000.0f);
+    cf.setCharge(1);
+    cf.setQuality(0.5f);
+    cf.setUniqueId(id);
+    cmap_in.push_back(cf);
+  }
+
+  auto table = ConsensusMapArrowIO::exportFeaturesToArrow(cmap_in);
+  TEST_NOT_EQUAL(table, nullptr)
+
+  ConsensusMap cmap_out;
+  TEST_EQUAL(ConsensusMapArrowIO::importFeaturesFromArrow(table, cmap_out), true)
+  TEST_EQUAL(cmap_out.size(), 4)
+  FeatureUniqueIds::check(cmap_out);
+  Size kept_id = 0;
+  for (const ConsensusFeature& cf : cmap_out)
+  {
+    kept_id += (cf.getUniqueId() == 7);
+  }
+  TEST_EQUAL(kept_id, 1)
 }
 END_SECTION
 

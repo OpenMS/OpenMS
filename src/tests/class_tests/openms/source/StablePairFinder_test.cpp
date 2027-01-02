@@ -11,6 +11,7 @@
 #include <OpenMS/KERNEL/StandardTypes.h>
 #include <OpenMS/KERNEL/ConsensusMap.h>
 #include <OpenMS/KERNEL/Feature.h>
+#include <OpenMS/KERNEL/FeatureUniqueIds.h>
 
 ///////////////////////////
 #include <OpenMS/ANALYSIS/MAPMATCHING/StablePairFinder.h>
@@ -94,6 +95,7 @@ START_SECTION((void run(const std::vector<ConsensusMap>& input_maps, ConsensusMa
 	spf.run(input,result);
 	TEST_EQUAL(result.size(),3);
 	ABORT_IF(result.size()!=3);
+	FeatureUniqueIds::check(result);
 
   ConsensusFeature::HandleSetType group1 = result[0].getFeatures();
   ConsensusFeature::HandleSetType group2 = result[1].getFeatures();
@@ -191,6 +193,7 @@ START_SECTION(([EXTRA] void run(const std::vector<ConsensusMap>& input_maps, Con
 	TEST_EQUAL(result.size(), 1);
 	TEST_EQUAL(result[0].size(), 1);
 	TEST_EQUAL(result[0].getQuality(), 0.0);
+	FeatureUniqueIds::check(result);
 
 	// intermediate cases:
 	// basis: feat1 < feat2 < feat3
