@@ -1,14 +1,11 @@
 """
-Test suite for FLASHDeconv Python bindings.
+Test suite for the Python bindings of the spectral deconvolution classes.
 
 Tests cover:
-- FLASHHelperClasses (LogMzPeak, PrecalculatedAveragine, MassFeature, IsobaricQuantities)
+- FLASHHelperClasses (LogMzPeak, PrecalculatedAveragine, IsobaricQuantities)
 - PeakGroup
 - DeconvolvedSpectrum
 - SpectralDeconvolution
-- FLASHDeconvAlgorithm
-- FLASHDeconvSpectrumFile
-- FLASHDeconvFeatureFile
 """
 
 import unittest
@@ -310,91 +307,6 @@ class TestPrecalculatedAveragine(unittest.TestCase):
 
         self.assertGreater(iso_peptide.size(), 0)
         self.assertGreater(iso_rna.size(), 0)
-
-
-class TestMassFeature(unittest.TestCase):
-    """Test MassFeature (MassFeature_FDHS) struct."""
-
-    def test_default_constructor(self):
-        """Test default constructor."""
-        mf = pyopenms.MassFeature_FDHS()
-        self.assertIsNotNone(mf)
-
-    def test_member_variables(self):
-        """Test that all member variables can be accessed and modified."""
-        mf = pyopenms.MassFeature_FDHS()
-
-        # Set all member variables
-        mf.index = 42
-        mf.iso_offset = 1
-        mf.scan_number = 100
-        mf.min_scan_number = 90
-        mf.max_scan_number = 110
-        mf.rep_charge = 5
-        mf.avg_mass = 15000.0
-        mf.min_charge = 3
-        mf.max_charge = 10
-        mf.charge_count = 8
-        mf.isotope_score = 0.95
-        mf.qscore = 0.88
-        mf.rep_mz = 1500.5
-        mf.is_decoy = False
-        mf.ms_level = 1
-
-        # Verify all values
-        self.assertEqual(mf.index, 42)
-        self.assertEqual(mf.iso_offset, 1)
-        self.assertEqual(mf.scan_number, 100)
-        self.assertEqual(mf.min_scan_number, 90)
-        self.assertEqual(mf.max_scan_number, 110)
-        self.assertEqual(mf.rep_charge, 5)
-        self.assertAlmostEqual(mf.avg_mass, 15000.0, places=2)
-        self.assertEqual(mf.min_charge, 3)
-        self.assertEqual(mf.max_charge, 10)
-        self.assertEqual(mf.charge_count, 8)
-        self.assertAlmostEqual(mf.isotope_score, 0.95, places=4)
-        self.assertAlmostEqual(mf.qscore, 0.88, places=4)
-        self.assertAlmostEqual(mf.rep_mz, 1500.5, places=2)
-        self.assertFalse(mf.is_decoy)
-        self.assertEqual(mf.ms_level, 1)
-
-    def test_intensity_vectors(self):
-        """Test per_charge_intensity and per_isotope_intensity vectors."""
-        mf = pyopenms.MassFeature_FDHS()
-
-        mf.per_charge_intensity = [100.0, 200.0, 300.0]
-        mf.per_isotope_intensity = [50.0, 100.0, 75.0, 25.0]
-
-        self.assertEqual(len(mf.per_charge_intensity), 3)
-        self.assertEqual(len(mf.per_isotope_intensity), 4)
-        self.assertAlmostEqual(mf.per_charge_intensity[1], 200.0, places=1)
-        self.assertAlmostEqual(mf.per_isotope_intensity[2], 75.0, places=1)
-
-    def test_comparison_operators(self):
-        """Test comparison operators."""
-        mf1 = pyopenms.MassFeature_FDHS()
-        mf2 = pyopenms.MassFeature_FDHS()
-
-        mf1.avg_mass = 1000.0
-        mf2.avg_mass = 2000.0
-
-        self.assertTrue(mf1 < mf2)
-        self.assertFalse(mf2 < mf1)
-        self.assertTrue(mf2 > mf1)
-        self.assertFalse(mf1 > mf2)
-
-    def test_equality_operator(self):
-        """Test equality operator."""
-        mf1 = pyopenms.MassFeature_FDHS()
-        mf2 = pyopenms.MassFeature_FDHS()
-
-        mf1.avg_mass = 1000.0
-        mf2.avg_mass = 1000.0
-
-        self.assertTrue(mf1 == mf2)
-
-        mf2.avg_mass = 2000.0
-        self.assertFalse(mf1 == mf2)
 
 
 class TestIsobaricQuantities(unittest.TestCase):
@@ -1067,93 +979,6 @@ class TestSpectralDeconvolution(unittest.TestCase):
         ds = pyopenms.DeconvolvedSpectrum(1)
 
         sd.setTargetDecoyType(pyopenms.PeakGroup.TargetDecoyType.target, ds)
-
-
-class TestFLASHDeconvAlgorithm(unittest.TestCase):
-    """Test FLASHDeconvAlgorithm class."""
-
-    def test_default_constructor(self):
-        """Test default constructor."""
-        algo = pyopenms.FLASHDeconvAlgorithm()
-        self.assertIsNotNone(algo)
-
-    def test_copy_constructor(self):
-        """Test copy constructor."""
-        algo1 = pyopenms.FLASHDeconvAlgorithm()
-        algo2 = pyopenms.FLASHDeconvAlgorithm(algo1)
-        self.assertEqual(algo2.getParameters(), algo1.getParameters())
-
-    def test_default_param_handler_interface(self):
-        """Test DefaultParamHandler interface."""
-        algo = pyopenms.FLASHDeconvAlgorithm()
-
-        params = algo.getParameters()
-        self.assertIsNotNone(params)
-
-        defaults = algo.getDefaults()
-        self.assertIsNotNone(defaults)
-
-    def test_progress_logger_interface(self):
-        """Test ProgressLogger interface."""
-        algo = pyopenms.FLASHDeconvAlgorithm()
-
-        algo.setLogType(pyopenms.LogType.NONE)
-        self.assertEqual(algo.getLogType(), pyopenms.LogType.NONE)
-
-    def test_get_tolerances(self):
-        """Test getTolerances method."""
-        algo = pyopenms.FLASHDeconvAlgorithm()
-
-        params = pyopenms.Param()
-        params.setValue("SD:tol", [10.0, 5.0])
-        algo.setParameters(params)
-
-        tolerances = algo.getTolerances()
-        self.assertEqual(len(tolerances), 2)
-        self.assertAlmostEqual(tolerances[0], 10.0, places=2)
-        self.assertAlmostEqual(tolerances[1], 5.0, places=2)
-
-    def test_get_scan_number(self):
-        """Test static getScanNumber method."""
-        exp = pyopenms.MSExperiment()
-
-        # Add a spectrum with native ID
-        spec = pyopenms.MSSpectrum()
-        spec.setNativeID("scan=42")
-        exp.addSpectrum(spec)
-
-        scan_num = pyopenms.FLASHDeconvAlgorithm.getScanNumber(exp, 0)
-        self.assertIsInstance(scan_num, int)
-
-
-class TestFLASHDeconvSpectrumFile(unittest.TestCase):
-    """Test FLASHDeconvSpectrumFile class."""
-
-    def test_default_constructor(self):
-        """Test default constructor."""
-        sf = pyopenms.FLASHDeconvSpectrumFile()
-        self.assertIsNotNone(sf)
-
-    def test_copy_constructor(self):
-        """Test copy constructor."""
-        sf1 = pyopenms.FLASHDeconvSpectrumFile()
-        sf2 = pyopenms.FLASHDeconvSpectrumFile(sf1)
-        self.assertIsNotNone(sf2)
-
-
-class TestFLASHDeconvFeatureFile(unittest.TestCase):
-    """Test FLASHDeconvFeatureFile class."""
-
-    def test_default_constructor(self):
-        """Test default constructor."""
-        ff = pyopenms.FLASHDeconvFeatureFile()
-        self.assertIsNotNone(ff)
-
-    def test_copy_constructor(self):
-        """Test copy constructor."""
-        ff1 = pyopenms.FLASHDeconvFeatureFile()
-        ff2 = pyopenms.FLASHDeconvFeatureFile(ff1)
-        self.assertIsNotNone(ff2)
 
 
 class TestTargetDecoyTypeEnum(unittest.TestCase):

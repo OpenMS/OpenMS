@@ -51,7 +51,6 @@
     "libsvm",
     { "name": "libxml2", "version>=": "2.13.5" },
     "libzip",
-    "roaring",
     "zlib",
     "zstd"
   ],

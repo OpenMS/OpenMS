@@ -36,9 +36,6 @@ FASTAFile.h
 FeatureXMLFile.h
 FileHandler.h
 FileInfo.h
-FLASHDeconvFeatureFile.h
-FLASHDeconvSpectrumFile.h
-FLASHTnTFile.h
 GNPSMetaValueFile.h
 GNPSMGFFile.h
 GNPSQuantificationFile.h

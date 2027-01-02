@@ -457,7 +457,8 @@ jobs:
           mkpath: ${{ needs.build-and-test.outputs.has_version }}
 
   # The add-ons built against an installed OpenMS (OpenMS/OpenMS-TOPP-GUI: the GUI
-  # layer; OpenMS/OpenMS-MetaProSIP: the MetaProSIP tool) build their nightlies on top
+  # layer; OpenMS/OpenMS-MetaProSIP and
+  # OpenMS/OpenMS-TopDown: TOPP tools) build their nightlies on top
   # of the OpenMS nightly installers just uploaded. They are started from here instead
   # of on a schedule because update_nightly.yml runs no release on a day without a new
   # commit on develop (and a release can fail): a scheduled add-on build then waits for
@@ -479,6 +480,7 @@ jobs:
         repository:
           - OpenMS-TOPP-GUI
           - OpenMS-MetaProSIP
+          - OpenMS-TopDown
     steps:
       - name: Get a Token for ${{ matrix.repository }}
         uses: actions/create-github-app-token@v1
