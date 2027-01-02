@@ -2213,6 +2213,12 @@ add_test("TOPP_IDFileConverter_34_2" ${TOPP_BIN_PATH}/IDFileConverter -test -in 
 add_test("TOPP_IDFileConverter_34_out" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFileConverter_34_output2.tmp.idxml -in2 ${DATA_DIR_TOPP}/IDFileConverter_34_output.idXML)
 set_tests_properties("TOPP_IDFileConverter_34_2" PROPERTIES DEPENDS "TOPP_IDFileConverter_34_1")
 set_tests_properties("TOPP_IDFileConverter_34_out" PROPERTIES DEPENDS "TOPP_IDFileConverter_34_2")
+# add_ionmatch_annotation with unknown/ambiguous amino acid codes (X, B, Z) must be logged and
+# skipped instead of aborting (#11405); the identifications also deliberately share one spectrum (#11404)
+add_test("TOPP_IDFileConverter_35" ${TOPP_BIN_PATH}/IDFileConverter -test -in ${DATA_DIR_TOPP}/IDFileConverter_35_input.idXML -out ${TESTS_TEMP_DIR}/IDFileConverter_35_output.tmp.idXML -out_type idXML -mz_file ${DATA_DIR_TOPP}/IDMapper_4_input.mzML -add_ionmatch_annotation 0.3 -threads 2)
+set_tests_properties("TOPP_IDFileConverter_35" PROPERTIES PASS_REGULAR_EXPRESSION "Failed to annotate ion matches")
+add_test("TOPP_IDFileConverter_35_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFileConverter_35_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFileConverter_35_output.idXML )
+set_tests_properties("TOPP_IDFileConverter_35_out1" PROPERTIES DEPENDS "TOPP_IDFileConverter_35")
 
 #------------------------------------------------------------------------------
 # StaticModification tests

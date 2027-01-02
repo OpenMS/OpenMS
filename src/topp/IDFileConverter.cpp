@@ -179,13 +179,25 @@ private:
         {
           std::string ref = peptide_identifications[i].getSpectrumReference();
           Size index = lookup.findByNativeID(ref);
-          annot.addIonMatchStatistics(peptide_identifications[i], expmap[index], tg, sa);
+          // copy the spectrum: several peptide identifications may refer to the
+          // same spectrum, and addIonMatchStatistics mutates it, so passing the
+          // shared reference from expmap across OpenMP threads is a data race
+          MSSpectrum spec = expmap[index];
+          annot.addIonMatchStatistics(peptide_identifications[i], spec, tg, sa);
         }
         catch (Exception::ElementNotFound&)
         {
 #pragma omp critical (IDFileConverter_ERROR)
           {
             OPENMS_LOG_ERROR << "Error: Failed to look up spectrum - none with corresponding native ID found." << endl;
+            ret = false;
+          }
+        }
+        catch (Exception::BaseException& e)
+        {
+#pragma omp critical (IDFileConverter_ERROR)
+          {
+            OPENMS_LOG_ERROR << "Error: Failed to annotate ion matches for spectrum: " << e.what() << endl;
             ret = false;
           }
         }

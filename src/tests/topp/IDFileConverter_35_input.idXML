@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<IdXML version="1.4" xsi:noNamespaceSchemaLocation="http://open-ms.sourceforge.net/SCHEMAS/IdXML_1_4.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<SearchParameters id="SP_0" db="MSDB" db_version="1.0" taxonomy="" mass_type="monoisotopic" charges="+2, +3" enzyme="trypsin" missed_cleavages="0" precursor_peak_tolerance="0.05" peak_mass_tolerance="0.3" >
+	</SearchParameters>
+	<IdentificationRun date="2025-01-01T00:00:00" search_engine="OMSSA" search_engine_version="2.1.4" search_parameters_ref="SP_0" >
+		<ProteinIdentification score_type="expect" higher_score_better="false" significance_threshold="0" >
+			<ProteinHit id="PH_0" accession="PROT1" score="0" sequence="" >
+			</ProteinHit>
+		</ProteinIdentification>
+		<!-- all four identifications deliberately map to the same MS2 spectrum (scan=6089, RT=2521.4367)
+		     in IDMapper_4_input.mzML: several IDs may share one spectrum (#11404) -->
+		<!-- control hit with a regular sequence: gets ion match statistics annotated -->
+		<PeptideIdentification score_type="expect" higher_score_better="false" significance_threshold="0" MZ="500.0" RT="2521.4367" >
+			<PeptideHit score="0.01" sequence="SHMIAEVEK" charge="2" protein_refs="PH_0" >
+			</PeptideHit>
+		</PeptideIdentification>
+		<!-- hits with ambiguous/unknown one-letter codes (X, B, Z): must be logged and skipped, not abort (#11405) -->
+		<PeptideIdentification score_type="expect" higher_score_better="false" significance_threshold="0" MZ="500.0" RT="2521.4367" >
+			<PeptideHit score="0.01" sequence="SHXIAEVEK" charge="2" protein_refs="PH_0" >
+			</PeptideHit>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="expect" higher_score_better="false" significance_threshold="0" MZ="500.0" RT="2521.4367" >
+			<PeptideHit score="0.01" sequence="SHBIAEVEK" charge="2" protein_refs="PH_0" >
+			</PeptideHit>
+		</PeptideIdentification>
+		<PeptideIdentification score_type="expect" higher_score_better="false" significance_threshold="0" MZ="500.0" RT="2521.4367" >
+			<PeptideHit score="0.01" sequence="SHZIAEVEK" charge="2" protein_refs="PH_0" >
+			</PeptideHit>
+		</PeptideIdentification>
+	</IdentificationRun>
+</IdXML>
