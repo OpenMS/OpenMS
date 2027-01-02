@@ -254,6 +254,10 @@ START_SECTION(([EXTRA] peptide idXML of OpenMS 3.6 (from IDMerger_6_input1.oms) 
       ID::MatchData fixture_match = expected.getMatches()[j];
       TEST_EQUAL(fixture_match.getMetaValue("target_decoy").toString(), "target")
       fixture_match.removeMetaValue("target_decoy");
+      // idXML has the search engine score, a meta value, with 15 digits; DataValue compares exactly.
+      const double score = match.getMetaValue("OMSSA_score");
+      TEST_TRUE(close(score, static_cast<double>(fixture_match.getMetaValue("OMSSA_score"))))
+      fixture_match.setMetaValue("OMSSA_score", score);
       TEST_TRUE(match.getData() == fixture_match)
       TEST_TRUE(close(run.getScores(match), fixture.getScores(expected.getMatches()[j])))
     }
