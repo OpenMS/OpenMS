@@ -381,7 +381,9 @@ START_SECTION([EXTRA] frequent scalar metadata is stored in typed columns and ot
   const auto read = [&](const std::string& bundle, const std::string& table) {
     // Scoped, so the file is closed again: Windows cannot remove an open file with the bundle.
     auto source = arrow::io::ReadableFile::Open(bundle + "/" + table).ValueOrDie();
-    return parquet::arrow::OpenFile(source, arrow::default_memory_pool()).ValueOrDie()->ReadTable().ValueOrDie()->CombineChunks().ValueOrDie();
+    auto content = parquet::arrow::OpenFile(source, arrow::default_memory_pool()).ValueOrDie()->ReadTable().ValueOrDie()->CombineChunks().ValueOrDie();
+    TEST_TRUE(source->Close().ok())
+    return content;
   };
   const auto matches = read(path, "matches.parquet");
   // "meta_" plus the name as for score columns, ordered by name and then value type; before the score columns
@@ -488,7 +490,9 @@ START_SECTION([EXTRA] shared tables record the owning run UUID and inference ide
   Native::store(path, data);
   const auto read = [](const std::string& file) {
     auto source = arrow::io::ReadableFile::Open(file).ValueOrDie();
-    return parquet::arrow::OpenFile(source, arrow::default_memory_pool()).ValueOrDie()->ReadTable().ValueOrDie();
+    auto content = parquet::arrow::OpenFile(source, arrow::default_memory_pool()).ValueOrDie()->ReadTable().ValueOrDie();
+    TEST_TRUE(source->Close().ok())
+    return content;
   };
   const auto keys = [](const arrow::ChunkedArray& column) {
     std::vector<std::string> values;
@@ -571,6 +575,7 @@ START_SECTION([EXTRA] score columns are named after their definitions)
     // Scoped, so the file is closed again: Windows cannot remove an open file with the bundle.
     auto source = arrow::io::ReadableFile::Open(path + "/matches.parquet").ValueOrDie();
     schema = parquet::arrow::OpenFile(source, arrow::default_memory_pool()).ValueOrDie()->ReadTable().ValueOrDie()->schema();
+    TEST_TRUE(source->Close().ok())
   }
   for (Size i = 0; i < expected.size(); ++i)
     TEST_EQUAL(schema->field(static_cast<int>(14 + i))->name(), expected[i])
@@ -1317,6 +1322,7 @@ START_SECTION(([EXTRA] Writer: typed metadata columns are chosen from the first 
   {
     auto source = arrow::io::ReadableFile::Open(path + "/matches.parquet").ValueOrDie();
     const auto schema = parquet::arrow::OpenFile(source, arrow::default_memory_pool()).ValueOrDie()->ReadTable().ValueOrDie()->schema();
+    TEST_TRUE(source->Close().ok())
     TEST_EQUAL(schema->GetFieldIndex("meta_writer_early") >= 0, true)
     TEST_EQUAL(schema->GetFieldIndex("meta_writer_late"), -1)
   }

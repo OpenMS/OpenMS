@@ -2331,6 +2331,7 @@ START_SECTION([EXTRA] exportToParquet / importFromParquet - owning identificatio
     const auto ids = [](const std::string& file, const std::string& column) {
       auto input = arrow::io::ReadableFile::Open(file).ValueOrDie();
       const auto table = parquet::arrow::OpenFile(input, arrow::default_memory_pool()).ValueOrDie()->ReadTable().ValueOrDie();
+      TEST_TRUE(input->Close().ok())
       std::set<int64_t> values;
       for (const auto& chunk : table->GetColumnByName(column)->chunks())
         for (int64_t row = 0; row < chunk->length(); ++row)
@@ -2352,6 +2353,7 @@ START_SECTION([EXTRA] exportToParquet / importFromParquet - owning identificatio
       auto input = arrow::io::ReadableFile::Open(links).ValueOrDie();
       auto reader = parquet::arrow::OpenFile(input, arrow::default_memory_pool()).ValueOrDie();
       table = reader->ReadTable().ValueOrDie();
+      TEST_TRUE(input->Close().ok())
     }
     const auto uuid_type = table->schema()->GetFieldByName("run_uuid")->type();
     TEST_EQUAL(uuid_type->id() == arrow::Type::DICTIONARY, true)

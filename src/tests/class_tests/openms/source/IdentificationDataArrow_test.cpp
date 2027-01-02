@@ -169,6 +169,8 @@ START_SECTION((static std::shared_ptr<arrow::Table> matchTable(const Identificat
   {
     auto source = arrow::io::ReadableFile::Open(path + "/matches.parquet").ValueOrDie();
     stored = parquet::arrow::OpenFile(source, arrow::default_memory_pool()).ValueOrDie()->ReadTable().ValueOrDie();
+    // Arrow's reading threads can hold the file a moment longer, and Windows does not remove open files.
+    TEST_TRUE(source->Close().ok())
   }
   std::filesystem::remove_all(path);
   TEST_EQUAL(table->num_columns(), stored->num_columns())
