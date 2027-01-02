@@ -16,6 +16,7 @@
 #include <OpenMS/KERNEL/StandardTypes.h>
 #include <OpenMS/KERNEL/MSSpectrum.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <array>
 #include <fstream>
@@ -171,7 +172,7 @@ START_SECTION([EXTRA] load: library written by SpectraST (#11406))
   std::string filename;
   NEW_TMP_FILE(filename)
   {
-    std::ofstream os(filename, std::ios::binary); // the same line ends on every platform
+    std::ofstream os(to_path(filename), std::ios::binary); // the same line ends on every platform
     for (const auto& [name, mods, sequence] : entries)
     {
       os << "Name: " << name << "/2\n"
