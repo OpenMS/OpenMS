@@ -6,9 +6,11 @@ on:
     branches:
       - nightly
       - release/*
+      - releases/*
   pull_request:
     branches:
       - develop
+      - releases/*
 
 permissions:
   contents: read
