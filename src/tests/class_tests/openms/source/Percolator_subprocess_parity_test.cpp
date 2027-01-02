@@ -246,6 +246,9 @@ Param parityDefaults(const Percolator& p, const std::string& bin, int seed = 1)
   par.setValue("seed", seed);
   par.setValue("solver", "tron");
   par.setValue("classic_training", binaryHasNewTraining(bin) ? "false" : "true");
+  // off in the executable unless requested, on by default in-process
+  par.setValue("train_best_positive", "false");
+  par.setValue("post_processing_tdc", "false");
   return par;
 }
 
@@ -436,6 +439,78 @@ SubprocessOut runSubprocess(const std::string& bin,
   parse(target_pout);
   parse(decoy_pout);
   return s;
+}
+
+/// Scale of the synthetic data (see generateSyntheticData) where 2000 rows add nothing to the comparison: 500 rows. The
+/// external binary takes several times longer on 2000 rows.
+constexpr double SMALL_DATA = 0.25;
+
+/// Synthetic data on which the training options change the result: 600 spectra with three candidates each (1800 rows).
+/// 60% of the spectra have a correct target, half of these also a similar target that scores slightly lower; all other
+/// candidates are random targets or decoys. f0 and f1 share noise that only their combination removes, and f2 has
+/// outliers and another scale, so the trained model beats the best single feature. On the data of generateSyntheticData
+/// it does not: both paths then fall back to the best single feature, whatever the training options are.
+///
+/// Uses only the output of std::mt19937, which (unlike std::normal_distribution) is the same on all platforms.
+void generateMultiCandidateData(RescoreInput& ri)
+{
+  std::mt19937 rng(1);
+  auto uniform = [&rng]() { return (static_cast<double>(rng()) + 0.5) / 4294967296.0; };
+  auto normal = [&uniform]() // approximately standard normal
+  {
+    double sum = -6.0;
+    for (int i = 0; i < 12; ++i) sum += uniform();
+    return sum;
+  };
+  ri = RescoreInput();
+  ri.feature_names = StringList{"f0", "f1", "f2", "noise"};
+  for (int spectrum = 1; spectrum <= 600; ++spectrum)
+  {
+    const bool identified = uniform() < 0.6;
+    for (int candidate = 0; candidate < 3; ++candidate)
+    {
+      const bool correct = identified && candidate == 0;
+      const bool similar = identified && candidate == 1 && uniform() < 0.5;
+      const bool decoy = !correct && !similar && uniform() < 0.5;
+      const double signal = correct ? 3.0 : (similar ? 2.1 : 0.0);
+      const double shared = normal();
+      const double f0 = signal + normal() + shared;
+      const double f1 = 0.3 * (signal + normal() - shared);
+      const double f2 = 20.0 * std::exp(0.5 * (0.5 * signal + normal()));
+      ri.features.push_back({f0, f1, f2, normal()});
+      ri.is_decoy.push_back(decoy);
+      ri.scan_numbers.push_back(spectrum);
+      ri.spec_file_numbers.push_back(0);
+      ri.exp_masses.push_back(1000.0);
+      ri.calc_masses.push_back(1000.0);
+    }
+  }
+}
+
+/// The synthetic data (2000 rows, seed 2026) and the external binary's results on it with its default parameters
+struct DefaultRun
+{
+  RescoreInput ri;
+  SubprocessOut sub;
+  std::string weights_file; ///< written by the binary (-w); this does not change its other results
+};
+
+/// The default run of @p bin. The binary runs only once, on the first call: Tests 2, 3, 5 and 5b compare different
+/// parts of the same results, and the external binary takes nearly all of the run time of this test.
+const DefaultRun& defaultRun(const std::string& bin)
+{
+  static const DefaultRun run = [&bin]()
+  {
+    DefaultRun r;
+    std::mt19937 rng(2026);
+    generateSyntheticData(r.ri, rng);
+    const std::string pin_path = TempFiles::getTemporaryFile();
+    writePinFile(pin_path, r.ri);
+    r.weights_file = TempFiles::getTemporaryFile();
+    r.sub = runSubprocess(bin, pin_path, "-S 1 -w \"" + r.weights_file + "\"");
+    return r;
+  }();
+  return run;
 }
 
 /// Convenience: align in-process RescoreOutput rows against subprocess map by
@@ -652,14 +727,8 @@ START_SECTION([EXTRA] scores and FDR-threshold counts match subprocess)
   }
   else
   {
-    std::mt19937 rng(2026);
-    RescoreInput ri;
-    generateSyntheticData(ri, rng);
-
-    const std::string pin_path = TempFiles::getTemporaryFile();
-    writePinFile(pin_path, ri);
-
-    SubprocessOut sub = runSubprocess(bin, pin_path, "-S 1");
+    const RescoreInput& ri = defaultRun(bin).ri;
+    const SubprocessOut& sub = defaultRun(bin).sub;
     TEST_EQUAL(sub.exit_code, 0)
     TEST_TRUE(sub.triplets.size() > 1000)
 
@@ -729,14 +798,8 @@ START_SECTION([EXTRA] ranking parity at q &lt;= 0.01 / 0.05 / 0.10)
   }
   else
   {
-    std::mt19937 rng(2026);
-    RescoreInput ri;
-    generateSyntheticData(ri, rng);
-
-    const std::string pin_path = TempFiles::getTemporaryFile();
-    writePinFile(pin_path, ri);
-
-    SubprocessOut sub = runSubprocess(bin, pin_path, "-S 1");
+    const RescoreInput& ri = defaultRun(bin).ri;
+    const SubprocessOut& sub = defaultRun(bin).sub;
     TEST_EQUAL(sub.exit_code, 0)
 
     Percolator p;
@@ -788,9 +851,16 @@ END_SECTION
 // surface: wiring it into Param but forgetting to pass it on to `P::*`
 // upstream is the failure mode we're guarding against.
 //
-// Assertion: Pearson r ≥ 0.99 and equal target count at q ≤ 0.01 for EVERY
-// configuration. Both are observed to be ~1.0 / exact; this catches any
-// one of the flags silently not being honored.
+// For every option:
+//   - the in-process scores with and without it differ by more than
+//     MIN_EFFECT, so an option that is ignored in-process fails the test;
+//   - the in-process scores with it agree with the executable's: each score
+//     within SCORE_TOLERANCE and the same targets at q <= 0.01, or for the two
+//     options where this cannot be expected (see below) Pearson r >= min_r.
+//
+// C is fixed (-p 1 -n 1) unless the option is about its choice: in the grid
+// search several C are about equally good, and the two solvers (TRON and
+// SVMlin) can end up with different ones, which hides the effect of the option.
 ///////////////////////////////////////////////////////////////////////////////
 
 START_SECTION([EXTRA] parameter matrix: each flag flows through to the SVM)
@@ -802,102 +872,115 @@ START_SECTION([EXTRA] parameter matrix: each flag flows through to the SVM)
   }
   else
   {
+    const double SCORE_TOLERANCE = 1e-3; // observed: 1e-5, the precision of the executable's output
+    const double MIN_EFFECT = 0.05;      // observed: 0.1 or more
+
     struct Case
     {
       const char* name;
-      const char* extra_args;          ///< appended to the subprocess cmdline
+      const char* extra_args;            ///< appended to the subprocess cmdline
       std::function<void(Param&)> tune;  ///< applied to in-process Param
-      double min_r;                    ///< minimum acceptable Pearson on scores
+      bool fixed_c;                      ///< both paths with c_pos = c_neg = 1, with and without the option
+      double min_r;                      ///< minimum Pearson r of the scores; 0: the same scores and accepted targets
     };
-    // Per-case minimum r: all configs should produce r very close to 1.
-    // subset_max_train=200 now uses the same vendored reservoir-sampling
-    // algorithm (scan-keyed priority via PseudoRandom::lcg_rand, same seed),
-    // so training subsets and weights match the subprocess to within a very
-    // small tolerance.
     const std::vector<Case> cases = {
+      // Executables up to 3.08 (at least) do not keep the best target of a spectrum but an arbitrary one (their
+      // OrderScanLabel does not compare the scores), and std::unique then leaves the training scores damaged for the
+      // next iteration. Later versions train as the in-process Percolator. So with several targets per spectrum the
+      // scores are only similar.
       { "train_best_positive", "-S 1 --train-best-positive",
-        [](Param& p) { p.setValue("train_best_positive", "true"); }, 0.99 },
+        [](Param& p) { p.setValue("train_best_positive", "true"); }, true, 0.99 },
       { "post_processing_tdc", "-S 1 -Y",
-        [](Param& p) { p.setValue("post_processing_tdc", "true"); }, 0.99 },
+        [](Param& p) { p.setValue("post_processing_tdc", "true"); }, true, 0.0 },
       { "unitnorm",            "-S 1 -u",
-        [](Param& p) { p.setValue("normalizer", "uni"); }, 0.99 },
-      // Nested CV grid search amplifies floating-point ordering differences
-      // between in-process and subprocess (3 nested folds × 9 cpos×cfrac
-      // pairs each). Apple-clang's TRON solver lands on slightly different
-      // weights than the bundled subprocess on this case (Pearson r ~0.94
-      // observed on macOS Xcode runners; ~0.99 on Linux g++/clang). Drop
-      // the bound to 0.9 so the case still catches gross regressions
-      // without tripping on platform-specific solver-internal FP variance.
+        [](Param& p) { p.setValue("normalizer", "uni"); }, true, 0.0 },
+      // Nested CV chooses C, so it needs the grid search (see above), and it
+      // amplifies floating-point ordering differences between in-process and
+      // subprocess (3 nested folds x the cpos/cfrac pairs each). Apple-clang's
+      // TRON solver was observed to land on slightly different weights than
+      // the bundled subprocess (Pearson r ~0.94 on macOS Xcode runners, on
+      // other data). The bound of 0.9 still catches gross regressions.
       { "nested_xval_bins=3",  "-S 1 --nested-xval-bins 3",
-        [](Param& p) { p.setValue("nested_xval_bins", 3); }, 0.9 },
+        [](Param& p) { p.setValue("nested_xval_bins", 3); }, false, 0.9 },
+      // the same reservoir sampling in both paths (scan-keyed priority via PseudoRandom::lcg_rand, same seed)
       { "subset_max_train=200","-S 1 -N 200",
-        [](Param& p) { p.setValue("subset_max_train", 200); }, 0.99 },
+        [](Param& p) { p.setValue("subset_max_train", 200); }, true, 0.0 },
       // c_pos and c_neg explicit. Default (c_pos=0.1, c_neg=0) hits the
       // "single-c_pos / 3-c_frac" branch in CrossValidation::initializeGridSearch.
       // With both explicit non-zero, we hit "single-c_pos / single-c_frac" (no
       // grid search). This catches regressions in the no-grid SVM path that
       // would never trip on default-config tests.
       { "cpos_cneg_explicit",  "-S 1 -p 1.0 -n 1.0",
-        [](Param& p) { p.setValue("c_pos", 1.0); p.setValue("c_neg", 1.0); }, 0.99 },
+        [](Param& p) { p.setValue("c_pos", 1.0); p.setValue("c_neg", 1.0); }, false, 0.0 },
     };
+
+    RescoreInput ri;
+    generateMultiCandidateData(ri);
+    const std::string pin_path = TempFiles::getTemporaryFile();
+    writePinFile(pin_path, ri);
 
     for (const auto& tc : cases)
     {
-      std::mt19937 rng(2026);
-      RescoreInput ri;
-      generateSyntheticData(ri, rng);
-      const std::string pin_path = TempFiles::getTemporaryFile();
-      writePinFile(pin_path, ri);
-
-      SubprocessOut sub = runSubprocess(bin, pin_path, tc.extra_args);
+      STATUS("case " << tc.name)
+      SubprocessOut sub = runSubprocess(bin, pin_path, std::string(tc.extra_args) + (tc.fixed_c ? " -p 1.0 -n 1.0" : ""));
       TEST_EQUAL(sub.exit_code, 0)
 
-      Percolator p;
-      Param par = parityDefaults(p, bin);
-      par.setValue("pep_method", "isotonic");
-      tc.tune(par);
-      p.setParameters(par);
-      RescoreOutput out = p.rescore(ri);
+      auto rescore = [&](bool with_option)
+      {
+        Percolator p;
+        Param par = parityDefaults(p, bin);
+        par.setValue("pep_method", "isotonic");
+        if (tc.fixed_c)
+        {
+          par.setValue("c_pos", 1.0);
+          par.setValue("c_neg", 1.0);
+        }
+        if (with_option) tc.tune(par);
+        p.setParameters(par);
+        return p.rescore(ri);
+      };
+      const RescoreOutput out = rescore(true);
+      const RescoreOutput without = rescore(false);
 
       size_t matches = 0;
       double sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
-      int tgt_q01_in = 0, tgt_q01_sub = 0;
+      double max_diff = 0.0; // in-process with the option vs. executable
+      double effect = 0.0;   // in-process with vs. without the option
+      std::set<size_t> accepted_in, accepted_sub;
       for (size_t i = 0; i < out.scores.size(); ++i)
       {
         char k[64]; std::snprintf(k, sizeof(k), "row_%08zu|-.PEPTIDE.-", i);
+        effect = std::max(effect, std::abs(out.scores[i] - without.scores[i]));
+        if (!ri.is_decoy[i] && out.q_values[i] <= 0.01) accepted_in.insert(i);
         auto it = sub.triplets.find(k);
-        if (it == sub.triplets.end()) continue;
+        if (it == sub.triplets.end()) continue; // (-Y: lost the competition within its spectrum)
         matches++;
         const double x = out.scores[i];
         const double y = it->second.score;
         sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y;
-        if (!ri.is_decoy[i])
-        {
-          if (out.q_values[i] <= 0.01) tgt_q01_in++;
-          if (it->second.qval <= 0.01) tgt_q01_sub++;
-        }
+        max_diff = std::max(max_diff, std::abs(x - y));
+        if (!ri.is_decoy[i] && it->second.qval <= 0.01) accepted_sub.insert(i);
       }
       const double n = static_cast<double>(matches);
       const double num = n * sxy - sx * sy;
       const double den = std::sqrt((n * sxx - sx * sx) * (n * syy - sy * sy));
       const double r = (den > 1e-15) ? num / den : 0.0;
+      STATUS("r = " << r << ", largest score difference " << max_diff << ", effect of the option " << effect << ", targets at q <= 0.01: "
+             << accepted_in.size() << " in-process, " << accepted_sub.size() << " executable")
 
-      TEST_TRUE(matches > 1000)
-      // Fail with the case name in the message so regressions are bisectable.
-      if (r < tc.min_r)
+      // with -Y the executable reports one PSM per spectrum, otherwise all
+      TEST_EQUAL(matches, std::string(tc.name) == "post_processing_tdc" ? 600 : ri.features.size())
+      TEST_TRUE(effect >= MIN_EFFECT)
+      if (tc.min_r > 0.0)
       {
-        TEST_EQUAL(std::string("case ") + tc.name + " r=" + StringUtils::toStr(r)
-                   + " < min_r=" + StringUtils::toStr(tc.min_r),
-                   std::string("case ok"))
+        TEST_TRUE(r >= tc.min_r)
       }
-      TEST_TRUE(r >= tc.min_r)
-      if (tgt_q01_in != tgt_q01_sub)
+      else
       {
-        TEST_EQUAL(std::string("case ") + tc.name + " target@q01 mismatch: in="
-                   + StringUtils::toStr(tgt_q01_in) + " sub=" + StringUtils::toStr(tgt_q01_sub),
-                   std::string("case ok"))
+        TEST_TRUE(max_diff <= SCORE_TOLERANCE)
+        TEST_EQUAL(accepted_in.size(), accepted_sub.size())
+        TEST_TRUE(accepted_in == accepted_sub)
       }
-      TEST_EQUAL(tgt_q01_in, tgt_q01_sub)
     }
   }
 }
@@ -930,16 +1013,9 @@ START_SECTION([EXTRA] SVM weights match average of per-fold subprocess weights)
   }
   else
   {
-    std::mt19937 rng(2026);
-    RescoreInput ri;
-    generateSyntheticData(ri, rng);
-    const std::string pin_path = TempFiles::getTemporaryFile();
-    writePinFile(pin_path, ri);
-
-    // Ask percolator to dump weights.
-    const std::string wfile = TempFiles::getTemporaryFile();
-    SubprocessOut sub = runSubprocess(
-      bin, pin_path, "-S 1 -w \"" + wfile + "\"");
+    const RescoreInput& ri = defaultRun(bin).ri;
+    const SubprocessOut& sub = defaultRun(bin).sub;
+    const std::string& wfile = defaultRun(bin).weights_file;
     TEST_EQUAL(sub.exit_code, 0)
 
     // Parse weights file. Format per CV bin:
@@ -1045,13 +1121,9 @@ START_SECTION([EXTRA] storeWeights writes the weights file of the executable (-w
   else
   {
     const double WEIGHTS_FILE_TOLERANCE = 1e-3;
-    std::mt19937 rng(2026);
-    RescoreInput ri;
-    generateSyntheticData(ri, rng);
-    const std::string pin_path = TempFiles::getTemporaryFile();
-    writePinFile(pin_path, ri);
-    const std::string sub_file = TempFiles::getTemporaryFile();
-    SubprocessOut sub = runSubprocess(bin, pin_path, "-S 1 -w \"" + sub_file + "\"");
+    const RescoreInput& ri = defaultRun(bin).ri;
+    const SubprocessOut& sub = defaultRun(bin).sub;
+    const std::string& sub_file = defaultRun(bin).weights_file;
     TEST_EQUAL(sub.exit_code, 0)
 
     Percolator p;
@@ -1411,7 +1483,7 @@ START_SECTION([EXTRA] multi-file PIN parity)
   {
     std::mt19937 rng(2026);
     RescoreInput ri;
-    generateSyntheticData(ri, rng);  // 2000 rows, specFileNr=0 by default
+    generateSyntheticData(ri, rng, SMALL_DATA);  // 500 rows, specFileNr=0 by default
 
     // Split into two "files": first half -> specFileNr=0, second -> specFileNr=1.
     const size_t half = ri.features.size() / 2;
@@ -1460,7 +1532,7 @@ START_SECTION([EXTRA] multi-file PIN parity)
     const double den = std::sqrt((nf * sxx - sx * sx) * (nf * syy - sy * sy));
     const double r = (den > 1e-15) ? num / den : 0.0;
 
-    TEST_TRUE(matches > 1000)
+    TEST_EQUAL(matches, ri.features.size())
     TEST_TRUE(r >= 0.999)
     TEST_EQUAL(tgt_q01_in, tgt_q01_sub)
     TEST_EQUAL(tgt_q05_in, tgt_q05_sub)
