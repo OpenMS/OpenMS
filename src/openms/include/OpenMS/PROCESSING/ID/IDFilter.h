@@ -1444,7 +1444,12 @@ namespace OpenMS
       @throws Exception::InvalidValue A stored value is not finite or a q-value lies outside [0, 1] (the data is unchanged)
     */
     static void filterObservationMatchesByScore(IdentificationData& data, const IdentificationData::ScoreDefinition& score, double cutoff);
-    /// Remove decoy-only matches, decoy database sequences and the evidence that refers to them; preserve inference.
+    /**
+      @brief Remove decoy-only matches, decoy database sequences and the evidence that refers to them; preserve inference
+
+      A match is decoy-only if its target/decoy state is DECOY, or if it has sequence evidence and all of it refers to
+      decoy database sequences. Matches without evidence and without a target/decoy state are kept.
+    */
     static void removeDecoys(IdentificationData& data);
 
     // Specific overloads for PeptideIdentificationList to ensure correct template resolution

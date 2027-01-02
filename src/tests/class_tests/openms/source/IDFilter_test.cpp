@@ -1269,6 +1269,69 @@ START_SECTION(([EXTRA] filterObservationMatchesByScore throws on q-values outsid
 }
 END_SECTION
 
+START_SECTION((static void removeDecoys(IdentificationData& data)))
+{
+  using ID = IdentificationData;
+  using TD = ID::TargetDecoy;
+  ID data;
+  auto& run = data.addRun("search");
+  ID::ScoreDefinition score;
+  score.name = "score";
+  run.setPrimaryScore(run.addScore(score));
+  const auto source = run.addSource({});
+  const auto database = run.addDatabase({});
+  std::vector<ID::DatabaseSequence> sequences(2);
+  sequences[0].accession = "T";
+  sequences[0].target_decoy = TD::TARGET;
+  sequences[1].accession = "D";
+  sequences[1].target_decoy = TD::DECOY;
+  for (auto& sequence : sequences) sequence.database = database;
+  run.setDatabaseSequences(sequences);
+  const auto add = [&](const std::string& peptide, TD target_decoy, const std::vector<std::string>& accessions) {
+    ID::MatchData match;
+    match.representation = peptide;
+    match.target_decoy = target_decoy;
+    for (const auto& accession : accessions)
+    {
+      ID::SequenceEvidence evidence;
+      evidence.database = database;
+      evidence.accession = accession;
+      match.sequence_evidence.push_back(evidence);
+    }
+    run.addMatch(run.addIdentification(source, {}), match, {1.0});
+  };
+  add("TARGETK", TD::TARGET, {"T"});
+  add("DECOYK", TD::DECOY, {"D"});
+  add("LABELEDK", TD::DECOY, {}); // no evidence, the state is enough
+  add("SHAREDK", TD::BOTH, {"T", "D"});
+  // without a target/decoy state, the evidence decides
+  add("TARGETR", TD::UNKNOWN, {"T"});
+  add("DECOYR", TD::UNKNOWN, {"D"});
+  add("SHAREDR", TD::UNKNOWN, {"D", "T"});
+  add("NEITHERR", TD::UNKNOWN, {});
+
+  IDFilter::removeDecoys(data);
+  const auto& filtered = data.getRuns().front();
+  TEST_EQUAL(filtered.getDatabaseSequences()->size(), 1)
+  TEST_EQUAL(filtered.getDatabaseSequences()->front().accession, "T")
+  std::map<std::string, std::pair<TD, std::string>> matches;
+  for (const auto& query : filtered.getSources().front().identifications)
+    for (const auto& match : query.getMatches())
+    {
+      auto& [target_decoy, accessions] = matches[match.representation];
+      target_decoy = match.target_decoy;
+      for (const auto& evidence : match.sequence_evidence) accessions += evidence.accession;
+    }
+  const std::map<std::string, std::pair<TD, std::string>> expected {{"TARGETK", {TD::TARGET, "T"}},
+                                                                    {"SHAREDK", {TD::TARGET, "T"}},
+                                                                    {"TARGETR", {TD::UNKNOWN, "T"}},
+                                                                    {"SHAREDR", {TD::UNKNOWN, "T"}},
+                                                                    {"NEITHERR", {TD::UNKNOWN, ""}}};
+  TEST_EQUAL(matches.size(), expected.size())
+  TEST_TRUE(matches == expected)
+}
+END_SECTION
+
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 
