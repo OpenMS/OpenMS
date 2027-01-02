@@ -37,6 +37,7 @@
 #include <OpenMS/FORMAT/MzMLFile.h>
 #include <OpenMS/SYSTEM/File.h>
 
+#include <algorithm>
 #include <climits>
 
 #ifdef _OPENMP
@@ -177,7 +178,8 @@ private:
       {
         try
         {
-          std::string ref = peptide_identifications[i].getSpectrumReference();
+          PeptideIdentification& pid = peptide_identifications[i];
+          const std::string ref = pid.getSpectrumReference();
           Size index = lookup.findByNativeID(ref);
           // copy the spectrum: several peptide identifications may refer to the
           // same spectrum, and addIonMatchStatistics mutates it, so passing the
@@ -186,45 +188,37 @@ private:
           // annotate hit by hit: addIonMatchStatistics loops over all hits of an
           // identification, so one hit that throws (e.g. on an ambiguous one-letter
           // code) would otherwise also skip the valid hits ranked after it.
-          // SpectrumAnnotator has no per-hit overload, so annotate a single-hit
-          // copy of the identification (keeping id/RT/MZ and the hit itself).
-          for (PeptideHit& hit : peptide_identifications[i].getHits())
+          vector<PeptideHit> hits = pid.getHits();
+          for (PeptideHit& hit : hits)
           {
             try
             {
-              PeptideIdentification single_hit = peptide_identifications[i];
-              single_hit.setHits({hit});
-              annot.addIonMatchStatistics(single_hit, spec, tg, sa);
-              hit = single_hit.getHits()[0];
-              if (single_hit.metaValueExists("fragment_match_tolerance"))
+              // B, Z and X have no mass: the theoretical spectrum would be wrong
+              const AASequence& seq = hit.getSequence();
+              if (std::any_of(seq.begin(), seq.end(), [](const Residue& r) { return r.getMonoWeight(Residue::Internal) <= 0; }))
               {
-                peptide_identifications[i].setMetaValue("fragment_match_tolerance",
-                                                        single_hit.getMetaValue("fragment_match_tolerance"));
+                throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "residue without a defined mass (B, X or Z)", seq.toString());
               }
+              pid.setHits({hit});
+              annot.addIonMatchStatistics(pid, spec, tg, sa);
+              hit = pid.getHits().front();
             }
             catch (Exception::BaseException& e)
             {
 #pragma omp critical (IDFileConverter_ERROR)
               {
-                OPENMS_LOG_ERROR << "Error: Failed to annotate ion matches for peptide hit " << hit.getSequence().toString() << ": " << e.what() << endl;
+                OPENMS_LOG_ERROR << "Error: Failed to annotate ion matches of " << hit.getSequence().toString() << " in spectrum '" << ref << "': " << e.what() << endl;
                 ret = false;
               }
             }
           }
+          pid.setHits(hits);
         }
         catch (Exception::ElementNotFound&)
         {
 #pragma omp critical (IDFileConverter_ERROR)
           {
             OPENMS_LOG_ERROR << "Error: Failed to look up spectrum - none with corresponding native ID found." << endl;
-            ret = false;
-          }
-        }
-        catch (Exception::BaseException& e)
-        {
-#pragma omp critical (IDFileConverter_ERROR)
-          {
-            OPENMS_LOG_ERROR << "Error: Failed to annotate ion matches for spectrum: " << e.what() << endl;
             ret = false;
           }
         }

@@ -35,5 +35,15 @@
 			<PeptideHit score="0.02" sequence="SHMIAEVEK" charge="2" protein_refs="PH_0" >
 			</PeptideHit>
 		</PeptideIdentification>
+		<!-- mixed multi-hit identification with a mass-less residue at the first position (B):
+		     X and B must be reported and skipped, the valid middle hit must still be annotated -->
+		<PeptideIdentification score_type="expect" higher_score_better="false" significance_threshold="0" MZ="500.0" RT="2521.4367" >
+			<PeptideHit score="0.01" sequence="SHXIAEVEK" charge="2" protein_refs="PH_0" >
+			</PeptideHit>
+			<PeptideHit score="0.02" sequence="SHMIAEVEK" charge="2" protein_refs="PH_0" >
+			</PeptideHit>
+			<PeptideHit score="0.03" sequence="BHMIAEVEK" charge="2" protein_refs="PH_0" >
+			</PeptideHit>
+		</PeptideIdentification>
 	</IdentificationRun>
 </IdXML>

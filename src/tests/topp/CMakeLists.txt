@@ -2220,7 +2220,7 @@ set_tests_properties("TOPP_IDFileConverter_34_out" PROPERTIES DEPENDS "TOPP_IDFi
 add_test(NAME "TOPP_IDFileConverter_35" COMMAND ${CMAKE_COMMAND}
   "-DCOMMAND=${TOPP_BIN_PATH}/IDFileConverter;-test;-in;${DATA_DIR_TOPP}/IDFileConverter_35_input.idXML;-out;${TESTS_TEMP_DIR}/IDFileConverter_35_output.tmp.idXML;-out_type;idXML;-mz_file;${DATA_DIR_TOPP}/IDMapper_4_input.mzML;-add_ionmatch_annotation;0.3;-threads;2"
   -DEXPECTED_CODE=0
-  "-DEXPECTED_OUTPUT_REGEX=Failed to annotate ion matches"
+  "-DEXPECTED_OUTPUT_REGEX=Failed to annotate ion matches of .* in spectrum"
   -P ${DATA_DIR_TOPP}/check_exit_code.cmake)
 # spectra_data holds the absolute path of the mzML, which depends on the checkout location
 add_test("TOPP_IDFileConverter_35_out1" ${DIFF} -in1 ${TESTS_TEMP_DIR}/IDFileConverter_35_output.tmp.idXML -in2 ${DATA_DIR_TOPP}/IDFileConverter_35_output.idXML -whitelist "name=\"spectra_data\"")
