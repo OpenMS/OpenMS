@@ -233,13 +233,35 @@
 				</binaryDataArrayList>
 			</spectrum>
 		</spectrumList>
+		<chromatogramList count="1" defaultDataProcessingRef="dp_sp_0">
+			<chromatogram id="TIC description &amp; &quot;impsum&quot; &lt;&gt;" index="0" defaultArrayLength="0">
+				<cvParam cvRef="MS" accession="MS:1000235" name="total ion current chromatogram" />
+				<binaryDataArrayList count="2">
+					<binaryDataArray encodedLength="0">
+						<cvParam cvRef="MS" accession="MS:1000595" name="time array" unitAccession="UO:0000010" unitName="second" unitCvRef="MS" />
+						<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" />
+						<cvParam cvRef="MS" accession="MS:1000576" name="no compression" />
+						<binary></binary>
+					</binaryDataArray>
+					<binaryDataArray encodedLength="0">
+						<cvParam cvRef="MS" accession="MS:1000515" name="intensity array" unitAccession="MS:1000131" unitName="number of detector counts" unitCvRef="MS"/>
+						<cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" />
+						<cvParam cvRef="MS" accession="MS:1000576" name="no compression" />
+						<binary></binary>
+					</binaryDataArray>
+				</binaryDataArrayList>
+			</chromatogram>
+		</chromatogramList>
 	</run>
 </mzML>
-<indexList count="1">
+<indexList count="2">
 	<index name="spectrum">
 		<offset idRef="scan=17">14587</offset>
 	</index>
+	<index name="chromatogram">
+		<offset idRef="TIC description &amp; &quot;impsum&quot; &lt;&gt;">18057</offset>
+	</index>
 </indexList>
-<indexListOffset>18003</indexListOffset>
+<indexListOffset>19120</indexListOffset>
 <fileChecksum>0</fileChecksum>
 </indexedmzML>

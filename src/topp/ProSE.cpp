@@ -2152,8 +2152,11 @@ class ProSE :
         {
           OPENMS_LOG_ERROR << "The pooled evaluation of the " << in_list.size() << " inputs failed"
                            << (out_merged.empty() ? std::string() : " (-out_merged " + out_merged + ")") << ": " << e.what()
-                           << ". The run fails; its per-file outputs are written below with the PSMs of each input at "
-                           << "FDR:PSM, before the protein FDR: they are not its final result." << endl;
+                           << (merged_done || user_protein_fdr <= 0.0 // the per-file outputs are complete
+                               ? ". The run fails, but its per-file outputs, written below, are not affected; only the "
+                                 "pooled outputs are missing or incomplete."
+                               : ". The run fails; its per-file outputs are written below with the PSMs of each input at "
+                                 "FDR:PSM, before the protein FDR: they are not its final result.") << endl;
           // Do NOT propagate yet; the per-file outputs and the report follow.
           pooled_error = CANNOT_WRITE_OUTPUT_FILE;
         }

@@ -14,6 +14,8 @@
 
 #include <OpenMS/KERNEL/Feature.h>
 
+#include <limits>
+
 ///////////////////////////
 
 START_TEST(Feature, "$Id$")
@@ -148,6 +150,71 @@ START_SECTION((ConvexHull2D& getConvexHull() const))
   TEST_REAL_SIMILAR(tmp.getConvexHull().getHullPoints()[2][1],4.0)
   TEST_REAL_SIMILAR(tmp.getConvexHull().getHullPoints()[3][0],0.5)
   TEST_REAL_SIMILAR(tmp.getConvexHull().getHullPoints()[3][1],4.0)
+END_SECTION
+
+START_SECTION(([EXTRA] getConvexHull() ignores empty mass trace hulls))
+{
+  ConvexHull2D trace;
+  trace.addPoint(DPosition<2>(990.0, 699.995));
+  trace.addPoint(DPosition<2>(1010.0, 700.005));
+  const ConvexHull2D no_points;
+
+  // an empty hull must not change the overall hull, regardless of its position (see #9802)
+  const vector<vector<ConvexHull2D>> mixed_hulls = {{trace, no_points}, {no_points, trace}, {no_points, trace, no_points}};
+  for (const vector<ConvexHull2D>& mixed : mixed_hulls)
+  {
+    Feature f;
+    f.setConvexHulls(mixed);
+    const DBoundingBox<2> bb = f.getConvexHull().getBoundingBox();
+    TEST_REAL_SIMILAR(bb.minX(), 990.0)
+    TEST_REAL_SIMILAR(bb.minY(), 699.995)
+    TEST_REAL_SIMILAR(bb.maxX(), 1010.0)
+    TEST_REAL_SIMILAR(bb.maxY(), 700.005)
+  }
+
+  // only empty hulls: same result as for a feature without hulls
+  Feature all_empty;
+  all_empty.setConvexHulls({no_points, no_points});
+  TEST_TRUE(all_empty.getConvexHull().getHullPoints().empty())
+  TEST_TRUE(all_empty.getConvexHull().getBoundingBox() == DBoundingBox<2>())
+
+  // hulls without extent in RT and/or m/z are valid and must be kept
+  ConvexHull2D point;
+  point.addPoint(DPosition<2>(980.0, 701.0));
+  ConvexHull2D rt_line; // constant m/z
+  rt_line.addPoint(DPosition<2>(1000.0, 698.0));
+  rt_line.addPoint(DPosition<2>(1020.0, 698.0));
+  ConvexHull2D mz_line; // constant RT
+  mz_line.addPoint(DPosition<2>(1030.0, 700.0));
+  mz_line.addPoint(DPosition<2>(1030.0, 703.0));
+
+  Feature degenerate;
+  degenerate.setConvexHulls({trace, point, no_points});
+  DBoundingBox<2> bb = degenerate.getConvexHull().getBoundingBox();
+  TEST_REAL_SIMILAR(bb.minX(), 980.0)
+  TEST_REAL_SIMILAR(bb.minY(), 699.995)
+  TEST_REAL_SIMILAR(bb.maxX(), 1010.0)
+  TEST_REAL_SIMILAR(bb.maxY(), 701.0)
+
+  degenerate.setConvexHulls({trace, rt_line, no_points, mz_line});
+  bb = degenerate.getConvexHull().getBoundingBox();
+  TEST_REAL_SIMILAR(bb.minX(), 990.0)
+  TEST_REAL_SIMILAR(bb.minY(), 698.0)
+  TEST_REAL_SIMILAR(bb.maxX(), 1030.0)
+  TEST_REAL_SIMILAR(bb.maxY(), 703.0)
+
+  // a hull with only NaN m/z values has a valid RT range, but no m/z range
+  ConvexHull2D nan_mz;
+  // (its RT is outside of 'trace', so that it would show in the overall hull if it was used)
+  nan_mz.setHullPoints({DPosition<2>(1100.0, std::numeric_limits<double>::quiet_NaN())});
+  Feature with_nan;
+  with_nan.setConvexHulls({trace, nan_mz});
+  bb = with_nan.getConvexHull().getBoundingBox();
+  TEST_REAL_SIMILAR(bb.minX(), 990.0)
+  TEST_REAL_SIMILAR(bb.maxX(), 1010.0)
+  TEST_REAL_SIMILAR(bb.minY(), 699.995)
+  TEST_REAL_SIMILAR(bb.maxY(), 700.005)
+}
 END_SECTION
 
 hulls[0].addPoint(DPosition<2>(3.0,2.0));

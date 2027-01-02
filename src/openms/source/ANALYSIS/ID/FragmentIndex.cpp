@@ -921,6 +921,22 @@ namespace OpenMS
 
   namespace
   {
+    // The first exception of the threads of an OpenMP region (std::bad_alloc of their buffers): one that leaves the region
+    // ends the program, so it is caught in the region, kept here and rethrown after the region
+    struct RegionError
+    {
+      std::exception_ptr error;
+      void keep() noexcept
+      {
+        #pragma omp critical (FragmentIndex_RegionError)
+        if (!error) error = std::current_exception();
+      }
+      void rethrow() const
+      {
+        if (error) std::rethrow_exception(error);
+      }
+    };
+
     // Gives the memory pages of a large buffer back to the operating system with the OpenMP
     // threads, so that the deallocation that follows has no pages left to unmap. Unmapping the
     // ~2 GB of a proteome-wide index is otherwise a serial step of 0.2 - 0.4 s per search.
@@ -2052,8 +2068,10 @@ namespace OpenMS
 
       vector<pair<size_t, size_t>> digested_peptides;
       vector<size_t> cleavage_sites;
+      RegionError digest_error;
       #pragma omp parallel for private(digested_peptides, cleavage_sites)
       for (SignedSize protein_idx = first; protein_idx < (SignedSize)last; ++protein_idx)
+      try
       {
 #ifdef _OPENMP
         const int tid = omp_get_thread_num();
@@ -2112,6 +2130,11 @@ namespace OpenMS
           emit_entries(tid, protein_idx, digested_peptide.first, digested_peptide.second, dedup_spans);
         }
       }
+      catch (...)
+      {
+        digest_error.keep();
+      }
+      digest_error.rethrow();
       if (dedup_spans)
       {
         vector<Span> spans;
@@ -2136,6 +2159,7 @@ namespace OpenMS
           chunk_start[c] = first;
         }
         vector<vector<SpanRepeat_>> chunk_repeats(num_chunks);
+        RegionError span_error;
         #pragma omp parallel
         {
 #ifdef _OPENMP
@@ -2148,6 +2172,7 @@ namespace OpenMS
           size_t suppressed = 0; // entries the repeated spans would have had
           #pragma omp for schedule(dynamic)
           for (SignedSize c = 0; c < static_cast<SignedSize>(num_chunks); ++c)
+          try
           {
             for (size_t i = chunk_start[c]; i < chunk_start[c + 1]; ++i)
             {
@@ -2177,9 +2202,14 @@ namespace OpenMS
               kept_entries.push_back(thread_peptides[tid].size() - before);
             }
           }
+          catch (...)
+          {
+            span_error.keep();
+          }
           #pragma omp atomic
           span_repeat_entries_ += suppressed;
         }
+        span_error.rethrow();
         vector<Span>().swap(spans);
         size_t num_repeats = 0;
         for (const vector<SpanRepeat_>& part : chunk_repeats) num_repeats += part.size();
@@ -2476,11 +2506,18 @@ namespace OpenMS
     // compare the strings within a group, keep the first entry of every string. build() uses it only for
     // configurations in which equal renderings need not have equal precursor m/z (see PeptidoformRendering_).
     std::vector<std::pair<size_t, Size>> fingerprints(fi_peptides_.size());
-#pragma omp parallel for default(none) shared(fingerprints, fasta_entries)
+    RegionError rendering_error;
+#pragma omp parallel for default(none) shared(fingerprints, fasta_entries, rendering_error)
     for (SignedSize i = 0; i < static_cast<SignedSize>(fi_peptides_.size()); ++i)
+    try
     {
       fingerprints[i] = {std::hash<std::string> {}(reconstructModifiedSequence(fi_peptides_[i], fasta_entries).toString()), static_cast<Size>(i)};
     }
+    catch (...)
+    {
+      rendering_error.keep();
+    }
+    rendering_error.rethrow();
     // Original index breaks hash ties so the first representative is stable.
     std::sort(fingerprints.begin(), fingerprints.end());
     std::vector<uint8_t> duplicate(fi_peptides_.size(), 0);
@@ -2575,17 +2612,19 @@ namespace OpenMS
 
       constexpr size_t num_cells = size_t(1) << MZ_BIN_SHIFT; // distinct m/z values of a bin
       bool binned = true;
+      RegionError error;
       #pragma omp parallel
       {
         std::vector<FragmentT> scratch;
-        std::vector<uint32_t> cell_next(num_cells);
+        std::vector<uint32_t> cell_next; // (allocated in the loop, where an exception is caught)
         #pragma omp for schedule(dynamic)
         for (SignedSize b = 0; b < num_bins; ++b)
+        try
         {
           const uint32_t id = bins[b].first;
           FragmentT* const bin = data + bins[b].second;
           const size_t n = bins[b + 1].second - bins[b].second;
-          std::fill(cell_next.begin(), cell_next.end(), 0u);
+          cell_next.assign(num_cells, 0u);
           bool in_bin = (n < std::numeric_limits<uint32_t>::max());
           for (size_t k = 0; k < n && in_bin; ++k)
           {
@@ -2610,7 +2649,12 @@ namespace OpenMS
           for (size_t k = 0; k < n; ++k) scratch[cell_next[std::bit_cast<uint32_t>(bin[k].fragment_mz_) & (num_cells - 1)]++] = bin[k];
           std::copy(scratch.begin(), scratch.begin() + n, bin);
         }
+        catch (...)
+        {
+          error.keep();
+        }
       }
+      error.rethrow();
       return binned;
     }
   }
@@ -3203,6 +3247,7 @@ namespace OpenMS
       // fragments: the portions are handed out one by one so that all threads stay busy.
       const auto generate_fragments = [&](const auto make_sink, const bool first_pass)
       {
+        RegionError error;
         #pragma omp parallel
         {
           vector<double> mod_masses;
@@ -3219,6 +3264,7 @@ namespace OpenMS
           const size_t size = fi_peptides_.size();
           #pragma omp for schedule(dynamic)
           for (SignedSize portion = 0; portion < num_portions; ++portion)
+          try
           {
             auto fragment_sink = make_sink(false, positions.data() + portion * num_bins);
             auto electron_sink = make_sink(true, electron_positions.empty() ? nullptr : electron_positions.data() + portion * num_bins);
@@ -3309,12 +3355,17 @@ namespace OpenMS
             fragment_sink.flush();
             electron_sink.flush();
           }
+          catch (...)
+          {
+            error.keep();
+          }
           if (first_pass)
           {
             #pragma omp atomic
             unreachable_entries += unreachable;
           }
         }
+        error.rethrow();
       };
 
       // First pass: count
@@ -3489,11 +3540,7 @@ namespace OpenMS
         return;
       }
 
-      /// Bucket size chosen to approximate MSFragger's fixed ~0.02 Da fragment-bin density:
-      /// in the dense 500-1500 Da region a typical tryptic/immunopeptidomics index holds
-      /// ~4-8k fragments per 0.02 Da window, so a bucket covers roughly one query tolerance
-      /// window instead of the much wider sqrt(N) span.
-      bucketsize_ = 4096;
+      bucketsize_ = computeBucketSize_(fi_fragments_.size());
       OPENMS_LOG_INFO << "Creating DB with bucket_size " << bucketsize_ << endl;
 
       if (is_peptide_mass_mode_ && packed_entries_)
@@ -3687,15 +3734,18 @@ namespace OpenMS
       constexpr size_t radix_size = size_t(1) << radix_bits;
       constexpr int radix_passes = 3; // 12 + 12 + 8 bits of the peptide index
       bool binned = true;
+      RegionError error;
       #pragma omp parallel
       {
+        // (allocated in the loop, where an exception is caught)
         std::vector<FragmentT> scratch;
-        std::vector<uint32_t> cell_rank(num_cells);
-        std::vector<uint32_t> digit_count(radix_passes * radix_size);
+        std::vector<uint32_t> cell_rank;
+        std::vector<uint32_t> digit_count;
         std::vector<size_t> bucket_next;
 
         #pragma omp for schedule(dynamic)
         for (SignedSize b = 0; b < num_bins; ++b)
+        try
         {
           const uint32_t id = bins[b].id;
           const size_t begin = bins[b].begin;
@@ -3730,7 +3780,7 @@ namespace OpenMS
           bool peptide_order = true;
           if (in_bin)
           {
-            std::fill(cell_rank.begin(), cell_rank.end(), 0u);
+            cell_rank.assign(num_cells, 0u);
             uint32_t previous = 0;
             for (size_t k = 0; k < n; ++k)
             {
@@ -3754,7 +3804,7 @@ namespace OpenMS
           if (!peptide_order)
           {
             // LSD radix sort by peptide index; a digit in which all indices agree needs no pass
-            std::fill(digit_count.begin(), digit_count.end(), 0u);
+            digit_count.assign(radix_passes * radix_size, 0u);
             for (size_t k = 0; k < n; ++k)
             {
               const uint32_t peptide = from[k].peptide_idx_;
@@ -3812,7 +3862,12 @@ namespace OpenMS
             }
           }
         }
+        catch (...)
+        {
+          error.keep();
+        }
       }
+      error.rethrow();
       if (!binned) return false;
 
       // A bucket that extends over several bins consists of one sorted piece per bin: merge them
@@ -3883,7 +3938,7 @@ namespace OpenMS
         // peptide range, so a value-range counting sort is not applicable; instead we do a few
         // 8-bit passes — only as many bytes as the largest index in the bucket needs (3 for a
         // ~2M-peptide database). Stable, branch-free, and ~3-4x faster than std::sort on these
-        // dense 4096-element buckets. (Replaces the per-bucket std::sort.)
+        // dense buckets. (Replaces the per-bucket std::sort.)
         vector<Fragment>& scratch = radix_scratch[tid];
         scratch.resize(n);
 
@@ -3913,13 +3968,29 @@ namespace OpenMS
       }
   }
 
+  size_t FragmentIndex::computeBucketSize_(size_t num_fragments) const
+  {
+    // Larger buckets slow down searches with a wide precursor window (measured at +-20 to +-500 Da).
+    // The peptide-mass mode uses the buckets only to start its binary searches.
+    constexpr size_t min_size = 4096;
+    if (isOpenSearchMode_() || is_peptide_mass_mode_) return min_size;
+
+    // A peak visits every bucket its tolerance window reaches, and a visit reads the candidates' fragments
+    // of all m/z in the bucket: small buckets cost visits, large ones reads. Closed searches of 37 million
+    // to 17 billion fragments were fastest with about 5,000 to 33,000 buckets at 20 ppm and 2,500 at 0.5 Da.
+    const double tolerance = fragment_mz_tolerance_ / (fragment_mz_tolerance_unit_ppm_ ? 20.0 : 0.012); // 20 ppm at m/z 600
+    const double num_buckets = std::max(1.0, 16384 / std::sqrt(tolerance));
+    const double size = std::max<double>(min_size, num_fragments / num_buckets);
+    return size_t(1) << std::lround(std::log2(size)); // nearest power of two
+  }
+
   void FragmentIndex::buildSkipTables_()
   {
     // Sample the peptide_idx_ of every SKIP_STRIDE_-th fragment of each (peptide-sorted) bucket
     // and of its last fragment: sample k is the fragment at min(k * SKIP_STRIDE_, size - 1).
-    // queryPeaks() finds the start of the candidate ranges in these few cache-resident entries
-    // instead of binary-searching the 32 kB bucket itself. Costs 4 bytes per SKIP_STRIDE_
-    // fragments (< 1% of the index).
+    // queryPeaks() finds the start of the candidate ranges in these few entries instead of
+    // binary-searching the bucket itself. Costs 4 bytes per SKIP_STRIDE_ fragments (< 1% of the
+    // index).
     skip_per_bucket_ = (bucketsize_ + SKIP_STRIDE_ - 1) / SKIP_STRIDE_ + 1;
     auto sample = [this](const std::vector<Fragment>& fragments, std::vector<UInt32>& skip)
     {
@@ -4355,13 +4426,12 @@ namespace OpenMS
             const Fragment* slice_begin = fragments.data() + (j*bucketsize_);
             const Fragment* slice_end = fragments.data() + std::min((j+1) * bucketsize_, fragments.size());
 
-            // Where the candidate ranges start in the bucket is looked up in its skip table (a
-            // few cache-resident entries) instead of by a binary search over the 32 kB bucket.
+            // Where the candidate ranges start in the bucket is looked up in its skip table
+            // instead of by a binary search over the bucket.
             // The samples only steer: skipped buckets hold no fragment of a candidate, and scan
             // corrects the guess to the exact lower bound.
             const UInt32* samples = skip.data() + j * skip_per_bucket_;
-            UInt32 num_below = 0;
-            for (size_t k = 0; k < skip_per_bucket_; ++k) num_below += (samples[k] < lo);
+            const size_t num_below = std::lower_bound(samples, samples + skip_per_bucket_, lo) - samples;
             if (num_below == skip_per_bucket_) continue;   // last fragment of the bucket < lo
             const Fragment* guess = slice_begin;
             if (num_below == 0)

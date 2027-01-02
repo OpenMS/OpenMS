@@ -1440,11 +1440,14 @@ namespace OpenMS
       applyRescoredPsmFDR_(result.protein_ids, result.peptide_ids, mfres.have_decoys, result.stats, result.percolator.applied,
                            fdr_protein_ > 0.0 ? &result.inference_only_peptide_ids : nullptr);
       // The statistics of the final PSMs (the search collected them before its rescoring); the spectra are gone.
-      const Size ms2_spectra = result.stats.ms2_spectra;
+      const Size ms2_spectra = result.stats.ms2_spectra, profile_spectra = result.stats.profile_spectra,
+                 charge_out_of_range_spectra = result.stats.charge_out_of_range_spectra;
       result.stats.charge_histogram.clear();
       result.stats.missed_cleavage_histogram.clear();
       collectRunStatistics_(PeakMap(), result.protein_ids, result.peptide_ids, result.stats);
       result.stats.ms2_spectra = ms2_spectra;
+      result.stats.profile_spectra = profile_spectra;
+      result.stats.charge_out_of_range_spectra = charge_out_of_range_spectra;
       sw_file.stop();
       OPENMS_LOG_INFO << "[ProSE] rescore_reuse: " << result.stats.input_file << " rescored in " << sw_file.getClockTime() << " s"
                       << std::endl;

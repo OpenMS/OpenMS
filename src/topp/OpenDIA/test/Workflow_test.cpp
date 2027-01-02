@@ -826,8 +826,8 @@ void runPoolTests()
     for (const bool room : {true, false})
     {
       RunPool::Options automatic;
-      automatic.threads = 16;
-      automatic.cores = [] { return 16; };
+      automatic.threads = 2 * RunPool::THREADS_PER_RUN;
+      automatic.cores = [] { return 2 * RunPool::THREADS_PER_RUN; };
       automatic.openmp_synchronization = true;
       automatic.process_memory_kb = [] { return std::size_t{4} * GB; };
       automatic.available_memory_kb = [room](std::size_t& kb, std::string& source)
@@ -836,7 +836,7 @@ void runPoolTests()
         source = "test";
         return true;
       };
-      RunPool::Options::Measurement measurement{10.0 * GB, 0.0, 8};
+      RunPool::Options::Measurement measurement{10.0 * GB, 0.0, RunPool::THREADS_PER_RUN};
       automatic.measurement = &measurement;
       std::atomic<int> alone_runs{0};
       std::vector<int> threads_of_run(3, 0);
@@ -848,7 +848,7 @@ void runPoolTests()
       if (room)
       {
         require(alone_runs == 0, "RunPool measures no run alone with an earlier measurement and room for two peaks");
-        require(threads_of_run == std::vector<int>{8, 8, 8}, "RunPool gives the measured thread share with an earlier measurement");
+        require(threads_of_run == std::vector<int>(3, RunPool::THREADS_PER_RUN), "RunPool gives the measured thread share with an earlier measurement");
       }
       else
       {
@@ -961,7 +961,7 @@ void runPoolTests()
     require(stopped, "RunPool propagates an error of a worker");
   }
 
-  // Automatic: 64 cores / THREADS_PER_RUN threads per run = 8 runs by the cores. The largest run runs first and alone. It peaks
+  // Automatic: 64 cores / THREADS_PER_RUN threads per run = 4 runs by the cores. The largest run runs first and alone. It peaks
   // 10 GB above the memory before it and keeps 1 GB. With 25 GB available, the 5 other runs keep 5 GB, and 20 GB hold
   // 2 transient peaks: 2 runs at the same time.
   {
@@ -1006,7 +1006,7 @@ void runPoolTests()
     require(!order.empty() && order[0] == 1 && alone_flags[0] && threads[0] == RunPool::THREADS_PER_RUN,
             "RunPool measures the largest run first, alone, with the share of the cores");
     const bool two = std::any_of(log.begin(), log.end(), [](const std::string& l) { return l.rfind("Parallel runs: 2 (", 0) == 0; });
-    require(two, "RunPool sets 2 runs from the cores (8) and the measured memory (2)");
+    require(two, "RunPool sets 2 runs from the cores (4) and the measured memory (2)");
     require(order.size() == 6 && std::all_of(threads.begin() + 1, threads.end(), [](int t) { return t == RunPool::THREADS_PER_RUN; }),
             "RunPool gives each run the measured thread share");
   }

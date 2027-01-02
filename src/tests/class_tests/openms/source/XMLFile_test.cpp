@@ -14,8 +14,36 @@
 
 #include <OpenMS/FORMAT/XMLFile.h>
 #include <OpenMS/FORMAT/HANDLERS/XMLHandler.h>
+#include <OpenMS/SYSTEM/File.h>
+
+#include <random>
+
+#ifndef _WIN32
+#include <csignal>
+#include <sys/resource.h>
+#endif
 
 ///////////////////////////
+
+namespace
+{
+  // writes size bytes that hardly compress
+  struct RandomTextHandler : public OpenMS::Internal::XMLHandler
+  {
+    explicit RandomTextHandler(OpenMS::Size size) : XMLHandler("", ""), size(size) {}
+    void writeTo(std::ostream& os) override
+    {
+      std::mt19937 random(1);
+      for (OpenMS::Size i = 0; i < size; ++i) os.put(static_cast<char>('!' + random() % 90));
+    }
+    OpenMS::Size size;
+  };
+
+  struct SavingXMLFile : public OpenMS::Internal::XMLFile
+  {
+    using XMLFile::save_;
+  };
+}
 
 START_TEST(XMLFile, "$Id$")
 
@@ -83,6 +111,51 @@ START_SECTION(static DataValue fromXSDString(const std::string& type, const std:
                  XMLHandler::fromXSDString("xsd:negativeInteger", "-9223372036854775809")) // -1 smaller than 2^63; 'xsd:negativeInteger' can be any negative number... hard to support :)
 }
 END_SECTION
+
+START_SECTION([EXTRA] save_ - a file that cannot be written completely is reported)
+{
+#ifndef _WIN32
+  // a limit of the file size makes the writes fail like a full disk does
+  rlimit old_limit;
+  ABORT_IF(getrlimit(RLIMIT_FSIZE, &old_limit) != 0)
+  rlimit limit = old_limit;
+  limit.rlim_cur = 16384;
+  const auto old_handler = std::signal(SIGXFSZ, SIG_IGN);
+  for (const std::string suffix : {"", ".gz", ".bz2"})
+  {
+    // 24000 bytes fit into the buffers of the compressed formats: only writing these at the end fails
+    for (const Size size : {200000, 24000})
+    {
+      std::string file;
+      NEW_TMP_FILE_EXT(file, ".xml" + suffix)
+      RandomTextHandler handler(size);
+      bool reported = false;
+      setrlimit(RLIMIT_FSIZE, &limit);
+      try
+      {
+        SavingXMLFile().save_(file, &handler);
+      }
+      catch (const Exception::UnableToCreateFile&)
+      {
+        reported = true;
+      }
+      setrlimit(RLIMIT_FSIZE, &old_limit);
+      STATUS(size << " bytes to *.xml" << suffix)
+      TEST_TRUE(reported)
+      std::remove(file.c_str()); // partial, not to be validated
+
+      SavingXMLFile().save_(file, &handler); // without the limit
+      TEST_TRUE(File::exists(file))
+      std::remove(file.c_str());
+    }
+  }
+  std::signal(SIGXFSZ, old_handler);
+#else
+  NOT_TESTABLE
+#endif
+}
+END_SECTION
+
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 

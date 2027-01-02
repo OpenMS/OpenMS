@@ -8,6 +8,7 @@ paths were provided), mirroring the C++ ``BrukerTimsFile_test`` pattern.
 """
 import math
 import os
+import traceback
 import pytest
 import pyopenms
 
@@ -588,6 +589,28 @@ def test_transform_delivers_the_spectra_of_load():
     assert consumer.expected_spectra >= len(loaded)  # an upper bound
     rts = [rt for _, _, rt, _, _ in consumer.spectra]
     assert rts == sorted(rts)
+
+
+@pytest.mark.parametrize("config_fields", [None, {"frame_id_min": 1, "frame_id_max": 40}], ids=["default", "config"])
+@pytest.mark.parametrize("callback", ["setExpectedSize", "setExperimentalSettings", "consumeSpectrum"])
+@pytest.mark.parametrize("data", [
+    pytest.param("OPENTIMS_DDA_TEST_DATA", marks=needs_dda_data, id="DDA"),
+    pytest.param("OPENTIMS_DIA_TEST_DATA", marks=needs_dia_data, id="DIA"),
+])
+def test_transform_keeps_the_exception_of_the_consumer(data, callback, config_fields):
+    """What the consumer raises reaches the caller as it was raised, not as an error of the reader (#10953)."""
+    error = ValueError("a distinctive message")
+
+    def raise_error(*args):
+        raise error
+
+    consumer = _CollectingConsumer()
+    setattr(consumer, callback, raise_error)
+    args = [] if config_fields is None else [_config(**config_fields)]
+    with pytest.raises(ValueError) as excinfo:
+        pyopenms.BrukerTimsFile().transform(os.environ[data], consumer, *args)
+    assert excinfo.value is error
+    assert "raise_error" in [frame.name for frame in traceback.extract_tb(excinfo.value.__traceback__)]
 
 
 @needs_dia_data

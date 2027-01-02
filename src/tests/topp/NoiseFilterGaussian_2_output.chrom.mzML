@@ -86,7 +86,7 @@
 						<cvParam cvRef="MS" accession="MS:1000515" name="intensity array" unitAccession="MS:1000131" unitName="number of detector counts" unitCvRef="MS"/>
 						<cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" />
 						<cvParam cvRef="MS" accession="MS:1000576" name="no compression" />
-						<binary>Ni4gPE6Q7jyX4T89uQqKPbU/rT2qLrk9sP+kPd8Pcj1UWhs9VrbuPJoKGz0l0XE9hs6kPVOzuD3c8K09tleUPWogiD2mFJo9a+rFPQgyAT4mlCc+GpRQPkA3aT5xf2M+PgRnPpIixz5P1Ik/kaVCQIBO80D3aINB15b2QUsESkJD55FCPdq7QjS610KqpttCbcPEQlIUm0LrTllCjroKQnHwpkHxaERB48bkQMRWgkBbHA9AO8iaP9DhMT8Qa+A+LfiTPhgRQT4Pjv09krzLPZU87T1twSM+AjVXPjwYfz6G74k+m4SKPtiTGz4=</binary>
+						<binary>Ni4gPOODqTw8WR09n0p6Pb2Gpj113bY91n6kPUTtcT1UWhs9VrbuPJoKGz0l0XE9hs6kPVOzuD3c8K09tleUPWogiD2mFJo9a+rFPQgyAT4mlCc+GpRQPkA3aT5xf2M+PgRnPpIixz5P1Ik/kaVCQIBO80D3aINB15b2QUsESkJD55FCPdq7QjS610KqpttCbcPEQlIUm0LrTllCjroKQnHwpkHxaERB48bkQMRWgkBbHA9AO8iaP9DhMT8Qa+A+LfiTPhgRQT4Pjv09qp/LPYmE7D3WtyE+Z99OPnBcZz7mZGI+G/5EPtiTGz4=</binary>
 					</binaryDataArray>
 				</binaryDataArrayList>
 			</chromatogram>
@@ -121,7 +121,7 @@
 						<cvParam cvRef="MS" accession="MS:1000515" name="intensity array" unitAccession="MS:1000131" unitName="number of detector counts" unitCvRef="MS"/>
 						<cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" />
 						<cvParam cvRef="MS" accession="MS:1000576" name="no compression" />
-						<binary>dya0QLD0sEBMZbBAWw6pQGpQnEC9QI5AC2WBQH0EaUB84UxAS7o2QMl6O0AMC3hA9XHFQHbOIEHiKnFBSI+dQd0Qr0GIkqRBbEaEQZv+O0FGE/tA0Y+uQLGzjUC9vI5A9aGoQBA70UDTgPlAef0HQZ0bBUE2rexA3eXGQNhcqEAjMplA6H6ZQK2Jo0AkPa9AmVi3QImtu0CDn75A/3DCQOGWykAyHNpAjXHtQDmv+UDVmvVAeyHgQGx6v0CrgpxAIrp+QBMwWUDhkEpAx0dSQIuObkCERY5AH/+rQLEOzUApmu1AVyQFQa3PGUE=</binary>
+						<binary>dya0QDVbskAsp69AXoWoQFNGnEBUVI5AUG+BQJIKaUB84UxAS7o2QMl6O0AMC3hA9XHFQHbOIEHiKnFBSI+dQd0Qr0GIkqRBbEaEQZv+O0FGE/tA0Y+uQLGzjUC9vI5A9aGoQBA70UDTgPlAef0HQZ0bBUE2rexA3eXGQNhcqEAjMplA6H6ZQK2Jo0AkPa9AmVi3QImtu0CDn75A/3DCQOGWykAyHNpAjXHtQDmv+UDVmvVAeyHgQGx6v0CrgpxAIrp+QBMwWUDhkEpA/Y5SQPP6b0Cv4JBAodiyQEsh2kAMJwBB0X4PQa3PGUE=</binary>
 					</binaryDataArray>
 				</binaryDataArrayList>
 			</chromatogram>
@@ -156,7 +156,7 @@
 						<cvParam cvRef="MS" accession="MS:1000515" name="intensity array" unitAccession="MS:1000131" unitName="number of detector counts" unitCvRef="MS"/>
 						<cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" />
 						<cvParam cvRef="MS" accession="MS:1000576" name="no compression" />
-						<binary>hrs5QCPO7z8QBs8/HTavPxoCmD8en4o/O2CAPwP5Zz+hAlA/m+5APzsMOT/LljM/ryE3P7rMUj9LAoc/lDKtPzqXzD8bINo/FCDXP2M/zD84Jr8/qPOyP6I7rz/T+MI/wSMDQDiqVUCzdMxA8OdWQSXf40Gw+mJCpgfOQjAjKEN1knVDXzegQxtsuUMTI71D77mpQ9UXh0PZxkFDwXv/QjQRnUL19zZC1p/OQcj8bEHQ5RBB9ETAQEdqiEBo7UdAykgWQK3h7T+kTcs/mLW8P8Jsuz+vD8E/6k/GPyyBxz9dVcY/uVjFP3zUvj8=</binary>
+						<binary>hrs5QP72G0CZq/s/LWPGPxNtoT+BhI0/yAyBP+U2aD+hAlA/m+5APzsMOT/LljM/ryE3P7rMUj9LAoc/lDKtPzqXzD8bINo/FCDXP2M/zD84Jr8/qPOyP6I7rz/T+MI/wSMDQDiqVUCzdMxA8OdWQSXf40Gw+mJCpgfOQjAjKEN1knVDXzegQxtsuUMTI71D77mpQ9UXh0PZxkFDwXv/QjQRnUL19zZC1p/OQcj8bEHQ5RBB9ETAQEdqiEBo7UdAykgWQK3h7T+kTcs/jrS8PxNouz+B6sA/IqjFP7HRxT9gS8M/ZbzAP3zUvj8=</binary>
 					</binaryDataArray>
 				</binaryDataArrayList>
 			</chromatogram>
@@ -191,7 +191,7 @@
 						<cvParam cvRef="MS" accession="MS:1000515" name="intensity array" unitAccession="MS:1000131" unitName="number of detector counts" unitCvRef="MS"/>
 						<cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" />
 						<cvParam cvRef="MS" accession="MS:1000576" name="no compression" />
-						<binary>Ni4gPE6Q7jyX4T89uQqKPbU/rT2qLrk9sP+kPd8Pcj1UWhs9VrbuPJoKGz0l0XE9hs6kPVOzuD3c8K09tleUPWogiD2mFJo9a+rFPQgyAT4mlCc+GpRQPkA3aT5xf2M+PgRnPpIixz5P1Ik/kaVCQIBO80D3aINB15b2QUsESkJD55FCPdq7QjS610KqpttCbcPEQlIUm0LrTllCjroKQnHwpkHxaERB48bkQMRWgkBbHA9AO8iaP9DhMT8Qa+A+LfiTPhgRQT4Pjv09krzLPZU87T1twSM+AjVXPjwYfz6G74k+m4SKPtiTGz4=</binary>
+						<binary>Ni4gPOODqTw8WR09n0p6Pb2Gpj113bY91n6kPUTtcT1UWhs9VrbuPJoKGz0l0XE9hs6kPVOzuD3c8K09tleUPWogiD2mFJo9a+rFPQgyAT4mlCc+GpRQPkA3aT5xf2M+PgRnPpIixz5P1Ik/kaVCQIBO80D3aINB15b2QUsESkJD55FCPdq7QjS610KqpttCbcPEQlIUm0LrTllCjroKQnHwpkHxaERB48bkQMRWgkBbHA9AO8iaP9DhMT8Qa+A+LfiTPhgRQT4Pjv09qp/LPYmE7D3WtyE+Z99OPnBcZz7mZGI+G/5EPtiTGz4=</binary>
 					</binaryDataArray>
 				</binaryDataArrayList>
 			</chromatogram>
@@ -226,7 +226,7 @@
 						<cvParam cvRef="MS" accession="MS:1000515" name="intensity array" unitAccession="MS:1000131" unitName="number of detector counts" unitCvRef="MS"/>
 						<cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" />
 						<cvParam cvRef="MS" accession="MS:1000576" name="no compression" />
-						<binary>YRmZQOWuiEC/zXtAsRpkQNCuTEBdujZAiVsiQNg7EUCNuQZAxRMGQAzxEkDZ8jRAE/l5QPXpt0ANcQVBSb8yQaedVEG/xlxB54BHQdQqH0FUYOdAsWiiQNYab0DMMUlAw19EQFIVUUBh5WNAHUF3QIinhUB7u5BAN7ucQPQNrECzCslAVRwBQSvcLUGtK2JBXqyGQc9bj0G7b4hB5GJsQdBYQEHCixdBYNnpQEJesUCWd4ZA/h9SQHyuLkClZR5A5t8fQCYNMEDrW0ZA+shXQL4yYECI5WZADip5QAOfj0B9MaxAoenOQLxUN0E=</binary>
+						<binary>YRmZQIaGkECDo4RAHzxtQOZaUUBYgDhAsdkiQFJVEUCNuQZAxRMGQAzxEkDZ8jRAE/l5QPXpt0ANcQVBSb8yQaedVEG/xlxB54BHQdQqH0FUYOdAsWiiQNYab0DMMUlAw19EQFIVUUBh5WNAHUF3QIinhUB7u5BAN7ucQPQNrECzCslAVRwBQSvcLUGtK2JBXqyGQc9bj0G7b4hB5GJsQdBYQEHCixdBYNnpQEJesUCWd4ZA/h9SQHyuLkClZR5A5t8fQCYNMEDrW0ZAcDNYQPx6YkB8WnBACkOLQFP9sUDrMutAss4WQbxUN0E=</binary>
 					</binaryDataArray>
 				</binaryDataArrayList>
 			</chromatogram>

@@ -675,7 +675,7 @@ void writeQpxDataset(const std::string& directory,
   std::vector<PrecursorValues> precursor_values(used_precursors.size());
   {
     ParallelError error;
-#pragma omp parallel for schedule(dynamic, 1024)
+#pragma omp parallel for schedule(dynamic, 1024) num_threads(threads())
     for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(used_precursors.size()); ++i)
     {
       try
@@ -740,7 +740,7 @@ void writeQpxDataset(const std::string& directory,
     {
       const auto& groups = run_groups[r];
       ParallelError error;
-#pragma omp parallel for schedule(dynamic, 256)
+#pragma omp parallel for schedule(dynamic, 256) num_threads(threads())
       for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(groups.size()); ++i)
       {
         try
