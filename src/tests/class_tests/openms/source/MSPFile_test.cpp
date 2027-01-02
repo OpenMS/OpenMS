@@ -166,6 +166,11 @@ START_SECTION([EXTRA] load: library written by SpectraST (#11406))
     // N-terminus (position -1) and first residue
     {"n[43]APEPTIDEK", "1/-1,A,Acetyl", ".(Acetyl)APEPTIDEK"},
     {"n[43]K[170]PEPTIDEK", "2/-1,K,Acetyl/0,K,Acetyl", ".(Acetyl)K(Acetyl)PEPTIDEK"},
+    // the mass alone would give Dimethyl
+    {"n[29]APEPTIDEK", "1/-1,A,Formyl", ".(Formyl)APEPTIDEK"},
+    {"PEPTIDEKc[16]", "1/-2,K,Amidated", "PEPTIDEK.(Amidated)"},
+    // unknown name: the modification of the peptide is kept
+    {"n[43]APEPTIDEK", "1/-1,A,NoSuchModification", ".(Acetyl)APEPTIDEK"},
     {"PEPTIDEM[147]", "1/7,M,Oxidation", "PEPTIDEM(Oxidation)"}
   };
 

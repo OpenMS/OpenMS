@@ -9,6 +9,7 @@
 #include <OpenMS/FORMAT/MSPFile.h>
 
 #include <OpenMS/CHEMISTRY/ModificationsDB.h>
+#include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
@@ -26,6 +27,18 @@ namespace OpenMS
 {
   namespace
   {
+    // Find the N- or C-terminal modification 'name' of a peptide with 'residue' at this end. Returns nullptr if it is unknown.
+    const ResidueModification* findTerminalModification_(const Residue& residue, bool n_term, const std::string& name)
+    {
+      bool multiple_matches(false); // unused
+      const ModificationsDB* mod_db = ModificationsDB::getInstance();
+      // passing the residue excludes e.g. "Oxidation (C-term G)" for a C-terminal M
+      const ResidueModification* mod = mod_db->searchModificationsFast(name, multiple_matches, residue.getOneLetterCode(),
+        n_term ? ResidueModification::N_TERM : ResidueModification::C_TERM);
+      return mod != nullptr ? mod : mod_db->searchModificationsFast(name, multiple_matches, residue.getOneLetterCode(),
+        n_term ? ResidueModification::PROTEIN_N_TERM : ResidueModification::PROTEIN_C_TERM);
+    }
+
     // Set modification 'name' of an entry "position,residue,name" in "Mods=". The entry does not tell whether a
     // modification of the first or last residue is a terminal one. store() writes the terminal one first.
     // SpectraST also writes the modification into the peptide, e.g. "C[160]PEPTIDEK" or "Q[111]PEPTIDEK". 'named' is
@@ -39,20 +52,11 @@ namespace OpenMS
       }
 
       const Residue& residue = peptide[position];
-      auto find_terminal = [&](ResidueModification::TermSpecificity term, ResidueModification::TermSpecificity protein_term)
-      {
-        bool multiple_matches(false); // unused
-        const ModificationsDB* mod_db = ModificationsDB::getInstance();
-        // passing the residue excludes e.g. "Oxidation (C-term G)" for a C-terminal M
-        const ResidueModification* mod = mod_db->searchModificationsFast(name, multiple_matches, residue.getOneLetterCode(), term);
-        return mod != nullptr ? mod : mod_db->searchModificationsFast(name, multiple_matches, residue.getOneLetterCode(), protein_term);
-      };
-
       // cysteines are alkylated much more often than termini
       const bool alkylated_cysteine = name == "Carbamidomethyl" && residue.getOneLetterCode() == "C" && !residue.isModified();
       if (!alkylated_cysteine && position == 0 && (!peptide.hasNTerminalModification() || named.hasNTerminalModification()))
       {
-        if (const ResidueModification* mod = find_terminal(ResidueModification::N_TERM, ResidueModification::PROTEIN_N_TERM))
+        if (const ResidueModification* mod = findTerminalModification_(residue, true, name))
         {
           peptide.setNTerminalModification(mod);
           return;
@@ -60,7 +64,7 @@ namespace OpenMS
       }
       if (!alkylated_cysteine && position == peptide.size() - 1 && (!peptide.hasCTerminalModification() || named.hasCTerminalModification()))
       {
-        if (const ResidueModification* mod = find_terminal(ResidueModification::C_TERM, ResidueModification::PROTEIN_C_TERM))
+        if (const ResidueModification* mod = findTerminalModification_(residue, false, name))
         {
           peptide.setCTerminalModification(mod);
           return;
@@ -248,7 +252,22 @@ namespace OpenMS
               }
               else if ((position == -1 && named.hasNTerminalModification()) || (position == -2 && named.hasCTerminalModification()))
               {
-                // terminal modification written by SpectraST, e.g. "-1,A,Acetyl": already set by the peptide in "Name:"
+                // terminal modification written by SpectraST, e.g. "-1,A,Acetyl". The peptide in "Name:" already has it, but
+                // the integer mass can be ambiguous: "n[29]" is read as Dimethyl, even if it is Formyl. Use the exact name.
+                const bool n_term = position == -1;
+                const ResidueModification* mod = findTerminalModification_(peptide[n_term ? 0 : peptide.size() - 1], n_term, mod_name);
+                if (mod == nullptr)
+                {
+                  OPENMS_LOG_WARN << "MSPFile: unknown terminal modification '" << mod_name << "'. Using the integer mass in the name of the peptide.\n";
+                }
+                else if (n_term)
+                {
+                  peptide.setNTerminalModification(mod);
+                }
+                else
+                {
+                  peptide.setCTerminalModification(mod);
+                }
               }
               else
               {
