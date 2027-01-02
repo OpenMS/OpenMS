@@ -248,15 +248,23 @@ namespace OpenMS::OpenDIA
         if (x.window != y.window) return x.window < y.window;
         return x.precursor < y.precursor;
       };
-      // In steps, the nearest untested candidates go to the front, one for each free place. Fragment sharing depends
+      // In steps, the nearest untested candidates go to the front. The loop tests them in the order of nearer and stops
+      // at MAX_CLAIMANTS claims. Thus the claims are the sharing candidates of the shortest nearest prefix that holds
+      // MAX_CLAIMANTS of them. The first step holds one candidate for each free place. A later step holds at least the
+      // number of tested candidates, so the partitions take O(n log n) also when few candidates share a fragment. The
+      // loop sorts a step that holds more candidates than free places. Fragment sharing depends
       // only on the two precursors, so the loop tests it once per claimant precursor. That precursor's nearest window
       // is its claimant window. best keeps all its entries: Reduction::clear() resets the slot of each.
       std::size_t tested = 0;
       while (claims.size() < MAX_CLAIMANTS && tested < best.size())
       {
-        const std::size_t end = std::min(best.size(), tested + (MAX_CLAIMANTS - claims.size()));
-        if (end < best.size()) std::nth_element(best.begin() + static_cast<std::ptrdiff_t>(tested), best.begin() + static_cast<std::ptrdiff_t>(end - 1), best.end(), nearer);
-        for (; tested < end; ++tested)
+        const std::size_t free_places = MAX_CLAIMANTS - claims.size();
+        const std::size_t end = std::min(best.size(), tested + std::max(free_places, tested));
+        const auto first = best.begin() + static_cast<std::ptrdiff_t>(tested);
+        const auto last = best.begin() + static_cast<std::ptrdiff_t>(end);
+        if (end < best.size()) std::nth_element(first, last - 1, best.end(), nearer);
+        if (end - tested > free_places) std::sort(first, last, nearer);
+        for (; tested < end && claims.size() < MAX_CLAIMANTS; ++tested)
         {
           const Candidate& b = best[tested];
           n.pairs += b.windows;
