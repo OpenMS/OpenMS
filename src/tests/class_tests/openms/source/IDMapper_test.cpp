@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/CONCEPT/ClassTest.h>
+#include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/TestFileValidation.h>
 #include <OpenMS/test_config.h>
 
@@ -443,6 +444,85 @@ START_SECTION((template < typename FeatureType > void annotate(FeatureMap< Featu
   TEST_EQUAL(fm_ppm.getUnassignedPeptideIdentifications()[0].getHits()[1].getSequence(), AASequence::fromString("DEADA"))
   TEST_EQUAL(fm_ppm.getUnassignedPeptideIdentifications()[1].getHits()[0].getSequence(), AASequence::fromString("DEADAA"))
   TEST_EQUAL(fm_ppm.getUnassignedPeptideIdentifications()[1].getHits()[1].getSequence(), AASequence::fromString("DEADAAA"))
+}
+END_SECTION
+
+START_SECTION(([EXTRA] annotate(FeatureMap& map, ...) with empty mass trace hulls))
+{
+  ConvexHull2D trace1, trace2;
+  trace1.addPoint(DPosition<2>(990.0, 699.99));
+  trace1.addPoint(DPosition<2>(1010.0, 700.01));
+  trace2.addPoint(DPosition<2>(1990.0, 499.99));
+  trace2.addPoint(DPosition<2>(2010.0, 500.01));
+  const ConvexHull2D no_points;
+
+  // one ID per feature, and one that matches neither of them
+  PeptideIdentificationList ids;
+  for (const DPosition<2>& pos : {DPosition<2>(1000.0, 700.0), DPosition<2>(2000.0, 500.0), DPosition<2>(2500.0, 900.0)})
+  {
+    PeptideHit hit;
+    hit.setCharge(2);
+    PeptideIdentification id;
+    id.setRT(pos[0]);
+    id.setMZ(pos[1]);
+    id.insertHit(hit);
+    ids.push_back(id);
+  }
+
+  // an empty hull next to a valid one, only empty hulls, a single empty hull (see #9802)
+  const vector<vector<ConvexHull2D>> hull_sets = {{trace1, no_points}, {no_points, no_points}, {no_points}};
+  for (const vector<ConvexHull2D>& hulls : hull_sets)
+  {
+    FeatureMap fm;
+    fm.resize(2);
+    fm[0].setRT(1000.0);
+    fm[0].setMZ(700.0);
+    fm[0].setCharge(2);
+    fm[0].setConvexHulls(hulls);
+    fm[1].setRT(2000.0);
+    fm[1].setMZ(500.0);
+    fm[1].setCharge(2);
+    fm[1].setConvexHulls({trace2});
+
+    IDMapper().annotate(fm, ids, {});
+    ABORT_IF(fm[0].getPeptideIdentifications().size() != 1)
+    TEST_REAL_SIMILAR(fm[0].getPeptideIdentifications()[0].getRT(), 1000.0)
+    ABORT_IF(fm[1].getPeptideIdentifications().size() != 1)
+    TEST_REAL_SIMILAR(fm[1].getPeptideIdentifications()[0].getRT(), 2000.0)
+    ABORT_IF(fm.getUnassignedPeptideIdentifications().size() != 1)
+    TEST_REAL_SIMILAR(fm.getUnassignedPeptideIdentifications()[0].getRT(), 2500.0)
+  }
+}
+END_SECTION
+
+START_SECTION(([EXTRA] annotate(FeatureMap& map, ...) counts precursors matched via the feature centroid))
+{
+  FeatureMap fm;
+  fm.resize(1);
+  fm[0].setRT(1000.0);
+  fm[0].setMZ(700.0);
+  fm[0].setCharge(2);
+  fm[0].setConvexHulls({ConvexHull2D(), ConvexHull2D()}); // no usable hull: the centroid is matched
+
+  Precursor precursor;
+  precursor.setMZ(700.0);
+  precursor.setCharge(2);
+  MSSpectrum spectrum;
+  spectrum.setRT(1000.0);
+  spectrum.setMSLevel(2);
+  spectrum.setPrecursors({precursor});
+  PeakMap spectra;
+  spectra.addSpectrum(spectrum);
+
+  ostringstream log;
+  getThreadLocalLogInfo().insert(log);
+  IDMapper().annotate(fm, PeptideIdentificationList(), {}, false, false, spectra);
+  getThreadLocalLogInfo().flush();
+  getThreadLocalLogInfo().remove(log);
+
+  TEST_EQUAL(fm[0].getPeptideIdentifications().size(), 1)
+  TEST_TRUE(log.str().find("Unassigned and unidentified precursors: 0") != std::string::npos)
+  TEST_TRUE(log.str().find("Unidentified precursor assigned to exactly one feature: 1") != std::string::npos)
 }
 END_SECTION
 

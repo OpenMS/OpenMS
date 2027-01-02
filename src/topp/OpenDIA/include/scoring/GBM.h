@@ -53,7 +53,9 @@ namespace OpenMS::OpenDIA
     };
 
     double init = 0.0;
-    std::vector<std::vector<Node>> trees;
+
+    /// The fitted trees. Only fit() changes them, so the compact copy that predict() uses always agrees with them.
+    const std::vector<std::vector<Node>>& trees() const { return trees_; }
 
     /**
       @brief Fit on rows `train` of the row-major matrix `x` (n x d); rows `valid` drive early stopping (may be empty).
@@ -68,8 +70,42 @@ namespace OpenMS::OpenDIA
     void fit(const float* x, std::size_t d, const std::vector<std::uint32_t>& train, const std::vector<std::uint32_t>& valid,
              const std::vector<std::uint8_t>& label, const std::vector<double>& weight, const Options& options);
 
+    /**
+      @brief Fit as above with class weights: a row with label 1 has weight `positive_weight`, a row with label 0 has
+      weight `negative_weight`. The model is the same as from fit() with a weight vector that holds these values. Several
+      models can thus train at the same time on one shared label vector (no per-model weight vector).
+    */
+    void fit(const float* x, std::size_t d, const std::vector<std::uint32_t>& train, const std::vector<std::uint32_t>& valid,
+             const std::vector<std::uint8_t>& label, double positive_weight, double negative_weight, const Options& options);
+
     /// Raw margin (log-odds) of one row.
     double predict(const float* row) const;
+
+  private:
+    std::vector<std::vector<Node>> trees_;
+    struct CompactNode
+    {
+      std::uint8_t feature = 0;
+      std::uint8_t split_code = 255;
+      std::uint16_t left = 0;
+    };
+    /// Per feature: the distinct thresholds of the splits on it, then NaN up to 2^k - 1 entries.
+    std::vector<std::vector<float>> predict_thresholds_;
+    std::vector<std::uint8_t> predict_features_;  ///< The features with splits.
+    std::vector<std::uint8_t> predict_steps_;     ///< Per feature with splits: the first step of its search (2^(k-1)).
+    std::vector<CompactNode> predict_nodes_;
+    std::vector<std::uint32_t> predict_bases_;
+    std::vector<std::uint8_t> predict_depths_;
+    std::vector<double> predict_values_;
+
+    /// The body of both fit() overloads. weight(r) gives the weight of row r.
+    template <class Weight>
+    void fitWith_(const float* x, std::size_t d, const std::vector<std::uint32_t>& train, const std::vector<std::uint32_t>& valid,
+                  const std::vector<std::uint8_t>& label, const Weight& weight, const Options& options);
+
+    void clearPredictCache();
+    /// Builds the compact copy of the trees for d features. Leaves it empty if the trees do not fit the compact nodes.
+    void rebuildPredictCache(std::size_t d);
   };
 
   /**
@@ -114,7 +150,7 @@ namespace OpenMS::OpenDIA
   /**
     @brief Hard-negative GBM rescoring of CrossFitScorer windows.
 
-    `rounds` rounds (default 5) form one chain. Round k: positives are the target winners at q <= `positive_q`
+    `rounds` rounds (default 3) form one chain. Round k: positives are the target winners at q <= `positive_q`
     (default 0.01) of the paired competition inside each fold (CrossFitScorer::perFoldCompetition) under round k - 1,
     negatives all rows of the top `hard_fraction` decoy precursors of each fold ranked by their winner score
     (hardNegatives). Per fold a HistGBM is trained on the other folds (negatives subsampled to at most 1.5 M, positive
@@ -141,5 +177,5 @@ namespace OpenMS::OpenDIA
   */
   CrossFitScorer::Result gbmRescore(const CrossFitScorer::Input& input, const std::vector<float>& score, double hard_fraction,
                                     std::uint64_t seed, int threads, const std::function<void(const std::string&)>& log = {},
-                                    int rounds = 5, double positive_q = 0.01);
+                                    int rounds = 3, double positive_q = 0.01);
 }

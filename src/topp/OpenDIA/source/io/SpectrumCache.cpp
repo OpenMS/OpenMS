@@ -314,7 +314,8 @@ namespace OpenMS::OpenDIA
 
   std::unique_ptr<SpectrumCache> SpectrumCacheStore::take(const std::string& run)
   {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::unique_lock<std::mutex> lock(mutex_);
+    prepared_.wait(lock, [&] { return preparing_.count(run) == 0; });
     const auto it = caches_.find(run);
     if (it == caches_.end()) return nullptr;
     auto cache = std::move(it->second);
@@ -331,6 +332,41 @@ namespace OpenMS::OpenDIA
     std::lock_guard<std::mutex> lock(mutex_);
     caches_[run] = std::move(cache);  // a cache kept before for the same run is removed
     return true;
+  }
+
+  bool SpectrumCacheStore::reserve(const std::string& run)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (caches_.count(run) != 0 || preparing_.count(run) != 0) return false;
+    preparing_.insert(run);
+    return true;
+  }
+
+  bool SpectrumCacheStore::roomForAnother(const std::string& directory, std::uint64_t bytes) const
+  {
+    if (bytes == 0) return false;
+    std::error_code ec;
+    const auto space = std::filesystem::space(to_path(directory), ec);
+    return !ec && space.available / bytes > reserve_;
+  }
+
+  bool SpectrumCacheStore::fulfil(const std::string& run, std::unique_ptr<SpectrumCache> cache)
+  {
+    bool kept = false;
+    try
+    {
+      kept = put(run, std::move(cache));
+    }
+    catch (...)
+    {
+      // A failed check of the free space keeps nothing. The waiting take() must still wake.
+    }
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      preparing_.erase(run);
+    }
+    prepared_.notify_all();
+    return kept;
   }
 
   std::size_t SpectrumCacheStore::size() const

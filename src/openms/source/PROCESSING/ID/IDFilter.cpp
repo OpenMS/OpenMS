@@ -793,10 +793,14 @@ namespace OpenMS
         std::erase_if(sequences, [](const auto& sequence) { return sequence.target_decoy == ID::TargetDecoy::DECOY; });
         run.setDatabaseSequences(std::move(sequences));
       }
-      run.eraseMatches([](const auto& match) { return match.target_decoy == ID::TargetDecoy::DECOY; });
+      const auto is_decoy = [&](const ID::SequenceEvidence& evidence) { return decoys.contains({evidence.database.value, evidence.accession}); };
+      // the target/decoy state of a match is optional, so a match that only has evidence for decoys is one, too
+      run.eraseMatches([&](const auto& match) {
+        const auto& evidence = match.sequence_evidence;
+        return match.target_decoy == ID::TargetDecoy::DECOY || (! evidence.empty() && std::all_of(evidence.begin(), evidence.end(), is_decoy));
+      });
       run.transformMatches([&](ID::MatchData& match) {
-        const auto removed = std::erase_if(match.sequence_evidence,
-                                           [&](const auto& evidence) { return decoys.contains({evidence.database.value, evidence.accession}); });
+        const auto removed = std::erase_if(match.sequence_evidence, is_decoy);
         if (removed && match.target_decoy == ID::TargetDecoy::BOTH) match.target_decoy = ID::TargetDecoy::TARGET;
       });
     }

@@ -1097,32 +1097,7 @@ namespace OpenMS
       std::string name = attributeAsString_(attributes, "name");
       std::string type = attributeAsString_(attributes, "type");
 
-      // Handle specially encoded pepXML analysis results
-      if (StringUtils::hasPrefix(name, "_ar_"))
-      {
-        // must be in PeptideHit (indicated by special _ar_ prefix)
-        std::string sfx = StringUtils::substr(name, 4, name.size());
-        std::string val_name = StringUtils::substr(sfx, sfx.find("_") + 1, sfx.size());
-        if (StringUtils::hasPrefix(val_name, "subscore"))
-        {
-          std::string score_name = StringUtils::substr(val_name, val_name.find("_") + 1, val_name.size());
-          current_analysis_result_.sub_scores[score_name] = attributeAsDouble_(attributes, "value");
-        }
-        else if (val_name == "score_type")
-        {
-          if (!current_analysis_result_.score_type.empty())
-          {
-            pep_hit_.addAnalysisResults(current_analysis_result_);
-          }
-          current_analysis_result_.score_type = attributeAsString_(attributes, "value");
-        }
-        else if (val_name == "score")
-        {
-          current_analysis_result_.main_score = attributeAsDouble_(attributes, "value");
-        }
-        return true;
-      }
-
+      // pepXML analysis results (_ar_N_...) are meta values like any other: PeptideHit::getAnalysisResults() collects them
       auto [cached, inserted] = meta_index_cache_.try_emplace(name);
       const UInt index = inserted ? (cached->second = MetaInfoInterface::metaRegistry().registerName(name)) : cached->second;
       if (type == "int")
@@ -1240,11 +1215,6 @@ namespace OpenMS
       pep_hit_.setPeptideEvidences(std::move(peptide_evidences_));
       peptide_evidences_.clear(); // clear will reset the vector to a valid, known state
 
-      if (!current_analysis_result_.score_type.empty())
-      {
-        pep_hit_.addAnalysisResults(current_analysis_result_);
-      }
-      current_analysis_result_ = PeptideHit::PepXMLAnalysisResult();
       pep_id_.insertHit(std::move(pep_hit_));
       last_meta_ = &pep_id_;
     }

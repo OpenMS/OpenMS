@@ -3669,6 +3669,17 @@ START_SECTION(([EXTRA] rescorePSMs with peptide_level: percolator_peptide_q_valu
   TEST_EQUAL(ids_reset[0].getHits()[0].metaValueExists("RESET:peptide_q_value"), true)
   // RESET trains no Percolator model to write as the executable's weights file
   TEST_EXCEPTION(Exception::MissingInformation, perc.storeWeights(reset_weights))
+  // a stem table that cannot be written: the PSMs keep the scores they had
+  prm.setValue("reset:stem_table", reset_weights + "_missing_directory/stems.tsv");
+  perc.setParameters(prm);
+  PeptideIdentificationList ids_no_table = makeIds();
+  const double score_before = ids_no_table[0].getHits()[0].getScore();
+  TEST_EXCEPTION(Exception::UnableToCreateFile, perc.rescorePSMs(ids_no_table, feature_set, "trypsin", 2, 2, "q-value"))
+  TEST_EQUAL(ids_no_table[0].getScoreType(), "hyperscore")
+  TEST_EQUAL(ids_no_table[0].getHits()[0].getScore(), score_before)
+  TEST_EQUAL(ids_no_table[0].getHits()[0].metaValueExists("percolator_q_value"), false)
+  prm.setValue("reset:stem_table", "");
+  perc.setParameters(prm);
   // RESET values of an earlier rescoring do not stay where this one writes none: on a hit it does not score, as the
   // decoy role of a target, and on every hit after a rescoring with algorithm 'percolator'
   PeptideIdentificationList ids_stale = makeIds();

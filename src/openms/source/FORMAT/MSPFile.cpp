@@ -8,6 +8,7 @@
 
 #include <OpenMS/FORMAT/MSPFile.h>
 
+#include <OpenMS/CHEMISTRY/ModificationsDB.h>
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
@@ -23,6 +24,44 @@ using namespace std;
 
 namespace OpenMS
 {
+  namespace
+  {
+    // Set modification 'name' of an entry "position,residue,name" in "Mods=". The entry does not tell whether a
+    // modification of the first or last residue is a terminal one. store() writes the terminal one first.
+    void setModification_(AASequence& peptide, Size position, const std::string& name)
+    {
+      const Residue& residue = peptide[position];
+      auto find_terminal = [&](ResidueModification::TermSpecificity term, ResidueModification::TermSpecificity protein_term)
+      {
+        bool multiple_matches(false); // unused
+        const ModificationsDB* mod_db = ModificationsDB::getInstance();
+        // passing the residue excludes e.g. "Oxidation (C-term G)" for a C-terminal M
+        const ResidueModification* mod = mod_db->searchModificationsFast(name, multiple_matches, residue.getOneLetterCode(), term);
+        return mod != nullptr ? mod : mod_db->searchModificationsFast(name, multiple_matches, residue.getOneLetterCode(), protein_term);
+      };
+
+      // cysteines are alkylated much more often than termini
+      const bool alkylated_cysteine = name == "Carbamidomethyl" && residue.getOneLetterCode() == "C" && !residue.isModified();
+      if (!alkylated_cysteine && position == 0 && !peptide.hasNTerminalModification())
+      {
+        if (const ResidueModification* mod = find_terminal(ResidueModification::N_TERM, ResidueModification::PROTEIN_N_TERM))
+        {
+          peptide.setNTerminalModification(mod);
+          return;
+        }
+      }
+      if (!alkylated_cysteine && position == peptide.size() - 1 && !peptide.hasCTerminalModification())
+      {
+        if (const ResidueModification* mod = find_terminal(ResidueModification::C_TERM, ResidueModification::PROTEIN_C_TERM))
+        {
+          peptide.setCTerminalModification(mod);
+          return;
+        }
+      }
+      peptide.setModification(position, name);
+    }
+  } // namespace
+
   MSPFile::MSPFile() :
     DefaultParamHandler("MSPFile")
   {
@@ -194,33 +233,9 @@ namespace OpenMS
 
               //cerr << "MSP modification: " << origin << " " << mod_name << " " << position << "\n";
 
-              if (position > 0 && position < peptide.size() - 1)
+              if (position < peptide.size())
               {
-                peptide.setModification(position, mod_name);
-              }
-              else if (position == 0)
-              {
-                // we must decide whether this can be a terminal mod
-                try
-                {
-                  peptide.setNTerminalModification(mod_name);
-                }
-                catch (Exception::ElementNotFound& /*e*/)
-                {
-                  peptide.setModification(position, mod_name);
-                }
-              }
-              else if (position == peptide.size() - 1)
-              {
-                // we must decide whether this can be a terminal mod
-                try
-                {
-                  peptide.setCTerminalModification(mod_name);
-                }
-                catch (Exception::ElementNotFound& /*e*/)
-                {
-                  peptide.setModification(position, mod_name);
-                }
+                setModification_(peptide, position, mod_name);
               }
               else
               {
@@ -412,6 +427,14 @@ namespace OpenMS
           std::string mod = hit.getSequence().getNTerminalModificationName();
           ++num_mods;
           std::string modification = "0," + hit.getSequence().begin()->getOneLetterCode() + "," + mod;
+          modifications.push_back(modification);
+        }
+        if (hit.getSequence().hasCTerminalModification())
+        {
+          std::string mod = hit.getSequence().getCTerminalModificationName();
+          ++num_mods;
+          Size last = hit.getSequence().size() - 1;
+          std::string modification = StringUtils::toStr(last) + "," + hit.getSequence()[last].getOneLetterCode() + "," + mod;
           modifications.push_back(modification);
         }
 
