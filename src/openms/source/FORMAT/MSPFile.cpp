@@ -9,6 +9,7 @@
 #include <OpenMS/FORMAT/MSPFile.h>
 
 #include <OpenMS/CHEMISTRY/ModificationsDB.h>
+#include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/FORMAT/FileHandler.h>
 #include <OpenMS/METADATA/PeptideIdentificationList.h>
 #include <OpenMS/KERNEL/MSExperiment.h>
@@ -26,33 +27,44 @@ namespace OpenMS
 {
   namespace
   {
+    // Find the N- or C-terminal modification 'name' of a peptide with 'residue' at this end. Returns nullptr if it is unknown.
+    const ResidueModification* findTerminalModification_(const Residue& residue, bool n_term, const std::string& name)
+    {
+      bool multiple_matches(false); // unused
+      const ModificationsDB* mod_db = ModificationsDB::getInstance();
+      // passing the residue excludes e.g. "Oxidation (C-term G)" for a C-terminal M
+      const ResidueModification* mod = mod_db->searchModificationsFast(name, multiple_matches, residue.getOneLetterCode(),
+        n_term ? ResidueModification::N_TERM : ResidueModification::C_TERM);
+      return mod != nullptr ? mod : mod_db->searchModificationsFast(name, multiple_matches, residue.getOneLetterCode(),
+        n_term ? ResidueModification::PROTEIN_N_TERM : ResidueModification::PROTEIN_C_TERM);
+    }
+
     // Set modification 'name' of an entry "position,residue,name" in "Mods=". The entry does not tell whether a
     // modification of the first or last residue is a terminal one. store() writes the terminal one first.
-    void setModification_(AASequence& peptide, Size position, const std::string& name)
+    // SpectraST also writes the modification into the peptide, e.g. "C[160]PEPTIDEK" or "Q[111]PEPTIDEK". 'named' is
+    // the peptide with these modifications. An entry for one of them replaces it and must not add a second one.
+    void setModification_(AASequence& peptide, const AASequence& named, Size position, const std::string& name)
     {
-      const Residue& residue = peptide[position];
-      auto find_terminal = [&](ResidueModification::TermSpecificity term, ResidueModification::TermSpecificity protein_term)
+      if (named[position].isModified())
       {
-        bool multiple_matches(false); // unused
-        const ModificationsDB* mod_db = ModificationsDB::getInstance();
-        // passing the residue excludes e.g. "Oxidation (C-term G)" for a C-terminal M
-        const ResidueModification* mod = mod_db->searchModificationsFast(name, multiple_matches, residue.getOneLetterCode(), term);
-        return mod != nullptr ? mod : mod_db->searchModificationsFast(name, multiple_matches, residue.getOneLetterCode(), protein_term);
-      };
+        peptide.setModification(position, name);
+        return;
+      }
 
+      const Residue& residue = peptide[position];
       // cysteines are alkylated much more often than termini
       const bool alkylated_cysteine = name == "Carbamidomethyl" && residue.getOneLetterCode() == "C" && !residue.isModified();
-      if (!alkylated_cysteine && position == 0 && !peptide.hasNTerminalModification())
+      if (!alkylated_cysteine && position == 0 && (!peptide.hasNTerminalModification() || named.hasNTerminalModification()))
       {
-        if (const ResidueModification* mod = find_terminal(ResidueModification::N_TERM, ResidueModification::PROTEIN_N_TERM))
+        if (const ResidueModification* mod = findTerminalModification_(residue, true, name))
         {
           peptide.setNTerminalModification(mod);
           return;
         }
       }
-      if (!alkylated_cysteine && position == peptide.size() - 1 && !peptide.hasCTerminalModification())
+      if (!alkylated_cysteine && position == peptide.size() - 1 && (!peptide.hasCTerminalModification() || named.hasCTerminalModification()))
       {
-        if (const ResidueModification* mod = find_terminal(ResidueModification::C_TERM, ResidueModification::PROTEIN_C_TERM))
+        if (const ResidueModification* mod = findTerminalModification_(residue, false, name))
         {
           peptide.setCTerminalModification(mod);
           return;
@@ -217,7 +229,8 @@ namespace OpenMS
                 cit = sm[0].second;
               }
             }
-            AASequence peptide = ids.back().getHits().begin()->getSequence();
+            const AASequence named = ids.back().getHits().begin()->getSequence(); // may have modifications from "Name:"
+            AASequence peptide = named;
             for (Size i = 1; i <= (UInt)StringUtils::toInt32(mod_split[0]); ++i)
             {
               vector<std::string> single_mod;
@@ -229,13 +242,32 @@ namespace OpenMS
                 mod_name = modname_to_unimod[mod_name];
               }
               std::string origin  = single_mod[1];
-              Size position = StringUtils::toInt32(single_mod[0]);
+              const Int position = StringUtils::toInt32(single_mod[0]);
 
               //cerr << "MSP modification: " << origin << " " << mod_name << " " << position << "\n";
 
-              if (position < peptide.size())
+              if (position >= 0 && (Size)position < peptide.size())
               {
-                setModification_(peptide, position, mod_name);
+                setModification_(peptide, named, position, mod_name);
+              }
+              else if ((position == -1 && named.hasNTerminalModification()) || (position == -2 && named.hasCTerminalModification()))
+              {
+                // terminal modification written by SpectraST, e.g. "-1,A,Acetyl". The peptide in "Name:" already has it, but
+                // the integer mass can be ambiguous: "n[29]" is read as Dimethyl, even if it is Formyl. Use the exact name.
+                const bool n_term = position == -1;
+                const ResidueModification* mod = findTerminalModification_(peptide[n_term ? 0 : peptide.size() - 1], n_term, mod_name);
+                if (mod == nullptr)
+                {
+                  OPENMS_LOG_WARN << "MSPFile: unknown terminal modification '" << mod_name << "'. Using the integer mass in the name of the peptide.\n";
+                }
+                else if (n_term)
+                {
+                  peptide.setNTerminalModification(mod);
+                }
+                else
+                {
+                  peptide.setCTerminalModification(mod);
+                }
               }
               else
               {
@@ -305,7 +337,7 @@ namespace OpenMS
             {
               //e.g. "b32-H2O^3/0.11,y19-H2O^2/0.26"
               std::string annot = iter->str();
-              StringUtils::unquote(annot);
+              if (StringUtils::hasPrefix(annot, "\"")) StringUtils::unquote(annot); // SpectraST does not use quotes
               if (StringUtils::hasPrefix(annot, "?"))  //"? 2/2 0.6" or "?i 2/2 0.6" whatever i means, it will be lost here
               {
                 annots.push_back(PeptideHit::PeakAnnotation{"?", 0, mz, ity});
@@ -318,13 +350,22 @@ namespace OpenMS
                 for (auto& str : splitstr)
                 {
                   std::string splitstrprefix = StringUtils::prefix(str, '/');
+                  // SpectraST, e.g. "[y5^2/0.01]": the closing bracket is already cut off, unless there is no mass difference
+                  const bool in_brackets = StringUtils::hasPrefix(splitstrprefix, "[");
+                  if (in_brackets && StringUtils::hasSuffix(splitstrprefix, "]")) splitstrprefix.pop_back();
                   int charge = 1;
                   StringList splitstr2;
                   StringUtils::split(splitstrprefix, '^', splitstr2);
                   if (splitstr2.size() > 1)
                   {
+                    if (StringUtils::hasSuffix(splitstr2[1], "i")) // isotope peak, e.g. "y9^2i"; without a charge it is "y9i"
+                    {
+                      splitstr2[0] += 'i';
+                      splitstr2[1].pop_back();
+                    }
                     charge = StringUtils::toInt32(splitstr2[1]);
                   }
+                  if (in_brackets) splitstr2[0] += ']';
                   annots.push_back(PeptideHit::PeakAnnotation{splitstr2[0], charge, mz, ity});
                   if (parse_firstpeakinfo_only) break;
                 }
