@@ -662,8 +662,19 @@ protected:
       ms1_consumer_->consumeSpectrum(s);
     }
 
+    /// Completes the mzML files and closes them
+    /// @throws Exception::UnableToCreateFile if one of them could not be written completely
     void ensureMapsAreFilled_() override
     {
+      // The destructors only log write errors, so finish the files here. If one throws, the others are closed on destruction.
+      for (auto* consumer : swath_consumers_)
+      {
+        consumer->finalize();
+      }
+      if (ms1_consumer_ != nullptr)
+      {
+        ms1_consumer_->finalize();
+      }
       deleteSetNull_();
     }
 

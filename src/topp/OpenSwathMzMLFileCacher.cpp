@@ -174,6 +174,7 @@ class TOPPOpenSwathMzMLFileCacher
       consumer.getOptions().setWriteIndex(true);
       SqMassFile f;
       f.transform(in, &consumer, true, true);
+      consumer.finalize(); // report write or close errors before returning success
       return EXECUTION_OK;
     }
     else if (in_type == FileTypes::MZML && out_type == FileTypes::SQMASS)

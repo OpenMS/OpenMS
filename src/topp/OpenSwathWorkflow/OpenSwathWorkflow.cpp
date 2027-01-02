@@ -1782,10 +1782,14 @@ protected:
 
     //// Write out data
 
-    // Write the .xic file here, so that a write error fails the run; the destructor only logs it
+    // Finish the .xic or .mzML file here, so that a write error fails the run; the destructors only log it
     if (auto* xic_cons = dynamic_cast<MSChromatogramParquetConsumer*>(chromatogramConsumer))
     {
       xic_cons->finalize();
+    }
+    else if (auto* mzml_cons = dynamic_cast<MSDataWritingConsumer*>(chromatogramConsumer))
+    {
+      mzml_cons->finalize();
     }
     delete chromatogramConsumer;
 

@@ -176,6 +176,9 @@ if (NOT (${COMET_BINARY} STREQUAL "COMET_BINARY-NOTFOUND"))
   add_test("TOPP_DatabaseSuitability_3_out" ${DIFF} -ratio 1.05 -absdiff 0.05 -whitelist ${INDEX_WHITELIST} -in1 DatabaseSuitability_3.tmp.tsv -in2 ${DATA_DIR_TOPP}/THIRDPARTY/DatabaseSuitability_out_3.tsv )
   set_tests_properties("TOPP_DatabaseSuitability_3_out" PROPERTIES DEPENDS "TOPP_DatabaseSuitability_3")
 endif()
+## An mzML file without an index is copied to a temporary file with one. If that copy is incomplete, Comet must not search it.
+## Needs no Comet: 'true' stands in for it, and a given parameter file keeps the adapter from asking for the version.
+add_write_failure_test("TOPP_CometAdapter_index_write_failure" ${TOPP_BIN_PATH}/CometAdapter -test -database ${DATA_DIR_TOPP}/THIRDPARTY/proteins.fasta -in ${DATA_DIR_TOPP}/OpenNuXL_1_input.mzML -out CometAdapter_index_write_failure.tmp.idXML -comet_executable true -default_params_file CometAdapter_unused_params.txt)
 ## test returncode when Comet not found:
 add_test("TOPP_CometAdapter_missing" ${TOPP_BIN_PATH}/CometAdapter -test -database ${DATA_DIR_TOPP}/THIRDPARTY/proteins.fasta -in ${DATA_DIR_TOPP}/THIRDPARTY/spectra.mzML -out Comet_1_out.tmp.idXML -comet_executable "/does/not/exists/path.exe")
 set_tests_properties("TOPP_CometAdapter_missing" PROPERTIES SKIP_RETURN_CODE 14) ## EXTERNAL_PROGRAM_NOTFOUND

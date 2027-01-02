@@ -137,6 +137,7 @@ public:
     MzMLFile mz_data_file;
     mz_data_file.setLogType(log_type_);
     mz_data_file.transform(in, &gaussConsumer);
+    gaussConsumer.finalize(); // report write or close errors before returning success
 
     return EXECUTION_OK;
   }
