@@ -367,7 +367,7 @@ namespace OpenMS
     {
       map<vector<std::string>, set<std::string> > rowContent2RowIdx;
       auto factors = sample_section_.getFactors();
-      assert(!factors.empty());
+      // If no non-Sample factors are given, every sample hashes to the empty tuple and shares one group.
 
       factors.erase("Sample"); // we do not care about ID in duplicates
 
@@ -401,32 +401,18 @@ namespace OpenMS
 
     map<std::string, unsigned> ExperimentalDesign::getSampleToPrefractionationMapping() const
     {
+      // Derived from getUniqueSampleRowToSampleMapping(), so both mappings always agree,
+      // also when the sample section has no non-Sample factors (then every sample shares group 0).
       map<std::string, unsigned> res;
-
-      // could happen when the Experimental Design was loaded from an idXML or consensusXML
-      // without additional Experimental Design file
-      if (sample_section_.getFactors().empty())
+      const map<vector<std::string>, set<std::string>>& rowContent2RowIdx = getUniqueSampleRowToSampleMapping();
+      Size s(0);
+      for (const auto& group : rowContent2RowIdx)
       {
-        // no information about the origin of the samples -> assume uniqueness of all
-        Size i(0);
-        for (const auto& s : sample_section_.getSamples())
+        for (const auto& sample : group.second)
         {
-          res[s] = i;
-          i++;
+          res.emplace(sample, s);
         }
-      }
-      else
-      {
-        const map<vector<std::string>, set<std::string>>& rowContent2RowIdx = getUniqueSampleRowToSampleMapping();
-        Size s(0);
-        for (const auto &condition : rowContent2RowIdx)
-        {
-          for (auto &sample : condition.second)
-          {
-            res.emplace(std::string(sample), s);
-          }
-          ++s;
-        }
+        ++s;
       }
       return res;
     }

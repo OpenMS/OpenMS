@@ -315,9 +315,10 @@ namespace OpenMS
            @c Rep are not, and every distinct value in them creates its own condition. This
            catches @c MSstats_Mixture too (see example 5). Name replicate columns accordingly.
 
-  getUniqueSampleRowToSampleMapping() and getSampleToPrefractionationMapping() apply the weaker
-  rule: they ignore only @c Sample and keep the replicate columns, so they group samples whose
-  metadata rows are completely identical.
+  getUniqueSampleRowToSampleMapping(), getSampleToPrefractionationMapping() and
+  getPathLabelToPrefractionationMapping() apply the weaker rule: they ignore only @c Sample and
+  keep the replicate columns, so they group samples whose metadata rows are completely identical.
+  If the sample section has no factors other than @c Sample, all samples share group 0.
 
   The conventional MSstats columns, understood by @ref TOPP_MSstatsConverter, are:
 
@@ -598,13 +599,15 @@ namespace OpenMS
     /// returns a map from a sample section row to sample id for clustering
     /// duplicate sample rows (e.g. to find all fractions of the same "sample").
     /// Rows are compared over ALL factors except @c Sample -- replicate columns included -- so
-    /// samples are grouped only when their metadata is completely identical. This is the weaker
+    /// samples are grouped only when their metadata is completely identical. If the sample section
+    /// has no factors other than @c Sample, all samples share one group. This is the weaker
     /// of the two grouping rules; see getConditionToSampleMapping() for the other one.
     std::map<std::vector<std::string>, std::set<std::string>> getUniqueSampleRowToSampleMapping() const;
 
     /// uses getUniqueSampleRowToSampleMapping to get the reversed map
     /// mapping sample ID to a real unique sample.
     /// Keyed by sample NAME (the Sample column value), not by the zero-based sample row index.
+    /// If the sample section has no factors other than @c Sample, every sample maps to group 0.
     std::map<std::string, unsigned> getSampleToPrefractionationMapping() const;
 
     /// return fraction index to file paths (ordered by fraction_group)
@@ -637,7 +640,7 @@ namespace OpenMS
     */
 
     /// return <file_path, label> to prefractionation mapping (a prefractionation group is a unique combination of
-    /// all columns in the sample section, except for replicates.
+    /// all columns in the sample section except @c Sample, including replicate columns).
     std::map< std::pair< std::string, unsigned >, unsigned> getPathLabelToPrefractionationMapping(bool use_basename_only) const;
 
     /// return <file_path, label> to condition mapping (a condition is a unique combination of all columns in the
