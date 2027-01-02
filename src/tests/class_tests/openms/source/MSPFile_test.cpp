@@ -234,6 +234,8 @@ START_SECTION([EXTRA] load: the precursor m/z is taken from "Parent=" if "MW:" i
     {"MW: 1164.637928\n", "Mods=0"}, // no "Parent="
     {"MW: 1164.637928\n", "Mods=0 Parent=unknown"}, // not a number
     {"MW: 1164.637928\n", "Mods=0 Parent=583,319"}, // not a number, but starts with one
+    {"MW: 1164.637928\n", "Mods=0 Parent=0"}, // not an m/z
+    {"MW: 1164.637928\n", "Mods=0 Parent=inf"},
     {"MW: 1162.623375\n", "Mods=0 Parent=582.318964\r"} // line end of Windows
   };
   std::string filename;
@@ -263,17 +265,19 @@ START_SECTION([EXTRA] load: the precursor m/z is taken from "Parent=" if "MW:" i
     os << "Name: LVNELTEFAK/2\nMW: 1164.64\nComment: Mods=0 Inst=qtof\nNum peaks: 1\n147.1128\t100\t\"y1/0.0\"\n\n"
        << "Name: LVNELTEFAK/2\nComment: Mods=0 Parent=582.326 Inst=it\nNum peaks: 1\n147.1128\t100\t\"y1/0.0\"\n\n"
        << "Name: LVNELTEFAK/2\nMW: 1164.64\nComment: Mods=0 Inst=qtof\nNum peaks: 1\n147.1128\t100\t\"y1/0.0\"\n\n"
-       << "Name: LVNELTEFAK/2\nComment: Mods=0 Inst=it\nNum peaks: 1\n147.1128\t100\t\"y1/0.0\"\n\n";
+       << "Name: LVNELTEFAK/2\nComment: Mods=0 Inst=it\nNum peaks: 1\n147.1128\t100\t\"y1/0.0\"\n\n"
+       << "Name: LVNELTEFAK/2\nComment: Mods=0 Parent=nan Inst=it\nNum peaks: 1\n147.1128\t100\t\"y1/0.0\"\n\n";
   }
   MSPFile msp_file;
   Param param = msp_file.getParameters();
   param.setValue("instrument", "it");
   msp_file.setParameters(param);
   msp_file.load(filename, ids, exp);
-  ABORT_IF(exp.size() != 2)
+  ABORT_IF(exp.size() != 3)
   ABORT_IF(exp[0].getPrecursors().size() != 1)
   TEST_EQUAL(std::fabs(exp[0].getPrecursors()[0].getMZ() - 582.326) < 0.000001, true)
   TEST_EQUAL(exp[1].getPrecursors().size(), 0)
+  TEST_EQUAL(exp[2].getPrecursors().size(), 0) // "Parent=nan"
 }
 END_SECTION
 

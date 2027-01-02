@@ -219,7 +219,8 @@ namespace OpenMS
             const char* begin = parent.data();
             const char* const end = begin + parent.size();
             double parent_mz(0);
-            if (StringUtils::extractDouble(begin, end, parent_mz) && begin == end && // ignore it if it is not a number
+            if (StringUtils::extractDouble(begin, end, parent_mz) && begin == end && // ignore it if it is not a number ...
+                std::isfinite(parent_mz) && parent_mz > 0 && // ... or cannot be an m/z
                 (spec.getPrecursors().empty() || std::fabs(spec.getPrecursors()[0].getMZ() - parent_mz) > 0.01))
             {
               spec.getPrecursors().resize(1);
