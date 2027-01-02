@@ -385,10 +385,13 @@ namespace OpenMS
                   StringUtils::split(splitstrprefix, '^', splitstr2);
                   if (splitstr2.size() > 1)
                   {
-                    if (StringUtils::hasSuffix(splitstr2[1], "i")) // isotope peak, e.g. "y9^2i"; without a charge it is "y9i"
+                    // isotope peak, e.g. "y9^2i" (SpectraST), "y9^2+i" or "y9^2+2i" (NIST): the isotope is part of the annotation,
+                    // as in "y9i", "y9+i" or "y9+2i" without a charge
+                    if (StringUtils::hasSuffix(splitstr2[1], "i"))
                     {
-                      splitstr2[0] += 'i';
-                      splitstr2[1].pop_back();
+                      const Size isotope = splitstr2[1].find_first_not_of("0123456789");
+                      splitstr2[0] += splitstr2[1].substr(isotope);
+                      splitstr2[1].resize(isotope);
                     }
                     charge = StringUtils::toInt32(splitstr2[1]);
                   }

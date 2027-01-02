@@ -323,6 +323,49 @@ START_SECTION([EXTRA] load: entries without a blank line between them)
 }
 END_SECTION
 
+START_SECTION([EXTRA] load: isotope peaks of NIST libraries)
+{
+  // annotation in the file, expected annotation and charge
+  const std::vector<std::pair<std::string, std::pair<std::string, int>>> annotations = {
+    {"y7+i/0.5ppm", {"y7+i", 1}},
+    {"y7+2i/0.5ppm", {"y7+2i", 1}},
+    {"y7^2/0.5ppm", {"y7", 2}},
+    {"y7^2+i/0.5ppm", {"y7+i", 2}},
+    {"y7^2+2i/-0.5ppm", {"y7+2i", 2}},
+    {"y7-H2O^3+i/0.5ppm", {"y7-H2O+i", 3}},
+    {"p^10+10i/0.5ppm", {"p+10i", 10}}
+  };
+  std::string filename;
+  NEW_TMP_FILE(filename)
+  {
+    std::ofstream os(to_path(filename), std::ios::binary); // the same line ends on every platform
+    os << "Name: LVNELTEFAK/2\nComment: Mods=0 Parent=582.3190\nNum peaks: " << annotations.size() << "\n";
+    for (Size i = 0; i < annotations.size(); ++i)
+    {
+      os << 100 + i << ".1\t10.0\t\"" << annotations[i].first << " 12/12\"\n";
+    }
+  }
+  PeptideIdentificationList ids;
+  PeakMap exp;
+  MSPFile().load(filename, ids, exp); // default parameters
+  ABORT_IF(ids.size() != 1)
+  const std::vector<PeptideHit::PeakAnnotation> loaded = ids[0].getHits()[0].getPeakAnnotations();
+  ABORT_IF(loaded.size() != annotations.size())
+  for (Size i = 0; i < annotations.size(); ++i)
+  {
+    TEST_STRING_EQUAL(loaded[i].annotation, annotations[i].second.first)
+    TEST_EQUAL(loaded[i].charge, annotations[i].second.second)
+  }
+
+  // a charge that is not a number is still an error
+  {
+    std::ofstream os(to_path(filename), std::ios::binary);
+    os << "Name: LVNELTEFAK/2\nComment: Mods=0 Parent=582.3190\nNum peaks: 1\n100.1\t10.0\t\"y7^+i/0.5ppm\"\n";
+  }
+  TEST_EXCEPTION(Exception::ConversionError, MSPFile().load(filename, ids, exp))
+}
+END_SECTION
+
 START_SECTION(void store(const std::string& filename, const AnnotatedMSRun& annot_exp) const)
 	MSPFile msp_file;
 	AnnotatedMSRun annot_exp;
