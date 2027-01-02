@@ -15,12 +15,76 @@
 #include <OpenMS/DATASTRUCTURES/ListUtils.h>
 #include <OpenMS/SYSTEM/File.h>
 
+#include <algorithm>
+#include <cmath>
 #include <unordered_set>
+#include <utility>
 
 using namespace std;
 
 namespace OpenMS
 {
+  namespace
+  {
+    /// RT window around @p rt, widened by more than the possible rounding error.
+    /// It only preselects candidates, which then have to pass the exact tolerance check.
+    std::pair<double, double> getSearchWindow(const double rt, const double tolerance)
+    {
+      const double low = rt - tolerance;
+      const double high = rt + tolerance;
+      const double padding = 1e-12 * (std::fabs(rt) + tolerance);
+      return {low - padding, high + padding};
+    }
+
+    /// RTs of consensus features (or of their subelements), sorted to quickly find all features around a given RT
+    class ConsensusRTIndex
+    {
+    public:
+      ConsensusRTIndex(const ConsensusMap& map, const bool use_subelements)
+      {
+        for (Size i = 0; i < map.size(); ++i)
+        {
+          if (use_subelements)
+          {
+            for (const FeatureHandle& handle : map[i].getFeatures())
+            {
+              add_(handle.getRT(), i);
+            }
+          }
+          else
+          {
+            add_(map[i].getRT(), i);
+          }
+        }
+        std::sort(entries_.begin(), entries_.end());
+      }
+
+      /// Get the (unique) indices of all features that might lie within @p rt +/- @p tolerance, in ascending order
+      void getCandidates(const double rt, const double tolerance, std::vector<Size>& indices) const
+      {
+        indices.clear();
+        const auto [low, high] = getSearchWindow(rt, tolerance);
+        for (auto it = std::lower_bound(entries_.begin(), entries_.end(), std::make_pair(low, Size(0)));
+             it != entries_.end() && it->first <= high; ++it)
+        {
+          indices.push_back(it->second);
+        }
+        std::sort(indices.begin(), indices.end());
+        indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
+      }
+
+    private:
+      void add_(const double rt, const Size index)
+      {
+        if (!std::isnan(rt)) // NaN never matches (and can't be sorted)
+        {
+          entries_.emplace_back(rt, index);
+        }
+      }
+
+      std::vector<std::pair<double, Size>> entries_; ///< RT and index of the consensus feature
+    };
+  } // namespace
 
   IDMapper::IDMapper() :
     DefaultParamHandler("IDMapper"),
@@ -323,6 +387,10 @@ namespace OpenMS
 
     std::unordered_map<std::string, ConsensusFeature*> nativeid2cf;
 
+    // RT index of the consensus features, so that only features within the RT tolerance have to be checked
+    const ConsensusRTIndex feature_index(map, measure_from_subelements);
+    vector<Size> candidates;
+
     NATIVE_ID_TYPE native_id_type = checkTMTType(map);
 
     // We have TMT data: spectrum references annotated at consensus feature and in id
@@ -445,8 +513,9 @@ namespace OpenMS
 
         bool id_mapped(false);
 
-        // iterate over the features
-        for (Size cm_index = 0; cm_index < map.size(); ++cm_index)
+        // iterate over the features that are close enough in RT (in order of their index)
+        feature_index.getCandidates(rt_pep, rt_tolerance_, candidates);
+        for (const Size cm_index : candidates)
         {
           // if set to TRUE, we leave the i_mz-loop as we added the whole ID with all hits
           bool was_added = false; // was current pep-m/z matched?!
@@ -546,7 +615,8 @@ namespace OpenMS
       }
     }
 
-    vector<Size> unidentified = mapPrecursorsToIdentifications(spectra, ids).unidentified;
+    const PeptideIdentificationListState id_state = mapPrecursorsToIdentifications(spectra, ids);
+    const vector<Size>& unidentified = id_state.unidentified;
 
     if (!ids.empty() && !spectra.empty())
     {
@@ -555,8 +625,8 @@ namespace OpenMS
 
       OPENMS_LOG_INFO << "Identification state of spectra: \n"
                << "Unidentified: " << unidentified.size() << "\n"
-               << "Identified:   " << mapPrecursorsToIdentifications(spectra, ids).identified.size() << "\n"
-               << "No precursor: " << mapPrecursorsToIdentifications(spectra, ids).no_precursors.size() << endl;
+               << "Identified:   " << id_state.identified.size() << "\n"
+               << "No precursor: " << id_state.no_precursors.size() << endl;
     }
 
     // we need a valid search run identifier so we try to:
@@ -612,8 +682,9 @@ namespace OpenMS
         }
         precursor_empty_id.setIdentifier(empty_protein_id.getIdentifier());
 
-        // iterate over the consensus features
-        for (Size cm_index = 0; cm_index < map.size(); ++cm_index)
+        // iterate over the consensus features that are close enough in RT (in order of their index)
+        feature_index.getCandidates(rt_value, rt_tolerance_, candidates);
+        for (const Size cm_index : candidates)
         {
           // charge states to use for checking:
           IntList current_charges;
@@ -1051,6 +1122,58 @@ namespace OpenMS
       return (fabs(rt_distance) <= rt_tolerance_) && (fabs(mz_theoretical - mz_observed) <= mz_tolerance_);
     }
     throw Exception::InvalidValue(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "IDMapper::getAbsoluteTolerance_(): illegal internal state of measure_!",StringUtils::toStr(measure_));
+  }
+
+  IDMapper::PeptideIdentificationListState IDMapper::mapPrecursorsToIdentifications(const PeakMap& spectra,
+                                                                                    const PeptideIdentificationList& ids,
+                                                                                    double mz_tol,
+                                                                                    double rt_tol)
+  {
+    // positions (RT, m/z) of all non-empty identifications, sorted by RT
+    std::vector<std::pair<double, double>> id_positions;
+    id_positions.reserve(ids.size());
+    for (const PeptideIdentification& pid : ids)
+    {
+      // do not count empty ids as identification of a spectrum
+      if (pid.getHits().empty()) continue;
+      // missing values (NaN) never match (and can't be sorted)
+      if (std::isnan(pid.getRT()) || std::isnan(pid.getMZ())) continue;
+      id_positions.emplace_back(pid.getRT(), pid.getMZ());
+    }
+    std::sort(id_positions.begin(), id_positions.end());
+
+    auto is_identified = [&](const double rt, const double mz)
+    {
+      const auto [low, high] = getSearchWindow(rt, rt_tol);
+      for (auto it = std::lower_bound(id_positions.begin(), id_positions.end(), low,
+                                      [](const std::pair<double, double>& pos, const double value) { return pos.first < value; });
+           it != id_positions.end() && it->first <= high; ++it)
+      {
+        if (fabs(it->second - mz) < mz_tol && fabs(rt - it->first) < rt_tol) return true;
+      }
+      return false;
+    };
+
+    PeptideIdentificationListState ret;
+    for (Size spectrum_index = 0; spectrum_index < spectra.size(); ++spectrum_index)
+    {
+      const MSSpectrum& spectrum = spectra[spectrum_index];
+      const std::vector<Precursor>& precursors = spectrum.getPrecursors();
+      if (precursors.empty())
+      {
+        ret.no_precursors.push_back(spectrum_index);
+      }
+      else if (std::any_of(precursors.begin(), precursors.end(),
+                           [&](const Precursor& precursor) { return is_identified(spectrum.getRT(), precursor.getMZ()); }))
+      {
+        ret.identified.push_back(spectrum_index);
+      }
+      else
+      {
+        ret.unidentified.push_back(spectrum_index);
+      }
+    }
+    return ret;
   }
 
   void IDMapper::checkHits_(const PeptideIdentificationList& ids) const

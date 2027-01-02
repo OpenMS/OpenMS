@@ -11,6 +11,10 @@
 
 #include <OpenMS/ANALYSIS/MAPMATCHING/BaseGroupFinder.h>
 
+#include <map>
+#include <set>
+#include <string>
+
 namespace OpenMS
 {
   class AASequence;
@@ -121,14 +125,16 @@ protected:
     void updateMembers_() override;
 
     /**
-      @brief Checks if the peptide IDs of two features are compatible.
+      @brief Get a label for the peptide IDs of a feature, to check if the IDs of two features are compatible.
 
-      A feature without identification is always compatible. Otherwise,
+      A feature without identification (label: -1) is always compatible. Otherwise,
       two features are compatible if the best peptide hits of their
-      identifications have the same sequences.
+      identifications have the same sequences, i.e. if their labels are equal.
+
+      @param[in] feature The feature
+      @param[in,out] known_labels Labels of all sets of sequences encountered so far
     */
-    bool compatibleIDs_(const ConsensusFeature& feat1,
-                        const ConsensusFeature& feat2) const;
+    Int getIDLabel_(const ConsensusFeature& feature, std::map<std::set<std::string>, Int>& known_labels) const;
 
     /// The distance to the second nearest neighbors must be by this factor larger than the distance to the matched element itself.
     double second_nearest_gap_;
