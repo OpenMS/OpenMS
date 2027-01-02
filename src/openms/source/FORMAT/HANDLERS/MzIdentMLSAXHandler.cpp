@@ -3975,24 +3975,13 @@ namespace OpenMS::Internal
                   {
                     // Case 2: unknown modification (needs to be added to ModificationsDB)
                     // note, this is optional
+                    const std::string mod = attribute_(element_sib, "monoisotopicMassDelta");
                     double mass_delta = 0;
-                    bool has_mass_delta = false;
-                    std::string mod;
 
-                    // try to parse information, give up if we cannot
-                    try
-                    {
-                      mod = attribute_(element_sib, "monoisotopicMassDelta");
-                      mass_delta = static_cast<double>(StringUtils::toDouble(mod));
-                      has_mass_delta = true;
-                    }
-                    catch (...)
+                    // give up if there is no mass (none, not a number, or NaN or infinite)
+                    if (!numericValue_(mod, mass_delta))
                     {
                       OPENMS_LOG_WARN << "Found unreadable modification location." << endl;
-                      throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Unknown modification");
-                    }
-                    if (!has_mass_delta)
-                    {
                       throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Unknown modification");
                     }
 

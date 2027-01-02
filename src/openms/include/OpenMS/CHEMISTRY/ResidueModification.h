@@ -266,25 +266,25 @@ public:
     /// returns where the definition of this modification came from
     Provenance getProvenance() const;
 
-    /// sets the average mass
+    /// sets the average mass. @throws Exception::InvalidValue if it is NaN or infinite.
     void setAverageMass(double mass);
 
     /// returns the average mass if set
     double getAverageMass() const;
 
-    /// sets the monoisotopic mass (this must include the weight of the residue itself!)
+    /// sets the monoisotopic mass (this must include the weight of the residue itself!). @throws Exception::InvalidValue if it is NaN or infinite.
     void setMonoMass(double mass);
 
     /// return the monoisotopic mass, or 0.0 if not set
     double getMonoMass() const;
 
-    /// set the difference average mass
+    /// set the difference average mass. @throws Exception::InvalidValue if it is NaN or infinite.
     void setDiffAverageMass(double mass);
 
     /// returns the difference average mass, or 0.0 if not set
     double getDiffAverageMass() const;
 
-    /// sets the difference monoisotopic mass
+    /// sets the difference monoisotopic mass. @throws Exception::InvalidValue if it is NaN or infinite.
     void setDiffMonoMass(double mass);
 
     /// returns the diff monoisotopic mass, or 0.0 if not set
@@ -317,13 +317,13 @@ public:
     /// returns the neutral loss diff formula (if available)
     const std::vector<EmpiricalFormula>& getNeutralLossDiffFormulas() const;
 
-    /// set the neutral loss mono weight
+    /// set the neutral loss mono weight. @throws Exception::InvalidValue if a mass is NaN or infinite.
     void setNeutralLossMonoMasses(std::vector<double> mono_masses);
 
     /// returns the neutral loss mono weight
     std::vector<double> getNeutralLossMonoMasses() const;
 
-    /// set the neutral loss average weight
+    /// set the neutral loss average weight. @throws Exception::InvalidValue if a mass is NaN or infinite.
     void setNeutralLossAverageMasses(std::vector<double> average_masses);
 
     /// returns the neutral loss average weight

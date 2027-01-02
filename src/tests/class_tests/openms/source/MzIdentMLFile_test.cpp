@@ -20,6 +20,7 @@
 #include <OpenMS/CONCEPT/Constants.h>
 
 #include <OpenMS/FORMAT/HANDLERS/MzIdentMLSAXHandler.h>
+#include <OpenMS/SYSTEM/PathUtils.h>
 
 #include <set>
 #include <regex>
@@ -863,6 +864,41 @@ START_SECTION(([EXTRA] Peptide with an empty PeptideSequence element))
     }
     TEST_EQUAL(sequences == expected[i], true)
     TEST_EQUAL(n_empty, 1)
+  }
+}
+END_SECTION
+
+START_SECTION(([EXTRA] unknown modification whose monoisotopicMassDelta is not a finite number))
+{
+  // the schema allows NaN and INF (xsd:double), but there is no such modification: as for an unreadable mass, the
+  // sequence is taken from the name of the peptide
+  std::ifstream orig_in(to_path(OPENMS_GET_TEST_DATA_PATH("MzIdentMLFile_empty_peptide_sequence.mzid")));
+  std::stringstream orig_buf;
+  orig_buf << orig_in.rdbuf();
+  const std::string from = "<PeptideSequence>PEPTIDERR</PeptideSequence>";
+  for (const std::string mass : {"abc", "NaN", "INF"})
+  {
+    std::string content = orig_buf.str();
+    const Size pos = content.find(from);
+    ABORT_IF(pos == std::string::npos)
+    content.replace(pos, from.size(), from + "<Modification location=\"4\" monoisotopicMassDelta=\"" + mass + "\">"
+                                      "<cvParam cvRef=\"PSI-MS\" accession=\"MS:1001460\" name=\"unknown modification\"/></Modification>");
+    const Size name = content.rfind("<Peptide ", pos);
+    ABORT_IF(name == std::string::npos)
+    content.replace(name, 9, "<Peptide name=\"PEPT[+123.456]IDERR\" ");
+    std::string tmp_filename;
+    NEW_TMP_FILE(tmp_filename);
+    std::ofstream(to_path(tmp_filename)) << content;
+
+    std::vector<ProteinIdentification> protein_ids;
+    PeptideIdentificationList peptide_ids;
+    MzIdentMLFile().load(tmp_filename, protein_ids, peptide_ids);
+    Size found = 0;
+    for (const auto& pep_id : peptide_ids)
+    {
+      for (const PeptideHit& hit : pep_id.getHits()) found += hit.getSequence().toString() == "PEPT[+123.456]IDERR";
+    }
+    TEST_EQUAL(found, 1)
   }
 }
 END_SECTION
