@@ -683,6 +683,27 @@ START_SECTION(([EXTRA] friend bool operator==(const DataValue&, const DataValue&
 }
 END_SECTION
 
+START_SECTION(([EXTRA] comparison and hash of floating point values are exact))
+{
+  const std::hash<DataValue> hasher;
+  // e.g. E-values
+  TEST_EQUAL(DataValue(1e-7) == DataValue(1e-30), false)
+  TEST_EQUAL(DataValue(1e-7) != DataValue(1e-30), true)
+  TEST_EQUAL(DataValue(0.0) == DataValue(1e-7), false)
+  TEST_NOT_EQUAL(hasher(DataValue(1e-7)), hasher(DataValue(1e-30)))
+  TEST_EQUAL(DataValue(DoubleList{1e-7}) == DataValue(DoubleList{1e-30}), false)
+  TEST_NOT_EQUAL(hasher(DataValue(DoubleList{1e-7})), hasher(DataValue(DoubleList{1e-30})))
+
+  // equal values have equal hashes
+  TEST_EQUAL(DataValue(1e-30) == DataValue(1e-30), true)
+  TEST_EQUAL(hasher(DataValue(1e-30)), hasher(DataValue(1e-30)))
+  TEST_EQUAL(DataValue(0.0) == DataValue(-0.0), true)
+  TEST_EQUAL(hasher(DataValue(0.0)), hasher(DataValue(-0.0)))
+  TEST_EQUAL(DataValue(DoubleList{0.0}) == DataValue(DoubleList{-0.0}), true)
+  TEST_EQUAL(hasher(DataValue(DoubleList{0.0})), hasher(DataValue(DoubleList{-0.0})))
+}
+END_SECTION
+
 START_SECTION(([EXTRA] friend bool operator!=(const DataValue&, const DataValue&)))
 {
   DataValue a(5.0);

@@ -746,7 +746,7 @@ namespace OpenMS
 
       case DataValue::INT_VALUE: return a.data_.ssize_ == b.data_.ssize_;
 
-      case DataValue::DOUBLE_VALUE: return fabs(a.data_.dou_ - b.data_.dou_) < 1e-6;
+      case DataValue::DOUBLE_VALUE: return a.data_.dou_ == b.data_.dou_;
 
       default: throw Exception::ConversionError(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION, "Type of DataValue is unkown!");    
       }

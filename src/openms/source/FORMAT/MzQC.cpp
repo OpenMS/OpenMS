@@ -22,7 +22,7 @@ namespace OpenMS
       return a == b || (std::isnan(a) && std::isnan(b));
     }
 
-    // DataValue::operator== with exact doubles (it compares doubles with a tolerance and NaN unequal to itself)
+    // like DataValue::operator==, but NaN equals NaN
     bool sameValue(const DataValue& a, const DataValue& b)
     {
       if (a.valueType() != b.valueType() || a.getUnitType() != b.getUnitType() || a.getUnit() != b.getUnit()) return false;

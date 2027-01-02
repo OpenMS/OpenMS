@@ -134,9 +134,9 @@ START_SECTION((void SpectrumAnnotator::addIonMatchStatistics(PeptideIdentificati
   for (size_t i = 0; i < pi.getHits().size(); ++i)
   {
     TEST_EQUAL(pi.getHits()[i].getMetaValue("peak_number"),11)
-    TEST_EQUAL(pi.getHits()[i].getMetaValue("sum_intensity"),12.1)
+    TEST_REAL_SIMILAR(static_cast<double>(pi.getHits()[i].getMetaValue("sum_intensity")), 12.1)
     TEST_EQUAL(pi.getHits()[i].getMetaValue("matched_ion_number"),11)
-    TEST_EQUAL(pi.getHits()[i].getMetaValue("matched_intensity"),12.1)
+    TEST_REAL_SIMILAR(static_cast<double>(pi.getHits()[i].getMetaValue("matched_intensity")), 12.1)
     TEST_STRING_EQUAL(pi.getHits()[i].getMetaValue("matched_ions"),"y1+,y2+,b2+,y3+,b3+,y4+,b4+,y5+,b5+,b6+,y6+")
     TEST_STRING_EQUAL(pi.getHits()[i].getMetaValue("max_series_type"),"y")
     TEST_EQUAL(pi.getHits()[i].getMetaValue("max_series_size"),6)

@@ -17,6 +17,11 @@
 #include <OpenMS/METADATA/ProteinIdentification.h>
 #include <OpenMS/METADATA/PeptideIdentification.h>
 
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <utility>
+
 using namespace std;
 
 namespace OpenMS
@@ -102,19 +107,31 @@ namespace OpenMS
       //find all possible RT distances of features with the same charge and a good m/z distance
       vector<double> dists;
       dists.reserve(model_ref.size());
+      //m/z and RT of the features by charge, sorted by m/z
+      map<Int, vector<pair<double, double>>> positions;
       for (RefMap::const_iterator it = model_ref.begin(); it != model_ref.end(); ++it)
       {
-        for (RefMap::const_iterator it2 = model_ref.begin(); it2 != model_ref.end(); ++it2)
+        if (!std::isnan(it->getMZ()))
         {
-          for (DoubleList::const_iterator dist_it = mz_pair_dists.begin(); dist_it != mz_pair_dists.end(); ++dist_it)
+          positions[it->getCharge()].emplace_back(it->getMZ(), it->getRT());
+        }
+      }
+      for (auto& charge_positions : positions)
+      {
+        sort(charge_positions.second.begin(), charge_positions.second.end());
+      }
+      for (RefMap::const_iterator it = model_ref.begin(); it != model_ref.end(); ++it)
+      {
+        const vector<pair<double, double>>& candidates = positions[it->getCharge()];
+        for (const double mz_pair_dist : mz_pair_dists)
+        {
+          const double mz_low = it->getMZ() + mz_pair_dist / it->getCharge() - mz_dev;
+          const double mz_high = it->getMZ() + mz_pair_dist / it->getCharge() + mz_dev;
+          for (auto it2 = lower_bound(candidates.begin(), candidates.end(), mz_low,
+                                      [](const pair<double, double>& pos, const double mz) { return pos.first < mz; });
+               it2 != candidates.end() && it2->first <= mz_high; ++it2)
           {
-            double mz_pair_dist = *dist_it;
-            if (it2->getCharge() == it->getCharge()
-               && it2->getMZ() >= it->getMZ() + mz_pair_dist / it->getCharge() - mz_dev
-               && it2->getMZ() <= it->getMZ() + mz_pair_dist / it->getCharge() + mz_dev)
-            {
-              dists.push_back(it2->getRT() - it->getRT());
-            }
+            dists.push_back(it2->second - it->getRT());
           }
         }
       }

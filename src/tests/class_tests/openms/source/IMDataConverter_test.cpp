@@ -194,6 +194,61 @@ START_SECTION((static std::tuple<std::vector<MSExperiment>, Math::BinContainer> 
 }
 END_SECTION
 
+START_SECTION([EXTRA] splitExperimentByIonMobility with overlapping bins)
+{
+  // peaks with different m/z at ion mobility 0.05, 0.15, .., 1.95
+  MSSpectrum im_frame;
+  im_frame.setRT(1);
+  DataArrays::FloatDataArray im_data;
+  IMDataConverter::setIMUnit(im_data, DriftTimeUnit::MILLISECOND);
+  for (int i = 0; i < 20; ++i)
+  {
+    im_frame.emplace_back(100.0 + i, 1000.0f);
+    im_data.push_back(0.05f + 0.1f * i);
+  }
+  im_frame.setFloatDataArrays({im_data});
+  MSExperiment e_in;
+  e_in.addSpectrum(im_frame);
+
+  const auto [exp_slices, bin_values] = IMDataConverter::splitExperimentByIonMobility(std::move(e_in), 2, 0.2, 5.0, MZ_UNITS::PPM);
+  // bins: 0.05 - 1.2 and 0.8 - 1.95; the peaks in the overlap belong to both
+  ABORT_IF(exp_slices.size() != 2)
+  TEST_EQUAL(exp_slices[0][0].size(), 12)
+  TEST_REAL_SIMILAR(exp_slices[0][0].front().getMZ(), 100.0)
+  TEST_REAL_SIMILAR(exp_slices[0][0].back().getMZ(), 111.0)
+  TEST_EQUAL(exp_slices[1][0].size(), 12)
+  TEST_REAL_SIMILAR(exp_slices[1][0].front().getMZ(), 108.0)
+  TEST_REAL_SIMILAR(exp_slices[1][0].back().getMZ(), 119.0)
+
+  // without overlap, a peak on the border (ion mobility 2) is only added to the first bin
+  MSSpectrum border_frame;
+  border_frame.setRT(1);
+  im_data.assign({1.0f, 2.0f, 3.0f});
+  for (double mz : {100.0, 101.0, 102.0})
+  {
+    border_frame.emplace_back(mz, 1000.0f);
+  }
+  border_frame.setFloatDataArrays({im_data});
+  MSExperiment e_border;
+  e_border.addSpectrum(border_frame);
+  const auto [border_slices, border_bins] = IMDataConverter::splitExperimentByIonMobility(std::move(e_border), 2, 0.0, 5.0, MZ_UNITS::PPM);
+  ABORT_IF(border_slices.size() != 2)
+  TEST_EQUAL(border_slices[0][0].size(), 2)
+  TEST_EQUAL(border_slices[1][0].size(), 1)
+
+  // the same, with a second frame that has no other peak in the second bin
+  MSExperiment e_sparse;
+  e_sparse.addSpectrum(border_frame);
+  border_frame.resize(2);
+  border_frame.getFloatDataArrays()[0].resize(2);
+  e_sparse.addSpectrum(border_frame);
+  const auto [sparse_slices, sparse_bins] = IMDataConverter::splitExperimentByIonMobility(std::move(e_sparse), 2, 0.0, 5.0, MZ_UNITS::PPM);
+  ABORT_IF(sparse_slices.size() != 2)
+  TEST_EQUAL(sparse_slices[0].size(), 2)
+  TEST_EQUAL(sparse_slices[1].size(), 1)
+}
+END_SECTION
+
 START_SECTION(static MSExperiment reshapeIMFrameToSingle(const MSExperiment& in))
 	NOT_TESTABLE // tested_above
 END_SECTION

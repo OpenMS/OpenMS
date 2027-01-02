@@ -77,15 +77,15 @@ for (Size i = 0; i < peptide_ids.size(); i += 30)
   }
 }
 
-TEST_EQUAL(peptide_ids[50].getHits()[0].getMetaValue("XFDR:FDR"), -0.025)
-TEST_EQUAL(peptide_ids[100].getHits()[0].getMetaValue("XFDR:FDR"), 0.934782608695652)
-TEST_EQUAL(peptide_ids[250].getHits()[0].getMetaValue("XFDR:FDR"), 0.934782608695652)
-TEST_EQUAL(peptide_ids[300].getHits()[0].getMetaValue("XFDR:FDR"), 0.934782608695652)
-TEST_EQUAL(peptide_ids[309].getHits()[0].getMetaValue("XFDR:FDR"), -0.025)
-TEST_EQUAL(peptide_ids[25].getHits()[0].getMetaValue("XFDR:FDR"), 0.020618556701031)
-TEST_EQUAL(peptide_ids[75].getHits()[0].getMetaValue("XFDR:FDR"), 0.934782608695652)
-TEST_EQUAL(peptide_ids[275].getHits()[0].getMetaValue("XFDR:FDR"), 0.01063829787234)
-TEST_EQUAL(peptide_ids[276].getHits()[0].getMetaValue("XFDR:FDR"), -0.025)
+TEST_REAL_SIMILAR(static_cast<double>(peptide_ids[50].getHits()[0].getMetaValue("XFDR:FDR")), -0.025)
+TEST_REAL_SIMILAR(static_cast<double>(peptide_ids[100].getHits()[0].getMetaValue("XFDR:FDR")), 0.934782608695652)
+TEST_REAL_SIMILAR(static_cast<double>(peptide_ids[250].getHits()[0].getMetaValue("XFDR:FDR")), 0.934782608695652)
+TEST_REAL_SIMILAR(static_cast<double>(peptide_ids[300].getHits()[0].getMetaValue("XFDR:FDR")), 0.934782608695652)
+TEST_REAL_SIMILAR(static_cast<double>(peptide_ids[309].getHits()[0].getMetaValue("XFDR:FDR")), -0.025)
+TEST_REAL_SIMILAR(static_cast<double>(peptide_ids[25].getHits()[0].getMetaValue("XFDR:FDR")), 0.020618556701031)
+TEST_REAL_SIMILAR(static_cast<double>(peptide_ids[75].getHits()[0].getMetaValue("XFDR:FDR")), 0.934782608695652)
+TEST_REAL_SIMILAR(static_cast<double>(peptide_ids[275].getHits()[0].getMetaValue("XFDR:FDR")), 0.01063829787234)
+TEST_REAL_SIMILAR(static_cast<double>(peptide_ids[276].getHits()[0].getMetaValue("XFDR:FDR")), -0.025)
 
 END_SECTION
 

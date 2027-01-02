@@ -479,6 +479,34 @@ namespace
         require(std::equal(got.begin() + 4 * j, got.begin() + 4 * j + 4, all.begin() + 4 * order[j]), "independent of window order and threads");
     }
   }
+
+  /// 127 near claimants, then 3000 candidates that share no fragment (10 ppm off), then two farther claimants. The
+  /// nearer of the two takes the last place, the farther one does not count. This pattern makes many small steps if
+  /// each step holds only one candidate for each free place.
+  void testManyCandidatesWithoutSharedFragment()
+  {
+    const auto prof = gaussian(15.5, 2.0);
+    std::vector<InterferenceResolver::Precursor> precursors;
+    std::vector<InterferenceResolver::Window> windows;
+    const auto add = [&](double base, double mz0, double abundance, double apex)
+    {
+      auto p = precursor(base, 0);
+      p.fragment_mz[0] = mz0;
+      windows.push_back(window(static_cast<std::uint32_t>(precursors.size()), p, abundance, prof, apex));
+      precursors.push_back(p);
+    };
+    add(1300.0, 500.0, 1e6, 100.0);
+    for (std::size_t i = 0; i < 127; ++i) add(100000.0 + 250.0 * static_cast<double>(i), 500.0, 100.0, 100.0 + 0.001 * static_cast<double>(i + 1));
+    add(200000.0, 500.0, 100.0, 101.0);
+    add(200250.0, 500.0, 100.0, 101.5);
+    const std::size_t kept = precursors.size() - 1;  // the target, the 127 near claimants and the nearer far claimant
+    for (std::size_t i = 0; i < 3000; ++i) add(300000.0 + 250.0 * static_cast<double>(i), 500.005, 100.0, 100.5);
+    const auto all = InterferenceResolver::compute(precursors, windows, 7.0, 30.0 / 32);
+    require(near(all[3], std::log1p(128.0)), "128 claimants count");
+    const auto expected = InterferenceResolver::compute({precursors.begin(), precursors.begin() + static_cast<std::ptrdiff_t>(kept)},
+                                                        {windows.begin(), windows.begin() + static_cast<std::ptrdiff_t>(kept)}, 7.0, 30.0 / 32);
+    require(std::equal(expected.begin(), expected.begin() + 4, all.begin()), "the nearer far claimant takes the last place");
+  }
 }
 
 int main()
@@ -492,6 +520,7 @@ int main()
     testRandomAgainstBruteForce();
     testLimitAfterFragmentTest();
     testNearestClaimants();
+    testManyCandidatesWithoutSharedFragment();
   }
   catch (const std::exception& error)
   {

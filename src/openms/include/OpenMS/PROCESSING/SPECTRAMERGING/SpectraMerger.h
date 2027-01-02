@@ -8,15 +8,13 @@
 //
 #pragma once
 
-#include <OpenMS/ML/CLUSTERING/ClusterAnalyzer.h>
-#include <OpenMS/ML/CLUSTERING/ClusterHierarchical.h>
-#include <OpenMS/ML/CLUSTERING/SingleLinkage.h>
 #include <OpenMS/COMPARISON/SpectrumAlignment.h>
 #include <OpenMS/CONCEPT/LogStream.h>
 #include <OpenMS/CONCEPT/ProgressLogger.h>
 #include <OpenMS/DATASTRUCTURES/DefaultParamHandler.h>
 #include <OpenMS/PROCESSING/MISC/SplineInterpolatedPeaks.h>
 #include <OpenMS/KERNEL/BaseFeature.h>
+#include <OpenMS/KERNEL/MSSpectrum.h>
 
 #include <vector>
 
@@ -196,69 +194,36 @@ public:
     void mergeSpectraPrecursors(MapType& exp)
     {
 
-      // convert spectra's precursors to clusterizable data
-      Size data_size;
-      std::vector<BinaryTreeNode> tree;
-      std::map<Size, Size> index_mapping;
-      // local scope to save memory - we do not need the clustering stuff later
+      // collect the precursors
+      std::vector<BaseFeature> data;
+      std::vector<Size> index_mapping; // index in data ==> experiment index
+      for (Size i = 0; i < exp.size(); ++i)
       {
-        std::vector<BaseFeature> data;
-
-        for (Size i = 0; i < exp.size(); ++i)
+        if (exp[i].getMSLevel() != 2)
         {
-          if (exp[i].getMSLevel() != 2)
-          {
-            continue;
-          }
-
-          // remember which index in distance data ==> experiment index
-          index_mapping[data.size()] = i;
-
-          // make cluster element
-          BaseFeature bf;
-          bf.setRT(exp[i].getRT());
-          const auto& pcs = exp[i].getPrecursors(); 
-          // keep the first Precursor
-          if (pcs.empty())
-          {
-            throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,"Scan #" + StringUtils::toStr(i) + " does not contain any precursor information! Unable to cluster!");
-          }
-          if (pcs.size() > 1)
-          {
-            OPENMS_LOG_WARN << "More than one precursor found. Using first one!" << std::endl;
-          }
-          bf.setMZ(pcs[0].getMZ());
-          data.push_back(bf);
+          continue;
         }
-        data_size = data.size();
 
-        SpectraDistance_ llc;
-        llc.setParameters(param_.copy("precursor_method:", true));
-        SingleLinkage sl;
-        DistanceMatrix<float> dist; // will be filled
-        ClusterHierarchical ch;
+        index_mapping.push_back(i);
 
-        // clustering ; threshold is implicitly at 1.0, i.e. distances of 1.0 (== similarity 0) will not be clustered
-        ch.cluster<BaseFeature, SpectraDistance_>(data, llc, sl, tree, dist);
+        // make cluster element
+        BaseFeature bf;
+        bf.setRT(exp[i].getRT());
+        const auto& pcs = exp[i].getPrecursors();
+        // keep the first Precursor
+        if (pcs.empty())
+        {
+          throw Exception::MissingInformation(__FILE__, __LINE__, OPENMS_PRETTY_FUNCTION,"Scan #" + StringUtils::toStr(i) + " does not contain any precursor information! Unable to cluster!");
+        }
+        if (pcs.size() > 1)
+        {
+          OPENMS_LOG_WARN << "More than one precursor found. Using first one!" << std::endl;
+        }
+        bf.setMZ(pcs[0].getMZ());
+        data.push_back(bf);
       }
 
-      // extract the clusters
-      ClusterAnalyzer ca;
-      std::vector<std::vector<Size> > clusters;
-      // count number of real tree nodes (not the -1 ones):
-      Size node_count = 0;
-      for (Size ii = 0; ii < tree.size(); ++ii)
-      {
-        if (tree[ii].distance >= 1)
-        {
-          tree[ii].distance = -1;  // manually set to disconnect, as SingleLinkage does not support it
-        }
-        if (tree[ii].distance != -1)
-        {
-          ++node_count;
-        }
-      }
-      ca.cut(data_size - node_count, tree, clusters);
+      const std::vector<std::vector<Size>> clusters = clusterPrecursors_(data);
 
       // convert to blocks
       MergeBlocks spectra_to_merge;
@@ -566,6 +531,19 @@ public:
 protected:
 
     /**
+      @brief Single linkage clustering of precursors by RT and m/z
+
+      Precursors are linked if their distance (see SpectraDistance_) is smaller than one; the clusters are the connected precursors.
+      Only precursors that are close in RT or m/z are compared, no distance matrix is needed.
+
+      @param[in] precursors RT and m/z of the precursors
+      @return Indices of the precursors in each cluster (ascending; clusters are sorted by their first index)
+
+      @exception ClusterFunctor::InsufficientInput is thrown if there are less than two precursors
+    */
+    std::vector<std::vector<Size>> clusterPrecursors_(const std::vector<BaseFeature>& precursors) const;
+
+    /**
         @brief merges blocks of spectra of a certain level
 
         Merges spectra belonging to the same block, setting their MS level to @p ms_level.
@@ -835,7 +813,7 @@ protected:
           SplineInterpolatedPeaks::Navigator nav = spline.getNavigator();
 
           // loop over m/z positions
-          for (Size i = spline.getPosMin(); i < mz_positions.size(); ++i)
+          for (Size i = 0; i < mz_positions.size(); ++i)
           {
             if ((spline.getPosMin() < mz_positions[i]) && (mz_positions[i] < spline.getPosMax()))
             {
